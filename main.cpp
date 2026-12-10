@@ -3658,6 +3658,7 @@ int main(int argc, char* argv[]) {
 		if (t2) { invalidate_dir_cache_for_path(&app, t2->current_path); populate_directory(&app, t2, t2->current_path); }
 	};
 	app.config.load();
+	app.transfer_mgr.debug_throttle_kbps = app.config.debug_copy_throttle ? app.config.debug_copy_kbps : 0;
 	app.bookmark_mgr.load();
 	app.plugin_cfg.load();
 	app.uca_mgr.load();
@@ -3782,6 +3783,7 @@ int main(int argc, char* argv[]) {
 	g_signal_connect(settings_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		show_plugins_and_uca_dialog(GTK_WINDOW(a->window), &a->thunarx_host, &a->plugin_cfg, &a->uca_mgr, &a->config, [a]() {
+			a->transfer_mgr.debug_throttle_kbps = a->config.debug_copy_throttle ? a->config.debug_copy_kbps : 0;
 			trim_dir_cache(a);
 			refresh_sidebar(a);
 			TabContext* t = get_active_tab(a);

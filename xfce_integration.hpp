@@ -22,6 +22,8 @@ struct ThunarConfig {
 	bool window_maximized = false;
 	int separator_position = 200;
 	int dir_cache_max = 5;
+	bool debug_copy_throttle = false;
+	int debug_copy_kbps = 100;
 
 	static std::string query_xfconf(const std::string& prop) {
 		std::string cmd = "xfconf-query -c thunar -p " + prop + " 2>/dev/null";
@@ -92,6 +94,10 @@ struct ThunarConfig {
 			try { if (!y_str.empty()) window_y = std::stoi(y_str); } catch (...) {}
 			std::string cache_str = query_xfconf("/misc-dir-cache-max");
 			try { if (!cache_str.empty()) dir_cache_max = std::clamp(std::stoi(cache_str), 0, 50); } catch (...) {}
+			std::string dbg_en_str = query_xfconf("/misc-debug-copy-throttle");
+			if (!dbg_en_str.empty()) debug_copy_throttle = (dbg_en_str == "true");
+			std::string dbg_kb_str = query_xfconf("/misc-debug-copy-kbps");
+			try { if (!dbg_kb_str.empty()) debug_copy_kbps = std::clamp(std::stoi(dbg_kb_str), 1, 1024); } catch (...) {}
 		}
 
 		const char* home = std::getenv("HOME");

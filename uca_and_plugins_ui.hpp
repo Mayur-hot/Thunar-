@@ -617,6 +617,51 @@ static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), desk_vbox, gtk_label_new("XFCE4 Integration"));
 
+	if (tcfg) {
+		GtkWidget* dbg_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+		gtk_container_set_border_width(GTK_CONTAINER(dbg_vbox), 16);
+
+		GtkWidget* dbg_info = gtk_label_new("Simulate slower disk/network transfer speeds to test the File Operations progress bar, ETA, Pause/Resume, and Cancel controls:");
+		gtk_label_set_line_wrap(GTK_LABEL(dbg_info), TRUE);
+		gtk_widget_set_halign(dbg_info, GTK_ALIGN_START);
+
+		GtkWidget* dbg_chk = gtk_check_button_new_with_label("Enable simulated copy speed limit (Debug)");
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dbg_chk), tcfg->debug_copy_throttle);
+
+		GtkWidget* spd_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+		GtkWidget* spd_lbl = gtk_label_new("Max copy speed (1 KB/s to 1024 KB/s [1 MB/s]):");
+		gtk_widget_set_halign(spd_lbl, GTK_ALIGN_START);
+		GtkWidget* spd_spin = gtk_spin_button_new_with_range(1, 1024, 1);
+		gtk_spin_button_set_value(GTK_SPIN_BUTTON(spd_spin), tcfg->debug_copy_kbps);
+		gtk_widget_set_sensitive(spd_hbox, tcfg->debug_copy_throttle);
+
+		struct DbgSyncCtx { ThunarConfig* cfg; GtkWidget* row; std::function<void()> cb; };
+		auto* dctx1 = new DbgSyncCtx{tcfg, spd_hbox, on_cfg_changed};
+		g_signal_connect_data(dbg_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+			auto* c = static_cast<DbgSyncCtx*>(d);
+			c->cfg->debug_copy_throttle = gtk_toggle_button_get_active(b);
+			gtk_widget_set_sensitive(c->row, c->cfg->debug_copy_throttle);
+			ThunarConfig::set_xfconf_bool("/misc-debug-copy-throttle", c->cfg->debug_copy_throttle);
+			if (c->cb) c->cb();
+		})), dctx1, [](gpointer d, GClosure*) { delete static_cast<DbgSyncCtx*>(d); }, static_cast<GConnectFlags>(0));
+
+		auto* dctx2 = new DbgSyncCtx{tcfg, spd_hbox, on_cfg_changed};
+		g_signal_connect_data(spd_spin, "value-changed", G_CALLBACK((+[](GtkSpinButton* sb, gpointer d) {
+			auto* c = static_cast<DbgSyncCtx*>(d);
+			c->cfg->debug_copy_kbps = gtk_spin_button_get_value_as_int(sb);
+			ThunarConfig::set_xfconf_int("/misc-debug-copy-kbps", c->cfg->debug_copy_kbps);
+			if (c->cb) c->cb();
+		})), dctx2, [](gpointer d, GClosure*) { delete static_cast<DbgSyncCtx*>(d); }, static_cast<GConnectFlags>(0));
+
+		gtk_box_pack_start(GTK_BOX(spd_hbox), spd_lbl, TRUE, TRUE, 0);
+		gtk_box_pack_start(GTK_BOX(spd_hbox), spd_spin, FALSE, FALSE, 0);
+
+		gtk_box_pack_start(GTK_BOX(dbg_vbox), dbg_info, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(dbg_vbox), dbg_chk, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(dbg_vbox), spd_hbox, FALSE, FALSE, 0);
+		gtk_notebook_append_page(GTK_NOTEBOOK(notebook), dbg_vbox, gtk_label_new("Debug"));
+	}
+
 	gtk_widget_show_all(dialog);
 	gtk_dialog_run(GTK_DIALOG(dialog));
 	gtk_widget_destroy(dialog);
