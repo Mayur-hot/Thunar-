@@ -8,6 +8,7 @@
 #include <ctime>
 #include <algorithm>
 #include <unordered_set>
+#include <unordered_map>
 #include <regex>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -399,6 +400,19 @@ void create_new_tab(AppState* app, const std::string& path);
 static void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, bool permanent);
 
 static std::string detect_file_content_type(const std::string& full_path, const std::string& filename) {
+	if ((filename.size() >= 3 && filename.substr(filename.size() - 3) == ".sh") ||
+	    (filename.size() >= 5 && filename.substr(filename.size() - 5) == ".bash")) {
+		return "application/x-shellscript";
+	}
+	gboolean uncertain = FALSE;
+	gchar* ctype = g_content_type_guess(filename.c_str(), nullptr, 0, &uncertain);
+	if (ctype && !uncertain && g_strcmp0(ctype, "application/octet-stream") != 0) {
+		std::string res(ctype);
+		g_free(ctype);
+		return res;
+	}
+	if (ctype) g_free(ctype);
+
 	unsigned char hdr[64] = {0};
 	size_t nread = 0;
 	std::ifstream f(full_path, std::ios::binary);
@@ -409,13 +423,10 @@ static std::string detect_file_content_type(const std::string& full_path, const 
 	if (nread >= 4 && hdr[0] == 0x7f && hdr[1] == 'E' && hdr[2] == 'L' && hdr[3] == 'F') {
 		return "application/x-executable";
 	}
-	if ((nread >= 2 && hdr[0] == '#' && hdr[1] == '!') ||
-	    (filename.size() >= 3 && filename.substr(filename.size() - 3) == ".sh") ||
-	    (filename.size() >= 5 && filename.substr(filename.size() - 5) == ".bash")) {
+	if (nread >= 2 && hdr[0] == '#' && hdr[1] == '!') {
 		return "application/x-shellscript";
 	}
-	gboolean uncertain = FALSE;
-	gchar* ctype = g_content_type_guess(filename.c_str(), nread > 0 ? hdr : nullptr, nread, &uncertain);
+	ctype = g_content_type_guess(filename.c_str(), nread > 0 ? hdr : nullptr, nread, &uncertain);
 	std::string res = ctype ? ctype : "application/octet-stream";
 	if (ctype) g_free(ctype);
 	return res;
@@ -674,19 +685,27 @@ static bool is_thumbnailable_mime(const std::string& mime) {
 	        mime.rfind("font/", 0) == 0);
 }
 
-static void queue_tumbler_thumbnail(AppState* app, const std::string& filepath, const std::string& mime_type) {
-	if (!is_thumbnailable_mime(mime_type)) return;
-	if (app->queued_thumbs.count(filepath)) return;
-	app->queued_thumbs.insert(filepath);
-
+static void queue_tumbler_thumbnails_batch(AppState* app, const std::vector<std::pair<std::string, std::string>>& items) {
+	if (items.empty()) return;
 	static GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
 	if (!bus) return;
 
-	gchar* uri = g_filename_to_uri(filepath.c_str(), nullptr, nullptr);
-	if (!uri) return;
+	std::vector<gchar*> uri_ptrs;
+	std::vector<const gchar*> mime_ptrs;
+	uri_ptrs.reserve(items.size() + 1);
+	mime_ptrs.reserve(items.size() + 1);
 
-	const gchar* uris[] = { uri, nullptr };
-	const gchar* mimes[] = { mime_type.c_str(), nullptr };
+	for (const auto& kv : items) {
+		if (app->queued_thumbs.count(kv.first)) continue;
+		gchar* uri = g_filename_to_uri(kv.first.c_str(), nullptr, nullptr);
+		if (!uri) continue;
+		app->queued_thumbs.insert(kv.first);
+		uri_ptrs.push_back(uri);
+		mime_ptrs.push_back(kv.second.c_str());
+	}
+	if (uri_ptrs.empty()) return;
+	uri_ptrs.push_back(nullptr);
+	mime_ptrs.push_back(nullptr);
 
 	g_dbus_connection_call(
 		bus,
@@ -694,7 +713,7 @@ static void queue_tumbler_thumbnail(AppState* app, const std::string& filepath, 
 		"/org/freedesktop/thumbnails/Thumbnailer1",
 		"org.freedesktop.thumbnails.Thumbnailer1",
 		"Queue",
-		g_variant_new("(^as^asssu)", uris, mimes, "normal", "background", 0),
+		g_variant_new("(^as^asssu)", uri_ptrs.data(), mime_ptrs.data(), "normal", "background", 0),
 		G_VARIANT_TYPE("(u)"),
 		G_DBUS_CALL_FLAGS_NONE,
 		-1,
@@ -702,7 +721,7 @@ static void queue_tumbler_thumbnail(AppState* app, const std::string& filepath, 
 		nullptr,
 		nullptr
 	);
-	g_free(uri);
+	for (gchar* u : uri_ptrs) g_free(u);
 }
 
 void populate_directory(AppState* app, TabContext* tab, const std::string& path) {
@@ -806,54 +825,79 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		return app->sort_ascending ? (cmp < 0) : (cmp > 0);
 	});
 
+	gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), nullptr);
+	gtk_icon_view_set_model(GTK_ICON_VIEW(tab->compact_view), nullptr);
+	gtk_tree_view_set_model(GTK_TREE_VIEW(tab->tree_view), nullptr);
+
+	std::unordered_map<std::string, std::pair<GdkPixbuf*, GdkPixbuf*>> icon_cache;
+	std::vector<std::pair<std::string, std::string>> thumb_batch;
+	const char* home_env = std::getenv("HOME");
+	std::string thumb_base = home_env ? (std::string(home_env) + (app->config.icon_size > 128 ? "/.cache/thumbnails/large/" : "/.cache/thumbnails/normal/")) : "";
+	bool has_thumb_dir = (!thumb_base.empty() && fs::exists(thumb_base));
+
+	auto get_cached_icons = [&](const std::string& ctype, const std::string& full_p, const std::string& name) -> std::pair<GdkPixbuf*, GdkPixbuf*> {
+		auto it = icon_cache.find(ctype);
+		if (it != icon_cache.end()) return it->second;
+
+		GIcon* gicon = nullptr;
+		if (ctype == "inode/directory") gicon = g_themed_icon_new("folder");
+		else if (ctype == "application/x-executable" || ctype == "application/x-sharedlib" || ctype == "application/x-pie-executable")
+			gicon = g_themed_icon_new_with_default_fallbacks("application-x-executable");
+		else if (ctype == "application/x-shellscript" || ctype == "text/x-shellscript")
+			gicon = g_themed_icon_new_with_default_fallbacks("text-x-script");
+		else {
+			gicon = g_content_type_get_icon(ctype.c_str());
+			if (!gicon) gicon = g_themed_icon_new("text-x-generic");
+		}
+
+		GdkPixbuf* lg = nullptr;
+		GdkPixbuf* sm = nullptr;
+		GtkIconInfo* info_lg = gtk_icon_theme_lookup_by_gicon(theme, gicon, app->config.icon_size, GTK_ICON_LOOKUP_USE_BUILTIN);
+		if (info_lg) { lg = gtk_icon_info_load_icon(info_lg, nullptr); g_object_unref(info_lg); }
+		GtkIconInfo* info_sm = gtk_icon_theme_lookup_by_gicon(theme, gicon, 16, GTK_ICON_LOOKUP_USE_BUILTIN);
+		if (info_sm) { sm = gtk_icon_info_load_icon(info_sm, nullptr); g_object_unref(info_sm); }
+		g_object_unref(gicon);
+		icon_cache[ctype] = {lg, sm};
+		return {lg, sm};
+	};
+
 	for (const auto& entry : entries) {
 		std::string name = entry.path().filename().string();
 		bool is_dir = entry.is_directory();
 		std::string full_p = entry.path().string();
 
-		GIcon* gicon = nullptr;
-		if (is_dir) {
-			gicon = g_themed_icon_new("folder");
-		} else {
-			gicon = create_file_gicon(full_p, name);
-			if (app->show_thumbnails) {
-				std::string ctype = detect_file_content_type(full_p, name);
-				gchar* mime = g_content_type_get_mime_type(ctype.c_str());
-				if (mime) {
-					queue_tumbler_thumbnail(app, full_p, mime);
-					g_free(mime);
-				}
-			}
-		}
-
+		std::string ctype = is_dir ? "inode/directory" : detect_file_content_type(full_p, name);
 		GdkPixbuf* pix = nullptr;
 		GdkPixbuf* small_pix = nullptr;
+		bool own_pix = false;
 
 		if (!is_dir && app->show_thumbnails) {
-			bool use_large = (app->config.icon_size > 128);
-			std::string cached = get_freedesktop_thumb_path(full_p, use_large);
-			if (!fs::exists(cached) && use_large) cached = get_freedesktop_thumb_path(full_p, false);
-			if (!cached.empty() && fs::exists(cached)) {
-				pix = gdk_pixbuf_new_from_file_at_scale(cached.c_str(), app->config.icon_size, app->config.icon_size, TRUE, nullptr);
-				small_pix = gdk_pixbuf_new_from_file_at_scale(cached.c_str(), 18, 18, TRUE, nullptr);
+			gchar* mime = g_content_type_get_mime_type(ctype.c_str());
+			if (mime) {
+				if (is_thumbnailable_mime(mime)) {
+					bool found_cached = false;
+					if (has_thumb_dir) {
+						std::string cached = get_freedesktop_thumb_path(full_p, app->config.icon_size > 128);
+						if (!cached.empty() && fs::exists(cached)) {
+							pix = gdk_pixbuf_new_from_file_at_scale(cached.c_str(), app->config.icon_size, app->config.icon_size, TRUE, nullptr);
+							small_pix = gdk_pixbuf_new_from_file_at_scale(cached.c_str(), 18, 18, TRUE, nullptr);
+							own_pix = true;
+							found_cached = true;
+						}
+					}
+					if (!found_cached && !app->queued_thumbs.count(full_p)) {
+						thumb_batch.emplace_back(full_p, std::string(mime));
+					}
+				}
+				g_free(mime);
 			}
 		}
 
-		if (!pix) {
-			GtkIconInfo* info_lg = gtk_icon_theme_lookup_by_gicon(theme, gicon, app->config.icon_size, GTK_ICON_LOOKUP_USE_BUILTIN);
-			if (info_lg) {
-				pix = gtk_icon_info_load_icon(info_lg, nullptr);
-				g_object_unref(info_lg);
-			}
+		if (!pix || !small_pix) {
+			auto cached_pair = get_cached_icons(ctype, full_p, name);
+			if (!pix) pix = cached_pair.first;
+			if (!small_pix) small_pix = cached_pair.second;
 		}
-		if (!small_pix) {
-			GtkIconInfo* info_sm = gtk_icon_theme_lookup_by_gicon(theme, gicon, 16, GTK_ICON_LOOKUP_USE_BUILTIN);
-			if (info_sm) {
-				small_pix = gtk_icon_info_load_icon(info_sm, nullptr);
-				g_object_unref(info_sm);
-			}
-		}
-		g_object_unref(gicon);
 
 		std::error_code fsec;
 		uintmax_t raw_sz = is_dir ? 0 : entry.file_size(fsec);
@@ -877,9 +921,21 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 			COL_PATH, full_p.c_str(),
 			COL_IS_DIR, is_dir,
 			-1);
-		if (pix) g_object_unref(pix);
-		if (small_pix) g_object_unref(small_pix);
+		if (own_pix) {
+			if (pix) g_object_unref(pix);
+			if (small_pix) g_object_unref(small_pix);
+		}
 	}
+
+	for (auto& kv : icon_cache) {
+		if (kv.second.first) g_object_unref(kv.second.first);
+		if (kv.second.second) g_object_unref(kv.second.second);
+	}
+	if (!thumb_batch.empty()) queue_tumbler_thumbnails_batch(app, thumb_batch);
+
+	gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), GTK_TREE_MODEL(tab->store));
+	gtk_icon_view_set_model(GTK_ICON_VIEW(tab->compact_view), GTK_TREE_MODEL(tab->store));
+	gtk_tree_view_set_model(GTK_TREE_VIEW(tab->tree_view), GTK_TREE_MODEL(tab->store));
 
 	std::string tab_title = fs::path(path).filename().string();
 	if (tab_title.empty()) tab_title = "/";
