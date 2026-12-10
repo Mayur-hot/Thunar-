@@ -503,7 +503,8 @@ static std::regex wildcard_to_regex(const std::string& pat) {
 }
 
 void navigate_to(AppState* app, TabContext* tab, const std::string& path) {
-	if (path != "trash:///" && (!fs::exists(path) || !fs::is_directory(path))) return;
+	std::error_code ec;
+	if (path != "trash:///" && (!fs::exists(path, ec) || !fs::is_directory(path, ec))) return;
 	if (!tab->current_path.empty() && tab->current_path != path) {
 		tab->back_history.push_back(tab->current_path);
 		tab->forward_history.clear();
@@ -574,12 +575,12 @@ void update_addressbar(AppState* app, const std::string& path) {
 			gtk_style_context_add_class(ctx, "suggested-action");
 		}
 		auto* cd = new CrumbData{app, segments[i].second};
-		g_signal_connect(btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+		g_signal_connect_data(btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 			auto* c = static_cast<CrumbData*>(d);
 			TabContext* tab = get_active_tab(c->app);
 			if (tab) navigate_to(c->app, tab, c->path);
 			else create_new_tab(c->app, c->path);
-		})), cd);
+		})), cd, [](gpointer d, GClosure*) { delete static_cast<CrumbData*>(d); }, static_cast<GConnectFlags>(0));
 		gtk_box_pack_start(GTK_BOX(app->breadcrumb_box), btn, FALSE, FALSE, 0);
 
 		if (i + 1 < segments.size()) {
@@ -604,13 +605,15 @@ void update_addressbar(AppState* app, const std::string& path) {
 void update_statusbar(AppState* app, const std::string& filepath) {
 	gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
 	fs::path p(filepath);
-	if (!fs::exists(p)) return;
+	std::error_code ec;
+	if (!fs::exists(p, ec)) return;
 
 	std::ostringstream status;
 	status << p.filename().string();
 
-	if (fs::is_regular_file(p)) {
-		auto size = fs::file_size(p);
+	if (fs::is_regular_file(p, ec)) {
+		auto size = fs::file_size(p, ec);
+		if (ec) size = 0;
 		if (size >= 1024 * 1024)
 			status << "  |  Size: " << (size / (1024 * 1024)) << " MB";
 		else if (size >= 1024)
@@ -844,7 +847,9 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		g_object_unref(gicon);
 
 		std::error_code fsec;
-		std::string size_str = is_dir ? "--" : std::to_string(entry.file_size(fsec) / 1024) + " KB";
+		uintmax_t raw_sz = is_dir ? 0 : entry.file_size(fsec);
+		std::string size_str = (is_dir || fsec) ? "--" : (std::to_string(raw_sz / 1024) + " KB");
+		fsec.clear();
 		auto ftime = entry.last_write_time(fsec);
 		auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
 			ftime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
@@ -1975,6 +1980,7 @@ static void close_tab_widget(AppState* app, GtkWidget* page_widget) {
     if (!parent_nb || !GTK_IS_NOTEBOOK(parent_nb)) parent_nb = app->notebook;
     int idx = gtk_notebook_page_num(GTK_NOTEBOOK(parent_nb), page_widget);
     if (idx >= 0) {
+        app->search_engine.cancel();
         TabContext* tab = static_cast<TabContext*>(g_object_get_data(G_OBJECT(page_widget), "tab_ctx"));
         if (tab && tab->monitor_timer != 0) g_source_remove(tab->monitor_timer);
         if (tab && tab->dir_monitor) { g_file_monitor_cancel(tab->dir_monitor); g_object_unref(tab->dir_monitor); }
@@ -2935,7 +2941,12 @@ static void set_active_view_mode(AppState* app, const std::string& mode) {
 	if (app->view_menu_btn) {
 		const char* btn_ico = (mode == "details") ? "view-list-symbolic"
 			: ((mode == "compact") ? "view-column-symbolic" : "view-grid-symbolic");
-		gtk_button_set_image(GTK_BUTTON(app->view_menu_btn), gtk_image_new_from_icon_name(btn_ico, GTK_ICON_SIZE_BUTTON));
+		GtkWidget* cur_img = gtk_button_get_image(GTK_BUTTON(app->view_menu_btn));
+		if (cur_img && GTK_IS_IMAGE(cur_img)) {
+			gtk_image_set_from_icon_name(GTK_IMAGE(cur_img), btn_ico, GTK_ICON_SIZE_BUTTON);
+		} else {
+			gtk_button_set_image(GTK_BUTTON(app->view_menu_btn), gtk_image_new_from_icon_name(btn_ico, GTK_ICON_SIZE_BUTTON));
+		}
 	}
 
 	if (app->view_radio_icon) gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(app->view_radio_icon), mode == "icon");
