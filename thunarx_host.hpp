@@ -8,6 +8,7 @@ extern "C" {
 #include <filesystem>
 #include <vector>
 #include <string>
+#include <unordered_set>
 
 namespace fs = std::filesystem;
 
@@ -212,13 +213,13 @@ static void cpp_module_unload(GTypeModule* gmodule) {
 	}
 }
 
-static void cpp_module_get_property(GObject*, guint prop_id, GValue* value, GParamSpec* pspec) {
+static void cpp_module_get_property(GObject* obj, guint prop_id, GValue* value, GParamSpec* pspec) {
 	if (prop_id == 1) g_value_set_boolean(value, TRUE);
-	else G_OBJECT_WARN_INVALID_PROPERTY_ID(nullptr, prop_id, pspec);
+	else G_OBJECT_WARN_INVALID_PROPERTY_ID(obj, prop_id, pspec);
 }
 
-static void cpp_module_set_property(GObject*, guint prop_id, const GValue*, GParamSpec* pspec) {
-	if (prop_id != 1) G_OBJECT_WARN_INVALID_PROPERTY_ID(nullptr, prop_id, pspec);
+static void cpp_module_set_property(GObject* obj, guint prop_id, const GValue*, GParamSpec* pspec) {
+	if (prop_id != 1) G_OBJECT_WARN_INVALID_PROPERTY_ID(obj, prop_id, pspec);
 }
 
 static void cpp_thunarx_module_class_init(CppThunarxModuleClass* klass) {
@@ -301,6 +302,7 @@ public:
 							if (is_ren) {
 								GList* rlist = thunarx_renamer_provider_get_renamers(THUNARX_RENAMER_PROVIDER(provider));
 								for (GList* rl = rlist; rl != nullptr; rl = rl->next) {
+									g_object_ref_sink(rl->data);
 									renamers.push_back(THUNARX_RENAMER(rl->data));
 								}
 								g_list_free(rlist);
