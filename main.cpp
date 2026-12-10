@@ -3233,7 +3233,7 @@ int main(int argc, char* argv[]) {
 	if (app.config.window_maximized) {
 		gtk_window_maximize(GTK_WINDOW(app.window));
 	}
-	gtk_window_set_title(GTK_WINDOW(app.window), "Thunar C++");
+	gtk_window_set_title(GTK_WINDOW(app.window), "Thunar++");
 	gtk_window_set_icon_name(GTK_WINDOW(app.window), "system-file-manager");
 
 	g_signal_connect(app.window, "configure-event", G_CALLBACK((+[](GtkWidget* w, GdkEventConfigure*, gpointer d) -> gboolean {
