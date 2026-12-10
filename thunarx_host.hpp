@@ -271,22 +271,37 @@ static void cpp_provider_plugin_iface_init(ThunarxProviderPluginIface* iface) {
 class ThunarxHost {
 public:
 	std::vector<ThunarxMenuProvider*> menu_providers;
+	std::vector<std::string> menu_provider_files;
 	std::vector<ThunarxPropertyPageProvider*> property_page_providers;
+	std::vector<std::string> property_provider_files;
 	std::vector<ThunarxRenamer*> renamers;
+	std::vector<std::string> renamer_files;
+	std::unordered_set<std::string> loaded_so_files;
+	const std::unordered_set<std::string>* disabled_ref = nullptr;
+	std::string last_dir;
+
+	bool is_so_enabled(const std::string& so_name) const {
+		return !disabled_ref || disabled_ref->count(so_name) == 0;
+	}
 
 	void load_directory(const std::string& dir_path, const std::unordered_set<std::string>& disabled = {}) {
+		last_dir = dir_path;
+		disabled_ref = &disabled;
 		std::error_code ec;
 		if (!fs::exists(dir_path, ec) || !fs::is_directory(dir_path, ec)) return;
 
 		for (const auto& entry : fs::directory_iterator(dir_path, ec)) {
 			if (entry.path().extension() != ".so") continue;
-			if (disabled.count(entry.path().filename().string())) continue;
+			std::string fname = entry.path().filename().string();
+			if (disabled.count(fname)) continue;
+			if (loaded_so_files.count(fname)) continue;
 
 			auto* mod = static_cast<CppThunarxModule*>(g_object_new(cpp_thunarx_module_get_type(), nullptr));
 			mod->path = entry.path().string();
-			g_type_module_set_name(G_TYPE_MODULE(mod), entry.path().filename().c_str());
+			g_type_module_set_name(G_TYPE_MODULE(mod), fname.c_str());
 
 			if (g_type_module_use(G_TYPE_MODULE(mod))) {
+				loaded_so_files.insert(fname);
 				const GType* types = nullptr;
 				gint n_types = 0;
 				mod->list_types(&types, &n_types);
@@ -297,13 +312,20 @@ public:
 					if (is_menu || is_prop || is_ren) {
 						GObject* provider = G_OBJECT(g_object_new(types[i], nullptr));
 						if (provider) {
-							if (is_menu) menu_providers.push_back(THUNARX_MENU_PROVIDER(provider));
-							if (is_prop) property_page_providers.push_back(THUNARX_PROPERTY_PAGE_PROVIDER(provider));
+							if (is_menu) {
+								menu_providers.push_back(THUNARX_MENU_PROVIDER(provider));
+								menu_provider_files.push_back(fname);
+							}
+							if (is_prop) {
+								property_page_providers.push_back(THUNARX_PROPERTY_PAGE_PROVIDER(provider));
+								property_provider_files.push_back(fname);
+							}
 							if (is_ren) {
 								GList* rlist = thunarx_renamer_provider_get_renamers(THUNARX_RENAMER_PROVIDER(provider));
 								for (GList* rl = rlist; rl != nullptr; rl = rl->next) {
 									g_object_ref_sink(rl->data);
 									renamers.push_back(THUNARX_RENAMER(rl->data));
+									renamer_files.push_back(fname);
 								}
 								g_list_free(rlist);
 							}
@@ -379,7 +401,9 @@ public:
 			fi_list = g_list_append(fi_list, cpp_thunarx_file_info_new(p));
 		}
 
-		for (auto* provider : property_page_providers) {
+		for (size_t idx = 0; idx < property_page_providers.size(); ++idx) {
+			if (idx < property_provider_files.size() && !is_so_enabled(property_provider_files[idx])) continue;
+			auto* provider = property_page_providers[idx];
 			GList* pages = thunarx_property_page_provider_get_pages(provider, fi_list);
 			for (GList* l = pages; l != nullptr; l = l->next) {
 				ThunarxPropertyPage* page = THUNARX_PROPERTY_PAGE(l->data);
@@ -402,7 +426,9 @@ public:
 		GList* plugin_items = nullptr;
 		if (is_background) {
 			ThunarxFileInfo* folder_fi = cpp_thunarx_file_info_new(paths[0]);
-			for (auto* provider : menu_providers) {
+			for (size_t idx = 0; idx < menu_providers.size(); ++idx) {
+				if (idx < menu_provider_files.size() && !is_so_enabled(menu_provider_files[idx])) continue;
+				auto* provider = menu_providers[idx];
 				GList* items = thunarx_menu_provider_get_folder_menu_items(provider, GTK_WIDGET(window), folder_fi);
 				plugin_items = g_list_concat(plugin_items, items);
 			}
@@ -412,7 +438,9 @@ public:
 			for (const auto& p : paths) {
 				fi_list = g_list_append(fi_list, cpp_thunarx_file_info_new(p));
 			}
-			for (auto* provider : menu_providers) {
+			for (size_t idx = 0; idx < menu_providers.size(); ++idx) {
+				if (idx < menu_provider_files.size() && !is_so_enabled(menu_provider_files[idx])) continue;
+				auto* provider = menu_providers[idx];
 				GList* items = thunarx_menu_provider_get_file_menu_items(provider, GTK_WIDGET(window), fi_list);
 				plugin_items = g_list_concat(plugin_items, items);
 			}
