@@ -112,6 +112,10 @@ struct ThunarConfig {
 		set_xfconf_int("/last-separator-position", separator_position);
 		if (window_x >= 0) set_xfconf_int("/last-window-x", window_x);
 		if (window_y >= 0) set_xfconf_int("/last-window-y", window_y);
+		std::string thunar_v = (view_mode == "details") ? "ThunarDetailsView"
+			: ((view_mode == "compact") ? "ThunarCompactView" : "ThunarIconView");
+		std::string vcmd = "xfconf-query -c thunar -p /last-view -n -t string -s " + thunar_v + " 2>/dev/null";
+		int r = std::system(vcmd.c_str()); (void)r;
 	}
 
 	void save() const {
@@ -137,6 +141,15 @@ struct ThunarConfig {
 };
 
 inline void set_xfce_wallpaper(const std::string& image_path) {
+	auto sh_quote = [](const std::string& s) {
+		std::string q = "'";
+		for (char c : s) {
+			if (c == '\'') q += "'\\''";
+			else q += c;
+		}
+		q += "'";
+		return q;
+	};
 	FILE* pipe = popen("xfconf-query -c xfce4-desktop -l | grep last-image", "r");
 	if (!pipe) return;
 	char buffer[512];
@@ -144,7 +157,7 @@ inline void set_xfce_wallpaper(const std::string& image_path) {
 		std::string prop(buffer);
 		size_t end = prop.find_last_not_of(" \n\r\t");
 		if (end != std::string::npos) prop.erase(end + 1);
-		std::string cmd = "xfconf-query -c xfce4-desktop -p \"" + prop + "\" -s \"" + image_path + "\"";
+		std::string cmd = "xfconf-query -c xfce4-desktop -p " + sh_quote(prop) + " -s " + sh_quote(image_path);
 		int ret = std::system(cmd.c_str());
 		(void)ret;
 	}
@@ -157,14 +170,11 @@ public:
 	std::vector<std::string> loaded_names;
 
 	void load_plugins(const std::string& dir) {
-		if (!fs::exists(dir)) return;
-		for (const auto& entry : fs::directory_iterator(dir)) {
+		std::error_code ec;
+		if (!fs::exists(dir, ec)) return;
+		for (const auto& entry : fs::directory_iterator(dir, ec)) {
 			if (entry.path().extension() == ".so") {
-				void* handle = dlopen(entry.path().c_str(), RTLD_LAZY);
-				if (handle) {
-					handles.push_back(handle);
-					loaded_names.push_back(entry.path().filename().string());
-				}
+				loaded_names.push_back(entry.path().filename().string());
 			}
 		}
 	}
