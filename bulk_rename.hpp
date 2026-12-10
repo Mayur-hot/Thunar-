@@ -217,6 +217,7 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 
 	ctx->preview_store = gtk_list_store_new(2, G_TYPE_STRING, G_TYPE_STRING);
 	GtkWidget* tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(ctx->preview_store));
+	g_object_unref(ctx->preview_store);
 	GtkCellRenderer* rend = gtk_cell_renderer_text_new();
 	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(tree), -1, "Original Name", rend, "text", 0, nullptr);
 	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(tree), -1, "New Name (Preview)", rend, "text", 1, nullptr);
@@ -250,7 +251,7 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 		for (size_t i = 0; i < ctx->paths.size(); ++i) {
 			fs::path p(ctx->paths[i]);
 			std::string new_name = compute_bulk_new_name(ctx, p, i);
-			if (!new_name.empty() && new_name != p.filename().string()) {
+			if (!new_name.empty() && new_name.find('/') == std::string::npos && new_name != p.filename().string()) {
 				fs::path tmp_p = p.parent_path() / (".thunar_bulk_tmp_" + std::to_string(i) + "_" + p.filename().string());
 				plan.push_back({p, tmp_p, p.parent_path() / new_name});
 			}
@@ -279,6 +280,7 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 
 	if (host) {
 		for (auto* ren : host->renamers) {
+			g_signal_handlers_disconnect_by_data(ren, ctx);
 			GtkWidget* par = gtk_widget_get_parent(GTK_WIDGET(ren));
 			if (par) gtk_container_remove(GTK_CONTAINER(par), GTK_WIDGET(ren));
 		}
