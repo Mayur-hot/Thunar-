@@ -30,14 +30,17 @@ inline std::string get_image_resolution(const std::string& path) {
 	if (f.gcount() < 26) return "";
 
 	if (buf[0] == 0x89 && buf[1] == 'P' && buf[2] == 'N' && buf[3] == 'G') {
-		uint32_t w = (buf[16] << 26) | (buf[17] << 16) | (buf[18] << 8) | buf[19];
-		uint32_t h = (buf[20] << 26) | (buf[21] << 16) | (buf[22] << 8) | buf[23];
+		uint32_t w = (static_cast<uint32_t>(buf[16]) << 24) | (static_cast<uint32_t>(buf[17]) << 16) | (static_cast<uint32_t>(buf[18]) << 8) | buf[19];
+		uint32_t h = (static_cast<uint32_t>(buf[20]) << 24) | (static_cast<uint32_t>(buf[21]) << 16) | (static_cast<uint32_t>(buf[22]) << 8) | buf[23];
 		return std::to_string(w) + "x" + std::to_string(h);
 	}
 
 	if (buf[0] == 'B' && buf[1] == 'M') {
-		int32_t w = *reinterpret_cast<int32_t*>(&buf[18]);
-		int32_t h = *reinterpret_cast<int32_t*>(&buf[22]);
+		uint32_t uw = static_cast<uint32_t>(buf[18]) | (static_cast<uint32_t>(buf[19]) << 8) | (static_cast<uint32_t>(buf[20]) << 16) | (static_cast<uint32_t>(buf[21]) << 24);
+		uint32_t uh = static_cast<uint32_t>(buf[22]) | (static_cast<uint32_t>(buf[23]) << 8) | (static_cast<uint32_t>(buf[24]) << 16) | (static_cast<uint32_t>(buf[25]) << 24);
+		int32_t w = static_cast<int32_t>(uw);
+		int32_t h = static_cast<int32_t>(uh);
+		if (w <= 0 || h == 0 || h == INT32_MIN) return "";
 		return std::to_string(w) + "x" + std::to_string(std::abs(h));
 	}
 
@@ -46,12 +49,13 @@ inline std::string get_image_resolution(const std::string& path) {
 		while (f) {
 			unsigned char marker[4];
 			f.read(reinterpret_cast<char*>(marker), 4);
-			if (!f || marker[0] != 0xFF) break;
+			if (f.gcount() < 4 || marker[0] != 0xFF) break;
 			if (marker[1] == 0xC0 || marker[1] == 0xC2) {
 				unsigned char dim[5];
 				f.read(reinterpret_cast<char*>(dim), 5);
-				uint16_t h = (dim[1] << 8) | dim[2];
-				uint16_t w = (dim[3] << 8) | dim[4];
+				if (f.gcount() < 5) break;
+				uint16_t h = (static_cast<uint16_t>(dim[1]) << 8) | dim[2];
+				uint16_t w = (static_cast<uint16_t>(dim[3]) << 8) | dim[4];
 				return std::to_string(w) + "x" + std::to_string(h);
 			}
 			uint16_t len = (marker[2] << 8) | marker[3];
@@ -73,10 +77,22 @@ inline std::string get_audio_duration(const std::string& path) {
 	if (f.gcount() < 44) return "";
 
 	if (std::strncmp(header, "RIFF", 4) == 0 && std::strncmp(header + 8, "WAVE", 4) == 0) {
-		uint32_t byte_rate = *reinterpret_cast<uint32_t*>(&header[28]);
-		uint32_t data_size = *reinterpret_cast<uint32_t*>(&header[40]);
-		if (byte_rate > 0) {
-			int sec = data_size / byte_rate;
+		const auto* uh = reinterpret_cast<const unsigned char*>(header);
+		uint32_t byte_rate = static_cast<uint32_t>(uh[28]) | (static_cast<uint32_t>(uh[29]) << 8) | (static_cast<uint32_t>(uh[30]) << 16) | (static_cast<uint32_t>(uh[31]) << 24);
+		uint32_t data_size = 0;
+		if (std::strncmp(header + 36, "data", 4) == 0) {
+			data_size = static_cast<uint32_t>(uh[40]) | (static_cast<uint32_t>(uh[41]) << 8) | (static_cast<uint32_t>(uh[42]) << 16) | (static_cast<uint32_t>(uh[43]) << 24);
+		} else {
+			f.seekg(12, std::ios::beg);
+			unsigned char ch[8];
+			while (f.read(reinterpret_cast<char*>(ch), 8) && f.gcount() == 8) {
+				uint32_t csz = static_cast<uint32_t>(ch[4]) | (static_cast<uint32_t>(ch[5]) << 8) | (static_cast<uint32_t>(ch[6]) << 16) | (static_cast<uint32_t>(ch[7]) << 24);
+				if (std::strncmp(reinterpret_cast<char*>(ch), "data", 4) == 0) { data_size = csz; break; }
+				f.seekg(csz + (csz & 1), std::ios::cur);
+			}
+		}
+		if (byte_rate > 0 && data_size > 0) {
+			uint32_t sec = data_size / byte_rate;
 			std::ostringstream oss;
 			oss << (sec / 60) << ":" << std::setw(2) << std::setfill('0') << (sec % 60);
 			return oss.str();
