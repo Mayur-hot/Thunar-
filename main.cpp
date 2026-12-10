@@ -480,20 +480,48 @@ static GIcon* create_file_gicon(const std::string& full_path, const std::string&
 	return gicon ? gicon : g_themed_icon_new("text-x-generic");
 }
 
+static bool is_executable_or_script(const std::string& path, bool* out_is_script = nullptr) {
+	std::error_code ec;
+	if (!fs::is_regular_file(path, ec)) return false;
+	std::string ctype = detect_file_content_type(path, fs::path(path).filename().string());
+	bool is_bin = (ctype == "application/x-executable" || ctype == "application/x-sharedlib" || ctype == "application/x-pie-executable");
+	bool is_sh = (ctype == "application/x-shellscript" || ctype == "text/x-shellscript");
+	if (out_is_script) *out_is_script = is_sh;
+	if (is_bin && access(path.c_str(), X_OK) == 0) return true;
+	if (is_sh) return true;
+	return false;
+}
+
+static std::string get_default_app_label_for_file(const std::string& path) {
+	std::string ctype = detect_file_content_type(path, fs::path(path).filename().string());
+	GAppInfo* app_info = g_app_info_get_default_for_type(ctype.c_str(), FALSE);
+	if (!app_info) return "Open";
+	const char* disp = g_app_info_get_display_name(app_info);
+	if (!disp) disp = g_app_info_get_name(app_info);
+	std::string res = (disp && *disp) ? ("Open with "" + std::string(disp) + """) : "Open";
+	g_object_unref(app_info);
+	return res;
+}
+
+static void execute_local_program(const std::string& path) {
+	std::string ctype = detect_file_content_type(path, fs::path(path).filename().string());
+	std::string workdir = fs::path(path).parent_path().string();
+	if (ctype == "application/x-shellscript" || ctype == "text/x-shellscript") {
+		gchar* argv_sh[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>(path.c_str()), nullptr };
+		g_spawn_async(workdir.empty() ? nullptr : workdir.c_str(), argv_sh, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr);
+	} else {
+		gchar* argv_exec[] = { const_cast<gchar*>(path.c_str()), nullptr };
+		g_spawn_async(workdir.empty() ? nullptr : workdir.c_str(), argv_exec, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr);
+	}
+}
+
 static void launch_local_file_uri(const std::string& path) {
 	std::error_code ec;
 	if (fs::is_regular_file(path, ec) && access(path.c_str(), X_OK) == 0) {
 		std::string ctype = detect_file_content_type(path, fs::path(path).filename().string());
-		if (ctype == "application/x-executable" || ctype == "application/x-sharedlib" || ctype == "application/x-pie-executable") {
-			std::string workdir = fs::path(path).parent_path().string();
-			gchar* argv_exec[] = { const_cast<gchar*>(path.c_str()), nullptr };
-			g_spawn_async(workdir.empty() ? nullptr : workdir.c_str(), argv_exec, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr);
-			return;
-		}
-		if (ctype == "application/x-shellscript" || ctype == "text/x-shellscript") {
-			std::string workdir = fs::path(path).parent_path().string();
-			gchar* argv_sh[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>(path.c_str()), nullptr };
-			g_spawn_async(workdir.empty() ? nullptr : workdir.c_str(), argv_sh, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr);
+		if (ctype == "application/x-executable" || ctype == "application/x-sharedlib" || ctype == "application/x-pie-executable" ||
+		    ctype == "application/x-shellscript" || ctype == "text/x-shellscript") {
+			execute_local_program(path);
 			return;
 		}
 	}
@@ -2076,19 +2104,42 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 	}
 
 	if (!is_background) {
-		std::string open_lbl = multi ? ("Open " + std::to_string(filepaths.size()) + " Items") : "Open";
-		add_menu_item(menu, open_lbl.c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
-			auto* m = static_cast<MenuActionData*>(d);
-			TabContext* tab = get_active_tab(m->app);
-			if (m->paths.size() == 1 && fs::is_directory(m->paths[0]) && tab) {
-				navigate_to(m->app, tab, m->paths[0]);
-			} else {
-				for (const auto& fp : m->paths) {
-					if (fs::is_directory(fp)) create_new_tab(m->app, fp);
-					else launch_local_file_uri(fp);
-				}
+		std::error_code ec;
+		bool is_single_dir = (!multi && fs::is_directory(filepaths[0], ec));
+		bool is_sh = false;
+		bool is_single_exec = (!multi && !is_single_dir && is_executable_or_script(filepaths[0], &is_sh));
+
+		if (is_single_exec) {
+			add_menu_item(menu, "Execute", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				auto* m = static_cast<MenuActionData*>(d);
+				execute_local_program(m->paths[0]);
+			})), act, "system-run-symbolic");
+			if (is_sh) {
+				std::string ed_lbl = get_default_app_label_for_file(filepaths[0]);
+				add_menu_item(menu, ed_lbl.c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+					auto* m = static_cast<MenuActionData*>(d);
+					gchar* uri = g_filename_to_uri(m->paths[0].c_str(), nullptr, nullptr);
+					if (uri) { g_app_info_launch_default_for_uri(uri, nullptr, nullptr); g_free(uri); }
+				})), act, "document-open-symbolic");
 			}
-		})), act, "document-open-symbolic");
+		} else {
+			std::string open_lbl = multi
+				? ("Open " + std::to_string(filepaths.size()) + " Items")
+				: (is_single_dir ? "Open" : get_default_app_label_for_file(filepaths[0]));
+			add_menu_item(menu, open_lbl.c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				auto* m = static_cast<MenuActionData*>(d);
+				TabContext* tab = get_active_tab(m->app);
+				std::error_code lec;
+				if (m->paths.size() == 1 && fs::is_directory(m->paths[0], lec) && tab) {
+					navigate_to(m->app, tab, m->paths[0]);
+				} else {
+					for (const auto& fp : m->paths) {
+						if (fs::is_directory(fp, lec)) create_new_tab(m->app, fp);
+						else launch_local_file_uri(fp);
+					}
+				}
+			})), act, "document-open-symbolic");
+		}
 
 		bool any_file = false;
 		for (const auto& fp : filepaths) {
