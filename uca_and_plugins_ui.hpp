@@ -411,7 +411,7 @@ static bool install_desktop_launcher() {
 	out << "[Desktop Entry]\n";
 	out << "Version=1.0\n";
 	out << "Type=Application\n";
-	out << "Name=Thunar C++\n";
+	out << "Name=Thunar++\n";
 	out << "Comment=Fast C++17 / GTK3 File Manager for XFCE4\n";
 	out << "Exec=\"" << exe << "\" %U\n";
 	out << "Icon=system-file-manager\n";
@@ -550,7 +550,7 @@ static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 	GtkWidget* desk_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
 	gtk_container_set_border_width(GTK_CONTAINER(desk_vbox), 16);
 
-	GtkWidget* desk_lbl = gtk_label_new("Install Thunar C++ into your XFCE4 Application Menu and register it as the default file manager for folders (inode/directory) and desktop icons:");
+	GtkWidget* desk_lbl = gtk_label_new("Install Thunar++ into your XFCE4 Application Menu and register it as the default file manager for folders (inode/directory) and desktop icons:");
 	gtk_label_set_line_wrap(GTK_LABEL(desk_lbl), TRUE);
 	gtk_widget_set_halign(desk_lbl, GTK_ALIGN_START);
 
@@ -559,7 +559,7 @@ static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 	gtk_label_set_selectable(GTK_LABEL(status_lbl), TRUE);
 
 	GtkWidget* inst_btn = gtk_button_new_with_label("Install Application Menu Launcher (.desktop)");
-	GtkWidget* def_btn = gtk_button_new_with_label("Set Thunar C++ as Default XFCE4 File Manager");
+	GtkWidget* def_btn = gtk_button_new_with_label("Set Thunar++ as Default XFCE4 File Manager");
 	GtkWidget* rst_btn = gtk_button_new_with_label("Restore Official Thunar as Default");
 
 	g_signal_connect(inst_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
@@ -570,7 +570,7 @@ static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 	g_signal_connect(def_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto* lbl = static_cast<GtkLabel*>(d);
 		set_xfce_default_file_manager(true);
-		gtk_label_set_text(lbl, "Thunar C++ is now your default XFCE4 file manager!");
+		gtk_label_set_text(lbl, "Thunar++ is now your default XFCE4 file manager!");
 	})), status_lbl);
 
 	g_signal_connect(rst_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
