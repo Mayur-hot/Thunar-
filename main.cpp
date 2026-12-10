@@ -67,6 +67,8 @@ struct AppState {
 	GtkWidget* trash_icon_widget = nullptr;
 	GtkWidget* path_stack = nullptr;
 	GtkWidget* breadcrumb_box = nullptr;
+	std::string current_addressbar_path;
+	int last_crumb_width = 0;
 	GtkWidget* path_entry = nullptr;
 	GtkWidget* hidden_btn = nullptr;
 	GtkWidget* search_bar = nullptr;
@@ -598,7 +600,10 @@ static void set_addressbar_mode(AppState* app, bool edit_mode) {
 
 void update_addressbar(AppState* app, const std::string& path) {
 	if (!app || !app->path_entry || !app->breadcrumb_box) return;
-	gtk_entry_set_text(GTK_ENTRY(app->path_entry), path.c_str());
+	app->current_addressbar_path = path;
+	if (g_strcmp0(gtk_entry_get_text(GTK_ENTRY(app->path_entry)), path.c_str()) != 0) {
+		gtk_entry_set_text(GTK_ENTRY(app->path_entry), path.c_str());
+	}
 
 	GList* children = gtk_container_get_children(GTK_CONTAINER(app->breadcrumb_box));
 	for (GList* iter = children; iter != nullptr; iter = g_list_next(iter))
@@ -638,8 +643,41 @@ void update_addressbar(AppState* app, const std::string& path) {
 			if (tab) navigate_to(c->app, tab, c->path);
 			else create_new_tab(c->app, c->path);
 		})), cd, [](gpointer d, GClosure*) { delete static_cast<CrumbData*>(d); }, static_cast<GConnectFlags>(0));
+		gtk_widget_show_all(btn);
 		return btn;
 	};
+
+	auto measure_w = [](GtkWidget* w) -> int {
+		int min_w = 0, nat_w = 0;
+		gtk_widget_get_preferred_width(w, &min_w, &nat_w);
+		return std::max(min_w, nat_w);
+	};
+
+	int avail_w = app->path_stack ? gtk_widget_get_allocated_width(app->path_stack) : 0;
+	if (avail_w < 120) avail_w = std::max(300, app->config.window_width - 360);
+	avail_w -= 56; // Reserve space for right-hand Edit button & padding
+
+	std::vector<GtkWidget*> btns(segments.size(), nullptr);
+	for (size_t i = 0; i < segments.size(); ++i) {
+		btns[i] = make_crumb_btn(i);
+	}
+
+	const int sep_w = 16;
+	const int overflow_w = 48; // "..." button + separator
+	int used_w = measure_w(btns.back());
+	size_t first_visible = segments.size() - 1;
+
+	for (size_t i = segments.size() - 1; i > 0; ) {
+		--i;
+		int w_i = measure_w(btns[i]) + sep_w;
+		int reserve_left = (i > 0) ? overflow_w : 0;
+		if (used_w + w_i + reserve_left <= avail_w) {
+			used_w += w_i;
+			first_visible = i;
+		} else {
+			break;
+		}
+	}
 
 	auto add_sep = [&]() {
 		GtkWidget* sep = gtk_label_new("›");
@@ -647,27 +685,18 @@ void update_addressbar(AppState* app, const std::string& path) {
 		gtk_box_pack_start(GTK_BOX(app->breadcrumb_box), sep, FALSE, FALSE, 2);
 	};
 
-	if (segments.size() <= 4) {
-		for (size_t i = 0; i < segments.size(); ++i) {
-			gtk_box_pack_start(GTK_BOX(app->breadcrumb_box), make_crumb_btn(i), FALSE, FALSE, 0);
-			if (i + 1 < segments.size()) add_sep();
-		}
-	} else {
-		// Show root segment, then clickable "..." menu for hidden ancestors, then the last 3 folders in full
-		gtk_box_pack_start(GTK_BOX(app->breadcrumb_box), make_crumb_btn(0), FALSE, FALSE, 0);
-		add_sep();
-
+	if (first_visible > 0) {
 		GtkWidget* overflow_btn = gtk_menu_button_new();
 		gtk_button_set_label(GTK_BUTTON(overflow_btn), "...");
 		gtk_button_set_relief(GTK_BUTTON(overflow_btn), GTK_RELIEF_NONE);
 		gtk_widget_set_tooltip_text(overflow_btn, "Show hidden parent folders");
 
 		GtkWidget* overflow_menu = gtk_menu_new();
-		size_t tail_start = segments.size() - 3;
-		for (size_t h = 1; h < tail_start; ++h) {
+		for (size_t h = 0; h < first_visible; ++h) {
 			GtkWidget* mitem = gtk_menu_item_new();
 			GtkWidget* mbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-			gtk_box_pack_start(GTK_BOX(mbox), gtk_image_new_from_icon_name("folder-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
+			const char* ico = (h == 0) ? "drive-harddisk-symbolic" : "folder-symbolic";
+			gtk_box_pack_start(GTK_BOX(mbox), gtk_image_new_from_icon_name(ico, GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
 			GtkWidget* mlbl = gtk_label_new(segments[h].first.c_str());
 			gtk_widget_set_halign(mlbl, GTK_ALIGN_START);
 			gtk_box_pack_start(GTK_BOX(mbox), mlbl, TRUE, TRUE, 0);
@@ -686,11 +715,15 @@ void update_addressbar(AppState* app, const std::string& path) {
 		gtk_menu_button_set_popup(GTK_MENU_BUTTON(overflow_btn), overflow_menu);
 		gtk_box_pack_start(GTK_BOX(app->breadcrumb_box), overflow_btn, FALSE, FALSE, 0);
 		add_sep();
+	}
 
-		for (size_t i = tail_start; i < segments.size(); ++i) {
-			gtk_box_pack_start(GTK_BOX(app->breadcrumb_box), make_crumb_btn(i), FALSE, FALSE, 0);
-			if (i + 1 < segments.size()) add_sep();
+	for (size_t i = 0; i < segments.size(); ++i) {
+		if (i < first_visible) {
+			gtk_widget_destroy(btns[i]);
+			continue;
 		}
+		gtk_box_pack_start(GTK_BOX(app->breadcrumb_box), btns[i], FALSE, FALSE, 0);
+		if (i + 1 < segments.size()) add_sep();
 	}
 
 	GtkWidget* edit_btn = gtk_button_new_from_icon_name("document-edit-symbolic", GTK_ICON_SIZE_MENU);
@@ -702,14 +735,9 @@ void update_addressbar(AppState* app, const std::string& path) {
 	gtk_box_pack_end(GTK_BOX(app->breadcrumb_box), edit_btn, FALSE, FALSE, 0);
 
 	gtk_widget_show_all(app->breadcrumb_box);
-	if (GtkWidget* sc = gtk_widget_get_ancestor(app->breadcrumb_box, GTK_TYPE_SCROLLED_WINDOW)) {
-		g_idle_add(+[](gpointer d) -> gboolean {
-			GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(d));
-			if (hadj) gtk_adjustment_set_value(hadj, gtk_adjustment_get_upper(hadj));
-			return G_SOURCE_REMOVE;
-		}, sc);
+	if (g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(app->path_stack)), "entry") != 0) {
+		set_addressbar_mode(app, false);
 	}
-	set_addressbar_mode(app, false);
 }
 
 void update_statusbar(AppState* app, const std::string& filepath) {
@@ -3981,6 +4009,21 @@ int main(int argc, char* argv[]) {
 
 	gtk_stack_add_named(GTK_STACK(app.path_stack), crumb_frame, "breadcrumb");
 	gtk_stack_add_named(GTK_STACK(app.path_stack), app.path_entry, "entry");
+
+	g_signal_connect(app.path_stack, "size-allocate", G_CALLBACK((+[](GtkWidget*, GdkRectangle* alloc, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		if (alloc->width > 120 && std::abs(alloc->width - a->last_crumb_width) >= 12) {
+			a->last_crumb_width = alloc->width;
+			if (!a->current_addressbar_path.empty()) {
+				std::string cur_p = a->current_addressbar_path;
+				g_idle_add(+[](gpointer ptr) -> gboolean {
+					auto* ap = static_cast<AppState*>(ptr);
+					if (!ap->current_addressbar_path.empty()) update_addressbar(ap, ap->current_addressbar_path);
+					return G_SOURCE_REMOVE;
+				}, a);
+			}
+		}
+	})), &app);
 
 	g_signal_connect(app.path_entry, "key-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventKey* ev, gpointer d) -> gboolean {
 		if (ev->keyval == GDK_KEY_Escape) {
