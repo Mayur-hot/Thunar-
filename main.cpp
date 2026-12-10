@@ -144,8 +144,12 @@ struct TabHeaderData {
 
 static GIcon* create_file_gicon(const std::string& full_path, const std::string& filename);
 
+static void sync_active_view_model(TabContext* tab);
+
 static void populate_search_results(AppState* app, TabContext* tab, const std::vector<SearchResultItem>& results) {
-	gtk_list_store_clear(tab->store);
+	GtkListStore* search_store = gtk_list_store_new(NUM_COLS, GDK_TYPE_PIXBUF, GDK_TYPE_PIXBUF, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_BOOLEAN, G_TYPE_UINT64);
+	if (tab->store) g_object_unref(tab->store);
+	tab->store = search_store;
 	GtkIconTheme* theme = gtk_icon_theme_get_default();
 
 	for (const auto& item : results) {
@@ -186,6 +190,7 @@ static void populate_search_results(AppState* app, TabContext* tab, const std::v
 		if (small_pix) g_object_unref(small_pix);
 	}
 
+	sync_active_view_model(tab);
 	gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
 	std::string msg = "Found " + std::to_string(results.size()) + " matching item(s) in subfolders";
 	gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, msg.c_str());
@@ -253,7 +258,9 @@ static void sync_sidebar_selection(AppState* app, const std::string& path) {
 static void populate_trash_directory(AppState* app, TabContext* tab) {
 	tab->current_path = "trash:///";
 	if (tab == get_active_tab(app)) update_addressbar(app, "Trash");
-	gtk_list_store_clear(tab->store);
+	GtkListStore* trash_store = gtk_list_store_new(NUM_COLS, GDK_TYPE_PIXBUF, GDK_TYPE_PIXBUF, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_BOOLEAN, G_TYPE_UINT64);
+	if (tab->store) g_object_unref(tab->store);
+	tab->store = trash_store;
 	GtkIconTheme* theme = gtk_icon_theme_get_default();
 
 	GFile* trash_root = g_file_new_for_uri("trash:///");
@@ -306,6 +313,7 @@ static void populate_trash_directory(AppState* app, TabContext* tab) {
 		g_object_unref(enumerator);
 	}
 	g_object_unref(trash_root);
+	sync_active_view_model(tab);
 
 	GtkWidget* tab_hdr = gtk_notebook_get_tab_label(GTK_NOTEBOOK(gtk_widget_get_parent(tab->stack) ? gtk_widget_get_parent(tab->stack) : app->notebook), tab->stack);
 	if (tab_hdr && GTK_IS_EVENT_BOX(tab_hdr)) {
