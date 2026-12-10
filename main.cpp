@@ -623,6 +623,12 @@ void update_addressbar(AppState* app, const std::string& path) {
 	for (size_t i = 0; i < segments.size(); ++i) {
 		GtkWidget* btn = gtk_button_new_with_label(segments[i].first.c_str());
 		gtk_button_set_relief(GTK_BUTTON(btn), GTK_RELIEF_NONE);
+		if (GtkWidget* blbl = gtk_bin_get_child(GTK_BIN(btn))) {
+			if (GTK_IS_LABEL(blbl)) {
+				gtk_label_set_ellipsize(GTK_LABEL(blbl), PANGO_ELLIPSIZE_MIDDLE);
+				gtk_label_set_max_width_chars(GTK_LABEL(blbl), 22);
+			}
+		}
 		if (i == 0) {
 			gtk_button_set_image(GTK_BUTTON(btn), gtk_image_new_from_icon_name("drive-harddisk-symbolic", GTK_ICON_SIZE_MENU));
 			gtk_button_set_always_show_image(GTK_BUTTON(btn), TRUE);
@@ -656,6 +662,13 @@ void update_addressbar(AppState* app, const std::string& path) {
 	gtk_box_pack_end(GTK_BOX(app->breadcrumb_box), edit_btn, FALSE, FALSE, 0);
 
 	gtk_widget_show_all(app->breadcrumb_box);
+	if (GtkWidget* sc = gtk_widget_get_ancestor(app->breadcrumb_box, GTK_TYPE_SCROLLED_WINDOW)) {
+		g_idle_add(+[](gpointer d) -> gboolean {
+			GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(d));
+			if (hadj) gtk_adjustment_set_value(hadj, gtk_adjustment_get_upper(hadj));
+			return G_SOURCE_REMOVE;
+		}, sc);
+	}
 	set_addressbar_mode(app, false);
 }
 
@@ -3916,8 +3929,12 @@ int main(int argc, char* argv[]) {
 
 	GtkWidget* crumb_frame = gtk_frame_new(nullptr);
 	gtk_frame_set_shadow_type(GTK_FRAME(crumb_frame), GTK_SHADOW_IN);
+	gtk_widget_set_hexpand(crumb_frame, TRUE);
+	GtkWidget* crumb_scroll = gtk_scrolled_window_new(nullptr, nullptr);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(crumb_scroll), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
 	app.breadcrumb_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-	gtk_container_add(GTK_CONTAINER(crumb_frame), app.breadcrumb_box);
+	gtk_container_add(GTK_CONTAINER(crumb_scroll), app.breadcrumb_box);
+	gtk_container_add(GTK_CONTAINER(crumb_frame), crumb_scroll);
 
 	app.path_entry = gtk_entry_new();
 	gtk_entry_set_icon_from_icon_name(GTK_ENTRY(app.path_entry), GTK_ENTRY_ICON_SECONDARY, "go-jump-symbolic");
@@ -3972,6 +3989,28 @@ int main(int argc, char* argv[]) {
 	gtk_box_pack_start(GTK_BOX(vbox), toolbar, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 0);
 
+	app.filter_banner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_style_context_add_class(gtk_widget_get_style_context(app.filter_banner), "info");
+	gtk_widget_set_margin_start(app.filter_banner, 8);
+	gtk_widget_set_margin_end(app.filter_banner, 8);
+	gtk_widget_set_margin_top(app.filter_banner, 4);
+	gtk_widget_set_margin_bottom(app.filter_banner, 4);
+	GtkWidget* f_ico = gtk_image_new_from_icon_name("edit-find-symbolic", GTK_ICON_SIZE_MENU);
+	app.filter_banner_lbl = gtk_label_new("");
+	gtk_widget_set_halign(app.filter_banner_lbl, GTK_ALIGN_START);
+	gtk_label_set_ellipsize(GTK_LABEL(app.filter_banner_lbl), PANGO_ELLIPSIZE_END);
+	GtkWidget* f_clr_btn = gtk_button_new_with_label("Clear Filter");
+	gtk_button_set_image(GTK_BUTTON(f_clr_btn), gtk_image_new_from_icon_name("edit-clear-symbolic", GTK_ICON_SIZE_MENU));
+	gtk_button_set_always_show_image(GTK_BUTTON(f_clr_btn), TRUE);
+	g_signal_connect(f_clr_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+		clear_pattern_filter(static_cast<AppState*>(d));
+	})), &app);
+	gtk_box_pack_start(GTK_BOX(app.filter_banner), f_ico, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(app.filter_banner), app.filter_banner_lbl, TRUE, TRUE, 0);
+	gtk_box_pack_end(GTK_BOX(app.filter_banner), f_clr_btn, FALSE, FALSE, 0);
+	gtk_widget_set_no_show_all(app.filter_banner, TRUE);
+	gtk_box_pack_start(GTK_BOX(vbox), app.filter_banner, FALSE, FALSE, 0);
+
 	app.search_bar = gtk_search_bar_new();
 	GtkWidget* search_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	app.search_entry = gtk_search_entry_new();
@@ -4008,25 +4047,6 @@ int main(int argc, char* argv[]) {
 	gtk_container_add(GTK_CONTAINER(app.search_bar), search_hbox);
 	gtk_search_bar_connect_entry(GTK_SEARCH_BAR(app.search_bar), GTK_ENTRY(app.search_entry));
 	gtk_box_pack_start(GTK_BOX(vbox), app.search_bar, FALSE, FALSE, 0);
-
-	app.filter_banner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	gtk_widget_set_margin_start(app.filter_banner, 10);
-	gtk_widget_set_margin_end(app.filter_banner, 10);
-	gtk_widget_set_margin_top(app.filter_banner, 4);
-	gtk_widget_set_margin_bottom(app.filter_banner, 4);
-	GtkWidget* f_ico = gtk_image_new_from_icon_name("edit-find-symbolic", GTK_ICON_SIZE_MENU);
-	app.filter_banner_lbl = gtk_label_new("");
-	gtk_widget_set_halign(app.filter_banner_lbl, GTK_ALIGN_START);
-	GtkWidget* f_clr_btn = gtk_button_new_with_label("Clear Filter");
-	gtk_button_set_relief(GTK_BUTTON(f_clr_btn), GTK_RELIEF_NONE);
-	g_signal_connect(f_clr_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
-		clear_pattern_filter(static_cast<AppState*>(d));
-	})), &app);
-	gtk_box_pack_start(GTK_BOX(app.filter_banner), f_ico, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(app.filter_banner), app.filter_banner_lbl, TRUE, TRUE, 0);
-	gtk_box_pack_end(GTK_BOX(app.filter_banner), f_clr_btn, FALSE, FALSE, 0);
-	gtk_widget_set_no_show_all(app.filter_banner, TRUE);
-	gtk_box_pack_start(GTK_BOX(vbox), app.filter_banner, FALSE, FALSE, 0);
 
 	GtkWidget* paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
 	gtk_paned_set_position(GTK_PANED(paned), app.config.separator_position);
