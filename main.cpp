@@ -1542,6 +1542,140 @@ static GtkWidget* add_menu_item(GtkWidget* menu, const char* label, GCallback cb
 }
 void refresh_sidebar(AppState* app);
 
+static bool is_archive_file(const std::string& path) {
+	std::string low = to_lower(fs::path(path).filename().string());
+	const char* exts[] = {".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".7z", ".rar"};
+	for (const char* ext : exts) {
+		std::string e(ext);
+		if (low.size() > e.size() && low.compare(low.size() - e.size(), e.size(), e) == 0) return true;
+	}
+	return false;
+}
+
+static void create_symlinks_for_paths(AppState* app, const std::vector<std::string>& paths) {
+	if (paths.empty()) return;
+	std::error_code ec;
+	for (const auto& fp : paths) {
+		fs::path src(fp);
+		if (fs::symlink_status(src, ec).type() == fs::file_type::not_found) continue;
+		fs::path dir = src.parent_path();
+		std::string base = "Link to " + src.filename().string();
+		fs::path dst = dir / base;
+		int idx = 2;
+		while (fs::symlink_status(dst, ec).type() != fs::file_type::not_found) {
+			dst = dir / (base + " (" + std::to_string(idx++) + ")");
+		}
+		if (fs::is_directory(src, ec)) fs::create_directory_symlink(src, dst, ec);
+		else fs::create_symlink(src, dst, ec);
+	}
+	TabContext* tab = get_active_tab(app);
+	if (tab) populate_directory(app, tab, tab->current_path);
+}
+
+static void extract_archive_path(AppState* app, const std::string& archive_path, const std::string& target_dir) {
+	std::string low = to_lower(fs::path(archive_path).filename().string());
+	std::string q_arc = shell_quote_arg(archive_path);
+	std::string q_dir = shell_quote_arg(target_dir);
+	std::string cmd;
+
+	if (low.size() > 4 && low.substr(low.size() - 4) == ".zip") {
+		cmd = "unzip -o " + q_arc + " -d " + q_dir;
+	} else if (low.size() > 3 && low.substr(low.size() - 3) == ".7z") {
+		cmd = "7z x -y -o" + q_dir + " " + q_arc;
+	} else if (low.size() > 4 && low.substr(low.size() - 4) == ".rar") {
+		cmd = "unrar x -o+ " + q_arc + " " + q_dir + "/";
+	} else {
+		cmd = "tar -xf " + q_arc + " -C " + q_dir;
+	}
+
+	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
+	if (g_spawn_async(target_dir.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr)) {
+		gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
+		gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx,
+			("Extracting " + fs::path(archive_path).filename().string() + "...").c_str());
+	}
+}
+
+static void show_extract_to_dialog(AppState* app, const std::string& archive_path) {
+	GtkWidget* dlg = gtk_file_chooser_dialog_new("Extract Archive To", GTK_WINDOW(app->window),
+		GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "_Cancel", GTK_RESPONSE_CANCEL, "_Extract", GTK_RESPONSE_ACCEPT, nullptr);
+	gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dlg), fs::path(archive_path).parent_path().c_str());
+	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+		gchar* folder = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
+		if (folder) {
+			extract_archive_path(app, archive_path, folder);
+			g_free(folder);
+		}
+	}
+	gtk_widget_destroy(dlg);
+}
+
+static void show_compress_dialog(AppState* app, const std::vector<std::string>& paths) {
+	if (paths.empty()) return;
+	GtkWidget* dlg = gtk_dialog_new_with_buttons("Compress Selected Items", GTK_WINDOW(app->window),
+		GTK_DIALOG_MODAL, "_Cancel", GTK_RESPONSE_CANCEL, "_Compress", GTK_RESPONSE_ACCEPT, nullptr);
+	GtkWidget* content = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+	GtkWidget* hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(hbox), 12);
+
+	GtkWidget* name_entry = gtk_entry_new();
+	std::string default_stem = (paths.size() == 1) ? fs::path(paths[0]).stem().string() : "archive";
+	gtk_entry_set_text(GTK_ENTRY(name_entry), default_stem.c_str());
+	gtk_entry_set_activates_default(GTK_ENTRY(name_entry), TRUE);
+
+	GtkWidget* fmt_combo = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".zip");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".tar.gz");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".tar.xz");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".7z");
+	gtk_combo_box_set_active(GTK_COMBO_BOX(fmt_combo), 0);
+
+	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
+	gtk_box_pack_start(GTK_BOX(hbox), gtk_label_new("Archive Name:"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(hbox), name_entry, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(hbox), fmt_combo, FALSE, FALSE, 0);
+	gtk_container_add(GTK_CONTAINER(content), hbox);
+	gtk_widget_show_all(dlg);
+
+	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+		std::string stem = gtk_entry_get_text(GTK_ENTRY(name_entry));
+		gchar* ext_raw = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(fmt_combo));
+		std::string ext = ext_raw ? ext_raw : ".zip";
+		if (ext_raw) g_free(ext_raw);
+
+		if (!stem.empty()) {
+			fs::path parent_dir = fs::path(paths[0]).parent_path();
+			std::string out_archive = (parent_dir / (stem + ext)).string();
+			std::string q_out = shell_quote_arg(out_archive);
+			std::string rel_items;
+			for (const auto& p_item : paths) {
+				rel_items += " " + shell_quote_arg(fs::path(p_item).filename().string());
+			}
+			std::string cmd;
+			if (ext == ".zip") cmd = "zip -r " + q_out + rel_items;
+			else if (ext == ".tar.gz") cmd = "tar -czf " + q_out + rel_items;
+			else if (ext == ".tar.xz") cmd = "tar -cJf " + q_out + rel_items;
+			else cmd = "7z a " + q_out + rel_items;
+
+			gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
+			if (g_spawn_async(parent_dir.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr)) {
+				gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
+				gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx,
+					("Compressing to " + stem + ext + "...").c_str());
+			}
+		}
+	}
+	gtk_widget_destroy(dlg);
+}
+
+static void select_all_in_tab(TabContext* tab) {
+	if (!tab) return;
+	gtk_icon_view_select_all(GTK_ICON_VIEW(tab->icon_view));
+	gtk_icon_view_select_all(GTK_ICON_VIEW(tab->compact_view));
+	GtkTreeSelection* tsel = gtk_tree_view_get_selection(GTK_TREE_VIEW(tab->tree_view));
+	gtk_tree_selection_select_all(tsel);
+}
+
 void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<std::string>& filepaths, bool is_background) {
 	if (filepaths.empty()) return;
 	GtkWidget* menu = gtk_menu_new();
@@ -1613,6 +1747,26 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			m->app->clipboard_paths = m->paths;
 			m->app->clipboard_is_cut = false;
 		})), act, "edit-copy-symbolic");
+
+		add_menu_item(menu, "Make Link (Ctrl+M)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			auto* m = static_cast<MenuActionData*>(d);
+			create_symlinks_for_paths(m->app, m->paths);
+		})), act, "insert-link-symbolic");
+
+		if (!multi && is_archive_file(filepaths[0])) {
+			add_menu_item(menu, "Extract Here", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				auto* m = static_cast<MenuActionData*>(d);
+				extract_archive_path(m->app, m->paths[0], fs::path(m->paths[0]).parent_path().string());
+			})), act, "package-x-generic-symbolic");
+			add_menu_item(menu, "Extract To...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				auto* m = static_cast<MenuActionData*>(d);
+				show_extract_to_dialog(m->app, m->paths[0]);
+			})), act, "folder-open-symbolic");
+		}
+		add_menu_item(menu, "Compress...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			auto* m = static_cast<MenuActionData*>(d);
+			show_compress_dialog(m->app, m->paths);
+		})), act, "package-x-generic-symbolic");
 
 		std::string ren_lbl = multi ? ("Bulk Rename (" + std::to_string(filepaths.size()) + " items)...") : "Rename...";
 		add_menu_item(menu, ren_lbl.c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
@@ -2255,6 +2409,7 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 	g_signal_connect(tab->compact_view, "item-activated", G_CALLBACK(on_icon_item_activated), ctx_pair);
 	g_signal_connect(tab->compact_view, "button-press-event", G_CALLBACK(on_icon_button_press), ctx_pair);
 
+	gtk_tree_view_set_rubber_banding(GTK_TREE_VIEW(tab->tree_view), TRUE);
 	GtkTreeSelection* tree_sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(tab->tree_view));
 	gtk_tree_selection_set_mode(tree_sel, GTK_SELECTION_MULTIPLE);
 	g_signal_connect(tree_sel, "changed", G_CALLBACK(on_tree_selection_changed), ctx_pair);
@@ -2292,6 +2447,8 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 	g_signal_connect(tab->tree_view, "button-press-event", G_CALLBACK(focus_pane_cb), ctx_pair);
 
 	int page = gtk_notebook_append_page(target_nb, tab->stack, header_box);
+	gtk_notebook_set_tab_reorderable(target_nb, tab->stack, TRUE);
+	gtk_notebook_set_tab_detachable(target_nb, tab->stack, TRUE);
 	populate_directory(app, tab, path);
 	gtk_widget_show_all(GTK_WIDGET(target_nb));
 	gtk_notebook_set_current_page(target_nb, page);
@@ -2705,6 +2862,17 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 				gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
 				gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx,
 					("Copied " + std::to_string(paths.size()) + " item(s)").c_str());
+				return TRUE;
+			}
+		}
+		if (ctrl && !shift && (event->keyval == GDK_KEY_a || event->keyval == GDK_KEY_A) && tab) {
+			select_all_in_tab(tab);
+			return TRUE;
+		}
+		if (ctrl && !shift && (event->keyval == GDK_KEY_m || event->keyval == GDK_KEY_M) && tab) {
+			auto paths = get_selected_paths(app, tab);
+			if (!paths.empty()) {
+				create_symlinks_for_paths(app, paths);
 				return TRUE;
 			}
 		}
@@ -3246,7 +3414,9 @@ int main(int argc, char* argv[]) {
 	gtk_notebook_set_scrollable(GTK_NOTEBOOK(app.notebook), TRUE);
 	app.active_notebook = app.notebook;
 
+	gtk_notebook_set_group_name(GTK_NOTEBOOK(app.notebook), "thunar-cpp-tabs");
 	app.secondary_notebook = gtk_notebook_new();
+	gtk_notebook_set_group_name(GTK_NOTEBOOK(app.secondary_notebook), "thunar-cpp-tabs");
 	gtk_notebook_set_scrollable(GTK_NOTEBOOK(app.secondary_notebook), TRUE);
 	gtk_widget_set_no_show_all(app.secondary_notebook, TRUE);
 
