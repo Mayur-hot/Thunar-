@@ -4005,7 +4005,13 @@ int main(int argc, char* argv[]) {
 	gtk_container_add(GTK_CONTAINER(crumb_frame), crumb_scroll);
 
 	app.path_entry = gtk_entry_new();
-	gtk_entry_set_icon_from_icon_name(GTK_ENTRY(app.path_entry), GTK_ENTRY_ICON_SECONDARY, "go-jump-symbolic");
+	gtk_entry_set_icon_from_icon_name(GTK_ENTRY(app.path_entry), GTK_ENTRY_ICON_SECONDARY, "window-close-symbolic");
+	gtk_entry_set_icon_tooltip_text(GTK_ENTRY(app.path_entry), GTK_ENTRY_ICON_SECONDARY, "Cancel Edit Location (Esc)");
+	g_signal_connect(app.path_entry, "icon-release", G_CALLBACK((+[](GtkEntry*, GtkEntryIconPosition pos, GdkEvent*, gpointer d) {
+		if (pos == GTK_ENTRY_ICON_SECONDARY) {
+			set_addressbar_mode(static_cast<AppState*>(d), false);
+		}
+	})), &app);
 
 	gtk_stack_add_named(GTK_STACK(app.path_stack), crumb_frame, "breadcrumb");
 	gtk_stack_add_named(GTK_STACK(app.path_stack), app.path_entry, "entry");
