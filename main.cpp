@@ -82,7 +82,11 @@ struct AppState {
 	BookmarkManager bookmark_mgr;
 	RecursiveSearchEngine search_engine;
 	GtkWidget* search_recursive_chk = nullptr;
+	GtkWidget* search_files_chk = nullptr;
+	GtkWidget* search_dirs_chk = nullptr;
 	bool search_recursive = false;
+	bool search_files = true;
+	bool search_dirs = true;
 	std::vector<std::string> clipboard_paths;
 	bool clipboard_is_cut = false;
 	std::string search_query;
@@ -741,7 +745,8 @@ static std::string make_dir_cache_key(AppState* app, const std::string& path) {
 	std::ostringstream oss;
 	oss << path << "|" << static_cast<int>(app->sort_field) << "|" << app->sort_ascending
 	    << "|" << app->config.show_hidden << "|" << app->config.icon_size
-	    << "|" << app->show_thumbnails << "|" << app->search_query << "|" << app->pattern_filter;
+	    << "|" << app->show_thumbnails << "|" << app->search_query
+	    << "|" << app->search_files << "|" << app->search_dirs << "|" << app->pattern_filter;
 	return oss.str();
 }
 
@@ -863,7 +868,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		gtk_list_store_clear(tab->store);
 		gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
 		gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, "Searching subfolders...");
-		app->search_engine.start_search(path, app->search_query, app->config.show_hidden, [app, tab](uint64_t, std::vector<SearchResultItem> res) {
+		app->search_engine.start_search(path, app->search_query, app->config.show_hidden, app->search_files, app->search_dirs, [app, tab](uint64_t, std::vector<SearchResultItem> res) {
 			if (get_active_tab(app) == tab) populate_search_results(app, tab, res);
 		});
 		return;
@@ -945,6 +950,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		}
 		std::error_code ec;
 		bool is_d = entry.is_directory(ec);
+		if (has_search && ((is_d && !app->search_dirs) || (!is_d && !app->search_files))) continue;
 		ec.clear();
 		uintmax_t sz = is_d ? 0 : entry.file_size(ec);
 		bool sz_ok = (!is_d && !ec);
@@ -3793,7 +3799,27 @@ int main(int argc, char* argv[]) {
 		TabContext* tab = get_active_tab(a);
 		if (tab) populate_directory(a, tab, tab->current_path);
 	})), &app);
+	app.search_files_chk = gtk_check_button_new_with_label("Files");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.search_files_chk), TRUE);
+	g_signal_connect(app.search_files_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->search_files = gtk_toggle_button_get_active(b);
+		TabContext* tab = get_active_tab(a);
+		if (tab) populate_directory(a, tab, tab->current_path);
+	})), &app);
+
+	app.search_dirs_chk = gtk_check_button_new_with_label("Folders");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.search_dirs_chk), TRUE);
+	g_signal_connect(app.search_dirs_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->search_dirs = gtk_toggle_button_get_active(b);
+		TabContext* tab = get_active_tab(a);
+		if (tab) populate_directory(a, tab, tab->current_path);
+	})), &app);
+
 	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_entry, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_files_chk, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_dirs_chk, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_recursive_chk, FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(app.search_bar), search_hbox);
 	gtk_search_bar_connect_entry(GTK_SEARCH_BAR(app.search_bar), GTK_ENTRY(app.search_entry));
