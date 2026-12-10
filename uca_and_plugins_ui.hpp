@@ -11,6 +11,7 @@
 #include <functional>
 #include <unistd.h>
 #include "thunarx_host.hpp"
+#include "sendto.hpp"
 
 namespace fs = std::filesystem;
 
@@ -279,8 +280,11 @@ struct SettingsDialogCtx {
 	ThunarxHost* host;
 	PluginConfigManager* pcfg;
 	UcaManager* uca;
+	SendToManager* sendto;
 	GtkListStore* uca_store;
 	GtkWidget* uca_tree;
+	GtkListStore* sendto_store;
+	GtkWidget* sendto_tree;
 	GtkWindow* parent_win;
 };
 
@@ -474,7 +478,94 @@ static void set_xfce_default_file_manager(bool use_cpp) {
 	}
 }
 
-static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, PluginConfigManager* pcfg, UcaManager* uca, ThunarConfig* tcfg = nullptr, std::function<void()> on_cfg_changed = nullptr) {
+static void refresh_sendto_store(SettingsDialogCtx* ctx) {
+	if (!ctx || !ctx->sendto_store || !ctx->sendto) return;
+	gtk_list_store_clear(ctx->sendto_store);
+	for (size_t i = 0; i < ctx->sendto->items.size(); ++i) {
+		const auto& it = ctx->sendto->items[i];
+		const char* tlbl = (it.kind == "desktop_link") ? "Desktop Link"
+			: ((it.kind == "bluetooth") ? "Bluetooth"
+			: ((it.kind == "mail") ? "Mail"
+			: ((it.kind == "folder") ? "Folder" : "Command")));
+		std::string dlbl = it.target.empty() ? "(Built-in)" : it.target;
+		GtkTreeIter iter;
+		gtk_list_store_append(ctx->sendto_store, &iter);
+		gtk_list_store_set(ctx->sendto_store, &iter, 0, it.name.c_str(), 1, tlbl, 2, dlbl.c_str(), 3, static_cast<int>(i), -1);
+	}
+}
+
+static void show_sendto_edit_dialog(SettingsDialogCtx* ctx, int edit_idx) {
+	bool is_edit = (edit_idx >= 0 && edit_idx < static_cast<int>(ctx->sendto->items.size()));
+	SendToTarget cur = is_edit ? ctx->sendto->items[edit_idx] : SendToTarget{"", "folder-symbolic", "folder", ""};
+	GtkWidget* dlg = gtk_dialog_new_with_buttons(is_edit ? "Edit Send To Location" : "Add Send To Location",
+		ctx->parent_win, GTK_DIALOG_MODAL, "_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_ACCEPT, nullptr);
+	GtkWidget* grid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+	gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+	gtk_container_set_border_width(GTK_CONTAINER(grid), 12);
+
+	GtkWidget* e_name = gtk_entry_new();
+	gtk_entry_set_text(GTK_ENTRY(e_name), cur.name.c_str());
+	gtk_widget_set_size_request(e_name, 280, -1);
+
+	GtkWidget* kind_combo = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind_combo), "Destination Folder (Copy)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind_combo), "Custom Command (%F / %f)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind_combo), "Desktop (Create Link)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind_combo), "Bluetooth Device");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind_combo), "Mail Recipient");
+	int k_idx = (cur.kind == "command") ? 1 : (cur.kind == "desktop_link") ? 2 : (cur.kind == "bluetooth") ? 3 : (cur.kind == "mail") ? 4 : 0;
+	gtk_combo_box_set_active(GTK_COMBO_BOX(kind_combo), k_idx);
+
+	GtkWidget* e_target = gtk_entry_new();
+	gtk_entry_set_text(GTK_ENTRY(e_target), cur.target.c_str());
+	GtkWidget* browse_btn = gtk_button_new_with_label("Browse...");
+	g_signal_connect(browse_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+		GtkWidget* fc = gtk_file_chooser_dialog_new("Select Folder", nullptr, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+			"_Cancel", GTK_RESPONSE_CANCEL, "_Select", GTK_RESPONSE_ACCEPT, nullptr);
+		if (gtk_dialog_run(GTK_DIALOG(fc)) == GTK_RESPONSE_ACCEPT) {
+			gchar* fn = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));
+			if (fn) { gtk_entry_set_text(GTK_ENTRY(d), fn); g_free(fn); }
+		}
+		gtk_widget_destroy(fc);
+	}), e_target);
+
+	GtkWidget* e_icon = gtk_entry_new();
+	gtk_entry_set_text(GTK_ENTRY(e_icon), cur.icon.empty() ? "folder-symbolic" : cur.icon.c_str());
+	GtkWidget* tbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	gtk_box_pack_start(GTK_BOX(tbox), e_target, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(tbox), browse_btn, FALSE, FALSE, 0);
+
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Menu Label:"), 0, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), e_name, 1, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Action Type:"), 0, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), kind_combo, 1, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Folder / Command:"), 0, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), tbox, 1, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Icon Name:"), 0, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), e_icon, 1, 3, 1, 1);
+
+	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), grid, TRUE, TRUE, 0);
+	gtk_widget_show_all(dlg);
+	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+		SendToTarget next;
+		next.name = gtk_entry_get_text(GTK_ENTRY(e_name));
+		next.icon = gtk_entry_get_text(GTK_ENTRY(e_icon));
+		next.target = gtk_entry_get_text(GTK_ENTRY(e_target));
+		int sk = gtk_combo_box_get_active(GTK_COMBO_BOX(kind_combo));
+		next.kind = (sk == 1) ? "command" : (sk == 2) ? "desktop_link" : (sk == 3) ? "bluetooth" : (sk == 4) ? "mail" : "folder";
+		if (next.name.empty() && next.kind == "folder" && !next.target.empty()) next.name = fs::path(next.target).filename().string();
+		if (!next.name.empty()) {
+			if (is_edit) ctx->sendto->items[edit_idx] = std::move(next);
+			else ctx->sendto->items.push_back(std::move(next));
+			ctx->sendto->save();
+			refresh_sendto_store(ctx);
+		}
+	}
+	gtk_widget_destroy(dlg);
+}
+
+static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, PluginConfigManager* pcfg, UcaManager* uca, SendToManager* sendto, ThunarConfig* tcfg = nullptr, std::function<void()> on_cfg_changed = nullptr) {
 	GtkWidget* dialog = gtk_dialog_new_with_buttons("Thunar Plugins & Custom Actions (uca.xml)", parent,
 		GTK_DIALOG_MODAL, "_Close", GTK_RESPONSE_CLOSE, nullptr);
 	gtk_window_set_default_size(GTK_WINDOW(dialog), 560, 420);
@@ -522,7 +613,7 @@ static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 	GtkWidget* uca_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	gtk_container_set_border_width(GTK_CONTAINER(uca_vbox), 12);
 
-	auto* sctx = new SettingsDialogCtx{host, pcfg, uca, nullptr, nullptr, GTK_WINDOW(dialog)};
+	auto* sctx = new SettingsDialogCtx{host, pcfg, uca, sendto, nullptr, nullptr, nullptr, nullptr, GTK_WINDOW(dialog)};
 	sctx->uca_store = gtk_list_store_new(4, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_INT);
 	sctx->uca_tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(sctx->uca_store));
 	g_object_unref(sctx->uca_store);
@@ -546,6 +637,60 @@ static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 	gtk_box_pack_start(GTK_BOX(uca_vbox), btn_box, FALSE, FALSE, 0);
 
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), uca_vbox, gtk_label_new("Custom Actions (uca.xml)"));
+
+	if (sendto) {
+		GtkWidget* st_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+		gtk_container_set_border_width(GTK_CONTAINER(st_vbox), 12);
+		sctx->sendto_store = gtk_list_store_new(4, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_INT);
+		sctx->sendto_tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(sctx->sendto_store));
+		g_object_unref(sctx->sendto_store);
+		GtkCellRenderer* sr = gtk_cell_renderer_text_new();
+		gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->sendto_tree), -1, "Name", sr, "text", 0, nullptr);
+		gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->sendto_tree), -1, "Type", sr, "text", 1, nullptr);
+		gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->sendto_tree), -1, "Destination / Command", sr, "text", 2, nullptr);
+		refresh_sendto_store(sctx);
+
+		GtkWidget* st_sc = gtk_scrolled_window_new(nullptr, nullptr);
+		gtk_container_add(GTK_CONTAINER(st_sc), sctx->sendto_tree);
+		gtk_box_pack_start(GTK_BOX(st_vbox), st_sc, TRUE, TRUE, 0);
+
+		GtkWidget* st_btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+		GtkWidget* st_add = gtk_button_new_with_label("Add...");
+		GtkWidget* st_edit = gtk_button_new_with_label("Edit...");
+		GtkWidget* st_del = gtk_button_new_with_label("Remove");
+		GtkWidget* st_rst = gtk_button_new_with_label("Reset to Defaults");
+
+		g_signal_connect(st_add, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+			show_sendto_edit_dialog(static_cast<SettingsDialogCtx*>(d), -1);
+		}), sctx);
+		g_signal_connect(st_edit, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+			auto* c = static_cast<SettingsDialogCtx*>(d);
+			GtkTreeIter it; GtkTreeModel* m = nullptr;
+			if (gtk_tree_selection_get_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(c->sendto_tree)), &m, &it)) {
+				int idx = -1; gtk_tree_model_get(m, &it, 3, &idx, -1); show_sendto_edit_dialog(c, idx);
+			}
+		}), sctx);
+		g_signal_connect(st_del, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+			auto* c = static_cast<SettingsDialogCtx*>(d);
+			GtkTreeIter it; GtkTreeModel* m = nullptr;
+			if (gtk_tree_selection_get_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(c->sendto_tree)), &m, &it)) {
+				int idx = -1; gtk_tree_model_get(m, &it, 3, &idx, -1);
+				if (idx >= 0 && idx < static_cast<int>(c->sendto->items.size())) {
+					c->sendto->items.erase(c->sendto->items.begin() + idx); c->sendto->save(); refresh_sendto_store(c);
+				}
+			}
+		}), sctx);
+		g_signal_connect(st_rst, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+			auto* c = static_cast<SettingsDialogCtx*>(d); c->sendto->reset_defaults(); refresh_sendto_store(c);
+		}), sctx);
+
+		gtk_box_pack_start(GTK_BOX(st_btns), st_add, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(st_btns), st_edit, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(st_btns), st_del, FALSE, FALSE, 0);
+		gtk_box_pack_end(GTK_BOX(st_btns), st_rst, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(st_vbox), st_btns, FALSE, FALSE, 0);
+		gtk_notebook_append_page(GTK_NOTEBOOK(notebook), st_vbox, gtk_label_new("Send To"));
+	}
 
 	GtkWidget* desk_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
 	gtk_container_set_border_width(GTK_CONTAINER(desk_vbox), 16);

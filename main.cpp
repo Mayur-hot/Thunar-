@@ -80,6 +80,7 @@ struct AppState {
 	ThunarxHost thunarx_host;
 	PluginConfigManager plugin_cfg;
 	UcaManager uca_mgr;
+	SendToManager sendto_mgr;
 	FileTransferManager transfer_mgr;
 	BookmarkManager bookmark_mgr;
 	RecursiveSearchEngine search_engine;
@@ -2171,6 +2172,34 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			create_symlinks_for_paths(m->app, m->paths);
 		})), act, "insert-link-symbolic");
 
+		if (!app->sendto_mgr.items.empty()) {
+			GtkWidget* sendto_sub = gtk_menu_new();
+			GtkWidget* sendto_root = add_menu_item(menu, "Send To", nullptr, nullptr, "document-send-symbolic");
+			gtk_menu_item_set_submenu(GTK_MENU_ITEM(sendto_root), sendto_sub);
+
+			struct SendToClickData { AppState* app; SendToTarget target; std::vector<std::string> paths; };
+			for (const auto& st_item : app->sendto_mgr.items) {
+				GtkWidget* sitem = add_menu_item(sendto_sub, st_item.name.c_str(), nullptr, nullptr,
+					st_item.icon.empty() ? nullptr : st_item.icon.c_str());
+				auto* sdata = new SendToClickData{app, st_item, filepaths};
+				g_signal_connect_data(sitem, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+					auto* sd = static_cast<SendToClickData*>(d);
+					SendToManager::execute_target(
+						GTK_WINDOW(sd->app->window),
+						sd->target,
+						sd->paths,
+						[sd](const std::vector<std::string>& srcs, const std::string& dest) {
+							sd->app->transfer_mgr.enqueue(GTK_WINDOW(sd->app->window), srcs, dest, false);
+						},
+						[sd](const std::string& msg) {
+							gtk_statusbar_pop(GTK_STATUSBAR(sd->app->statusbar), sd->app->status_ctx);
+							gtk_statusbar_push(GTK_STATUSBAR(sd->app->statusbar), sd->app->status_ctx, msg.c_str());
+						}
+					);
+				})), sdata, [](gpointer d, GClosure*) { delete static_cast<SendToClickData*>(d); }, static_cast<GConnectFlags>(0));
+			}
+		}
+
 		if (!multi && is_archive_file(filepaths[0])) {
 			add_menu_item(menu, "Extract Here", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
@@ -3968,6 +3997,7 @@ int main(int argc, char* argv[]) {
 	app.bookmark_mgr.load();
 	app.plugin_cfg.load();
 	app.uca_mgr.load();
+	app.sendto_mgr.load();
 	app.plugins.load_plugins("/usr/lib/x86_64-linux-gnu/thunarx-3");
 	app.thunarx_host.load_directory("/usr/lib/x86_64-linux-gnu/thunarx-3", app.plugin_cfg.disabled_plugins);
 
@@ -4113,7 +4143,7 @@ int main(int argc, char* argv[]) {
 	gtk_widget_set_tooltip_text(settings_btn, "Configure Thunar Plugins & Custom Actions (uca.xml)");
 	g_signal_connect(settings_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
-		show_plugins_and_uca_dialog(GTK_WINDOW(a->window), &a->thunarx_host, &a->plugin_cfg, &a->uca_mgr, &a->config, [a]() {
+		show_plugins_and_uca_dialog(GTK_WINDOW(a->window), &a->thunarx_host, &a->plugin_cfg, &a->uca_mgr, &a->sendto_mgr, &a->config, [a]() {
 			a->transfer_mgr.debug_throttle_kbps = a->config.debug_copy_throttle ? a->config.debug_copy_kbps : 0;
 			trim_dir_cache(a);
 			refresh_sidebar(a);
