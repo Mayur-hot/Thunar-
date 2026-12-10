@@ -2037,40 +2037,69 @@ static void update_rubberband_selection(GtkWidget* widget, TabContext* tab) {
 	}
 }
 
-static gboolean on_view_rb_motion(GtkWidget* widget, GdkEventMotion* event, gpointer user_data) {
-	auto* pair = static_cast<std::pair<AppState*, TabContext*>*>(user_data);
-	if (!pair->second->rb.active) return FALSE;
-	pair->second->rb.cur_x = event->x;
-	pair->second->rb.cur_y = event->y;
-	update_rubberband_selection(widget, pair->second);
-	gtk_widget_queue_draw(widget);
-	return TRUE;
-}
+static void attach_rubberband_gesture(GtkWidget* vw, std::pair<AppState*, TabContext*>* ctx_pair) {
+	GtkGesture* drag = gtk_gesture_drag_new(vw);
+	gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(drag), GDK_BUTTON_PRIMARY);
+	gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drag), GTK_PHASE_CAPTURE);
+	g_object_set_data_full(G_OBJECT(vw), "rb_drag_gesture", drag, g_object_unref);
 
-static gboolean on_view_rb_release(GtkWidget* widget, GdkEventButton* event, gpointer user_data) {
-	auto* pair = static_cast<std::pair<AppState*, TabContext*>*>(user_data);
-	if (event->button == 1 && pair->second->rb.active) {
-		pair->second->rb.active = false;
-		gtk_widget_queue_draw(widget);
-		return TRUE;
-	}
-	return FALSE;
+	g_signal_connect(drag, "drag-begin", G_CALLBACK((+[](GtkGestureDrag* g, gdouble sx, gdouble sy, gpointer d) {
+		auto* p = static_cast<std::pair<AppState*, TabContext*>*>(d);
+		GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+		bool on_item = false;
+		if (GTK_IS_ICON_VIEW(w)) {
+			GtkTreePath* tp = gtk_icon_view_get_path_at_pos(GTK_ICON_VIEW(w), static_cast<gint>(sx), static_cast<gint>(sy));
+			if (tp) { on_item = true; gtk_tree_path_free(tp); }
+		} else if (GTK_IS_TREE_VIEW(w)) {
+			int bx = 0, by = 0;
+			gtk_tree_view_convert_widget_to_bin_window_coords(GTK_TREE_VIEW(w), static_cast<gint>(sx), static_cast<gint>(sy), &bx, &by);
+			if (by < 0) { on_item = true; } // Header click
+			else {
+				GtkTreePath* tp = nullptr;
+				if (gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(w), bx, by, &tp, nullptr, nullptr, nullptr)) {
+					on_item = true;
+					gtk_tree_path_free(tp);
+				}
+			}
+		}
+		if (on_item) {
+			p->second->rb.active = false;
+			gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_DENIED);
+			return;
+		}
+		gtk_widget_grab_focus(w);
+		if (GTK_IS_ICON_VIEW(w)) gtk_icon_view_unselect_all(GTK_ICON_VIEW(w));
+		else if (GTK_IS_TREE_VIEW(w)) gtk_tree_selection_unselect_all(gtk_tree_view_get_selection(GTK_TREE_VIEW(w)));
+		p->second->rb = {true, sx, sy, sx, sy};
+		gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+		gtk_widget_queue_draw(w);
+	})), ctx_pair);
+
+	g_signal_connect(drag, "drag-update", G_CALLBACK((+[](GtkGestureDrag* g, gdouble ox, gdouble oy, gpointer d) {
+		auto* p = static_cast<std::pair<AppState*, TabContext*>*>(d);
+		if (!p->second->rb.active) return;
+		GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+		p->second->rb.cur_x = p->second->rb.start_x + ox;
+		p->second->rb.cur_y = p->second->rb.start_y + oy;
+		update_rubberband_selection(w, p->second);
+		gtk_widget_queue_draw(w);
+	})), ctx_pair);
+
+	g_signal_connect(drag, "drag-end", G_CALLBACK((+[](GtkGestureDrag* g, gdouble, gdouble, gpointer d) {
+		auto* p = static_cast<std::pair<AppState*, TabContext*>*>(d);
+		if (p->second->rb.active) {
+			p->second->rb.active = false;
+			GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+			gtk_widget_queue_draw(w);
+		}
+	})), ctx_pair);
+
+	g_signal_connect_after(vw, "draw", G_CALLBACK(on_view_draw_rubberband), ctx_pair);
 }
 
 static gboolean on_icon_button_press(GtkWidget* widget, GdkEventButton* event, gpointer user_data) {
-	auto* pair = static_cast<std::pair<AppState*, TabContext*>*>(user_data);
-	if (event->type == GDK_BUTTON_PRESS && event->button == 1) {
-		GtkTreePath* tp = gtk_icon_view_get_path_at_pos(GTK_ICON_VIEW(widget), static_cast<gint>(event->x), static_cast<gint>(event->y));
-		if (!tp) {
-			gtk_widget_grab_focus(widget);
-			gtk_icon_view_unselect_all(GTK_ICON_VIEW(widget));
-			pair->second->rb = {true, event->x, event->y, event->x, event->y};
-			gtk_widget_queue_draw(widget);
-			return TRUE;
-		}
-		gtk_tree_path_free(tp);
-	}
 	if (event->type == GDK_BUTTON_PRESS && event->button == 3) {
+		auto* pair = static_cast<std::pair<AppState*, TabContext*>*>(user_data);
 		GtkTreePath* tp = gtk_icon_view_get_path_at_pos(GTK_ICON_VIEW(widget), event->x, event->y);
 		if (tp) {
 			if (!gtk_icon_view_path_is_selected(GTK_ICON_VIEW(widget), tp)) {
@@ -2109,19 +2138,8 @@ static void on_icon_item_activated(GtkIconView*, GtkTreePath* tp, gpointer data)
 }
 
 static gboolean on_tree_button_press(GtkWidget* widget, GdkEventButton* event, gpointer user_data) {
-	auto* pair = static_cast<std::pair<AppState*, TabContext*>*>(user_data);
-	if (event->type == GDK_BUTTON_PRESS && event->button == 1) {
-		GtkTreePath* tp = nullptr;
-		if (!gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(widget), static_cast<gint>(event->x), static_cast<gint>(event->y), &tp, nullptr, nullptr, nullptr)) {
-			gtk_widget_grab_focus(widget);
-			gtk_tree_selection_unselect_all(gtk_tree_view_get_selection(GTK_TREE_VIEW(widget)));
-			pair->second->rb = {true, event->x, event->y, event->x, event->y};
-			gtk_widget_queue_draw(widget);
-			return TRUE;
-		}
-		gtk_tree_path_free(tp);
-	}
 	if (event->type == GDK_BUTTON_PRESS && event->button == 3) {
+		auto* pair = static_cast<std::pair<AppState*, TabContext*>*>(user_data);
 		GtkTreePath* tp = nullptr;
 		if (gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(widget), event->x, event->y, &tp, nullptr, nullptr, nullptr)) {
 			GtkTreeSelection* sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(widget));
@@ -2557,10 +2575,7 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 	g_signal_connect(tab->tree_view, "drag-data-received", G_CALLBACK(on_tree_drag_data_received), ctx_pair);
 
 	for (GtkWidget* vw : {tab->icon_view, tab->compact_view, tab->tree_view}) {
-		gtk_widget_add_events(vw, GDK_POINTER_MOTION_MASK | GDK_BUTTON_RELEASE_MASK);
-		g_signal_connect(vw, "motion-notify-event", G_CALLBACK(on_view_rb_motion), ctx_pair);
-		g_signal_connect(vw, "button-release-event", G_CALLBACK(on_view_rb_release), ctx_pair);
-		g_signal_connect_after(vw, "draw", G_CALLBACK(on_view_draw_rubberband), ctx_pair);
+		attach_rubberband_gesture(vw, ctx_pair);
 	}
 
 	std::string init_title = fs::path(path).filename().string();
