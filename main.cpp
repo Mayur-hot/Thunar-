@@ -863,18 +863,25 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	tab->store = fresh_store;
 	GtkIconTheme* theme = gtk_icon_theme_get_default();
 
-	std::vector<fs::directory_entry> entries;
+	struct DirItemMeta {
+		std::string full_p;
+		std::string name;
+		std::string name_low;
+		bool is_dir = false;
+		bool size_ok = false;
+		uintmax_t raw_sz = 0;
+		fs::file_time_type mtime{};
+		uint64_t btime = 0;
+	};
+	std::vector<DirItemMeta> entries;
+	entries.reserve(256);
 
 	std::string query_lower = to_lower(app->search_query);
 	bool has_search = !query_lower.empty();
 	bool search_is_glob = has_search && (query_lower.find('*') != std::string::npos || query_lower.find('?') != std::string::npos);
 	std::regex search_re;
 	if (search_is_glob) {
-		try {
-			search_re = wildcard_to_regex(query_lower);
-		} catch (...) {
-			search_is_glob = false;
-		}
+		try { search_re = wildcard_to_regex(query_lower); } catch (...) { search_is_glob = false; }
 	}
 
 	std::string filter_lower = to_lower(app->pattern_filter);
@@ -885,46 +892,44 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		try { filter_re = wildcard_to_regex(filter_lower); } catch (...) { filter_is_glob = false; }
 	}
 
-	try {
-		for (const auto& entry : fs::directory_iterator(path)) {
-			std::string name = entry.path().filename().string();
-			if (!app->config.show_hidden && !name.empty() && name[0] == '.') continue;
-			if (has_search || has_filter) {
-				std::string nlow = to_lower(name);
-				if (has_search) {
-					bool smatch = search_is_glob ? std::regex_match(nlow, search_re) : (nlow.find(query_lower) != std::string::npos);
-					if (!smatch) continue;
-				}
-				if (has_filter) {
-					bool fmatch = filter_is_glob ? std::regex_match(nlow, filter_re) : (nlow.find(filter_lower) != std::string::npos);
-					if (!fmatch) continue;
-				}
-			}
-			entries.push_back(entry);
+	std::error_code iter_ec;
+	for (const auto& entry : fs::directory_iterator(path, fs::directory_options::skip_permission_denied, iter_ec)) {
+		std::string name = entry.path().filename().string();
+		if (!app->config.show_hidden && !name.empty() && name[0] == '.') continue;
+		std::string nlow = to_lower(name);
+		if (has_search) {
+			bool smatch = search_is_glob ? std::regex_match(nlow, search_re) : (nlow.find(query_lower) != std::string::npos);
+			if (!smatch) continue;
 		}
-	} catch (...) {}
-
-	std::sort(entries.begin(), entries.end(), [app](const auto& a, const auto& b) {
-		if (a.is_directory() != b.is_directory()) return a.is_directory() > b.is_directory();
+		if (has_filter) {
+			bool fmatch = filter_is_glob ? std::regex_match(nlow, filter_re) : (nlow.find(filter_lower) != std::string::npos);
+			if (!fmatch) continue;
+		}
 		std::error_code ec;
+		bool is_d = entry.is_directory(ec);
+		ec.clear();
+		uintmax_t sz = is_d ? 0 : entry.file_size(ec);
+		bool sz_ok = (!is_d && !ec);
+		if (!sz_ok) sz = 0;
+		ec.clear();
+		auto mt = entry.last_write_time(ec);
+		std::string full_s = entry.path().string();
+		uint64_t bt = (app->sort_field == SortField::CREATED) ? get_file_btime(full_s) : 0;
+		entries.push_back({std::move(full_s), std::move(name), std::move(nlow), is_d, sz_ok, sz, mt, bt});
+	}
+
+	std::sort(entries.begin(), entries.end(), [app](const DirItemMeta& a, const DirItemMeta& b) {
+		if (a.is_dir != b.is_dir) return a.is_dir > b.is_dir;
 		int cmp = 0;
 		if (app->sort_field == SortField::SIZE) {
-			uintmax_t sa = a.is_directory() ? 0 : a.file_size(ec);
-			uintmax_t sb = b.is_directory() ? 0 : b.file_size(ec);
-			cmp = (sa < sb) ? -1 : (sa > sb ? 1 : 0);
+			cmp = (a.raw_sz < b.raw_sz) ? -1 : (a.raw_sz > b.raw_sz ? 1 : 0);
 		} else if (app->sort_field == SortField::MODIFIED) {
-			auto ta = a.last_write_time(ec);
-			auto tb = b.last_write_time(ec);
-			cmp = (ta < tb) ? -1 : (ta > tb ? 1 : 0);
+			cmp = (a.mtime < b.mtime) ? -1 : (a.mtime > b.mtime ? 1 : 0);
 		} else if (app->sort_field == SortField::CREATED) {
-			uint64_t ca = get_file_btime(a.path().string());
-			uint64_t cb = get_file_btime(b.path().string());
-			cmp = (ca < cb) ? -1 : (ca > cb ? 1 : 0);
+			cmp = (a.btime < b.btime) ? -1 : (a.btime > b.btime ? 1 : 0);
 		}
 		if (cmp == 0) {
-			std::string na = to_lower(a.path().filename().string());
-			std::string nb = to_lower(b.path().filename().string());
-			cmp = (na < nb) ? -1 : (na > nb ? 1 : 0);
+			cmp = (a.name_low < b.name_low) ? -1 : (a.name_low > b.name_low ? 1 : 0);
 		}
 		return app->sort_ascending ? (cmp < 0) : (cmp > 0);
 	});
@@ -965,10 +970,13 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		return {lg, sm};
 	};
 
-	for (const auto& entry : entries) {
-		std::string name = entry.path().filename().string();
-		bool is_dir = entry.is_directory();
-		std::string full_p = entry.path().string();
+	auto ft_now = fs::file_time_type::clock::now();
+	auto sys_now = std::chrono::system_clock::now();
+
+	for (const auto& item : entries) {
+		const std::string& name = item.name;
+		bool is_dir = item.is_dir;
+		const std::string& full_p = item.full_p;
 
 		std::string ctype = is_dir ? "inode/directory" : detect_file_content_type(full_p, name);
 		GdkPixbuf* pix = nullptr;
@@ -982,11 +990,13 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 					bool found_cached = false;
 					if (has_thumb_dir) {
 						std::string cached = get_freedesktop_thumb_path(full_p, app->config.icon_size > 128);
-						if (!cached.empty() && fs::exists(cached)) {
+						if (!cached.empty()) {
 							pix = gdk_pixbuf_new_from_file_at_scale(cached.c_str(), app->config.icon_size, app->config.icon_size, TRUE, nullptr);
-							small_pix = gdk_pixbuf_new_from_file_at_scale(cached.c_str(), 18, 18, TRUE, nullptr);
-							own_pix = true;
-							found_cached = true;
+							if (pix) {
+								small_pix = gdk_pixbuf_scale_simple(pix, 18, 18, GDK_INTERP_BILINEAR);
+								own_pix = true;
+								found_cached = true;
+							}
 						}
 					}
 					if (!found_cached && !app->queued_thumbs.count(full_p)) {
@@ -1003,13 +1013,9 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 			if (!small_pix) small_pix = cached_pair.second;
 		}
 
-		std::error_code fsec;
-		uintmax_t raw_sz = is_dir ? 0 : entry.file_size(fsec);
-		std::string size_str = (is_dir || fsec) ? "--" : (std::to_string(raw_sz / 1024) + " KB");
-		fsec.clear();
-		auto ftime = entry.last_write_time(fsec);
-		auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-			ftime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
+		uintmax_t raw_sz = item.raw_sz;
+		std::string size_str = item.size_ok ? (std::to_string(raw_sz / 1024) + " KB") : "--";
+		auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(item.mtime - ft_now + sys_now);
 		std::time_t cftime = std::chrono::system_clock::to_time_t(sctp);
 		char time_buf[64];
 		std::strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M", std::localtime(&cftime));
@@ -3871,7 +3877,10 @@ int main(int argc, char* argv[]) {
 						auto* app_ptr = static_cast<AppState*>(td);
 						app_ptr->thumb_refresh_timer = 0;
 						TabContext* tab = get_active_tab(app_ptr);
-						if (tab) populate_directory(app_ptr, tab, tab->current_path);
+						if (tab) {
+							invalidate_dir_cache_for_path(app_ptr, tab->current_path);
+							populate_directory(app_ptr, tab, tab->current_path);
+						}
 						return G_SOURCE_REMOVE;
 					}, a);
 				}
