@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <functional>
+#include <memory>
 
 namespace fs = std::filesystem;
 
@@ -22,10 +23,14 @@ struct SearchResultItem {
 
 class RecursiveSearchEngine {
 public:
-	std::atomic<uint64_t> generation{0};
+	std::shared_ptr<std::atomic<uint64_t>> generation = std::make_shared<std::atomic<uint64_t>>(0);
+
+	~RecursiveSearchEngine() {
+		cancel();
+	}
 
 	void cancel() {
-		generation.fetch_add(1);
+		generation->fetch_add(1);
 	}
 
 	void start_search(
@@ -34,12 +39,13 @@ public:
 		bool show_hidden,
 		std::function<void(uint64_t gen, std::vector<SearchResultItem> results)> on_done
 	) {
-		uint64_t my_gen = generation.fetch_add(1) + 1;
+		auto gen_ptr = generation;
+		uint64_t my_gen = gen_ptr->fetch_add(1) + 1;
 
 		std::string q_low = query;
 		std::transform(q_low.begin(), q_low.end(), q_low.begin(), [](unsigned char c) { return std::tolower(c); });
 
-		std::thread([this, my_gen, root_dir, q_low, show_hidden, on_done = std::move(on_done)]() mutable {
+		std::thread([gen_ptr, my_gen, root_dir, q_low, show_hidden, on_done = std::move(on_done)]() mutable {
 			std::vector<SearchResultItem> found;
 			found.reserve(256);
 
@@ -52,7 +58,13 @@ public:
 				);
 				for (; it != fs::recursive_directory_iterator(); it.increment(ec)) {
 					if (ec) { ec.clear(); continue; }
-					if (generation.load() != my_gen) return;
+					if (gen_ptr->load() != my_gen) return;
+
+					std::string full_s = it->path().string();
+					if (full_s == "/proc" || full_s == "/sys" || full_s == "/dev" || full_s == "/run") {
+						it.disable_recursion_pending();
+						continue;
+					}
 
 					std::string fname = it->path().filename().string();
 					if (!show_hidden && !fname.empty() && fname[0] == '.') {
@@ -83,19 +95,19 @@ public:
 				}
 			}
 
-			if (generation.load() != my_gen) return;
+			if (gen_ptr->load() != my_gen) return;
 
 			struct MainPayload {
-				RecursiveSearchEngine* self;
+				std::shared_ptr<std::atomic<uint64_t>> gen_ptr;
 				uint64_t gen;
 				std::vector<SearchResultItem> results;
 				std::function<void(uint64_t, std::vector<SearchResultItem>)> cb;
 			};
 
-			auto* payload = new MainPayload{this, my_gen, std::move(found), std::move(on_done)};
+			auto* payload = new MainPayload{gen_ptr, my_gen, std::move(found), std::move(on_done)};
 			g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
 				auto* p = static_cast<MainPayload*>(d);
-				if (p->self->generation.load() == p->gen && p->cb) {
+				if (p->gen_ptr->load() == p->gen && p->cb) {
 					p->cb(p->gen, std::move(p->results));
 				}
 				delete p;
