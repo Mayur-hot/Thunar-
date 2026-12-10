@@ -96,6 +96,7 @@ static fs::path make_unique_renamed_path(const fs::path& dst) {
 class FileTransferManager {
 public:
 	std::function<void()> on_batch_finished;
+	std::atomic<int> debug_throttle_kbps{0}; // 0 = disabled (full speed), 1..1024 = KB/s cap
 
 	void enqueue(GtkWindow* parent, const std::vector<std::string>& sources, const std::string& dest_dir, bool is_move) {
 		if (sources.empty() || dest_dir.empty()) return;
@@ -681,12 +682,24 @@ private:
 						break;
 					}
 
-					in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+					int cap_kbps = debug_throttle_kbps.load();
+					std::streamsize max_read = static_cast<std::streamsize>(buffer.size());
+					if (cap_kbps > 0) {
+						max_read = std::max<std::streamsize>(1024, std::min<std::streamsize>(max_read, (cap_kbps * 1024) / 10));
+					}
+					auto chunk_t0 = std::chrono::steady_clock::now();
+					in.read(buffer.data(), max_read);
 					std::streamsize got = in.gcount();
 					if (got > 0) {
 						if (!out.write(buffer.data(), got)) {
 							file_aborted = true;
 							break;
+						}
+						if (cap_kbps > 0) {
+							double target_sec = static_cast<double>(got) / (static_cast<double>(cap_kbps) * 1024.0);
+							auto wake_tp = chunk_t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(target_sec));
+							std::unique_lock<std::mutex> tlk(mtx_);
+							cv_.wait_until(tlk, wake_tp, [this] { return cancelled_.load() || shutdown_.load(); });
 						}
 						transferred_in_job += static_cast<uintmax_t>(got);
 
