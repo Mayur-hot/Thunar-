@@ -8,6 +8,8 @@
 #include <string>
 #include <unordered_set>
 #include <regex>
+#include <functional>
+#include <unistd.h>
 #include "thunarx_host.hpp"
 
 namespace fs = std::filesystem;
@@ -184,7 +186,7 @@ public:
 				if (mime.rfind("image/", 0) == 0 && act.image_files) ok = true;
 				else if (mime.rfind("audio/", 0) == 0 && act.audio_files) ok = true;
 				else if (mime.rfind("video/", 0) == 0 && act.video_files) ok = true;
-				else if ((mime.rfind("text/", 0) == 0 || mime == "application/json" || mime == "application/xml") && act.text_files) ok = true;
+				else if ((mime.rfind("text/", 0) == 0 || mime == "application/json" || mime == "application/xml" || mime == "application/x-shellscript") && act.text_files) ok = true;
 				else if (act.other_files) ok = true;
 				if (!ok) return false;
 			}
@@ -201,18 +203,19 @@ public:
 
 	static void execute_action(const UcaAction& act, const std::vector<std::string>& paths) {
 		if (paths.empty()) return;
+		std::error_code ec;
 		std::string cmd = act.command;
 
 		std::string first_f = shell_quote(paths[0]);
 		std::string first_n = shell_quote(fs::path(paths[0]).filename().string());
-		std::string first_d = shell_quote(fs::is_directory(paths[0]) ? paths[0] : fs::path(paths[0]).parent_path().string());
+		std::string first_d = shell_quote(fs::is_directory(paths[0], ec) ? paths[0] : fs::path(paths[0]).parent_path().string());
 
 		std::string all_F, all_N, all_D;
 		for (size_t i = 0; i < paths.size(); ++i) {
 			if (i > 0) { all_F += " "; all_N += " "; all_D += " "; }
 			all_F += shell_quote(paths[i]);
 			all_N += shell_quote(fs::path(paths[i]).filename().string());
-			all_D += shell_quote(fs::is_directory(paths[i]) ? paths[i] : fs::path(paths[i]).parent_path().string());
+			all_D += shell_quote(fs::is_directory(paths[i], ec) ? paths[i] : fs::path(paths[i]).parent_path().string());
 		}
 
 		auto rep = [&](const std::string& k, const std::string& v) {
@@ -230,7 +233,7 @@ public:
 		rep("%D", all_D);
 		rep("%d", first_d);
 
-		std::string work_dir = fs::is_directory(paths[0]) ? paths[0] : fs::path(paths[0]).parent_path().string();
+		std::string work_dir = fs::is_directory(paths[0], ec) ? paths[0] : fs::path(paths[0]).parent_path().string();
 		gchar** argv = nullptr;
 		if (g_shell_parse_argv(cmd.c_str(), nullptr, &argv, nullptr)) {
 			g_spawn_async(work_dir.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
@@ -348,6 +351,7 @@ static void on_add_uca_clicked(GtkButton*, gpointer d) {
 		a.icon = gtk_entry_get_text(GTK_ENTRY(e_icon));
 		a.command = gtk_entry_get_text(GTK_ENTRY(e_cmd));
 		a.patterns = gtk_entry_get_text(GTK_ENTRY(e_pat));
+		if (a.patterns.empty()) a.patterns = "*";
 		a.unique_id = std::to_string(g_get_real_time());
 		a.directories = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(chk_dir));
 		a.text_files = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(chk_txt));
@@ -496,12 +500,12 @@ static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 			GtkWidget* chk = gtk_check_button_new_with_label(fname.c_str());
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk), pcfg->is_enabled(fname));
 			auto* data = new std::pair<PluginConfigManager*, std::string>(pcfg, fname);
-			g_signal_connect(chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+			g_signal_connect_data(chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 				auto* p = static_cast<std::pair<PluginConfigManager*, std::string>*>(d);
 				if (gtk_toggle_button_get_active(b)) p->first->disabled_plugins.erase(p->second);
 				else p->first->disabled_plugins.insert(p->second);
 				p->first->save();
-			})), data);
+			})), data, [](gpointer d, GClosure*) { delete static_cast<std::pair<PluginConfigManager*, std::string>*>(d); }, static_cast<GConnectFlags>(0));
 			gtk_list_box_insert(GTK_LIST_BOX(plug_list), chk, -1);
 		}
 	}
@@ -516,6 +520,7 @@ static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 	auto* sctx = new SettingsDialogCtx{host, pcfg, uca, nullptr, nullptr, GTK_WINDOW(dialog)};
 	sctx->uca_store = gtk_list_store_new(4, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_INT);
 	sctx->uca_tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(sctx->uca_store));
+	g_object_unref(sctx->uca_store);
 	GtkCellRenderer* rend = gtk_cell_renderer_text_new();
 	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->uca_tree), -1, "Action Name", rend, "text", 0, nullptr);
 	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->uca_tree), -1, "Command", rend, "text", 1, nullptr);
