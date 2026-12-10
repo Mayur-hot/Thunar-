@@ -2,6 +2,7 @@
 #include <gio/gio.h>
 #include <filesystem>
 #include <vector>
+#include <list>
 #include <string>
 #include <sstream>
 #include <chrono>
@@ -88,6 +89,13 @@ struct AppState {
 	std::string pattern_filter;
 	std::unordered_set<std::string> queued_thumbs;
 	guint thumb_refresh_timer = 0;
+
+	struct DirCacheEntry {
+		std::string key;
+		std::string path;
+		GtkListStore* store = nullptr;
+	};
+	std::list<DirCacheEntry> dir_cache;
 };
 
 struct RubberBandState {
@@ -357,6 +365,8 @@ static void empty_trash_bin(AppState* app) {
 	if (tab) populate_directory(app, tab, tab->current_path);
 }
 
+static void invalidate_dir_cache_for_path(AppState* app, const std::string& path);
+
 static void attach_directory_monitor(AppState* app, TabContext* tab, const std::string& path) {
 	if (tab->monitor_timer != 0) {
 		g_source_remove(tab->monitor_timer);
@@ -382,6 +392,7 @@ static void attach_directory_monitor(AppState* app, TabContext* tab, const std::
 					p->second->monitor_timer = g_timeout_add(200, +[](gpointer td) -> gboolean {
 						auto* pr = static_cast<std::pair<AppState*, TabContext*>*>(td);
 						pr->second->monitor_timer = 0;
+						invalidate_dir_cache_for_path(pr->first, pr->second->current_path);
 						populate_directory(pr->first, pr->second, pr->second->current_path);
 						update_trash_sidebar_icon(pr->first);
 						return G_SOURCE_REMOVE;
@@ -725,6 +736,79 @@ static void queue_tumbler_thumbnails_batch(AppState* app, const std::vector<std:
 	for (gchar* u : uri_ptrs) g_free(u);
 }
 
+static std::string make_dir_cache_key(AppState* app, const std::string& path) {
+	std::ostringstream oss;
+	oss << path << "|" << static_cast<int>(app->sort_field) << "|" << app->sort_ascending
+	    << "|" << app->config.show_hidden << "|" << app->config.icon_size
+	    << "|" << app->show_thumbnails << "|" << app->search_query << "|" << app->pattern_filter;
+	return oss.str();
+}
+
+static void trim_dir_cache(AppState* app) {
+	if (!app) return;
+	size_t max_sz = static_cast<size_t>(std::max(0, app->config.dir_cache_max));
+	while (app->dir_cache.size() > max_sz) {
+		if (app->dir_cache.back().store) g_object_unref(app->dir_cache.back().store);
+		app->dir_cache.pop_back();
+	}
+}
+
+static void invalidate_dir_cache_for_path(AppState* app, const std::string& path) {
+	if (!app || path.empty()) return;
+	for (auto it = app->dir_cache.begin(); it != app->dir_cache.end(); ) {
+		if (it->path == path) {
+			if (it->store) g_object_unref(it->store);
+			it = app->dir_cache.erase(it);
+		} else {
+			++it;
+		}
+	}
+}
+
+static GtkListStore* take_cached_dir_store(AppState* app, const std::string& key) {
+	for (auto it = app->dir_cache.begin(); it != app->dir_cache.end(); ++it) {
+		if (it->key == key) {
+			GtkListStore* st = it->store;
+			if (it != app->dir_cache.begin()) {
+				app->dir_cache.splice(app->dir_cache.begin(), app->dir_cache, it);
+			}
+			return st;
+		}
+	}
+	return nullptr;
+}
+
+static void put_cached_dir_store(AppState* app, const std::string& key, const std::string& path, GtkListStore* store) {
+	if (!app || !store) return;
+	if (app->config.dir_cache_max <= 0) {
+		trim_dir_cache(app);
+		return;
+	}
+	for (auto it = app->dir_cache.begin(); it != app->dir_cache.end(); ) {
+		if (it->key == key) {
+			if (it->store && it->store != store) g_object_unref(it->store);
+			it = app->dir_cache.erase(it);
+		} else {
+			++it;
+		}
+	}
+	g_object_ref(store);
+	app->dir_cache.push_front({key, path, store});
+	trim_dir_cache(app);
+}
+
+static void bind_store_to_tab(TabContext* tab, GtkListStore* new_store) {
+	if (!tab || !new_store) return;
+	if (tab->store != new_store) {
+		g_object_ref(new_store);
+		if (tab->store) g_object_unref(tab->store);
+		tab->store = new_store;
+	}
+	gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), GTK_TREE_MODEL(tab->store));
+	gtk_icon_view_set_model(GTK_ICON_VIEW(tab->compact_view), GTK_TREE_MODEL(tab->store));
+	gtk_tree_view_set_model(GTK_TREE_VIEW(tab->tree_view), GTK_TREE_MODEL(tab->store));
+}
+
 void populate_directory(AppState* app, TabContext* tab, const std::string& path) {
 	if (path == "trash:///") {
 		if (tab->current_path != path || !tab->dir_monitor) {
@@ -757,7 +841,26 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	} else {
 		app->search_engine.cancel();
 	}
-	gtk_list_store_clear(tab->store);
+
+	std::string cache_key = make_dir_cache_key(app, path);
+	if (app->config.dir_cache_max > 0) {
+		if (GtkListStore* cached_st = take_cached_dir_store(app, cache_key)) {
+			bind_store_to_tab(tab, cached_st);
+			std::string tab_title = fs::path(path).filename().string();
+			if (tab_title.empty()) tab_title = "/";
+			GtkWidget* tab_hdr = gtk_notebook_get_tab_label(GTK_NOTEBOOK(gtk_widget_get_parent(tab->stack) ? gtk_widget_get_parent(tab->stack) : app->notebook), tab->stack);
+			if (tab_hdr && GTK_IS_EVENT_BOX(tab_hdr)) {
+				GtkWidget* hbox = gtk_bin_get_child(GTK_BIN(tab_hdr));
+				GList* children = gtk_container_get_children(GTK_CONTAINER(hbox));
+				if (children) { gtk_label_set_text(GTK_LABEL(children->data), tab_title.c_str()); g_list_free(children); }
+			}
+			return;
+		}
+	}
+
+	GtkListStore* fresh_store = gtk_list_store_new(NUM_COLS, GDK_TYPE_PIXBUF, GDK_TYPE_PIXBUF, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_BOOLEAN, G_TYPE_UINT64);
+	if (tab->store) g_object_unref(tab->store);
+	tab->store = fresh_store;
 	GtkIconTheme* theme = gtk_icon_theme_get_default();
 
 	std::vector<fs::directory_entry> entries;
@@ -938,6 +1041,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), GTK_TREE_MODEL(tab->store));
 	gtk_icon_view_set_model(GTK_ICON_VIEW(tab->compact_view), GTK_TREE_MODEL(tab->store));
 	gtk_tree_view_set_model(GTK_TREE_VIEW(tab->tree_view), GTK_TREE_MODEL(tab->store));
+	put_cached_dir_store(app, cache_key, path, tab->store);
 
 	std::string tab_title = fs::path(path).filename().string();
 	if (tab_title.empty()) tab_title = "/";
@@ -2395,6 +2499,7 @@ static void close_tab_widget(AppState* app, GtkWidget* page_widget) {
         if (tab && tab->monitor_timer != 0) g_source_remove(tab->monitor_timer);
         if (tab && tab->dir_monitor) { g_file_monitor_cancel(tab->dir_monitor); g_object_unref(tab->dir_monitor); }
         gtk_notebook_remove_page(GTK_NOTEBOOK(parent_nb), idx);
+        if (tab && tab->store) g_object_unref(tab->store);
         delete tab;
         if (gtk_notebook_get_n_pages(GTK_NOTEBOOK(parent_nb)) == 0) {
             if (parent_nb == app->secondary_notebook) {
@@ -3474,9 +3579,9 @@ int main(int argc, char* argv[]) {
 	AppState app;
 	app.transfer_mgr.on_batch_finished = [&app]() {
 		TabContext* t1 = get_tab_for_notebook(GTK_NOTEBOOK(app.notebook));
-		if (t1) populate_directory(&app, t1, t1->current_path);
+		if (t1) { invalidate_dir_cache_for_path(&app, t1->current_path); populate_directory(&app, t1, t1->current_path); }
 		TabContext* t2 = get_tab_for_notebook(GTK_NOTEBOOK(app.secondary_notebook));
-		if (t2) populate_directory(&app, t2, t2->current_path);
+		if (t2) { invalidate_dir_cache_for_path(&app, t2->current_path); populate_directory(&app, t2, t2->current_path); }
 	};
 	app.config.load();
 	app.bookmark_mgr.load();
@@ -3603,6 +3708,7 @@ int main(int argc, char* argv[]) {
 	g_signal_connect(settings_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		show_plugins_and_uca_dialog(GTK_WINDOW(a->window), &a->thunarx_host, &a->plugin_cfg, &a->uca_mgr, &a->config, [a]() {
+			trim_dir_cache(a);
 			refresh_sidebar(a);
 			TabContext* t = get_active_tab(a);
 			if (t) sync_sidebar_selection(a, t->current_path);
@@ -3793,5 +3899,7 @@ int main(int argc, char* argv[]) {
 	gtk_widget_show_all(app.window);
 	gtk_main();
 	app.transfer_mgr.on_batch_finished = nullptr;
+	app.config.dir_cache_max = 0;
+	trim_dir_cache(&app);
 	return 0;
 }

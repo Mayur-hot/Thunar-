@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <algorithm>
 #include <vector>
 #include <fstream>
 #include <iostream>
@@ -20,6 +21,7 @@ struct ThunarConfig {
 	int window_y = -1;
 	bool window_maximized = false;
 	int separator_position = 200;
+	int dir_cache_max = 5;
 
 	static std::string query_xfconf(const std::string& prop) {
 		std::string cmd = "xfconf-query -c thunar -p " + prop + " 2>/dev/null";
@@ -88,6 +90,8 @@ struct ThunarConfig {
 			try { if (!sep_str.empty()) separator_position = std::max(100, std::stoi(sep_str)); } catch (...) {}
 			try { if (!x_str.empty()) window_x = std::stoi(x_str); } catch (...) {}
 			try { if (!y_str.empty()) window_y = std::stoi(y_str); } catch (...) {}
+			std::string cache_str = query_xfconf("/misc-dir-cache-max");
+			try { if (!cache_str.empty()) dir_cache_max = std::clamp(std::stoi(cache_str), 0, 50); } catch (...) {}
 		}
 
 		const char* home = std::getenv("HOME");
