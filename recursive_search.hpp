@@ -10,6 +10,8 @@
 #include <cctype>
 #include <functional>
 #include <memory>
+#include <unordered_set>
+#include <sys/stat.h>
 
 namespace fs = std::filesystem;
 
@@ -37,6 +39,8 @@ public:
 		const std::string& root_dir,
 		const std::string& query,
 		bool show_hidden,
+		bool include_files,
+		bool include_dirs,
 		std::function<void(uint64_t gen, std::vector<SearchResultItem> results)> on_done
 	) {
 		auto gen_ptr = generation;
@@ -45,17 +49,20 @@ public:
 		std::string q_low = query;
 		std::transform(q_low.begin(), q_low.end(), q_low.begin(), [](unsigned char c) { return std::tolower(c); });
 
-		std::thread([gen_ptr, my_gen, root_dir, q_low, show_hidden, on_done = std::move(on_done)]() mutable {
+		std::thread([gen_ptr, my_gen, root_dir, q_low, show_hidden, include_files, include_dirs, on_done = std::move(on_done)]() mutable {
 			std::vector<SearchResultItem> found;
 			found.reserve(256);
 
 			std::error_code ec;
-			if (fs::exists(root_dir, ec) && fs::is_directory(root_dir, ec)) {
-				auto it = fs::recursive_directory_iterator(
-					root_dir,
-					fs::directory_options::skip_permission_denied,
-					ec
-				);
+			if ((include_files || include_dirs) && fs::exists(root_dir, ec) && fs::is_directory(root_dir, ec)) {
+				std::unordered_set<uint64_t> visited_dirs;
+				struct stat root_st{};
+				if (stat(root_dir.c_str(), &root_st) == 0) {
+					visited_dirs.insert((static_cast<uint64_t>(root_st.st_dev) << 32) ^ static_cast<uint64_t>(root_st.st_ino));
+				}
+
+				auto opts = fs::directory_options::skip_permission_denied | fs::directory_options::follow_directory_symlink;
+				auto it = fs::recursive_directory_iterator(root_dir, opts, ec);
 				for (; it != fs::recursive_directory_iterator(); it.increment(ec)) {
 					if (ec) { ec.clear(); continue; }
 					if (gen_ptr->load() != my_gen) return;
@@ -66,11 +73,26 @@ public:
 						continue;
 					}
 
+					bool is_d = it->is_directory(ec);
+					ec.clear();
+					if (is_d) {
+						struct stat dst{};
+						if (stat(full_s.c_str(), &dst) == 0) {
+							uint64_t key = (static_cast<uint64_t>(dst.st_dev) << 32) ^ static_cast<uint64_t>(dst.st_ino);
+							if (!visited_dirs.insert(key).second) {
+								it.disable_recursion_pending();
+								continue;
+							}
+						}
+					}
+
 					std::string fname = it->path().filename().string();
 					if (!show_hidden && !fname.empty() && fname[0] == '.') {
-						if (it->is_directory(ec)) it.disable_recursion_pending();
+						if (is_d) it.disable_recursion_pending();
 						continue;
 					}
+
+					if ((is_d && !include_dirs) || (!is_d && !include_files)) continue;
 
 					std::string fname_low = fname;
 					std::transform(fname_low.begin(), fname_low.end(), fname_low.begin(), [](unsigned char c) { return std::tolower(c); });
@@ -81,16 +103,13 @@ public:
 						: (fname_low.find(q_low) != std::string::npos);
 
 					if (matched) {
-						auto st = it->symlink_status(ec);
-						bool is_d = (!ec && st.type() == fs::file_type::directory);
-						bool is_reg = (!ec && st.type() == fs::file_type::regular);
-						uintmax_t sz = is_reg ? it->file_size(ec) : 0;
+						uintmax_t sz = (!is_d && it->is_regular_file(ec)) ? it->file_size(ec) : 0;
 						if (ec) { sz = 0; ec.clear(); }
 						auto mt = it->last_write_time(ec);
 						if (ec) ec.clear();
 
-						found.push_back({fname, it->path().string(), is_d, sz, mt});
-						if (found.size() >= 1500) break; // Safety cap to keep UI instant
+						found.push_back({fname, full_s, is_d, sz, mt});
+						if (found.size() >= 1500) break;
 					}
 				}
 			}
