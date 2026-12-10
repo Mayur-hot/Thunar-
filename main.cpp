@@ -797,6 +797,27 @@ static void put_cached_dir_store(AppState* app, const std::string& key, const st
 	trim_dir_cache(app);
 }
 
+static void sync_active_view_model(TabContext* tab) {
+	if (!tab || !tab->store) return;
+	const char* vis = gtk_stack_get_visible_child_name(GTK_STACK(tab->stack));
+	std::string vname = vis ? vis : "icon";
+	GtkTreeModel* mdl = GTK_TREE_MODEL(tab->store);
+
+	if (vname == "details") {
+		gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), nullptr);
+		gtk_icon_view_set_model(GTK_ICON_VIEW(tab->compact_view), nullptr);
+		gtk_tree_view_set_model(GTK_TREE_VIEW(tab->tree_view), mdl);
+	} else if (vname == "compact") {
+		gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), nullptr);
+		gtk_tree_view_set_model(GTK_TREE_VIEW(tab->tree_view), nullptr);
+		gtk_icon_view_set_model(GTK_ICON_VIEW(tab->compact_view), mdl);
+	} else {
+		gtk_icon_view_set_model(GTK_ICON_VIEW(tab->compact_view), nullptr);
+		gtk_tree_view_set_model(GTK_TREE_VIEW(tab->tree_view), nullptr);
+		gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), mdl);
+	}
+}
+
 static void bind_store_to_tab(TabContext* tab, GtkListStore* new_store) {
 	if (!tab || !new_store) return;
 	if (tab->store != new_store) {
@@ -804,9 +825,7 @@ static void bind_store_to_tab(TabContext* tab, GtkListStore* new_store) {
 		if (tab->store) g_object_unref(tab->store);
 		tab->store = new_store;
 	}
-	gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), GTK_TREE_MODEL(tab->store));
-	gtk_icon_view_set_model(GTK_ICON_VIEW(tab->compact_view), GTK_TREE_MODEL(tab->store));
-	gtk_tree_view_set_model(GTK_TREE_VIEW(tab->tree_view), GTK_TREE_MODEL(tab->store));
+	sync_active_view_model(tab);
 }
 
 void populate_directory(AppState* app, TabContext* tab, const std::string& path) {
@@ -1044,9 +1063,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	}
 	if (!thumb_batch.empty()) queue_tumbler_thumbnails_batch(app, thumb_batch);
 
-	gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), GTK_TREE_MODEL(tab->store));
-	gtk_icon_view_set_model(GTK_ICON_VIEW(tab->compact_view), GTK_TREE_MODEL(tab->store));
-	gtk_tree_view_set_model(GTK_TREE_VIEW(tab->tree_view), GTK_TREE_MODEL(tab->store));
+	sync_active_view_model(tab);
 	put_cached_dir_store(app, cache_key, path, tab->store);
 
 	std::string tab_title = fs::path(path).filename().string();
@@ -2734,9 +2751,21 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 	gtk_tree_view_column_add_attribute(name_col, pix_renderer, "pixbuf", COL_SMALL_PIXBUF);
 	gtk_tree_view_column_pack_start(name_col, text_renderer, TRUE);
 	gtk_tree_view_column_add_attribute(name_col, text_renderer, "text", COL_NAME);
+	gtk_tree_view_column_set_sizing(name_col, GTK_TREE_VIEW_COLUMN_FIXED);
+	gtk_tree_view_column_set_min_width(name_col, 240);
 	gtk_tree_view_append_column(GTK_TREE_VIEW(tab->tree_view), name_col);
-	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(tab->tree_view), -1, "Size", text_renderer, "text", COL_SIZE_STR, nullptr);
-	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(tab->tree_view), -1, "Date Modified", text_renderer, "text", COL_DATE_STR, nullptr);
+
+	GtkTreeViewColumn* size_col = gtk_tree_view_column_new_with_attributes("Size", text_renderer, "text", COL_SIZE_STR, nullptr);
+	gtk_tree_view_column_set_sizing(size_col, GTK_TREE_VIEW_COLUMN_FIXED);
+	gtk_tree_view_column_set_fixed_width(size_col, 100);
+	gtk_tree_view_append_column(GTK_TREE_VIEW(tab->tree_view), size_col);
+
+	GtkTreeViewColumn* date_col = gtk_tree_view_column_new_with_attributes("Date Modified", text_renderer, "text", COL_DATE_STR, nullptr);
+	gtk_tree_view_column_set_sizing(date_col, GTK_TREE_VIEW_COLUMN_FIXED);
+	gtk_tree_view_column_set_fixed_width(date_col, 160);
+	gtk_tree_view_append_column(GTK_TREE_VIEW(tab->tree_view), date_col);
+
+	gtk_tree_view_set_fixed_height_mode(GTK_TREE_VIEW(tab->tree_view), TRUE);
 	tab->list_scroll = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_container_add(GTK_CONTAINER(tab->list_scroll), tab->tree_view);
 
@@ -3475,6 +3504,7 @@ static void set_active_view_mode(AppState* app, const std::string& mode) {
 	TabContext* tab = get_active_tab(app);
 	if (tab) {
 		gtk_stack_set_visible_child_name(GTK_STACK(tab->stack), mode.c_str());
+		sync_active_view_model(tab);
 	}
 
 	if (app->view_menu_btn) {
