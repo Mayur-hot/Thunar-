@@ -499,13 +499,18 @@ static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 			std::string fname = entry.path().filename().string();
 			GtkWidget* chk = gtk_check_button_new_with_label(fname.c_str());
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk), pcfg->is_enabled(fname));
-			auto* data = new std::pair<PluginConfigManager*, std::string>(pcfg, fname);
+			struct PlugToggleData { ThunarxHost* host; PluginConfigManager* pcfg; std::string fname; };
+			auto* data = new PlugToggleData{host, pcfg, fname};
 			g_signal_connect_data(chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
-				auto* p = static_cast<std::pair<PluginConfigManager*, std::string>*>(d);
-				if (gtk_toggle_button_get_active(b)) p->first->disabled_plugins.erase(p->second);
-				else p->first->disabled_plugins.insert(p->second);
-				p->first->save();
-			})), data, [](gpointer d, GClosure*) { delete static_cast<std::pair<PluginConfigManager*, std::string>*>(d); }, static_cast<GConnectFlags>(0));
+				auto* p = static_cast<PlugToggleData*>(d);
+				bool en = gtk_toggle_button_get_active(b);
+				if (en) p->pcfg->disabled_plugins.erase(p->fname);
+				else p->pcfg->disabled_plugins.insert(p->fname);
+				p->pcfg->save();
+				if (en && p->host && !p->host->last_dir.empty()) {
+					p->host->load_directory(p->host->last_dir, p->pcfg->disabled_plugins);
+				}
+			})), data, [](gpointer d, GClosure*) { delete static_cast<PlugToggleData*>(d); }, static_cast<GConnectFlags>(0));
 			gtk_list_box_insert(GTK_LIST_BOX(plug_list), chk, -1);
 		}
 	}
