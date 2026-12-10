@@ -98,6 +98,8 @@ struct AppState {
 		std::string key;
 		std::string path;
 		GtkListStore* store = nullptr;
+		GtkWidget* cached_view = nullptr;
+		std::string cached_mode;
 	};
 	std::list<DirCacheEntry> dir_cache;
 };
@@ -758,11 +760,25 @@ static std::string make_dir_cache_key(AppState* app, const std::string& path) {
 	return oss.str();
 }
 
+static void free_dir_cache_entry(AppState::DirCacheEntry& e) {
+	if (e.cached_view) {
+		if (gtk_widget_get_parent(e.cached_view)) {
+			gtk_container_remove(GTK_CONTAINER(gtk_widget_get_parent(e.cached_view)), e.cached_view);
+		}
+		g_object_unref(e.cached_view);
+		e.cached_view = nullptr;
+	}
+	if (e.store) {
+		g_object_unref(e.store);
+		e.store = nullptr;
+	}
+}
+
 static void trim_dir_cache(AppState* app) {
 	if (!app) return;
 	size_t max_sz = static_cast<size_t>(std::max(0, app->config.dir_cache_max));
 	while (app->dir_cache.size() > max_sz) {
-		if (app->dir_cache.back().store) g_object_unref(app->dir_cache.back().store);
+		free_dir_cache_entry(app->dir_cache.back());
 		app->dir_cache.pop_back();
 	}
 }
@@ -771,7 +787,7 @@ static void invalidate_dir_cache_for_path(AppState* app, const std::string& path
 	if (!app || path.empty()) return;
 	for (auto it = app->dir_cache.begin(); it != app->dir_cache.end(); ) {
 		if (it->path == path) {
-			if (it->store) g_object_unref(it->store);
+			free_dir_cache_entry(*it);
 			it = app->dir_cache.erase(it);
 		} else {
 			++it;
@@ -779,20 +795,19 @@ static void invalidate_dir_cache_for_path(AppState* app, const std::string& path
 	}
 }
 
-static GtkListStore* take_cached_dir_store(AppState* app, const std::string& key) {
+static AppState::DirCacheEntry* take_cached_dir_entry(AppState* app, const std::string& key) {
 	for (auto it = app->dir_cache.begin(); it != app->dir_cache.end(); ++it) {
 		if (it->key == key) {
-			GtkListStore* st = it->store;
 			if (it != app->dir_cache.begin()) {
 				app->dir_cache.splice(app->dir_cache.begin(), app->dir_cache, it);
 			}
-			return st;
+			return &app->dir_cache.front();
 		}
 	}
 	return nullptr;
 }
 
-static void put_cached_dir_store(AppState* app, const std::string& key, const std::string& path, GtkListStore* store) {
+static void put_cached_dir_store(AppState* app, const std::string& key, const std::string& path, GtkListStore* store, GtkWidget* view_widget = nullptr, const std::string& mode = "") {
 	if (!app || !store) return;
 	if (app->config.dir_cache_max <= 0) {
 		trim_dir_cache(app);
@@ -800,14 +815,15 @@ static void put_cached_dir_store(AppState* app, const std::string& key, const st
 	}
 	for (auto it = app->dir_cache.begin(); it != app->dir_cache.end(); ) {
 		if (it->key == key) {
-			if (it->store && it->store != store) g_object_unref(it->store);
+			free_dir_cache_entry(*it);
 			it = app->dir_cache.erase(it);
 		} else {
 			++it;
 		}
 	}
 	g_object_ref(store);
-	app->dir_cache.push_front({key, path, store});
+	if (view_widget) g_object_ref_sink(view_widget);
+	app->dir_cache.push_front({key, path, store, view_widget, mode});
 	trim_dir_cache(app);
 }
 
@@ -839,6 +855,23 @@ static void sync_active_view_model(TabContext* tab) {
 		if (gtk_icon_view_get_model(GTK_ICON_VIEW(tab->icon_view)) != mdl)
 			gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), mdl);
 	}
+}
+
+static GtkWidget* swap_scroll_child(GtkWidget* scroll, GtkWidget* new_child) {
+	if (!scroll || !new_child) return new_child;
+	GtkWidget* old_child = gtk_bin_get_child(GTK_BIN(scroll));
+	if (old_child == new_child) return new_child;
+	if (old_child) {
+		g_object_ref(old_child);
+		gtk_container_remove(GTK_CONTAINER(scroll), old_child);
+		g_object_unref(old_child);
+	}
+	if (gtk_widget_get_parent(new_child)) {
+		gtk_container_remove(GTK_CONTAINER(gtk_widget_get_parent(new_child)), new_child);
+	}
+	gtk_container_add(GTK_CONTAINER(scroll), new_child);
+	gtk_widget_show(new_child);
+	return new_child;
 }
 
 static void bind_store_to_tab(TabContext* tab, GtkListStore* new_store) {
@@ -886,12 +919,29 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 
 	std::string cache_key = make_dir_cache_key(app, path);
 	if (app->config.dir_cache_max > 0) {
-		if (GtkListStore* cached_st = take_cached_dir_store(app, cache_key)) {
+		if (AppState::DirCacheEntry* cached_ent = take_cached_dir_entry(app, cache_key)) {
 			auto hit_t0 = std::chrono::steady_clock::now();
-			bind_store_to_tab(tab, cached_st);
+			const char* vis = gtk_stack_get_visible_child_name(GTK_STACK(tab->stack));
+			std::string cur_mode = vis ? vis : "icon";
+			if (cached_ent->cached_view && cached_ent->cached_mode == cur_mode) {
+				if (tab->store != cached_ent->store) {
+					g_object_ref(cached_ent->store);
+					if (tab->store) g_object_unref(tab->store);
+					tab->store = cached_ent->store;
+				}
+				if (cur_mode == "icon") {
+					tab->icon_view = swap_scroll_child(tab->icon_scroll, cached_ent->cached_view);
+				} else if (cur_mode == "compact") {
+					tab->compact_view = swap_scroll_child(tab->compact_scroll, cached_ent->cached_view);
+				} else {
+					tab->tree_view = swap_scroll_child(tab->list_scroll, cached_ent->cached_view);
+				}
+			} else {
+				bind_store_to_tab(tab, cached_ent->store);
+			}
 			if (tab == get_active_tab(app) && app->statusbar) {
 				double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - hit_t0).count();
-				int n_items = gtk_tree_model_iter_n_children(GTK_TREE_MODEL(cached_st), nullptr);
+				int n_items = gtk_tree_model_iter_n_children(GTK_TREE_MODEL(cached_ent->store), nullptr);
 				gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
 				char sbuf[128];
 				snprintf(sbuf, sizeof(sbuf), "%d items  (instant cache hit: %.2f ms)", n_items, ms);
@@ -1100,7 +1150,10 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	if (!thumb_batch.empty()) queue_tumbler_thumbnails_batch(app, thumb_batch);
 
 	sync_active_view_model(tab);
-	put_cached_dir_store(app, cache_key, path, tab->store);
+	const char* vis_end = gtk_stack_get_visible_child_name(GTK_STACK(tab->stack));
+	std::string mode_end = vis_end ? vis_end : "icon";
+	GtkWidget* active_vw = (mode_end == "details") ? tab->tree_view : ((mode_end == "compact") ? tab->compact_view : tab->icon_view);
+	put_cached_dir_store(app, cache_key, path, tab->store, active_vw, mode_end);
 	if (tab == get_active_tab(app) && app->statusbar) {
 		double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - bench_start).count();
 		gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
