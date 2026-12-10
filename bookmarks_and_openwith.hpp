@@ -117,7 +117,14 @@ static void show_open_with_dialog(GtkWindow* parent, const std::vector<std::stri
 			for (const auto& p : paths) {
 				file_list = g_list_append(file_list, g_file_new_for_path(p.c_str()));
 			}
-			g_app_info_launch(app_info, file_list, nullptr, nullptr);
+			GError* err = nullptr;
+			if (!g_app_info_launch(app_info, file_list, nullptr, &err)) {
+				GtkWidget* msg = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK,
+					"Failed to launch application: %s", err ? err->message : "Unknown error");
+				gtk_dialog_run(GTK_DIALOG(msg));
+				gtk_widget_destroy(msg);
+				if (err) g_error_free(err);
+			}
 			g_list_free_full(file_list, g_object_unref);
 			g_object_unref(app_info);
 		}
