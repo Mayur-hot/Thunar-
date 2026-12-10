@@ -376,6 +376,10 @@ private:
 			double rem_bytes = (s.total_bytes > s.done_bytes) ? static_cast<double>(s.total_bytes - s.done_bytes) : 0.0;
 			double eta = (s.speed_bps > 1024.0) ? (rem_bytes / s.speed_bps) : 0.0;
 			stat_line = fmt_size(static_cast<uintmax_t>(s.speed_bps)) + "/s  •  " + fmt_eta(eta);
+			int cap_kb = debug_throttle_kbps.load();
+			if (cap_kb > 0) {
+				stat_line += "  [Capped from Debug: " + std::to_string(cap_kb) + " KB/s]";
+			}
 		}
 		gtk_label_set_text(GTK_LABEL(stats_lbl_), stat_line.c_str());
 		return G_SOURCE_CONTINUE;
