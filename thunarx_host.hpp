@@ -277,16 +277,16 @@ public:
 	std::vector<ThunarxRenamer*> renamers;
 	std::vector<std::string> renamer_files;
 	std::unordered_set<std::string> loaded_so_files;
-	const std::unordered_set<std::string>* disabled_ref = nullptr;
+	std::unordered_set<std::string> disabled_set;
 	std::string last_dir;
 
 	bool is_so_enabled(const std::string& so_name) const {
-		return !disabled_ref || disabled_ref->count(so_name) == 0;
+		return disabled_set.count(so_name) == 0;
 	}
 
 	void load_directory(const std::string& dir_path, const std::unordered_set<std::string>& disabled = {}) {
 		last_dir = dir_path;
-		disabled_ref = &disabled;
+		disabled_set = disabled;
 		std::error_code ec;
 		if (!fs::exists(dir_path, ec) || !fs::is_directory(dir_path, ec)) return;
 

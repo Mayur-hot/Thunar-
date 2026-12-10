@@ -47,10 +47,21 @@ inline std::string get_image_resolution(const std::string& path) {
 	if (buf[0] == 0xFF && buf[1] == 0xD8) {
 		f.seekg(2);
 		while (f) {
-			unsigned char marker[4];
-			f.read(reinterpret_cast<char*>(marker), 4);
-			if (f.gcount() < 4 || marker[0] != 0xFF) break;
-			if (marker[1] == 0xC0 || marker[1] == 0xC2) {
+			unsigned char b = 0;
+			do {
+				f.read(reinterpret_cast<char*>(&b), 1);
+			} while (f && b != 0xFF);
+			do {
+				f.read(reinterpret_cast<char*>(&b), 1);
+			} while (f && b == 0xFF);
+			if (!f || b == 0xD9 || b == 0xDA) break;
+			if (b == 0x01 || (b >= 0xD0 && b <= 0xD7)) continue;
+			unsigned char len_b[2];
+			f.read(reinterpret_cast<char*>(len_b), 2);
+			if (f.gcount() < 2) break;
+			uint16_t len = (static_cast<uint16_t>(len_b[0]) << 8) | len_b[1];
+			if (len < 2) break;
+			if (b == 0xC0 || b == 0xC2) {
 				unsigned char dim[5];
 				f.read(reinterpret_cast<char*>(dim), 5);
 				if (f.gcount() < 5) break;
@@ -58,8 +69,6 @@ inline std::string get_image_resolution(const std::string& path) {
 				uint16_t w = (static_cast<uint16_t>(dim[3]) << 8) | dim[4];
 				return std::to_string(w) + "x" + std::to_string(h);
 			}
-			uint16_t len = (marker[2] << 8) | marker[3];
-			if (len < 2) break;
 			f.seekg(len - 2, std::ios::cur);
 		}
 	}
@@ -99,10 +108,20 @@ inline std::string get_audio_duration(const std::string& path) {
 		}
 	}
 
-	f.seekg(0, std::ios::beg);
+	std::streamoff mp3_offset = 0;
+	const auto* uh0 = reinterpret_cast<const unsigned char*>(header);
+	if (std::strncmp(header, "ID3", 3) == 0) {
+		uint32_t tag_sz = ((static_cast<uint32_t>(uh0[6]) & 0x7F) << 21) |
+		                  ((static_cast<uint32_t>(uh0[7]) & 0x7F) << 14) |
+		                  ((static_cast<uint32_t>(uh0[8]) & 0x7F) << 7) |
+		                  (static_cast<uint32_t>(uh0[9]) & 0x7F);
+		mp3_offset = static_cast<std::streamoff>(10 + tag_sz);
+	}
+	f.seekg(mp3_offset, std::ios::beg);
 	unsigned char buf[4096];
 	f.read(reinterpret_cast<char*>(buf), sizeof(buf));
 	std::streamsize read_bytes = f.gcount();
+	std::streamoff audio_bytes = (file_size > mp3_offset) ? (file_size - mp3_offset) : file_size;
 
 	const int bitrates_v1_l3[16] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0};
 	for (std::streamsize i = 0; i < read_bytes - 4; ++i) {
@@ -112,7 +131,7 @@ inline std::string get_audio_duration(const std::string& path) {
 			int br_idx = (buf[i + 2] >> 4) & 0x0F;
 			if (version == 3 && layer == 1 && br_idx > 0 && br_idx < 15) {
 				int bitrate = bitrates_v1_l3[br_idx] * 1000;
-				int sec = static_cast<int>((file_size * 8) / bitrate);
+				int sec = static_cast<int>((audio_bytes * 8) / bitrate);
 				std::ostringstream oss;
 				oss << (sec / 60) << ":" << std::setw(2) << std::setfill('0') << (sec % 60);
 				return oss.str();

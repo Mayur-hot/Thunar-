@@ -2,6 +2,7 @@
 #include <string>
 #include <algorithm>
 #include <vector>
+#include <unordered_map>
 #include <fstream>
 #include <iostream>
 #include <filesystem>
@@ -24,6 +25,10 @@ struct ThunarConfig {
 	int dir_cache_max = 5;
 	bool debug_copy_throttle = false;
 	int debug_copy_kbps = 100;
+	bool col_show_type = false;
+	bool col_show_created = false;
+	bool col_show_perms = false;
+	bool col_show_owner = false;
 
 	static std::string query_xfconf(const std::string& prop) {
 		std::string cmd = "xfconf-query -c thunar -p " + prop + " 2>/dev/null";
@@ -48,58 +53,53 @@ struct ThunarConfig {
 	}
 
 	void load() {
-		// 1. Try live xfconf-query first
-		FILE* pipe = popen("xfconf-query -c thunar -p /last-show-hidden 2>/dev/null", "r");
+		std::unordered_map<std::string, std::string> props;
+		FILE* pipe = popen("xfconf-query -c thunar -l -v 2>/dev/null", "r");
 		if (pipe) {
-			char buf[64] = {0};
-			if (fgets(buf, sizeof(buf), pipe) != nullptr) {
-				std::string out(buf);
-				show_hidden = (out.find("true") != std::string::npos);
-				pclose(pipe);
-				goto load_view;
+			char buf[512] = {0};
+			while (fgets(buf, sizeof(buf), pipe) != nullptr) {
+				std::string line(buf);
+				while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+				if (line.empty() || line[0] != '/') continue;
+				size_t sp = line.find_first_of(" \t");
+				if (sp == std::string::npos) continue;
+				std::string key = line.substr(0, sp);
+				size_t val_start = line.find_first_not_of(" \t", sp);
+				std::string val = (val_start == std::string::npos) ? "" : line.substr(val_start);
+				props[std::move(key)] = std::move(val);
 			}
 			pclose(pipe);
 		}
 
-		// 2. Fallback to reading thunar.xml directly
-		{
-			const char* home = std::getenv("HOME");
-			if (!home) return;
-			fs::path cfg = fs::path(home) / ".config/xfce4/xfconf/xfce-perchannel-xml/thunar.xml";
-			if (!fs::exists(cfg)) return;
-			std::ifstream f(cfg);
-			std::string line;
-			while (std::getline(f, line)) {
-				if (line.find("last-show-hidden") != std::string::npos)
-					show_hidden = (line.find("true") != std::string::npos);
+		if (!props.empty()) {
+			auto get_p = [&](const std::string& k) -> std::string {
+				auto it = props.find(k);
+				return (it != props.end()) ? it->second : "";
+			};
+			if (auto v = get_p("/last-show-hidden"); !v.empty()) show_hidden = (v == "true");
+			if (auto v = get_p("/misc-show-unmounted-volumes"); !v.empty()) show_unmounted_volumes = (v == "true");
+			try { if (auto v = get_p("/last-window-width"); !v.empty()) window_width = std::max(400, std::stoi(v)); } catch (...) {}
+			try { if (auto v = get_p("/last-window-height"); !v.empty()) window_height = std::max(300, std::stoi(v)); } catch (...) {}
+			if (auto v = get_p("/last-window-maximized"); !v.empty()) window_maximized = (v == "true");
+			try { if (auto v = get_p("/last-separator-position"); !v.empty()) separator_position = std::max(100, std::stoi(v)); } catch (...) {}
+			try { if (auto v = get_p("/last-window-x"); !v.empty()) window_x = std::stoi(v); } catch (...) {}
+			try { if (auto v = get_p("/last-window-y"); !v.empty()) window_y = std::stoi(v); } catch (...) {}
+			try { if (auto v = get_p("/misc-dir-cache-max"); !v.empty()) dir_cache_max = std::clamp(std::stoi(v), 0, 50); } catch (...) {}
+			if (auto v = get_p("/misc-debug-copy-throttle"); !v.empty()) debug_copy_throttle = (v == "true");
+			try { if (auto v = get_p("/misc-debug-copy-kbps"); !v.empty()) debug_copy_kbps = std::clamp(std::stoi(v), 1, 1024); } catch (...) {}
+			if (auto v = get_p("/misc-col-type"); !v.empty()) col_show_type = (v == "true");
+			if (auto v = get_p("/misc-col-created"); !v.empty()) col_show_created = (v == "true");
+			if (auto v = get_p("/misc-col-perms"); !v.empty()) col_show_perms = (v == "true");
+			if (auto v = get_p("/misc-col-owner"); !v.empty()) col_show_owner = (v == "true");
+			if (auto v = get_p("/last-view"); !v.empty()) {
+				if (v == "ThunarDetailsView") view_mode = "details";
+				else if (v == "ThunarCompactView") view_mode = "compact";
+				else view_mode = "icon";
 			}
+			return;
 		}
 
-	load_view:
-		{
-			std::string unm_str = query_xfconf("/misc-show-unmounted-volumes");
-			if (!unm_str.empty()) show_unmounted_volumes = (unm_str == "true");
-			std::string w_str = query_xfconf("/last-window-width");
-			std::string h_str = query_xfconf("/last-window-height");
-			std::string max_str = query_xfconf("/last-window-maximized");
-			std::string sep_str = query_xfconf("/last-separator-position");
-			std::string x_str = query_xfconf("/last-window-x");
-			std::string y_str = query_xfconf("/last-window-y");
-
-			try { if (!w_str.empty()) window_width = std::max(400, std::stoi(w_str)); } catch (...) {}
-			try { if (!h_str.empty()) window_height = std::max(300, std::stoi(h_str)); } catch (...) {}
-			if (!max_str.empty()) window_maximized = (max_str == "true");
-			try { if (!sep_str.empty()) separator_position = std::max(100, std::stoi(sep_str)); } catch (...) {}
-			try { if (!x_str.empty()) window_x = std::stoi(x_str); } catch (...) {}
-			try { if (!y_str.empty()) window_y = std::stoi(y_str); } catch (...) {}
-			std::string cache_str = query_xfconf("/misc-dir-cache-max");
-			try { if (!cache_str.empty()) dir_cache_max = std::clamp(std::stoi(cache_str), 0, 50); } catch (...) {}
-			std::string dbg_en_str = query_xfconf("/misc-debug-copy-throttle");
-			if (!dbg_en_str.empty()) debug_copy_throttle = (dbg_en_str == "true");
-			std::string dbg_kb_str = query_xfconf("/misc-debug-copy-kbps");
-			try { if (!dbg_kb_str.empty()) debug_copy_kbps = std::clamp(std::stoi(dbg_kb_str), 1, 1024); } catch (...) {}
-		}
-
+		// Fallback to reading thunar.xml directly if xfconfd is unavailable
 		const char* home = std::getenv("HOME");
 		if (!home) return;
 		fs::path cfg = fs::path(home) / ".config/xfce4/xfconf/xfce-perchannel-xml/thunar.xml";
@@ -107,6 +107,8 @@ struct ThunarConfig {
 		std::ifstream f(cfg);
 		std::string line;
 		while (std::getline(f, line)) {
+			if (line.find("last-show-hidden") != std::string::npos)
+				show_hidden = (line.find("true") != std::string::npos);
 			if (line.find("last-view") != std::string::npos) {
 				if (line.find("ThunarDetailsView") != std::string::npos) view_mode = "details";
 				else if (line.find("ThunarCompactView") != std::string::npos) view_mode = "compact";

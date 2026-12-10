@@ -14,6 +14,7 @@ namespace fs = std::filesystem;
 struct BulkRenameCtx {
 	std::vector<std::string> paths;
 	ThunarxHost* host;
+	std::vector<ThunarxRenamer*> active_renamers;
 	GtkNotebook* notebook;
 	GtkListStore* preview_store;
 	GtkWidget* search_entry;
@@ -53,8 +54,8 @@ static std::string apply_case_mode(const std::string& str, int mode) {
 
 static std::string compute_bulk_new_name(BulkRenameCtx* ctx, const fs::path& p, size_t index) {
 	int active_page = gtk_notebook_get_current_page(ctx->notebook);
-	if (active_page > 0 && ctx->host && static_cast<size_t>(active_page - 1) < ctx->host->renamers.size()) {
-		ThunarxRenamer* ren = ctx->host->renamers[active_page - 1];
+	if (active_page > 0 && static_cast<size_t>(active_page - 1) < ctx->active_renamers.size()) {
+		ThunarxRenamer* ren = ctx->active_renamers[active_page - 1];
 		ThunarxFileInfo* fi = cpp_thunarx_file_info_new(p.string());
 		std::string orig_full = p.filename().string();
 		gchar* res = thunarx_renamer_process(ren, fi, orig_full.c_str(), static_cast<guint>(index));
@@ -208,7 +209,10 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), grid, gtk_label_new("Pattern & Replace"));
 
 	if (host) {
-		for (auto* ren : host->renamers) {
+		for (size_t idx = 0; idx < host->renamers.size(); ++idx) {
+			if (idx < host->renamer_files.size() && !host->is_so_enabled(host->renamer_files[idx])) continue;
+			ThunarxRenamer* ren = host->renamers[idx];
+			ctx->active_renamers.push_back(ren);
 			const gchar* rname = thunarx_renamer_get_name(ren);
 			gtk_notebook_append_page(GTK_NOTEBOOK(notebook), GTK_WIDGET(ren), gtk_label_new(rname ? rname : "Plugin Renamer"));
 			g_signal_connect_swapped(ren, "changed", G_CALLBACK(refresh_bulk_preview), ctx);
@@ -278,12 +282,10 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 		}
 	}
 
-	if (host) {
-		for (auto* ren : host->renamers) {
-			g_signal_handlers_disconnect_by_data(ren, ctx);
-			GtkWidget* par = gtk_widget_get_parent(GTK_WIDGET(ren));
-			if (par) gtk_container_remove(GTK_CONTAINER(par), GTK_WIDGET(ren));
-		}
+	for (auto* ren : ctx->active_renamers) {
+		g_signal_handlers_disconnect_by_data(ren, ctx);
+		GtkWidget* par = gtk_widget_get_parent(GTK_WIDGET(ren));
+		if (par) gtk_container_remove(GTK_CONTAINER(par), GTK_WIDGET(ren));
 	}
 
 	gtk_widget_destroy(dialog);

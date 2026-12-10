@@ -24,6 +24,11 @@ public:
 		return fs::path(home ? home : "/tmp") / ".config/gtk-3.0/bookmarks";
 	}
 
+	static std::string normalize_path(std::string p) {
+		while (p.size() > 1 && p.back() == '/') p.pop_back();
+		return p;
+	}
+
 	void load() {
 		bookmarks.clear();
 		fs::path bm_file = get_bookmarks_file();
@@ -43,7 +48,7 @@ public:
 			if (uri.rfind("file://", 0) != 0) continue;
 			gchar* local_p = g_filename_from_uri(uri.c_str(), nullptr, nullptr);
 			if (!local_p) continue;
-			std::string path_str(local_p);
+			std::string path_str = normalize_path(local_p);
 			g_free(local_p);
 
 			if (custom_lbl.empty()) {
@@ -73,14 +78,16 @@ public:
 		}
 	}
 
-	bool has_bookmark(const std::string& path) const {
+	bool has_bookmark(const std::string& raw_path) const {
+		std::string path = normalize_path(raw_path);
 		for (const auto& b : bookmarks) {
 			if (b.path == path) return true;
 		}
 		return false;
 	}
 
-	bool add_bookmark(const std::string& path) {
+	bool add_bookmark(const std::string& raw_path) {
+		std::string path = normalize_path(raw_path);
 		if (path.empty() || path == "trash:///") return false;
 		std::error_code ec;
 		if (!fs::exists(path, ec) || !fs::is_directory(path, ec)) return false;
@@ -93,7 +100,8 @@ public:
 		return true;
 	}
 
-	bool remove_bookmark(const std::string& path) {
+	bool remove_bookmark(const std::string& raw_path) {
+		std::string path = normalize_path(raw_path);
 		auto it = std::remove_if(bookmarks.begin(), bookmarks.end(), [&](const BookmarkEntry& b) {
 			return b.path == path;
 		});

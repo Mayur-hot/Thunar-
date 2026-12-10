@@ -7,7 +7,7 @@
 #include <vector>
 #include <string>
 #include <unordered_set>
-#include <regex>
+#include <fnmatch.h>
 #include <functional>
 #include <unistd.h>
 #include "thunarx_host.hpp"
@@ -149,17 +149,7 @@ public:
 		std::string token;
 		while (std::getline(ss, token, ';')) {
 			if (token.empty()) continue;
-			std::string rx = "^";
-			for (char c : token) {
-				if (c == '*') rx += ".*";
-				else if (c == '?') rx += ".";
-				else if (std::string(".^$+()[]{}|\\").find(c) != std::string::npos) { rx += '\\'; rx += c; }
-				else rx += c;
-			}
-			rx += "$";
-			try {
-				if (std::regex_match(filename, std::regex(rx, std::regex_constants::icase))) return true;
-			} catch (...) {}
+			if (fnmatch(token.c_str(), filename.c_str(), FNM_CASEFOLD) == 0) return true;
 		}
 		return false;
 	}
