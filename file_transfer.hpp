@@ -394,18 +394,28 @@ private:
 			return G_SOURCE_REMOVE;
 		}, p1);
 
-		auto* req = new ConflictPromptReq();
-		req->parent = dialog_ ? GTK_WINDOW(dialog_) : pending_parent_;
+		struct InvokeData {
+			FileTransferManager* self;
+			std::shared_ptr<std::atomic<bool>> alive;
+			std::shared_ptr<ConflictPromptReq> req;
+		};
+		auto req = std::make_shared<ConflictPromptReq>();
 		req->src = src;
 		req->dst = dst;
+		auto* inv = new InvokeData{this, alive_, req};
 
 		g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
-			auto* r = static_cast<ConflictPromptReq*>(d);
+			std::unique_ptr<InvokeData> holder(static_cast<InvokeData*>(d));
+			auto r = holder->req;
+			GtkWindow* par = nullptr;
+			if (holder->alive->load()) {
+				par = holder->self->dialog_ ? GTK_WINDOW(holder->self->dialog_) : holder->self->pending_parent_;
+			}
 			bool is_dir = fs::is_directory(r->dst);
 
 			GtkWidget* dlg = gtk_dialog_new_with_buttons(
 				is_dir ? "Folder Already Exists" : "File Already Exists",
-				r->parent,
+				par,
 				GTK_DIALOG_MODAL,
 				"_Cancel", GTK_RESPONSE_CANCEL,
 				"_Skip", 1,
@@ -461,15 +471,15 @@ private:
 			}
 			r->done_cv.notify_one();
 			return G_SOURCE_REMOVE;
-		}, req);
+		}, inv);
 
 		{
 			std::lock_guard<std::mutex> lk(mtx_);
-			active_req_ = req;
+			active_req_ = req.get();
 		}
 		{
 			std::unique_lock<std::mutex> ulk(req->done_mtx);
-			req->done_cv.wait(ulk, [this, req] { return req->finished || shutdown_.load(); });
+			req->done_cv.wait(ulk, [this, &req] { return req->finished || shutdown_.load(); });
 		}
 		{
 			std::lock_guard<std::mutex> lk(mtx_);
@@ -480,7 +490,6 @@ private:
 		if (req->apply_to_all && res != ConflictAction::CANCEL) {
 			batch_policy = res;
 		}
-		delete req;
 		if (res != ConflictAction::CANCEL && !dialog_) {
 			auto* p2 = new std::pair<FileTransferManager*, std::shared_ptr<std::atomic<bool>>>(this, alive_);
 			g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
@@ -675,7 +684,10 @@ private:
 					in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
 					std::streamsize got = in.gcount();
 					if (got > 0) {
-						out.write(buffer.data(), got);
+						if (!out.write(buffer.data(), got)) {
+							file_aborted = true;
+							break;
+						}
 						transferred_in_job += static_cast<uintmax_t>(got);
 
 						auto now = std::chrono::steady_clock::now();
@@ -688,10 +700,12 @@ private:
 					}
 				}
 
+				out.flush();
+				bool write_ok = static_cast<bool>(out) && !in.bad();
 				in.close();
 				out.close();
 
-				if (file_aborted) {
+				if (file_aborted || !write_ok) {
 					fs::remove(active_dst, ec);
 					break;
 				}
