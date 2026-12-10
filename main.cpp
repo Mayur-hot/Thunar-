@@ -804,17 +804,26 @@ static void sync_active_view_model(TabContext* tab) {
 	GtkTreeModel* mdl = GTK_TREE_MODEL(tab->store);
 
 	if (vname == "details") {
-		gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), nullptr);
-		gtk_icon_view_set_model(GTK_ICON_VIEW(tab->compact_view), nullptr);
-		gtk_tree_view_set_model(GTK_TREE_VIEW(tab->tree_view), mdl);
+		if (gtk_icon_view_get_model(GTK_ICON_VIEW(tab->icon_view)) != nullptr)
+			gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), nullptr);
+		if (gtk_icon_view_get_model(GTK_ICON_VIEW(tab->compact_view)) != nullptr)
+			gtk_icon_view_set_model(GTK_ICON_VIEW(tab->compact_view), nullptr);
+		if (gtk_tree_view_get_model(GTK_TREE_VIEW(tab->tree_view)) != mdl)
+			gtk_tree_view_set_model(GTK_TREE_VIEW(tab->tree_view), mdl);
 	} else if (vname == "compact") {
-		gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), nullptr);
-		gtk_tree_view_set_model(GTK_TREE_VIEW(tab->tree_view), nullptr);
-		gtk_icon_view_set_model(GTK_ICON_VIEW(tab->compact_view), mdl);
+		if (gtk_icon_view_get_model(GTK_ICON_VIEW(tab->icon_view)) != nullptr)
+			gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), nullptr);
+		if (gtk_tree_view_get_model(GTK_TREE_VIEW(tab->tree_view)) != nullptr)
+			gtk_tree_view_set_model(GTK_TREE_VIEW(tab->tree_view), nullptr);
+		if (gtk_icon_view_get_model(GTK_ICON_VIEW(tab->compact_view)) != mdl)
+			gtk_icon_view_set_model(GTK_ICON_VIEW(tab->compact_view), mdl);
 	} else {
-		gtk_icon_view_set_model(GTK_ICON_VIEW(tab->compact_view), nullptr);
-		gtk_tree_view_set_model(GTK_TREE_VIEW(tab->tree_view), nullptr);
-		gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), mdl);
+		if (gtk_icon_view_get_model(GTK_ICON_VIEW(tab->compact_view)) != nullptr)
+			gtk_icon_view_set_model(GTK_ICON_VIEW(tab->compact_view), nullptr);
+		if (gtk_tree_view_get_model(GTK_TREE_VIEW(tab->tree_view)) != nullptr)
+			gtk_tree_view_set_model(GTK_TREE_VIEW(tab->tree_view), nullptr);
+		if (gtk_icon_view_get_model(GTK_ICON_VIEW(tab->icon_view)) != mdl)
+			gtk_icon_view_set_model(GTK_ICON_VIEW(tab->icon_view), mdl);
 	}
 }
 
@@ -864,7 +873,16 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	std::string cache_key = make_dir_cache_key(app, path);
 	if (app->config.dir_cache_max > 0) {
 		if (GtkListStore* cached_st = take_cached_dir_store(app, cache_key)) {
+			auto hit_t0 = std::chrono::steady_clock::now();
 			bind_store_to_tab(tab, cached_st);
+			if (tab == get_active_tab(app) && app->statusbar) {
+				double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - hit_t0).count();
+				int n_items = gtk_tree_model_iter_n_children(GTK_TREE_MODEL(cached_st), nullptr);
+				gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
+				char sbuf[128];
+				snprintf(sbuf, sizeof(sbuf), "%d items  (instant cache hit: %.2f ms)", n_items, ms);
+				gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, sbuf);
+			}
 			std::string tab_title = fs::path(path).filename().string();
 			if (tab_title.empty()) tab_title = "/";
 			GtkWidget* tab_hdr = gtk_notebook_get_tab_label(GTK_NOTEBOOK(gtk_widget_get_parent(tab->stack) ? gtk_widget_get_parent(tab->stack) : app->notebook), tab->stack);
@@ -989,6 +1007,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		return {lg, sm};
 	};
 
+	auto bench_start = std::chrono::steady_clock::now();
 	auto ft_now = fs::file_time_type::clock::now();
 	auto sys_now = std::chrono::system_clock::now();
 
@@ -1036,12 +1055,14 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		std::string size_str = item.size_ok ? (std::to_string(raw_sz / 1024) + " KB") : "--";
 		auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(item.mtime - ft_now + sys_now);
 		std::time_t cftime = std::chrono::system_clock::to_time_t(sctp);
-		char time_buf[64];
-		std::strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M", std::localtime(&cftime));
+		struct tm tm_res{};
+		localtime_r(&cftime, &tm_res);
+		char time_buf[32];
+		snprintf(time_buf, sizeof(time_buf), "%04d-%02d-%02d %02d:%02d",
+		         tm_res.tm_year + 1900, tm_res.tm_mon + 1, tm_res.tm_mday, tm_res.tm_hour, tm_res.tm_min);
 
 		GtkTreeIter iter;
-		gtk_list_store_append(tab->store, &iter);
-		gtk_list_store_set(tab->store, &iter,
+		gtk_list_store_insert_with_values(tab->store, &iter, -1,
 			COL_PIXBUF, pix,
 			COL_SMALL_PIXBUF, small_pix,
 			COL_NAME, name.c_str(),
@@ -1065,6 +1086,13 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 
 	sync_active_view_model(tab);
 	put_cached_dir_store(app, cache_key, path, tab->store);
+	if (tab == get_active_tab(app) && app->statusbar) {
+		double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - bench_start).count();
+		gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
+		char sbuf[128];
+		snprintf(sbuf, sizeof(sbuf), "%zu items  (loaded in %.1f ms)", entries.size(), ms);
+		gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, sbuf);
+	}
 
 	std::string tab_title = fs::path(path).filename().string();
 	if (tab_title.empty()) tab_title = "/";
