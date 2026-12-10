@@ -620,36 +620,76 @@ void update_addressbar(AppState* app, const std::string& path) {
 		segments.push_back({label, accum.string()});
 	}
 
-	for (size_t i = 0; i < segments.size(); ++i) {
-		GtkWidget* btn = gtk_button_new_with_label(segments[i].first.c_str());
+	auto make_crumb_btn = [&](size_t idx) -> GtkWidget* {
+		GtkWidget* btn = gtk_button_new_with_label(segments[idx].first.c_str());
 		gtk_button_set_relief(GTK_BUTTON(btn), GTK_RELIEF_NONE);
-		if (GtkWidget* blbl = gtk_bin_get_child(GTK_BIN(btn))) {
-			if (GTK_IS_LABEL(blbl)) {
-				gtk_label_set_ellipsize(GTK_LABEL(blbl), PANGO_ELLIPSIZE_MIDDLE);
-				gtk_label_set_max_width_chars(GTK_LABEL(blbl), 22);
-			}
-		}
-		if (i == 0) {
+		if (idx == 0) {
 			gtk_button_set_image(GTK_BUTTON(btn), gtk_image_new_from_icon_name("drive-harddisk-symbolic", GTK_ICON_SIZE_MENU));
 			gtk_button_set_always_show_image(GTK_BUTTON(btn), TRUE);
 		}
-		if (i + 1 == segments.size()) {
+		if (idx + 1 == segments.size()) {
 			GtkStyleContext* ctx = gtk_widget_get_style_context(btn);
 			gtk_style_context_add_class(ctx, "suggested-action");
 		}
-		auto* cd = new CrumbData{app, segments[i].second};
+		auto* cd = new CrumbData{app, segments[idx].second};
 		g_signal_connect_data(btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 			auto* c = static_cast<CrumbData*>(d);
 			TabContext* tab = get_active_tab(c->app);
 			if (tab) navigate_to(c->app, tab, c->path);
 			else create_new_tab(c->app, c->path);
 		})), cd, [](gpointer d, GClosure*) { delete static_cast<CrumbData*>(d); }, static_cast<GConnectFlags>(0));
-		gtk_box_pack_start(GTK_BOX(app->breadcrumb_box), btn, FALSE, FALSE, 0);
+		return btn;
+	};
 
-		if (i + 1 < segments.size()) {
-			GtkWidget* sep = gtk_label_new("›");
-			gtk_widget_set_opacity(sep, 0.55);
-			gtk_box_pack_start(GTK_BOX(app->breadcrumb_box), sep, FALSE, FALSE, 2);
+	auto add_sep = [&]() {
+		GtkWidget* sep = gtk_label_new("›");
+		gtk_widget_set_opacity(sep, 0.55);
+		gtk_box_pack_start(GTK_BOX(app->breadcrumb_box), sep, FALSE, FALSE, 2);
+	};
+
+	if (segments.size() <= 4) {
+		for (size_t i = 0; i < segments.size(); ++i) {
+			gtk_box_pack_start(GTK_BOX(app->breadcrumb_box), make_crumb_btn(i), FALSE, FALSE, 0);
+			if (i + 1 < segments.size()) add_sep();
+		}
+	} else {
+		// Show root segment, then clickable "..." menu for hidden ancestors, then the last 3 folders in full
+		gtk_box_pack_start(GTK_BOX(app->breadcrumb_box), make_crumb_btn(0), FALSE, FALSE, 0);
+		add_sep();
+
+		GtkWidget* overflow_btn = gtk_menu_button_new();
+		gtk_button_set_label(GTK_BUTTON(overflow_btn), "...");
+		gtk_button_set_relief(GTK_BUTTON(overflow_btn), GTK_RELIEF_NONE);
+		gtk_widget_set_tooltip_text(overflow_btn, "Show hidden parent folders");
+
+		GtkWidget* overflow_menu = gtk_menu_new();
+		size_t tail_start = segments.size() - 3;
+		for (size_t h = 1; h < tail_start; ++h) {
+			GtkWidget* mitem = gtk_menu_item_new();
+			GtkWidget* mbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+			gtk_box_pack_start(GTK_BOX(mbox), gtk_image_new_from_icon_name("folder-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
+			GtkWidget* mlbl = gtk_label_new(segments[h].first.c_str());
+			gtk_widget_set_halign(mlbl, GTK_ALIGN_START);
+			gtk_box_pack_start(GTK_BOX(mbox), mlbl, TRUE, TRUE, 0);
+			gtk_container_add(GTK_CONTAINER(mitem), mbox);
+
+			auto* cd = new CrumbData{app, segments[h].second};
+			g_signal_connect_data(mitem, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				auto* c = static_cast<CrumbData*>(d);
+				TabContext* tab = get_active_tab(c->app);
+				if (tab) navigate_to(c->app, tab, c->path);
+				else create_new_tab(c->app, c->path);
+			})), cd, [](gpointer d, GClosure*) { delete static_cast<CrumbData*>(d); }, static_cast<GConnectFlags>(0));
+			gtk_menu_shell_append(GTK_MENU_SHELL(overflow_menu), mitem);
+		}
+		gtk_widget_show_all(overflow_menu);
+		gtk_menu_button_set_popup(GTK_MENU_BUTTON(overflow_btn), overflow_menu);
+		gtk_box_pack_start(GTK_BOX(app->breadcrumb_box), overflow_btn, FALSE, FALSE, 0);
+		add_sep();
+
+		for (size_t i = tail_start; i < segments.size(); ++i) {
+			gtk_box_pack_start(GTK_BOX(app->breadcrumb_box), make_crumb_btn(i), FALSE, FALSE, 0);
+			if (i + 1 < segments.size()) add_sep();
 		}
 	}
 
