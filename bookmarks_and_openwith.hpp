@@ -1,0 +1,128 @@
+#pragma once
+#include <gtk/gtk.h>
+#include <gio/gio.h>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <vector>
+#include <string>
+#include <algorithm>
+
+namespace fs = std::filesystem;
+
+struct BookmarkEntry {
+	std::string label;
+	std::string path;
+};
+
+class BookmarkManager {
+public:
+	std::vector<BookmarkEntry> bookmarks;
+
+	static fs::path get_bookmarks_file() {
+		const char* home = std::getenv("HOME");
+		return fs::path(home ? home : "/tmp") / ".config/gtk-3.0/bookmarks";
+	}
+
+	void load() {
+		bookmarks.clear();
+		fs::path bm_file = get_bookmarks_file();
+		std::error_code ec;
+		if (!fs::exists(bm_file, ec)) return;
+
+		std::ifstream in(bm_file);
+		std::string line;
+		while (std::getline(in, line)) {
+			while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+			if (line.empty()) continue;
+
+			size_t sp = line.find(' ');
+			std::string uri = (sp == std::string::npos) ? line : line.substr(0, sp);
+			std::string custom_lbl = (sp == std::string::npos) ? "" : line.substr(sp + 1);
+
+			if (uri.rfind("file://", 0) != 0) continue;
+			gchar* local_p = g_filename_from_uri(uri.c_str(), nullptr, nullptr);
+			if (!local_p) continue;
+			std::string path_str(local_p);
+			g_free(local_p);
+
+			if (custom_lbl.empty()) {
+				custom_lbl = fs::path(path_str).filename().string();
+				if (custom_lbl.empty()) custom_lbl = "/";
+			}
+			bookmarks.push_back({custom_lbl, path_str});
+		}
+	}
+
+	void save() const {
+		fs::path bm_file = get_bookmarks_file();
+		std::error_code ec;
+		fs::create_directories(bm_file.parent_path(), ec);
+		std::ofstream out(bm_file);
+		for (const auto& b : bookmarks) {
+			gchar* uri = g_filename_to_uri(b.path.c_str(), nullptr, nullptr);
+			if (!uri) continue;
+			std::string default_lbl = fs::path(b.path).filename().string();
+			if (default_lbl.empty()) default_lbl = "/";
+			out << uri;
+			if (!b.label.empty() && b.label != default_lbl) {
+				out << " " << b.label;
+			}
+			out << "\n";
+			g_free(uri);
+		}
+	}
+
+	bool has_bookmark(const std::string& path) const {
+		for (const auto& b : bookmarks) {
+			if (b.path == path) return true;
+		}
+		return false;
+	}
+
+	bool add_bookmark(const std::string& path) {
+		if (path.empty() || path == "trash:///") return false;
+		std::error_code ec;
+		if (!fs::exists(path, ec) || !fs::is_directory(path, ec)) return false;
+		if (has_bookmark(path)) return false;
+
+		std::string lbl = fs::path(path).filename().string();
+		if (lbl.empty()) lbl = "/";
+		bookmarks.push_back({lbl, path});
+		save();
+		return true;
+	}
+
+	bool remove_bookmark(const std::string& path) {
+		auto it = std::remove_if(bookmarks.begin(), bookmarks.end(), [&](const BookmarkEntry& b) {
+			return b.path == path;
+		});
+		if (it == bookmarks.end()) return false;
+		bookmarks.erase(it, bookmarks.end());
+		save();
+		return true;
+	}
+};
+
+static void show_open_with_dialog(GtkWindow* parent, const std::vector<std::string>& paths) {
+	if (paths.empty()) return;
+	GFile* gf = g_file_new_for_path(paths[0].c_str());
+	GtkWidget* dlg = gtk_app_chooser_dialog_new(parent, GTK_DIALOG_MODAL, gf);
+	gtk_window_set_title(GTK_WINDOW(dlg), "Open With");
+
+	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK) {
+		GAppInfo* app_info = gtk_app_chooser_get_app_info(GTK_APP_CHOOSER(dlg));
+		if (app_info) {
+			GList* file_list = nullptr;
+			for (const auto& p : paths) {
+				file_list = g_list_append(file_list, g_file_new_for_path(p.c_str()));
+			}
+			g_app_info_launch(app_info, file_list, nullptr, nullptr);
+			g_list_free_full(file_list, g_object_unref);
+			g_object_unref(app_info);
+		}
+	}
+
+	gtk_widget_destroy(dlg);
+	g_object_unref(gf);
+}
