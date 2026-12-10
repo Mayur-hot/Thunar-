@@ -498,7 +498,7 @@ static std::string get_default_app_label_for_file(const std::string& path) {
 	if (!app_info) return "Open";
 	const char* disp = g_app_info_get_display_name(app_info);
 	if (!disp) disp = g_app_info_get_name(app_info);
-	std::string res = (disp && *disp) ? ("Open with "" + std::string(disp) + """) : "Open";
+	std::string res = (disp && *disp) ? ("Open with \"" + std::string(disp) + "\"") : "Open";
 	g_object_unref(app_info);
 	return res;
 }
