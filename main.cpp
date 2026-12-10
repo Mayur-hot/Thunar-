@@ -91,6 +91,8 @@ struct AppState {
 	bool clipboard_is_cut = false;
 	std::string search_query;
 	std::string pattern_filter;
+	GtkWidget* filter_banner = nullptr;
+	GtkWidget* filter_banner_lbl = nullptr;
 	std::unordered_set<std::string> queued_thumbs;
 	guint thumb_refresh_timer = 0;
 
@@ -862,6 +864,19 @@ static void bind_store_to_tab(TabContext* tab, GtkListStore* new_store) {
 	sync_active_view_model(tab);
 }
 
+static void update_filter_banner(AppState* app) {
+	if (!app || !app->filter_banner || !app->filter_banner_lbl) return;
+	if (app->pattern_filter.empty()) {
+		gtk_widget_set_no_show_all(app->filter_banner, TRUE);
+		gtk_widget_hide(app->filter_banner);
+	} else {
+		std::string txt = "Filtered view: "" + app->pattern_filter + """;
+		gtk_label_set_text(GTK_LABEL(app->filter_banner_lbl), txt.c_str());
+		gtk_widget_set_no_show_all(app->filter_banner, FALSE);
+		gtk_widget_show_all(app->filter_banner);
+	}
+}
+
 void populate_directory(AppState* app, TabContext* tab, const std::string& path) {
 	if (path == "trash:///") {
 		if (tab->current_path != path || !tab->dir_monitor) {
@@ -904,8 +919,11 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 				double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - hit_t0).count();
 				int n_items = gtk_tree_model_iter_n_children(GTK_TREE_MODEL(cached_st), nullptr);
 				gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
-				char sbuf[128];
-				snprintf(sbuf, sizeof(sbuf), "%d items  (instant cache hit: %.2f ms)", n_items, ms);
+				char sbuf[256];
+				if (!app->pattern_filter.empty())
+					snprintf(sbuf, sizeof(sbuf), "Filtered view (%s)  •  %d matching items  (%.2f ms)", app->pattern_filter.c_str(), n_items, ms);
+				else
+					snprintf(sbuf, sizeof(sbuf), "%d items  (instant cache hit: %.2f ms)", n_items, ms);
 				gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, sbuf);
 			}
 			std::string tab_title = fs::path(path).filename().string();
@@ -1115,8 +1133,11 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	if (tab == get_active_tab(app) && app->statusbar) {
 		double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - bench_start).count();
 		gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
-		char sbuf[128];
-		snprintf(sbuf, sizeof(sbuf), "%zu items  (loaded in %.1f ms)", entries.size(), ms);
+		char sbuf[256];
+		if (!app->pattern_filter.empty())
+			snprintf(sbuf, sizeof(sbuf), "Filtered view (%s)  •  %zu matching items  (%.1f ms)", app->pattern_filter.c_str(), entries.size(), ms);
+		else
+			snprintf(sbuf, sizeof(sbuf), "%zu items  (loaded in %.1f ms)", entries.size(), ms);
 		gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, sbuf);
 	}
 
@@ -1678,6 +1699,7 @@ void show_filter_by_pattern_dialog(AppState* app) {
 	if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
 		std::string pat = gtk_entry_get_text(GTK_ENTRY(entry));
 		app->pattern_filter = (pat == "*") ? "" : pat;
+		update_filter_banner(app);
 		populate_directory(app, tab, tab->current_path);
 		gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
 		if (!app->pattern_filter.empty()) {
@@ -1690,6 +1712,7 @@ void show_filter_by_pattern_dialog(AppState* app) {
 
 void clear_pattern_filter(AppState* app) {
 	app->pattern_filter.clear();
+	update_filter_banner(app);
 	TabContext* tab = get_active_tab(app);
 	if (tab) populate_directory(app, tab, tab->current_path);
 	gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
@@ -3985,6 +4008,25 @@ int main(int argc, char* argv[]) {
 	gtk_container_add(GTK_CONTAINER(app.search_bar), search_hbox);
 	gtk_search_bar_connect_entry(GTK_SEARCH_BAR(app.search_bar), GTK_ENTRY(app.search_entry));
 	gtk_box_pack_start(GTK_BOX(vbox), app.search_bar, FALSE, FALSE, 0);
+
+	app.filter_banner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_widget_set_margin_start(app.filter_banner, 10);
+	gtk_widget_set_margin_end(app.filter_banner, 10);
+	gtk_widget_set_margin_top(app.filter_banner, 4);
+	gtk_widget_set_margin_bottom(app.filter_banner, 4);
+	GtkWidget* f_ico = gtk_image_new_from_icon_name("edit-find-symbolic", GTK_ICON_SIZE_MENU);
+	app.filter_banner_lbl = gtk_label_new("");
+	gtk_widget_set_halign(app.filter_banner_lbl, GTK_ALIGN_START);
+	GtkWidget* f_clr_btn = gtk_button_new_with_label("Clear Filter");
+	gtk_button_set_relief(GTK_BUTTON(f_clr_btn), GTK_RELIEF_NONE);
+	g_signal_connect(f_clr_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+		clear_pattern_filter(static_cast<AppState*>(d));
+	})), &app);
+	gtk_box_pack_start(GTK_BOX(app.filter_banner), f_ico, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(app.filter_banner), app.filter_banner_lbl, TRUE, TRUE, 0);
+	gtk_box_pack_end(GTK_BOX(app.filter_banner), f_clr_btn, FALSE, FALSE, 0);
+	gtk_widget_set_no_show_all(app.filter_banner, TRUE);
+	gtk_box_pack_start(GTK_BOX(vbox), app.filter_banner, FALSE, FALSE, 0);
 
 	GtkWidget* paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
 	gtk_paned_set_position(GTK_PANED(paned), app.config.separator_position);
