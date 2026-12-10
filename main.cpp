@@ -708,6 +708,7 @@ static void queue_tumbler_thumbnails_batch(AppState* app, const std::vector<std:
 	mime_ptrs.reserve(items.size() + 1);
 
 	for (const auto& kv : items) {
+		if (app->queued_thumbs.size() > 10000) app->queued_thumbs.clear();
 		if (app->queued_thumbs.count(kv.first)) continue;
 		gchar* uri = g_filename_to_uri(kv.first.c_str(), nullptr, nullptr);
 		if (!uri) continue;
@@ -2267,30 +2268,25 @@ static void update_rubberband_selection(GtkWidget* widget, TabContext* tab) {
 	GdkRectangle box = { static_cast<int>(x1), static_cast<int>(y1),
 		std::max(1, static_cast<int>(x2 - x1)), std::max(1, static_cast<int>(y2 - y1)) };
 
+	int total_rows = gtk_tree_model_iter_n_children(GTK_TREE_MODEL(tab->store), nullptr);
+	if (total_rows <= 0) return;
+	GtkTreePath* tp = gtk_tree_path_new_first();
+
 	if (GTK_IS_ICON_VIEW(widget)) {
 		GtkIconView* iv = GTK_ICON_VIEW(widget);
 		gtk_icon_view_unselect_all(iv);
-		GtkTreeIter iter;
-		gboolean valid = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(tab->store), &iter);
-		while (valid) {
-			GtkTreePath* tp = gtk_tree_model_get_path(GTK_TREE_MODEL(tab->store), &iter);
+		for (int idx = 0; idx < total_rows; ++idx) {
 			GdkRectangle cell_rect;
-			if (gtk_icon_view_get_cell_rect(iv, tp, nullptr, &cell_rect)) {
-				if (gdk_rectangle_intersect(&box, &cell_rect, nullptr)) {
-					gtk_icon_view_select_path(iv, tp);
-				}
+			if (gtk_icon_view_get_cell_rect(iv, tp, nullptr, &cell_rect) && gdk_rectangle_intersect(&box, &cell_rect, nullptr)) {
+				gtk_icon_view_select_path(iv, tp);
 			}
-			gtk_tree_path_free(tp);
-			valid = gtk_tree_model_iter_next(GTK_TREE_MODEL(tab->store), &iter);
+			gtk_tree_path_next(tp);
 		}
 	} else if (GTK_IS_TREE_VIEW(widget)) {
 		GtkTreeView* tv = GTK_TREE_VIEW(widget);
 		GtkTreeSelection* sel = gtk_tree_view_get_selection(tv);
 		gtk_tree_selection_unselect_all(sel);
-		GtkTreeIter iter;
-		gboolean valid = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(tab->store), &iter);
-		while (valid) {
-			GtkTreePath* tp = gtk_tree_model_get_path(GTK_TREE_MODEL(tab->store), &iter);
+		for (int idx = 0; idx < total_rows; ++idx) {
 			GdkRectangle cell_rect;
 			gtk_tree_view_get_background_area(tv, tp, nullptr, &cell_rect);
 			int bx = 0, by = 0;
@@ -2300,10 +2296,10 @@ static void update_rubberband_selection(GtkWidget* widget, TabContext* tab) {
 			if (gdk_rectangle_intersect(&box, &cell_rect, nullptr)) {
 				gtk_tree_selection_select_path(sel, tp);
 			}
-			gtk_tree_path_free(tp);
-			valid = gtk_tree_model_iter_next(GTK_TREE_MODEL(tab->store), &iter);
+			gtk_tree_path_next(tp);
 		}
 	}
+	gtk_tree_path_free(tp);
 }
 
 static void attach_rubberband_gesture(GtkWidget* vw, std::pair<AppState*, TabContext*>* ctx_pair) {
