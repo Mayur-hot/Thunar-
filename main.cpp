@@ -100,6 +100,14 @@ struct AppState {
 		GtkListStore* store = nullptr;
 	};
 	std::list<DirCacheEntry> dir_cache;
+
+	enum class UndoType { COPY, MOVE, TRASH };
+	struct UndoAction {
+		UndoType type;
+		std::vector<std::pair<std::string, std::string>> pairs; // (orig_src, current_dst_or_trash_path)
+	};
+	std::vector<UndoAction> undo_stack;
+	bool performing_undo = false;
 };
 
 struct RubberBandState {
@@ -503,6 +511,9 @@ static void launch_local_file_uri(const std::string& path) {
 void refresh_sidebar(AppState* app);
 
 static void set_active_view_mode(AppState* app, const std::string& mode);
+
+static std::string get_undo_menu_label(AppState* app);
+static void perform_undo(AppState* app);
 
 void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<std::string>& filepaths, bool is_background);
 
@@ -2072,6 +2083,12 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		})), act, "edit-paste-symbolic");
 		gtk_widget_set_sensitive(paste_item, !app->clipboard_paths.empty());
 
+		GtkWidget* undo_item = add_menu_item(menu, get_undo_menu_label(app).c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			auto* m = static_cast<MenuActionData*>(d);
+			perform_undo(m->app);
+		})), act, "edit-undo-symbolic");
+		gtk_widget_set_sensitive(undo_item, !app->undo_stack.empty());
+
 		add_menu_item(menu, "Select by Pattern... (Ctrl+S)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			show_select_by_pattern_dialog(m->app);
@@ -3156,6 +3173,124 @@ void open_new_window(AppState* app) {
 	gchar* argv_spawn[] = { exe_path, const_cast<gchar*>(target_dir.c_str()), nullptr };
 	g_spawn_async(nullptr, argv_spawn, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr);
 }
+static void push_undo_action(AppState* app, AppState::UndoType type, std::vector<std::pair<std::string, std::string>> pairs) {
+	if (!app || app->performing_undo || pairs.empty()) return;
+	app->undo_stack.push_back({type, std::move(pairs)});
+	if (app->undo_stack.size() > 30) {
+		app->undo_stack.erase(app->undo_stack.begin());
+	}
+}
+
+static std::string get_undo_menu_label(AppState* app) {
+	if (!app || app->undo_stack.empty()) return "Undo (Ctrl+Z)";
+	const auto& top = app->undo_stack.back();
+	size_t n = top.pairs.size();
+	std::string noun = (n == 1) ? fs::path(top.pairs[0].first).filename().string() : (std::to_string(n) + " items");
+	if (top.type == AppState::UndoType::COPY) return "Undo Copy of " + noun + " (Ctrl+Z)";
+	if (top.type == AppState::UndoType::MOVE) return "Undo Move of " + noun + " (Ctrl+Z)";
+	return "Undo Delete of " + noun + " (Ctrl+Z)";
+}
+
+static void perform_undo(AppState* app) {
+	if (!app || app->undo_stack.empty()) return;
+	AppState::UndoAction act = std::move(app->undo_stack.back());
+	app->undo_stack.pop_back();
+	app->performing_undo = true;
+
+	std::error_code ec;
+	size_t restored = 0;
+	std::string desc;
+
+	if (act.type == AppState::UndoType::COPY) {
+		desc = "Undid Copy";
+		for (const auto& pr : act.pairs) {
+			fs::path dst(pr.second);
+			if (fs::symlink_status(dst, ec).type() != fs::file_type::not_found) {
+				fs::remove_all(dst, ec);
+				if (!ec) restored++;
+			}
+			invalidate_dir_cache_for_path(app, dst.parent_path().string());
+		}
+	} else if (act.type == AppState::UndoType::MOVE) {
+		desc = "Undid Move";
+		for (const auto& pr : act.pairs) {
+			fs::path orig_src(pr.first);
+			fs::path cur_dst(pr.second);
+			if (fs::symlink_status(cur_dst, ec).type() == fs::file_type::not_found) continue;
+			fs::create_directories(orig_src.parent_path(), ec);
+			fs::path target = orig_src;
+			if (fs::symlink_status(target, ec).type() != fs::file_type::not_found) {
+				target = make_unique_renamed_path(target);
+			}
+			fs::rename(cur_dst, target, ec);
+			if (ec) {
+				ec.clear();
+				fs::copy(cur_dst, target, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+				if (!ec) fs::remove_all(cur_dst, ec);
+			}
+			if (!ec) restored++;
+			invalidate_dir_cache_for_path(app, cur_dst.parent_path().string());
+			invalidate_dir_cache_for_path(app, orig_src.parent_path().string());
+		}
+	} else if (act.type == AppState::UndoType::TRASH) {
+		desc = "Restored from Trash";
+		for (const auto& pr : act.pairs) {
+			fs::path orig_p(pr.first);
+			fs::path trash_p(pr.second);
+			fs::create_directories(orig_p.parent_path(), ec);
+			fs::path target = orig_p;
+			if (fs::symlink_status(target, ec).type() != fs::file_type::not_found) {
+				target = make_unique_renamed_path(target);
+			}
+			if (!trash_p.empty() && fs::symlink_status(trash_p, ec).type() != fs::file_type::not_found) {
+				fs::rename(trash_p, target, ec);
+				if (!ec) {
+					restored++;
+					fs::path info_f = trash_p.parent_path().parent_path() / "info" / (trash_p.filename().string() + ".trashinfo");
+					fs::remove(info_f, ec);
+				}
+			} else {
+				GFile* trash_root = g_file_new_for_uri("trash:///");
+				GFileEnumerator* en = g_file_enumerate_children(trash_root, "standard::name,trash::orig-path", G_FILE_QUERY_INFO_NONE, nullptr, nullptr);
+				if (en) {
+					GFileInfo* info = nullptr;
+					while ((info = g_file_enumerator_next_file(en, nullptr, nullptr)) != nullptr) {
+						const char* op = g_file_info_get_attribute_byte_string(info, "trash::orig-path");
+						if (op && pr.first == op) {
+							GFile* child = g_file_get_child(trash_root, g_file_info_get_name(info));
+							GFile* dest_gf = g_file_new_for_path(target.c_str());
+							if (g_file_move(child, dest_gf, G_FILE_COPY_NONE, nullptr, nullptr, nullptr, nullptr)) {
+								restored++;
+							}
+							g_object_unref(dest_gf);
+							g_object_unref(child);
+							g_object_unref(info);
+							break;
+						}
+						g_object_unref(info);
+					}
+					g_object_unref(en);
+				}
+				g_object_unref(trash_root);
+			}
+			invalidate_dir_cache_for_path(app, orig_p.parent_path().string());
+		}
+		update_trash_sidebar_icon(app);
+	}
+
+	app->performing_undo = false;
+	TabContext* tab = get_active_tab(app);
+	if (tab) {
+		invalidate_dir_cache_for_path(app, tab->current_path);
+		populate_directory(app, tab, tab->current_path);
+	}
+	if (app->statusbar) {
+		gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
+		std::string msg = desc + " (" + std::to_string(restored) + " item(s))";
+		gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, msg.c_str());
+	}
+}
+
 static void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, bool permanent) {
 	if (paths.empty()) return;
 
@@ -3191,13 +3326,16 @@ static void perform_delete_paths(AppState* app, const std::vector<std::string>& 
 		fs::create_directories(trash_files, ec);
 		fs::create_directories(trash_info, ec);
 
+		std::vector<std::pair<std::string, std::string>> trashed_pairs;
 		for (const auto& fp : paths) {
 			GFile* gf = g_file_new_for_path(fp.c_str());
 			GError* err = nullptr;
 			bool ok = g_file_trash(gf, nullptr, &err);
 			g_object_unref(gf);
 
-			if (!ok) {
+			if (ok) {
+				trashed_pairs.emplace_back(fp, "");
+			} else {
 				if (err) g_error_free(err);
 				fs::path src(fp);
 				if (fs::symlink_status(src, ec).type() == fs::file_type::not_found) continue;
@@ -3228,8 +3366,12 @@ static void perform_delete_paths(AppState* app, const std::vector<std::string>& 
 					info_out << "Path=" << (esc_path ? esc_path : fp) << "\n";
 					info_out << "DeletionDate=" << tbuf << "\n";
 					if (esc_path) g_free(esc_path);
+					trashed_pairs.emplace_back(fp, dst_file.string());
 				}
 			}
+		}
+		if (!trashed_pairs.empty()) {
+			push_undo_action(app, AppState::UndoType::TRASH, std::move(trashed_pairs));
 		}
 		update_trash_sidebar_icon(app);
 	}
@@ -3311,6 +3453,12 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 			auto paths = get_selected_paths(app, tab);
 			if (!paths.empty()) {
 				create_symlinks_for_paths(app, paths);
+				return TRUE;
+			}
+		}
+		if (ctrl && !shift && (event->keyval == GDK_KEY_z || event->keyval == GDK_KEY_Z)) {
+			if (!app->undo_stack.empty()) {
+				perform_undo(app);
 				return TRUE;
 			}
 		}
@@ -3651,6 +3799,9 @@ int main(int argc, char* argv[]) {
 	gtk_init(&argc, &argv);
 
 	AppState app;
+	app.transfer_mgr.on_items_transferred = [&app](bool is_move, std::vector<std::pair<std::string, std::string>> pairs) {
+		push_undo_action(&app, is_move ? AppState::UndoType::MOVE : AppState::UndoType::COPY, std::move(pairs));
+	};
 	app.transfer_mgr.on_batch_finished = [&app]() {
 		TabContext* t1 = get_tab_for_notebook(GTK_NOTEBOOK(app.notebook));
 		if (t1) { invalidate_dir_cache_for_path(&app, t1->current_path); populate_directory(&app, t1, t1->current_path); }

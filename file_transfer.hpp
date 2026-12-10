@@ -5,6 +5,7 @@
 #include <vector>
 #include <deque>
 #include <string>
+#include <unordered_set>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -96,6 +97,7 @@ static fs::path make_unique_renamed_path(const fs::path& dst) {
 class FileTransferManager {
 public:
 	std::function<void()> on_batch_finished;
+	std::function<void(bool is_move, std::vector<std::pair<std::string, std::string>> pairs)> on_items_transferred;
 	std::atomic<int> debug_throttle_kbps{0}; // 0 = disabled (full speed), 1..1024 = KB/s cap
 
 	void enqueue(GtkWindow* parent, const std::vector<std::string>& sources, const std::string& dest_dir, bool is_move) {
@@ -597,6 +599,9 @@ private:
 
 			auto start_tp = std::chrono::steady_clock::now();
 			uintmax_t transferred_in_job = 0;
+			std::vector<std::pair<std::string, std::string>> done_pairs;
+			std::unordered_set<std::string> job_roots;
+			for (const auto& s_root : job.sources) job_roots.insert(s_root);
 
 			for (size_t i = 0; i < items.size(); ++i) {
 				if (cancelled_ || shutdown_) break;
@@ -611,6 +616,9 @@ private:
 
 				if (item.is_dir) {
 					fs::create_directories(item.dst, ec);
+					if (!ec && job_roots.count(item.src.string())) {
+						done_pairs.emplace_back(item.src.string(), item.dst.string());
+					}
 					continue;
 				}
 
@@ -638,6 +646,7 @@ private:
 				if (job.is_move) {
 					fs::rename(item.src, active_dst, ec);
 					if (!ec) {
+						if (job_roots.count(item.src.string())) done_pairs.emplace_back(item.src.string(), active_dst.string());
 						transferred_in_job += item.size;
 						std::lock_guard<std::mutex> lk(mtx_);
 						snap_.done_bytes = transferred_in_job;
@@ -735,6 +744,9 @@ private:
 					fs::remove(item.src, ec);
 				}
 
+				if (job_roots.count(item.src.string())) {
+					done_pairs.emplace_back(item.src.string(), active_dst.string());
+				}
 				{
 					std::lock_guard<std::mutex> lk(mtx_);
 					snap_.done_files = i + 1;
@@ -749,6 +761,23 @@ private:
 						fs::remove(it->src, ec); // succeeds only if directory is completely empty
 					}
 				}
+			}
+
+			if (!done_pairs.empty() && !shutdown_) {
+				struct UndoNotify {
+					FileTransferManager* self;
+					std::shared_ptr<std::atomic<bool>> alive;
+					bool is_move;
+					std::vector<std::pair<std::string, std::string>> pairs;
+				};
+				auto* un = new UndoNotify{this, alive_, job.is_move, std::move(done_pairs)};
+				g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
+					std::unique_ptr<UndoNotify> h(static_cast<UndoNotify*>(d));
+					if (h->alive->load() && h->self->on_items_transferred) {
+						h->self->on_items_transferred(h->is_move, std::move(h->pairs));
+					}
+					return G_SOURCE_REMOVE;
+				}, un);
 			}
 		}
 
