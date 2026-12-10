@@ -7,7 +7,7 @@
 ## Build & Run
 
 ```bash
-g++ -std=c++17 -O2 -Wall -Wextra main.cpp -o thunar_cpp \$(pkg-config --cflags --libs gtk+-3.0 gio-2.0 gmodule-2.0 thunarx-3) -ldl -pthread && ./thunar_cpp
+g++ -std=c++17 -O2 -Wall -Wextra main.cpp -o thunar_cpp $(pkg-config --cflags --libs gtk+-3.0 gio-2.0 gmodule-2.0 thunarx-3) -ldl -pthread && ./thunar_cpp
 ```
 
 ---

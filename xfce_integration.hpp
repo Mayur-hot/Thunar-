@@ -118,16 +118,17 @@ struct ThunarConfig {
 	}
 
 	void save_window_state() const {
-		set_xfconf_int("/last-window-width", window_width);
-		set_xfconf_int("/last-window-height", window_height);
-		set_xfconf_bool("/last-window-maximized", window_maximized);
-		set_xfconf_int("/last-separator-position", separator_position);
-		if (window_x >= 0) set_xfconf_int("/last-window-x", window_x);
-		if (window_y >= 0) set_xfconf_int("/last-window-y", window_y);
 		std::string thunar_v = (view_mode == "details") ? "ThunarDetailsView"
 			: ((view_mode == "compact") ? "ThunarCompactView" : "ThunarIconView");
-		std::string vcmd = "xfconf-query -c thunar -p /last-view -n -t string -s " + thunar_v + " 2>/dev/null";
-		int r = std::system(vcmd.c_str()); (void)r;
+		std::string batch =
+			"xfconf-query -c thunar -p /last-window-width -n -t int -s " + std::to_string(window_width) + " 2>/dev/null; "
+			"xfconf-query -c thunar -p /last-window-height -n -t int -s " + std::to_string(window_height) + " 2>/dev/null; "
+			"xfconf-query -c thunar -p /last-window-maximized -n -t bool -s " + std::string(window_maximized ? "true" : "false") + " 2>/dev/null; "
+			"xfconf-query -c thunar -p /last-separator-position -n -t int -s " + std::to_string(separator_position) + " 2>/dev/null; "
+			"xfconf-query -c thunar -p /last-view -n -t string -s " + thunar_v + " 2>/dev/null";
+		if (window_x >= 0) batch += "; xfconf-query -c thunar -p /last-window-x -n -t int -s " + std::to_string(window_x) + " 2>/dev/null";
+		if (window_y >= 0) batch += "; xfconf-query -c thunar -p /last-window-y -n -t int -s " + std::to_string(window_y) + " 2>/dev/null";
+		int r = std::system(batch.c_str()); (void)r;
 	}
 
 	void save() const {

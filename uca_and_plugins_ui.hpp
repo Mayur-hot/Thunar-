@@ -7,6 +7,7 @@
 #include <vector>
 #include <string>
 #include <unordered_set>
+#include <unordered_map>
 #include <fnmatch.h>
 #include <functional>
 #include <unistd.h>
@@ -159,19 +160,28 @@ public:
 		if (is_background) return act.directories;
 
 		std::error_code ec;
+		std::unordered_map<std::string, std::string> ext_mime_cache;
 		for (const auto& fp : paths) {
 			fs::path p(fp);
 			if (!match_patterns(p.filename().string(), act.patterns)) return false;
 			if (fs::is_directory(p, ec)) {
 				if (!act.directories) return false;
 			} else {
-				gboolean uncertain = FALSE;
-				gchar* ctype = g_content_type_guess(p.filename().c_str(), nullptr, 0, &uncertain);
+				std::string ext_key = p.extension().string();
+				if (ext_key.empty()) ext_key = p.filename().string();
 				std::string mime;
-				if (ctype) {
-					gchar* m = g_content_type_get_mime_type(ctype);
-					if (m) { mime = m; g_free(m); }
-					g_free(ctype);
+				auto mit = ext_mime_cache.find(ext_key);
+				if (mit != ext_mime_cache.end()) {
+					mime = mit->second;
+				} else {
+					gboolean uncertain = FALSE;
+					gchar* ctype = g_content_type_guess(p.filename().c_str(), nullptr, 0, &uncertain);
+					if (ctype) {
+						gchar* m = g_content_type_get_mime_type(ctype);
+						if (m) { mime = m; g_free(m); }
+						g_free(ctype);
+					}
+					ext_mime_cache.emplace(std::move(ext_key), mime);
 				}
 				bool ok = false;
 				if (mime.rfind("image/", 0) == 0 && act.image_files) ok = true;

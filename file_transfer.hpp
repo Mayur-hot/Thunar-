@@ -137,6 +137,7 @@ public:
 		*alive_ = false;
 		if (show_delay_timer_ != 0) { g_source_remove(show_delay_timer_); show_delay_timer_ = 0; }
 		if (ui_timer_ != 0) { g_source_remove(ui_timer_); ui_timer_ = 0; }
+		if (dialog_) { gtk_widget_destroy(dialog_); dialog_ = nullptr; }
 		{
 			std::lock_guard<std::mutex> lk(mtx_);
 			shutdown_ = true;

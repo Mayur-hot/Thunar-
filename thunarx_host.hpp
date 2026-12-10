@@ -158,7 +158,7 @@ static void cpp_thunarx_file_info_init(CppThunarxFileInfo* self) {
 static ThunarxFileInfo* cpp_thunarx_file_info_new(const std::string& path) {
 	auto* obj = static_cast<CppThunarxFileInfo*>(g_object_new(cpp_thunarx_file_info_get_type(), nullptr));
 	obj->location = g_file_new_for_path(path.c_str());
-	obj->file_info = g_file_query_info(obj->location, THUNARX_FILE_INFO_NAMESPACE, G_FILE_QUERY_INFO_NONE, nullptr, nullptr);
+	obj->file_info = g_file_query_info(obj->location, "standard::*,unix::*,access::*", G_FILE_QUERY_INFO_NONE, nullptr, nullptr);
 	return THUNARX_FILE_INFO(obj);
 }
 
@@ -398,8 +398,9 @@ public:
 
 		GList* fi_list = nullptr;
 		for (const auto& p : paths) {
-			fi_list = g_list_append(fi_list, cpp_thunarx_file_info_new(p));
+			fi_list = g_list_prepend(fi_list, cpp_thunarx_file_info_new(p));
 		}
+		fi_list = g_list_reverse(fi_list);
 
 		for (size_t idx = 0; idx < property_page_providers.size(); ++idx) {
 			if (idx < property_provider_files.size() && !is_so_enabled(property_provider_files[idx])) continue;
