@@ -1058,7 +1058,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		std::time_t cftime = std::chrono::system_clock::to_time_t(sctp);
 		struct tm tm_res{};
 		localtime_r(&cftime, &tm_res);
-		char time_buf[32];
+		char time_buf[64];
 		snprintf(time_buf, sizeof(time_buf), "%04d-%02d-%02d %02d:%02d",
 		         tm_res.tm_year + 1900, tm_res.tm_mon + 1, tm_res.tm_mday, tm_res.tm_hour, tm_res.tm_min);
 
