@@ -1,0 +1,290 @@
+#pragma once
+#include <gtk/gtk.h>
+#include <filesystem>
+#include <vector>
+#include <string>
+#include <algorithm>
+#include <cctype>
+#include <iomanip>
+#include <sstream>
+#include "thunarx_host.hpp"
+
+namespace fs = std::filesystem;
+
+struct BulkRenameCtx {
+	std::vector<std::string> paths;
+	ThunarxHost* host;
+	GtkNotebook* notebook;
+	GtkListStore* preview_store;
+	GtkWidget* search_entry;
+	GtkWidget* replace_entry;
+	GtkWidget* prefix_entry;
+	GtkWidget* suffix_entry;
+	GtkWidget* num_check;
+	GtkWidget* start_spin;
+	GtkWidget* pad_spin;
+	GtkWidget* case_combo;
+	GtkWidget* scope_combo;
+};
+
+static std::string apply_case_mode(const std::string& str, int mode) {
+	if (mode == 0) return str;
+	std::string out = str;
+	if (mode == 1) {
+		std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return std::tolower(c); });
+	} else if (mode == 2) {
+		std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return std::toupper(c); });
+	} else if (mode == 3) {
+		bool cap = true;
+		for (size_t i = 0; i < out.size(); ++i) {
+			unsigned char c = static_cast<unsigned char>(out[i]);
+			if (std::isspace(c) || c == '_' || c == '-' || c == '.') {
+				cap = true;
+			} else if (cap) {
+				out[i] = static_cast<char>(std::toupper(c));
+				cap = false;
+			} else {
+				out[i] = static_cast<char>(std::tolower(c));
+			}
+		}
+	}
+	return out;
+}
+
+static std::string compute_bulk_new_name(BulkRenameCtx* ctx, const fs::path& p, size_t index) {
+	int active_page = gtk_notebook_get_current_page(ctx->notebook);
+	if (active_page > 0 && ctx->host && static_cast<size_t>(active_page - 1) < ctx->host->renamers.size()) {
+		ThunarxRenamer* ren = ctx->host->renamers[active_page - 1];
+		ThunarxFileInfo* fi = cpp_thunarx_file_info_new(p.string());
+		std::string orig_full = p.filename().string();
+		gchar* res = thunarx_renamer_process(ren, fi, orig_full.c_str(), static_cast<guint>(index));
+		g_object_unref(fi);
+		if (res) {
+			std::string s(res);
+			g_free(res);
+			return s;
+		}
+	}
+
+	std::string full_name = p.filename().string();
+	std::error_code ec;
+	bool is_dir = fs::is_directory(p, ec);
+	std::string stem = is_dir ? full_name : p.stem().string();
+	std::string ext = is_dir ? "" : p.extension().string();
+
+	std::string find_s = gtk_entry_get_text(GTK_ENTRY(ctx->search_entry));
+	std::string repl_s = gtk_entry_get_text(GTK_ENTRY(ctx->replace_entry));
+	int scope = gtk_combo_box_get_active(GTK_COMBO_BOX(ctx->scope_combo));
+
+	auto do_rep = [&](std::string& target) {
+		if (find_s.empty()) return;
+		size_t pos = 0;
+		while ((pos = target.find(find_s, pos)) != std::string::npos) {
+			target.replace(pos, find_s.length(), repl_s);
+			pos += repl_s.length();
+		}
+	};
+
+	if (scope == 0) do_rep(stem);
+	else if (scope == 1) do_rep(ext);
+	else {
+		std::string combined = stem + ext;
+		do_rep(combined);
+		if (is_dir) { stem = combined; ext.clear(); }
+		else {
+			fs::path np(combined);
+			stem = np.stem().string();
+			ext = np.extension().string();
+		}
+	}
+
+	std::string pref = gtk_entry_get_text(GTK_ENTRY(ctx->prefix_entry));
+	std::string suff = gtk_entry_get_text(GTK_ENTRY(ctx->suffix_entry));
+	stem = pref + stem + suff;
+
+	if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ctx->num_check))) {
+		int start_num = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ctx->start_spin));
+		int pad = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ctx->pad_spin));
+		std::ostringstream oss;
+		oss << std::setw(pad) << std::setfill('0') << (start_num + static_cast<int>(index));
+		stem += "_" + oss.str();
+	}
+
+	int case_mode = gtk_combo_box_get_active(GTK_COMBO_BOX(ctx->case_combo));
+	if (scope == 0) stem = apply_case_mode(stem, case_mode);
+	else if (scope == 1) ext = apply_case_mode(ext, case_mode);
+	else {
+		stem = apply_case_mode(stem, case_mode);
+		ext = apply_case_mode(ext, case_mode);
+	}
+
+	return stem + ext;
+}
+
+static void refresh_bulk_preview(BulkRenameCtx* ctx) {
+	gtk_list_store_clear(ctx->preview_store);
+	for (size_t i = 0; i < ctx->paths.size(); ++i) {
+		fs::path p(ctx->paths[i]);
+		std::string orig = p.filename().string();
+		std::string next_n = compute_bulk_new_name(ctx, p, i);
+		GtkTreeIter iter;
+		gtk_list_store_append(ctx->preview_store, &iter);
+		gtk_list_store_set(ctx->preview_store, &iter, 0, orig.c_str(), 1, next_n.c_str(), -1);
+	}
+}
+
+static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::string>& paths, ThunarxHost* host) {
+	if (paths.empty()) return false;
+
+	GtkWidget* dialog = gtk_dialog_new_with_buttons(
+		("Bulk Rename (" + std::to_string(paths.size()) + " items)").c_str(),
+		parent,
+		GTK_DIALOG_MODAL,
+		"_Cancel", GTK_RESPONSE_CANCEL,
+		"_Rename Files", GTK_RESPONSE_ACCEPT,
+		nullptr
+	);
+	gtk_window_set_default_size(GTK_WINDOW(dialog), 620, 480);
+	GtkWidget* content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+
+	auto* ctx = new BulkRenameCtx();
+	ctx->paths = paths;
+	ctx->host = host;
+
+	GtkWidget* notebook = gtk_notebook_new();
+	ctx->notebook = GTK_NOTEBOOK(notebook);
+	gtk_container_set_border_width(GTK_CONTAINER(notebook), 8);
+
+	GtkWidget* grid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+	gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+	gtk_container_set_border_width(GTK_CONTAINER(grid), 12);
+
+	ctx->search_entry = gtk_entry_new();
+	ctx->replace_entry = gtk_entry_new();
+	ctx->prefix_entry = gtk_entry_new();
+	ctx->suffix_entry = gtk_entry_new();
+	ctx->num_check = gtk_check_button_new_with_label("Append Sequence Number");
+	ctx->start_spin = gtk_spin_button_new_with_range(0, 999999, 1);
+	gtk_spin_button_set_value(GTK_SPIN_BUTTON(ctx->start_spin), 1);
+	ctx->pad_spin = gtk_spin_button_new_with_range(1, 8, 1);
+	gtk_spin_button_set_value(GTK_SPIN_BUTTON(ctx->pad_spin), 2);
+
+	ctx->case_combo = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ctx->case_combo), "Keep Original Case");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ctx->case_combo), "lowercase");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ctx->case_combo), "UPPERCASE");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ctx->case_combo), "Title Case");
+	gtk_combo_box_set_active(GTK_COMBO_BOX(ctx->case_combo), 0);
+
+	ctx->scope_combo = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ctx->scope_combo), "Name only");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ctx->scope_combo), "Extension only");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ctx->scope_combo), "Name and Extension");
+	gtk_combo_box_set_active(GTK_COMBO_BOX(ctx->scope_combo), 0);
+
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Search For:"), 0, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), ctx->search_entry, 1, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Replace With:"), 2, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), ctx->replace_entry, 3, 0, 1, 1);
+
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Prefix:"), 0, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), ctx->prefix_entry, 1, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Suffix:"), 2, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), ctx->suffix_entry, 3, 1, 1, 1);
+
+	gtk_grid_attach(GTK_GRID(grid), ctx->num_check, 0, 2, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Start / Digits:"), 2, 2, 1, 1);
+	GtkWidget* spin_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+	gtk_box_pack_start(GTK_BOX(spin_box), ctx->start_spin, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(spin_box), ctx->pad_spin, TRUE, TRUE, 0);
+	gtk_grid_attach(GTK_GRID(grid), spin_box, 3, 2, 1, 1);
+
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Case:"), 0, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), ctx->case_combo, 1, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Apply To:"), 2, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), ctx->scope_combo, 3, 3, 1, 1);
+
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), grid, gtk_label_new("Pattern & Replace"));
+
+	if (host) {
+		for (auto* ren : host->renamers) {
+			const gchar* rname = thunarx_renamer_get_name(ren);
+			gtk_notebook_append_page(GTK_NOTEBOOK(notebook), GTK_WIDGET(ren), gtk_label_new(rname ? rname : "Plugin Renamer"));
+			g_signal_connect_swapped(ren, "changed", G_CALLBACK(refresh_bulk_preview), ctx);
+		}
+	}
+
+	ctx->preview_store = gtk_list_store_new(2, G_TYPE_STRING, G_TYPE_STRING);
+	GtkWidget* tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(ctx->preview_store));
+	GtkCellRenderer* rend = gtk_cell_renderer_text_new();
+	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(tree), -1, "Original Name", rend, "text", 0, nullptr);
+	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(tree), -1, "New Name (Preview)", rend, "text", 1, nullptr);
+
+	GtkWidget* scroll = gtk_scrolled_window_new(nullptr, nullptr);
+	gtk_container_add(GTK_CONTAINER(scroll), tree);
+
+	gtk_box_pack_start(GTK_BOX(content), notebook, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(content), scroll, TRUE, TRUE, 6);
+
+	g_signal_connect_swapped(ctx->search_entry, "changed", G_CALLBACK(refresh_bulk_preview), ctx);
+	g_signal_connect_swapped(ctx->replace_entry, "changed", G_CALLBACK(refresh_bulk_preview), ctx);
+	g_signal_connect_swapped(ctx->prefix_entry, "changed", G_CALLBACK(refresh_bulk_preview), ctx);
+	g_signal_connect_swapped(ctx->suffix_entry, "changed", G_CALLBACK(refresh_bulk_preview), ctx);
+	g_signal_connect_swapped(ctx->num_check, "toggled", G_CALLBACK(refresh_bulk_preview), ctx);
+	g_signal_connect_swapped(ctx->start_spin, "value-changed", G_CALLBACK(refresh_bulk_preview), ctx);
+	g_signal_connect_swapped(ctx->pad_spin, "value-changed", G_CALLBACK(refresh_bulk_preview), ctx);
+	g_signal_connect_swapped(ctx->case_combo, "changed", G_CALLBACK(refresh_bulk_preview), ctx);
+	g_signal_connect_swapped(ctx->scope_combo, "changed", G_CALLBACK(refresh_bulk_preview), ctx);
+	g_signal_connect_swapped(notebook, "switch-page", G_CALLBACK(refresh_bulk_preview), ctx);
+
+	refresh_bulk_preview(ctx);
+	gtk_widget_show_all(dialog);
+
+	bool did_rename = false;
+	if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+		std::error_code ec;
+		struct PendingRen { fs::path orig; fs::path tmp; fs::path final_dst; };
+		std::vector<PendingRen> plan;
+
+		for (size_t i = 0; i < ctx->paths.size(); ++i) {
+			fs::path p(ctx->paths[i]);
+			std::string new_name = compute_bulk_new_name(ctx, p, i);
+			if (!new_name.empty() && new_name != p.filename().string()) {
+				fs::path tmp_p = p.parent_path() / (".thunar_bulk_tmp_" + std::to_string(i) + "_" + p.filename().string());
+				plan.push_back({p, tmp_p, p.parent_path() / new_name});
+			}
+		}
+
+		// Phase 1: Move sources to temporary names so swap/shift sequences (1->2, 2->3) don't block each other
+		for (auto& item : plan) {
+			ec.clear();
+			fs::rename(item.orig, item.tmp, ec);
+			if (ec) item.tmp.clear();
+		}
+
+		// Phase 2: Move temporary names to final destinations (restoring original if destination still collides)
+		for (auto& item : plan) {
+			if (item.tmp.empty()) continue;
+			ec.clear();
+			if (fs::symlink_status(item.final_dst, ec).type() == fs::file_type::not_found) {
+				fs::rename(item.tmp, item.final_dst, ec);
+				if (!ec) did_rename = true;
+				else fs::rename(item.tmp, item.orig, ec);
+			} else {
+				fs::rename(item.tmp, item.orig, ec);
+			}
+		}
+	}
+
+	if (host) {
+		for (auto* ren : host->renamers) {
+			GtkWidget* par = gtk_widget_get_parent(GTK_WIDGET(ren));
+			if (par) gtk_container_remove(GTK_CONTAINER(par), GTK_WIDGET(ren));
+		}
+	}
+
+	gtk_widget_destroy(dialog);
+	delete ctx;
+	return did_rename;
+}

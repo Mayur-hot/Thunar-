@@ -1,0 +1,598 @@
+#pragma once
+#include <gtk/gtk.h>
+#include <gio/gio.h>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <vector>
+#include <string>
+#include <unordered_set>
+#include <regex>
+#include "thunarx_host.hpp"
+
+namespace fs = std::filesystem;
+
+struct UcaAction {
+	std::string icon;
+	std::string name;
+	std::string unique_id;
+	std::string command;
+	std::string description;
+	std::string patterns = "*";
+	bool directories = false;
+	bool audio_files = false;
+	bool image_files = false;
+	bool other_files = false;
+	bool text_files = false;
+	bool video_files = false;
+};
+
+class UcaManager {
+public:
+	std::vector<UcaAction> actions;
+
+	static std::string xml_decode(std::string s) {
+		auto rep = [&](const std::string& from, const std::string& to) {
+			size_t pos = 0;
+			while ((pos = s.find(from, pos)) != std::string::npos) {
+				s.replace(pos, from.length(), to);
+				pos += to.length();
+			}
+		};
+		rep("&amp;", "&");
+		rep("&lt;", "<");
+		rep("&gt;", ">");
+		rep("&quot;", "\"");
+		rep("&apos;", "'");
+		return s;
+	}
+
+	static std::string xml_encode(std::string s) {
+		auto rep = [&](const std::string& from, const std::string& to) {
+			size_t pos = 0;
+			while ((pos = s.find(from, pos)) != std::string::npos) {
+				s.replace(pos, from.length(), to);
+				pos += to.length();
+			}
+		};
+		rep("&", "&amp;");
+		rep("<", "&lt;");
+		rep(">", "&gt;");
+		rep("\"", "&quot;");
+		rep("'", "&apos;");
+		return s;
+	}
+
+	static std::string extract_tag(const std::string& block, const std::string& tag) {
+		std::string open_t = "<" + tag + ">";
+		std::string close_t = "</" + tag + ">";
+		size_t p1 = block.find(open_t);
+		if (p1 == std::string::npos) return "";
+		p1 += open_t.length();
+		size_t p2 = block.find(close_t, p1);
+		if (p2 == std::string::npos) return "";
+		return xml_decode(block.substr(p1, p2 - p1));
+	}
+
+	fs::path get_user_uca_path() const {
+		const char* home = std::getenv("HOME");
+		return fs::path(home ? home : "/tmp") / ".config/Thunar/uca.xml";
+	}
+
+	void load() {
+		actions.clear();
+		fs::path path = get_user_uca_path();
+		if (!fs::exists(path)) path = "/etc/xdg/Thunar/uca.xml";
+		if (!fs::exists(path)) return;
+
+		std::ifstream f(path);
+		std::stringstream buf;
+		buf << f.rdbuf();
+		std::string xml = buf.str();
+
+		size_t pos = 0;
+		while ((pos = xml.find("<action>", pos)) != std::string::npos) {
+			size_t end_pos = xml.find("</action>", pos);
+			if (end_pos == std::string::npos) break;
+			std::string blk = xml.substr(pos, end_pos - pos);
+
+			UcaAction a;
+			a.icon = extract_tag(blk, "icon");
+			a.name = extract_tag(blk, "name");
+			a.unique_id = extract_tag(blk, "unique-id");
+			a.command = extract_tag(blk, "command");
+			a.description = extract_tag(blk, "description");
+			std::string pat = extract_tag(blk, "patterns");
+			a.patterns = pat.empty() ? "*" : pat;
+			a.directories = (blk.find("<directories/>") != std::string::npos);
+			a.audio_files = (blk.find("<audio-files/>") != std::string::npos);
+			a.image_files = (blk.find("<image-files/>") != std::string::npos);
+			a.other_files = (blk.find("<other-files/>") != std::string::npos);
+			a.text_files = (blk.find("<text-files/>") != std::string::npos);
+			a.video_files = (blk.find("<video-files/>") != std::string::npos);
+
+			if (!a.name.empty() && !a.command.empty()) actions.push_back(a);
+			pos = end_pos + 9;
+		}
+	}
+
+	void save() const {
+		fs::path path = get_user_uca_path();
+		std::error_code ec;
+		fs::create_directories(path.parent_path(), ec);
+		std::ofstream out(path);
+		out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<actions>\n";
+		for (const auto& a : actions) {
+			out << "<action>\n";
+			out << "\t<icon>" << xml_encode(a.icon) << "</icon>\n";
+			out << "\t<name>" << xml_encode(a.name) << "</name>\n";
+			if (!a.unique_id.empty()) out << "\t<unique-id>" << xml_encode(a.unique_id) << "</unique-id>\n";
+			out << "\t<command>" << xml_encode(a.command) << "</command>\n";
+			out << "\t<description>" << xml_encode(a.description) << "</description>\n";
+			out << "\t<patterns>" << xml_encode(a.patterns.empty() ? "*" : a.patterns) << "</patterns>\n";
+			if (a.directories) out << "\t<directories/>\n";
+			if (a.audio_files) out << "\t<audio-files/>\n";
+			if (a.image_files) out << "\t<image-files/>\n";
+			if (a.other_files) out << "\t<other-files/>\n";
+			if (a.text_files) out << "\t<text-files/>\n";
+			if (a.video_files) out << "\t<video-files/>\n";
+			out << "</action>\n";
+		}
+		out << "</actions>\n";
+	}
+
+	static bool match_patterns(const std::string& filename, const std::string& patterns_str) {
+		std::stringstream ss(patterns_str);
+		std::string token;
+		while (std::getline(ss, token, ';')) {
+			if (token.empty()) continue;
+			std::string rx = "^";
+			for (char c : token) {
+				if (c == '*') rx += ".*";
+				else if (c == '?') rx += ".";
+				else if (std::string(".^$+()[]{}|\\").find(c) != std::string::npos) { rx += '\\'; rx += c; }
+				else rx += c;
+			}
+			rx += "$";
+			try {
+				if (std::regex_match(filename, std::regex(rx, std::regex_constants::icase))) return true;
+			} catch (...) {}
+		}
+		return false;
+	}
+
+	bool matches_selection(const UcaAction& act, const std::vector<std::string>& paths, bool is_background) const {
+		if (paths.empty()) return false;
+		if (is_background) return act.directories;
+
+		std::error_code ec;
+		for (const auto& fp : paths) {
+			fs::path p(fp);
+			if (!match_patterns(p.filename().string(), act.patterns)) return false;
+			if (fs::is_directory(p, ec)) {
+				if (!act.directories) return false;
+			} else {
+				gboolean uncertain = FALSE;
+				gchar* ctype = g_content_type_guess(p.filename().c_str(), nullptr, 0, &uncertain);
+				std::string mime;
+				if (ctype) {
+					gchar* m = g_content_type_get_mime_type(ctype);
+					if (m) { mime = m; g_free(m); }
+					g_free(ctype);
+				}
+				bool ok = false;
+				if (mime.rfind("image/", 0) == 0 && act.image_files) ok = true;
+				else if (mime.rfind("audio/", 0) == 0 && act.audio_files) ok = true;
+				else if (mime.rfind("video/", 0) == 0 && act.video_files) ok = true;
+				else if ((mime.rfind("text/", 0) == 0 || mime == "application/json" || mime == "application/xml") && act.text_files) ok = true;
+				else if (act.other_files) ok = true;
+				if (!ok) return false;
+			}
+		}
+		return true;
+	}
+
+	static std::string shell_quote(const std::string& s) {
+		gchar* q = g_shell_quote(s.c_str());
+		std::string out = q ? q : s;
+		g_free(q);
+		return out;
+	}
+
+	static void execute_action(const UcaAction& act, const std::vector<std::string>& paths) {
+		if (paths.empty()) return;
+		std::string cmd = act.command;
+
+		std::string first_f = shell_quote(paths[0]);
+		std::string first_n = shell_quote(fs::path(paths[0]).filename().string());
+		std::string first_d = shell_quote(fs::is_directory(paths[0]) ? paths[0] : fs::path(paths[0]).parent_path().string());
+
+		std::string all_F, all_N, all_D;
+		for (size_t i = 0; i < paths.size(); ++i) {
+			if (i > 0) { all_F += " "; all_N += " "; all_D += " "; }
+			all_F += shell_quote(paths[i]);
+			all_N += shell_quote(fs::path(paths[i]).filename().string());
+			all_D += shell_quote(fs::is_directory(paths[i]) ? paths[i] : fs::path(paths[i]).parent_path().string());
+		}
+
+		auto rep = [&](const std::string& k, const std::string& v) {
+			size_t pos = 0;
+			while ((pos = cmd.find(k, pos)) != std::string::npos) {
+				cmd.replace(pos, k.length(), v);
+				pos += v.length();
+			}
+		};
+
+		rep("%F", all_F);
+		rep("%f", first_f);
+		rep("%N", all_N);
+		rep("%n", first_n);
+		rep("%D", all_D);
+		rep("%d", first_d);
+
+		std::string work_dir = fs::is_directory(paths[0]) ? paths[0] : fs::path(paths[0]).parent_path().string();
+		gchar** argv = nullptr;
+		if (g_shell_parse_argv(cmd.c_str(), nullptr, &argv, nullptr)) {
+			g_spawn_async(work_dir.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+			g_strfreev(argv);
+		}
+	}
+};
+
+class PluginConfigManager {
+public:
+	std::unordered_set<std::string> disabled_plugins;
+
+	fs::path get_conf_path() const {
+		const char* home = std::getenv("HOME");
+		return fs::path(home ? home : "/tmp") / ".config/thunar-cpp/disabled_plugins.txt";
+	}
+
+	void load() {
+		disabled_plugins.clear();
+		fs::path p = get_conf_path();
+		if (!fs::exists(p)) return;
+		std::ifstream f(p);
+		std::string line;
+		while (std::getline(f, line)) {
+			if (!line.empty()) disabled_plugins.insert(line);
+		}
+	}
+
+	void save() const {
+		fs::path p = get_conf_path();
+		std::error_code ec;
+		fs::create_directories(p.parent_path(), ec);
+		std::ofstream out(p);
+		for (const auto& name : disabled_plugins) out << name << "\n";
+	}
+
+	bool is_enabled(const std::string& filename) const {
+		return disabled_plugins.count(filename) == 0;
+	}
+};
+
+struct SettingsDialogCtx {
+	ThunarxHost* host;
+	PluginConfigManager* pcfg;
+	UcaManager* uca;
+	GtkListStore* uca_store;
+	GtkWidget* uca_tree;
+	GtkWindow* parent_win;
+};
+
+static void refresh_uca_store(SettingsDialogCtx* ctx) {
+	gtk_list_store_clear(ctx->uca_store);
+	for (size_t i = 0; i < ctx->uca->actions.size(); ++i) {
+		const auto& a = ctx->uca->actions[i];
+		GtkTreeIter iter;
+		gtk_list_store_append(ctx->uca_store, &iter);
+		gtk_list_store_set(ctx->uca_store, &iter,
+			0, a.name.c_str(),
+			1, a.command.c_str(),
+			2, a.patterns.c_str(),
+			3, static_cast<int>(i),
+			-1);
+	}
+}
+
+static void on_add_uca_clicked(GtkButton*, gpointer d) {
+	auto* ctx = static_cast<SettingsDialogCtx*>(d);
+	GtkWidget* dlg = gtk_dialog_new_with_buttons("Add Custom Action (uca.xml)", ctx->parent_win,
+		GTK_DIALOG_MODAL, "_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_ACCEPT, nullptr);
+	GtkWidget* content = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+
+	GtkWidget* grid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+	gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+	gtk_container_set_border_width(GTK_CONTAINER(grid), 12);
+
+	GtkWidget* e_name = gtk_entry_new();
+	GtkWidget* e_icon = gtk_entry_new();
+	gtk_entry_set_text(GTK_ENTRY(e_icon), "utilities-terminal");
+	GtkWidget* e_cmd = gtk_entry_new();
+	gtk_entry_set_placeholder_text(GTK_ENTRY(e_cmd), "e.g. xfce4-terminal --working-directory=%f");
+	GtkWidget* e_pat = gtk_entry_new();
+	gtk_entry_set_text(GTK_ENTRY(e_pat), "*");
+
+	GtkWidget* chk_dir = gtk_check_button_new_with_label("Directories");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk_dir), TRUE);
+	GtkWidget* chk_txt = gtk_check_button_new_with_label("Text Files");
+	GtkWidget* chk_img = gtk_check_button_new_with_label("Image Files");
+	GtkWidget* chk_aud = gtk_check_button_new_with_label("Audio Files");
+	GtkWidget* chk_vid = gtk_check_button_new_with_label("Video Files");
+	GtkWidget* chk_oth = gtk_check_button_new_with_label("Other Files");
+
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Name:"), 0, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), e_name, 1, 0, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Icon:"), 0, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), e_icon, 1, 1, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Command:"), 0, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), e_cmd, 1, 2, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("File Pattern:"), 0, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), e_pat, 1, 3, 2, 1);
+
+	gtk_grid_attach(GTK_GRID(grid), chk_dir, 0, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), chk_txt, 1, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), chk_img, 2, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), chk_aud, 0, 5, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), chk_vid, 1, 5, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), chk_oth, 2, 5, 1, 1);
+
+	gtk_box_pack_start(GTK_BOX(content), grid, TRUE, TRUE, 0);
+	gtk_widget_show_all(dlg);
+
+	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+		UcaAction a;
+		a.name = gtk_entry_get_text(GTK_ENTRY(e_name));
+		a.icon = gtk_entry_get_text(GTK_ENTRY(e_icon));
+		a.command = gtk_entry_get_text(GTK_ENTRY(e_cmd));
+		a.patterns = gtk_entry_get_text(GTK_ENTRY(e_pat));
+		a.unique_id = std::to_string(g_get_real_time());
+		a.directories = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(chk_dir));
+		a.text_files = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(chk_txt));
+		a.image_files = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(chk_img));
+		a.audio_files = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(chk_aud));
+		a.video_files = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(chk_vid));
+		a.other_files = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(chk_oth));
+
+		if (!a.name.empty() && !a.command.empty()) {
+			ctx->uca->actions.push_back(a);
+			ctx->uca->save();
+			refresh_uca_store(ctx);
+		}
+	}
+	gtk_widget_destroy(dlg);
+}
+
+static void on_del_uca_clicked(GtkButton*, gpointer d) {
+	auto* ctx = static_cast<SettingsDialogCtx*>(d);
+	GtkTreeSelection* sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(ctx->uca_tree));
+	GtkTreeIter iter;
+	GtkTreeModel* model = nullptr;
+	if (gtk_tree_selection_get_selected(sel, &model, &iter)) {
+		int idx = -1;
+		gtk_tree_model_get(model, &iter, 3, &idx, -1);
+		if (idx >= 0 && idx < static_cast<int>(ctx->uca->actions.size())) {
+			ctx->uca->actions.erase(ctx->uca->actions.begin() + idx);
+			ctx->uca->save();
+			refresh_uca_store(ctx);
+		}
+	}
+}
+
+static std::string get_self_exe_path() {
+	char buf[4096] = {0};
+	ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+	if (len > 0) {
+		buf[len] = '\0';
+		return std::string(buf);
+	}
+	return "thunar_cpp";
+}
+
+static bool install_desktop_launcher() {
+	const char* home = std::getenv("HOME");
+	if (!home) return false;
+
+	std::string exe = get_self_exe_path();
+	fs::path apps_dir = fs::path(home) / ".local/share/applications";
+	std::error_code ec;
+	fs::create_directories(apps_dir, ec);
+
+	fs::path desktop_file = apps_dir / "thunar-cpp.desktop";
+	std::ofstream out(desktop_file);
+	if (!out) return false;
+
+	out << "[Desktop Entry]\n";
+	out << "Version=1.0\n";
+	out << "Type=Application\n";
+	out << "Name=Thunar C++\n";
+	out << "Comment=Fast C++17 / GTK3 File Manager for XFCE4\n";
+	out << "Exec=\"" << exe << "\" %U\n";
+	out << "Icon=system-file-manager\n";
+	out << "Terminal=false\n";
+	out << "StartupNotify=true\n";
+	out << "Categories=XFCE;GTK;System;Core;FileTools;FileManager;\n";
+	out << "MimeType=inode/directory;\n";
+	out.close();
+
+	std::string upd_cmd = "update-desktop-database \"" + apps_dir.string() + "\" 2>/dev/null";
+	int r = std::system(upd_cmd.c_str()); (void)r;
+	return true;
+}
+
+static void set_xfce_default_file_manager(bool use_cpp) {
+	const char* home = std::getenv("HOME");
+	if (!home) return;
+
+	if (use_cpp) {
+		install_desktop_launcher();
+		int r1 = std::system("xdg-mime default thunar-cpp.desktop inode/directory 2>/dev/null"); (void)r1;
+
+		fs::path xfce_cfg = fs::path(home) / ".config/xfce4";
+		std::error_code ec;
+		fs::create_directories(xfce_cfg, ec);
+		fs::path helpers = xfce_cfg / "helpers.rc";
+
+		std::vector<std::string> lines;
+		bool found = false;
+		if (fs::exists(helpers, ec)) {
+			std::ifstream in(helpers);
+			std::string line;
+			while (std::getline(in, line)) {
+				if (line.rfind("FileManager=", 0) == 0) {
+					lines.push_back("FileManager=thunar-cpp");
+					found = true;
+				} else {
+					lines.push_back(line);
+				}
+			}
+		}
+		if (!found) lines.push_back("FileManager=thunar-cpp");
+		std::ofstream out(helpers);
+		for (const auto& l : lines) out << l << "\n";
+	} else {
+		int r1 = std::system("xdg-mime default thunar.desktop inode/directory 2>/dev/null"); (void)r1;
+		fs::path helpers = fs::path(home) / ".config/xfce4/helpers.rc";
+		std::error_code ec;
+		if (fs::exists(helpers, ec)) {
+			std::vector<std::string> lines;
+			std::ifstream in(helpers);
+			std::string line;
+			while (std::getline(in, line)) {
+				if (line.rfind("FileManager=", 0) == 0) lines.push_back("FileManager=Thunar");
+				else lines.push_back(line);
+			}
+			std::ofstream out(helpers);
+			for (const auto& l : lines) out << l << "\n";
+		}
+	}
+}
+
+static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, PluginConfigManager* pcfg, UcaManager* uca, ThunarConfig* tcfg = nullptr, std::function<void()> on_cfg_changed = nullptr) {
+	GtkWidget* dialog = gtk_dialog_new_with_buttons("Thunar Plugins & Custom Actions (uca.xml)", parent,
+		GTK_DIALOG_MODAL, "_Close", GTK_RESPONSE_CLOSE, nullptr);
+	gtk_window_set_default_size(GTK_WINDOW(dialog), 560, 420);
+	GtkWidget* content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+
+	GtkWidget* notebook = gtk_notebook_new();
+	gtk_container_set_border_width(GTK_CONTAINER(notebook), 8);
+	gtk_box_pack_start(GTK_BOX(content), notebook, TRUE, TRUE, 0);
+
+	GtkWidget* plug_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(plug_vbox), 12);
+	GtkWidget* info_lbl = gtk_label_new("Enable or disable Thunarx-3 (.so) extensions in /usr/lib/x86_64-linux-gnu/thunarx-3:");
+	gtk_widget_set_halign(info_lbl, GTK_ALIGN_START);
+	gtk_box_pack_start(GTK_BOX(plug_vbox), info_lbl, FALSE, FALSE, 0);
+
+	GtkWidget* plug_list = gtk_list_box_new();
+	std::error_code ec;
+	std::string pdir = "/usr/lib/x86_64-linux-gnu/thunarx-3";
+	if (fs::exists(pdir, ec)) {
+		for (const auto& entry : fs::directory_iterator(pdir, ec)) {
+			if (entry.path().extension() != ".so") continue;
+			std::string fname = entry.path().filename().string();
+			GtkWidget* chk = gtk_check_button_new_with_label(fname.c_str());
+			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk), pcfg->is_enabled(fname));
+			auto* data = new std::pair<PluginConfigManager*, std::string>(pcfg, fname);
+			g_signal_connect(chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+				auto* p = static_cast<std::pair<PluginConfigManager*, std::string>*>(d);
+				if (gtk_toggle_button_get_active(b)) p->first->disabled_plugins.erase(p->second);
+				else p->first->disabled_plugins.insert(p->second);
+				p->first->save();
+			})), data);
+			gtk_list_box_insert(GTK_LIST_BOX(plug_list), chk, -1);
+		}
+	}
+	GtkWidget* plug_scroll = gtk_scrolled_window_new(nullptr, nullptr);
+	gtk_container_add(GTK_CONTAINER(plug_scroll), plug_list);
+	gtk_box_pack_start(GTK_BOX(plug_vbox), plug_scroll, TRUE, TRUE, 0);
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), plug_vbox, gtk_label_new("Thunarx Plugins"));
+
+	GtkWidget* uca_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(uca_vbox), 12);
+
+	auto* sctx = new SettingsDialogCtx{host, pcfg, uca, nullptr, nullptr, GTK_WINDOW(dialog)};
+	sctx->uca_store = gtk_list_store_new(4, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_INT);
+	sctx->uca_tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(sctx->uca_store));
+	GtkCellRenderer* rend = gtk_cell_renderer_text_new();
+	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->uca_tree), -1, "Action Name", rend, "text", 0, nullptr);
+	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->uca_tree), -1, "Command", rend, "text", 1, nullptr);
+	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->uca_tree), -1, "Pattern", rend, "text", 2, nullptr);
+	refresh_uca_store(sctx);
+
+	GtkWidget* uca_scroll = gtk_scrolled_window_new(nullptr, nullptr);
+	gtk_container_add(GTK_CONTAINER(uca_scroll), sctx->uca_tree);
+	gtk_box_pack_start(GTK_BOX(uca_vbox), uca_scroll, TRUE, TRUE, 0);
+
+	GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget* add_btn = gtk_button_new_with_label("Add Custom Action...");
+	GtkWidget* del_btn = gtk_button_new_with_label("Delete Selected");
+	g_signal_connect(add_btn, "clicked", G_CALLBACK(on_add_uca_clicked), sctx);
+	g_signal_connect(del_btn, "clicked", G_CALLBACK(on_del_uca_clicked), sctx);
+	gtk_box_pack_start(GTK_BOX(btn_box), add_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(btn_box), del_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(uca_vbox), btn_box, FALSE, FALSE, 0);
+
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), uca_vbox, gtk_label_new("Custom Actions (uca.xml)"));
+
+	GtkWidget* desk_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+	gtk_container_set_border_width(GTK_CONTAINER(desk_vbox), 16);
+
+	GtkWidget* desk_lbl = gtk_label_new("Install Thunar C++ into your XFCE4 Application Menu and register it as the default file manager for folders (inode/directory) and desktop icons:");
+	gtk_label_set_line_wrap(GTK_LABEL(desk_lbl), TRUE);
+	gtk_widget_set_halign(desk_lbl, GTK_ALIGN_START);
+
+	GtkWidget* status_lbl = gtk_label_new(("Binary path: " + get_self_exe_path()).c_str());
+	gtk_widget_set_halign(status_lbl, GTK_ALIGN_START);
+	gtk_label_set_selectable(GTK_LABEL(status_lbl), TRUE);
+
+	GtkWidget* inst_btn = gtk_button_new_with_label("Install Application Menu Launcher (.desktop)");
+	GtkWidget* def_btn = gtk_button_new_with_label("Set Thunar C++ as Default XFCE4 File Manager");
+	GtkWidget* rst_btn = gtk_button_new_with_label("Restore Official Thunar as Default");
+
+	g_signal_connect(inst_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+		auto* lbl = static_cast<GtkLabel*>(d);
+		if (install_desktop_launcher()) gtk_label_set_text(lbl, "Installed ~/.local/share/applications/thunar-cpp.desktop!");
+	})), status_lbl);
+
+	g_signal_connect(def_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+		auto* lbl = static_cast<GtkLabel*>(d);
+		set_xfce_default_file_manager(true);
+		gtk_label_set_text(lbl, "Thunar C++ is now your default XFCE4 file manager!");
+	})), status_lbl);
+
+	g_signal_connect(rst_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+		auto* lbl = static_cast<GtkLabel*>(d);
+		set_xfce_default_file_manager(false);
+		gtk_label_set_text(lbl, "Restored official Thunar as default file manager.");
+	})), status_lbl);
+
+	gtk_box_pack_start(GTK_BOX(desk_vbox), desk_lbl, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(desk_vbox), inst_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(desk_vbox), def_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(desk_vbox), rst_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(desk_vbox), status_lbl, FALSE, FALSE, 6);
+
+	if (tcfg) {
+		gtk_box_pack_start(GTK_BOX(desk_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 6);
+		GtkWidget* unm_chk = gtk_check_button_new_with_label("Show unmounted volumes and partitions in sidebar");
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(unm_chk), tcfg->show_unmounted_volumes);
+		auto* cb_pair = new std::pair<ThunarConfig*, std::function<void()>>(tcfg, on_cfg_changed);
+		g_signal_connect_data(unm_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+			auto* p = static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d);
+			p->first->show_unmounted_volumes = gtk_toggle_button_get_active(b);
+			ThunarConfig::set_xfconf_bool("/misc-show-unmounted-volumes", p->first->show_unmounted_volumes);
+			if (p->second) p->second();
+		})), cb_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
+		gtk_box_pack_start(GTK_BOX(desk_vbox), unm_chk, FALSE, FALSE, 0);
+	}
+
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), desk_vbox, gtk_label_new("XFCE4 Integration"));
+
+	gtk_widget_show_all(dialog);
+	gtk_dialog_run(GTK_DIALOG(dialog));
+	gtk_widget_destroy(dialog);
+	delete sctx;
+}
