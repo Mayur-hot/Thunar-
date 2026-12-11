@@ -1,15 +1,24 @@
-markdown
-## Unreleased
+# Thunar++ (v1.0.1)
 
-### Added
-- FIFO transfer queue rows in File Operations with per-job **Cancel** buttons.
-- Shared **Cancel All** button shown only when waiting jobs exist, switching **Cancel** to **Cancel Current**.
-- `BackSpace` (Back/Forward), `Alt+Left`/`Right`/`Up`, and per-tab folder selection memory.
-- Optional **Delete Permanently** context-menu toggle in Settings (`/misc-show-delete-in-context-menu`, off by default).
+Fast C++17 / GTK3 / GIO desktop file manager for XFCE4.
 
-### Fixed
-- Scoped transfer cancellation by `job_id` and kept paused transfers paused when new jobs queue up.
-- Fixed async recursive search tab lifetime (`tabs_by_id`), cache invalidation on mutations, and `has_mtime` handling.
-- Moved multi-item Properties folder sizing off the GTK thread and fixed its poll-timer teardown.
-- Warned on duplicate targets in Bulk Rename instead of aborting silently.
-- Stopped `ThunarConfig::save()` from overwriting `thunar.xml` and quoted
+## Build
+    make
+    ./thunar_cpp
+
+## Highlights
+- Tabbed browsing, optional split view (`F4`), and Icon / Details / Compact views
+- FIFO transfer queue with pause/resume, per-job **Cancel**, and shared **Cancel All**
+- `BackSpace`, `Alt+Left`/`Right`/`Up`, type-ahead jump, and per-tab folder selection memory
+- `Shift+Delete` permanent delete (optional context-menu item in Settings, off by default)
+- XFCE integration, GTK3 bookmarks, `uca.xml` custom actions, Send To, bulk rename, and `thunarx-3` plugins
+
+## Changelog
+
+### 1.0.1 (2026-12-11)
+- FIFO transfer queue rows with per-job **Cancel**, shared **Cancel All**, and **Cancel** -> **Cancel Current** switching
+- Scoped transfer cancellation by `job_id` and preserved paused state when new jobs queue up
+- Async recursive search tab lifetime (`tabs_by_id`), cache invalidation on mutations, and `has_mtime` handling
+- Async multi-item Properties folder sizing and clean poll-timer teardown
+- Duplicate-target warning in Bulk Rename
+- Stopped `ThunarConfig::save()` from overwriting `thunar.xml` and quoted `xfconf-query` property arguments
