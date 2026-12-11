@@ -30,6 +30,7 @@ struct TransferItem {
 };
 
 struct TransferJob {
+	uint64_t id = 0;
 	std::vector<std::string> sources;
 	std::string dest_dir;
 	bool is_move = false;
@@ -129,8 +130,9 @@ public:
 		bool need_spawn = false;
 		{
 			std::lock_guard<std::mutex> lk(mtx_);
-			queue_.push_back(TransferJob{std::move(valid_sources), dest_dir, is_move});
+			queue_.push_back(TransferJob{next_job_id_++, std::move(valid_sources), dest_dir, is_move});
 			snap_.active = true;
+			sync_queue_snapshot_locked();
 			if (!worker_running_.load()) {
 				worker_running_ = true;
 				need_spawn = true;
@@ -169,6 +171,9 @@ private:
 	std::mutex mtx_;
 	std::condition_variable cv_;
 	std::deque<TransferJob> queue_;
+	uint64_t next_job_id_ = 1;
+	uint64_t active_job_id_ = 0;
+	uint64_t cancel_job_id_ = 0;
 	std::thread worker_;
 	std::atomic<bool> worker_running_{false};
 	std::atomic<bool> paused_{false};
@@ -183,6 +188,10 @@ private:
 	GtkWidget* progress_bar_ = nullptr;
 	GtkWidget* stats_lbl_ = nullptr;
 	GtkWidget* pause_btn_ = nullptr;
+	GtkWidget* cancel_btn_ = nullptr;
+	GtkWidget* cancel_all_btn_ = nullptr;
+	GtkWidget* queue_box_ = nullptr;
+	std::vector<std::pair<uint64_t, std::string>> rendered_queue_;
 	guint ui_timer_ = 0;
 
 	struct UiSnapshot {
@@ -193,10 +202,54 @@ private:
 		size_t total_files = 0;
 		size_t done_files = 0;
 		size_t queued_jobs = 0;
+		std::vector<std::pair<uint64_t, std::string>> queued_items;
 		uintmax_t total_bytes = 0;
 		uintmax_t done_bytes = 0;
 		double speed_bps = 0.0;
 	} snap_;
+
+	void sync_queue_snapshot_locked() {
+		snap_.queued_jobs = queue_.size();
+		snap_.queued_items.clear();
+		for (const auto& qj : queue_) {
+			std::string verb = qj.is_move ? "Move " : "Copy ";
+			std::string dst = fs::path(qj.dest_dir).filename().string();
+			if (dst.empty()) dst = qj.dest_dir;
+			snap_.queued_items.emplace_back(qj.id, "Waiting: " + verb + std::to_string(qj.sources.size()) + " item(s) -> " + dst);
+		}
+	}
+
+	void cancel_queued_job(uint64_t id) {
+		std::lock_guard<std::mutex> lk(mtx_);
+		for (auto it = queue_.begin(); it != queue_.end(); ++it) {
+			if (it->id == id) { queue_.erase(it); sync_queue_snapshot_locked(); break; }
+		}
+	}
+
+	void rebuild_queue_rows(const std::vector<std::pair<uint64_t, std::string>>& items) {
+		if (!queue_box_ || items == rendered_queue_) return;
+		rendered_queue_ = items;
+		GList* ch = gtk_container_get_children(GTK_CONTAINER(queue_box_));
+		for (GList* l = ch; l != nullptr; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
+		g_list_free(ch);
+		for (const auto& kv : items) {
+			GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+			GtkWidget* lbl = gtk_label_new(kv.second.c_str());
+			gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+			gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+			GtkWidget* btn = gtk_button_new_with_label("Cancel");
+			struct QCancel { FileTransferManager* self; uint64_t id; };
+			auto* q = new QCancel{this, kv.first};
+			g_signal_connect_data(btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+				auto* c = static_cast<QCancel*>(d);
+				c->self->cancel_queued_job(c->id);
+			}), q, [](gpointer d, GClosure*) { delete static_cast<QCancel*>(d); }, static_cast<GConnectFlags>(0));
+			gtk_box_pack_start(GTK_BOX(row), lbl, TRUE, TRUE, 0);
+			gtk_box_pack_end(GTK_BOX(row), btn, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(queue_box_), row, FALSE, FALSE, 0);
+		}
+		gtk_widget_show_all(queue_box_);
+	}
 
 	static std::string fmt_size(uintmax_t b) {
 		const char* u[] = {"B", "KB", "MB", "GB", "TB"};
@@ -250,9 +303,6 @@ private:
 
 	void ensure_dialog(GtkWindow* parent) {
 		if (dialog_) {
-			paused_ = false;
-			cancelled_ = false;
-			if (pause_btn_) gtk_button_set_label(GTK_BUTTON(pause_btn_), "Pause");
 			gtk_window_present(GTK_WINDOW(dialog_));
 			if (ui_timer_ == 0) {
 				ui_timer_ = g_timeout_add(100, +[](gpointer d) -> gboolean {
@@ -268,7 +318,7 @@ private:
 		gtk_window_set_title(GTK_WINDOW(dialog_), "File Operations");
 		if (parent) gtk_window_set_transient_for(GTK_WINDOW(dialog_), parent);
 		gtk_window_set_default_size(GTK_WINDOW(dialog_), 460, 190);
-		gtk_widget_set_size_request(dialog_, 460, 190);
+		gtk_widget_set_size_request(dialog_, 460, -1);
 		gtk_window_set_resizable(GTK_WINDOW(dialog_), FALSE);
 
 		GtkWidget* content = gtk_dialog_get_content_area(GTK_DIALOG(dialog_));
@@ -297,15 +347,23 @@ private:
 		gtk_label_set_max_width_chars(GTK_LABEL(stats_lbl_), 54);
 
 		GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+		queue_box_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+		rendered_queue_.clear();
+
 		pause_btn_ = gtk_button_new_with_label("Pause");
-		GtkWidget* cancel_btn = gtk_button_new_with_label("Cancel");
-		gtk_box_pack_end(GTK_BOX(btn_box), cancel_btn, FALSE, FALSE, 0);
+		cancel_btn_ = gtk_button_new_with_label("Cancel");
+		cancel_all_btn_ = gtk_button_new_with_label("Cancel All");
+		gtk_widget_set_no_show_all(cancel_all_btn_, TRUE);
+		gtk_widget_hide(cancel_all_btn_);
+		gtk_box_pack_end(GTK_BOX(btn_box), cancel_all_btn_, FALSE, FALSE, 0);
+		gtk_box_pack_end(GTK_BOX(btn_box), cancel_btn_, FALSE, FALSE, 0);
 		gtk_box_pack_end(GTK_BOX(btn_box), pause_btn_, FALSE, FALSE, 0);
 
 		gtk_box_pack_start(GTK_BOX(vbox), title_lbl_, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(vbox), file_lbl_, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(vbox), progress_bar_, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(vbox), stats_lbl_, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(vbox), queue_box_, FALSE, FALSE, 2);
 		gtk_box_pack_start(GTK_BOX(vbox), btn_box, FALSE, FALSE, 4);
 
 		gtk_container_add(GTK_CONTAINER(content), vbox);
@@ -318,12 +376,27 @@ private:
 			self->cv_.notify_all();
 		}), this);
 
-		g_signal_connect(cancel_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+		g_signal_connect(cancel_btn_, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
 			auto* self = static_cast<FileTransferManager*>(d);
-			self->cancelled_ = true;
 			self->paused_ = false;
 			{
 				std::lock_guard<std::mutex> lk(self->mtx_);
+				self->cancel_job_id_ = self->active_job_id_;
+				self->cancelled_ = (self->active_job_id_ != 0);
+				self->snap_.paused = false;
+			}
+			self->cv_.notify_all();
+		}), this);
+
+		g_signal_connect(cancel_all_btn_, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+			auto* self = static_cast<FileTransferManager*>(d);
+			self->paused_ = false;
+			{
+				std::lock_guard<std::mutex> lk(self->mtx_);
+				self->queue_.clear();
+				self->sync_queue_snapshot_locked();
+				self->cancel_job_id_ = self->active_job_id_;
+				self->cancelled_ = true;
 				self->snap_.paused = false;
 			}
 			self->cv_.notify_all();
@@ -359,6 +432,10 @@ private:
 			if (dialog_) {
 				gtk_widget_destroy(dialog_);
 				dialog_ = nullptr;
+				queue_box_ = nullptr;
+				cancel_btn_ = nullptr;
+				cancel_all_btn_ = nullptr;
+				rendered_queue_.clear();
 			}
 			ui_timer_ = 0;
 			if (on_batch_finished) on_batch_finished();
@@ -396,6 +473,10 @@ private:
 			}
 		}
 		gtk_label_set_text(GTK_LABEL(stats_lbl_), stat_line.c_str());
+		rebuild_queue_rows(s.queued_items);
+		bool has_q = (s.queued_jobs > 0);
+		if (cancel_btn_) gtk_button_set_label(GTK_BUTTON(cancel_btn_), has_q ? "Cancel Current" : "Cancel");
+		if (cancel_all_btn_) gtk_widget_set_visible(cancel_all_btn_, has_q);
 		return G_SOURCE_CONTINUE;
 	}
 
@@ -536,10 +617,11 @@ private:
 				}
 				job = std::move(queue_.front());
 				queue_.pop_front();
+				active_job_id_ = job.id;
+				cancelled_ = (cancel_job_id_ == job.id);
+				sync_queue_snapshot_locked();
 				remaining_in_q = queue_.size();
 			}
-
-			cancelled_ = false;
 			ConflictAction batch_policy = ConflictAction::ASK;
 			std::vector<TransferItem> items;
 			uintmax_t total_b = 0;
@@ -628,7 +710,7 @@ private:
 					std::lock_guard<std::mutex> lk(mtx_);
 					snap_.current_file = item.src.filename().string();
 					snap_.done_files = i;
-					snap_.queued_jobs = queue_.size();
+					sync_queue_snapshot_locked();
 				}
 
 				if (item.is_dir) {
