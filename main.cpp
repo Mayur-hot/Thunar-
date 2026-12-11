@@ -1113,7 +1113,10 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	bool same_dir = (tab->current_path == path);
 	if (!tab->current_path.empty()) {
 		auto cur_sel = get_selected_paths(app, tab);
-		if (!cur_sel.empty()) tab->last_selection_by_path[tab->current_path] = std::move(cur_sel);
+		if (!cur_sel.empty()) {
+			if (tab->last_selection_by_path.size() > 128) tab->last_selection_by_path.clear();
+			tab->last_selection_by_path[tab->current_path] = std::move(cur_sel);
+		}
 	}
 	tab->current_path = path;
 	if (tab == get_active_tab(app)) {
@@ -1898,12 +1901,12 @@ static void show_multi_properties_dialog(AppState* app, const std::vector<std::s
 		std::atomic<bool> done{false};
 		std::atomic<uintmax_t> bytes{0};
 		GtkWidget* size_lbl = nullptr;
+		guint poll_id = 0;
 	};
 	MultiPropState mp_state;
 	mp_state.bytes.store(init_bytes);
 	mp_state.size_lbl = size_lbl;
 	std::thread worker;
-	guint poll_id = 0;
 
 	if (!dirs_to_scan.empty()) {
 		worker = std::thread([&mp_state, dirs_to_scan]() {
@@ -1927,11 +1930,12 @@ static void show_multi_properties_dialog(AppState* app, const std::vector<std::s
 			}
 			mp_state.done.store(true);
 		});
-		poll_id = g_timeout_add(100, +[](gpointer d) -> gboolean {
+		mp_state.poll_id = g_timeout_add(100, +[](gpointer d) -> gboolean {
 			auto* st = static_cast<MultiPropState*>(d);
 			bool finished = st->done.load();
 			std::string txt = format_bytes_human(st->bytes.load()) + (finished ? "" : " (calculating...)");
 			gtk_label_set_text(GTK_LABEL(st->size_lbl), txt.c_str());
+			if (finished) st->poll_id = 0;
 			return finished ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
 		}, &mp_state);
 	}
@@ -1944,7 +1948,7 @@ static void show_multi_properties_dialog(AppState* app, const std::vector<std::s
 	gtk_widget_show_all(dialog);
 	gtk_dialog_run(GTK_DIALOG(dialog));
 	mp_state.cancel.store(true);
-	if (poll_id != 0 && !mp_state.done.load()) g_source_remove(poll_id);
+	if (mp_state.poll_id != 0) { g_source_remove(mp_state.poll_id); mp_state.poll_id = 0; }
 	if (worker.joinable()) worker.join();
 	gtk_widget_destroy(dialog);
 }

@@ -281,7 +281,12 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 				if (!tmp_p.empty()) plan.push_back({p, std::move(tmp_p), std::move(final_dst)});
 			}
 		}
-		if (has_dup_target) plan.clear();
+		if (has_dup_target) {
+			plan.clear();
+			GtkWidget* md = gtk_message_dialog_new(GTK_WINDOW(dialog), GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK, "Two or more items resolve to the same filename.");
+			gtk_dialog_run(GTK_DIALOG(md));
+			gtk_widget_destroy(md);
+		}
 
 		for (auto& item : plan) {
 			ec.clear();
