@@ -23,10 +23,11 @@ make -j"\$(nproc)" && ./thunar_cpp
 
 *   **`main.cpp` (Core UI, Views, Navigation & Lifecycle):**
     *   **Multi-Tab & Dual-Pane Split View:** Detachable/reorderable tabs (`Ctrl+T`, `Ctrl+W`), split-pane mode (`F4`), and cross-pane Copy (`F5`) / Move (`F6`).
+    *   **Customizable Toolbar Layout:** Right-click **Settings** to reorder toolbar items (`Move Up`, `Move Down`, `Default`), persisted in `xfconf` (`/misc-toolbar-layout` on channel `thunar`; default `back,fwd,up,new_tab,new_win,split,path,search,arrange,view,settings,hidden`).
     *   **Three View Modes with Selection Preservation:** Icon View, Details View, and Compact List View with automatic selection restoration when switching views or re-sorting.
     *   **Interactive Details View Columns:** Resizable and clickable column headers (`Name`, `Size`, `Date Modified`, `Date Created`) with GTK sort direction indicators, plus a right-click column header picker to toggle **Type**, **Date Created**, **Permissions**, and **Owner** (persisted via `xfconf`).
     *   **Thunar-Style Type-Ahead Jump-to-File:** Typing printable characters jumps directly to and highlights matching files/folders across Icon, Details, and Compact views (`Backspace` edits prefix, `Esc` or 1.2s timeout resets).
-    *   **Single-Syscall Directory Loader & LRU Cache:** Uses `statx(STATX_BASIC_STATS | STATX_BTIME)` per entry, skips magic-byte sniffing on `/dev`, `/proc`, `/sys` and non-regular files (using `O_RDONLY | O_NONBLOCK | O_NOCTTY` elsewhere), inspects `#!` shebangs (`python3` -> `text/x-python3`, POSIX shells -> `application/x-shellscript`), caches LRU directory stores (`0`–`50` folders), and updates `tumblerd` thumbnails in place.
+    *   **Single-Syscall Directory Loader & LRU Cache:** Uses `statx(STATX_BASIC_STATS | STATX_BTIME)` per entry, skips magic-byte sniffing on `/dev`, `/proc`, `/sys` and non-regular files (using `O_RDONLY | O_NONBLOCK | O_NOCTTY` elsewhere), inspects `#!` shebangs (`python3` -> `text/x-python3`, POSIX shells -> `application/x-shellscript`), caches `ctype -> mime` and LRU directory stores (`0`–`50` folders), gates `Date Created` formatting on column visibility, and updates `tumblerd` thumbnails in place.
     *   **Script Execution Safety:** Double-click/`Enter` opens Python and shell scripts in the default app; executable scripts expose **Execute** as the second context-menu action (honoring `#!` for shell scripts and running `python3`/`python` for Python).
     *   **Undo Stack & File Operations:** 30-level `Ctrl+Z` Undo stack for Copy, Move, and Trash operations, Cairo rubber-band selection, dynamic overflow breadcrumbs (`Ctrl+L`), wildcard select/filter (`Ctrl+S`), and Trash management.
     *   **Deterministic Resource Cleanup:** `TabContext` destroy notifiers, `GFileMonitor` cancellation, `GVolumeMonitor` unrefs, and timer cleanup on window close.
@@ -47,7 +48,7 @@ make -j"\$(nproc)" && ./thunar_cpp
     *   Live preview dialog supporting Search/Replace (Name, Extension, or Both), Prefix/Suffix, zero-padded sequence numbering, Case transforms, and enabled `ThunarxRenamer` plugin tabs, executed via collision-safe two-phase temporary renames. Keep included in a single `.cpp`.
 
 *   **`recursive_search.hpp` (Async Recursive Search):**
-    *   Lock-free generation-counter search thread with `(dev, ino)` cycle detection, virtual filesystem skipping (`/proc`, `/sys`, `/dev`, `/run`), glob (`fnmatch`) or substring matching, and file/folder filtering.
+    *   Lock-free generation-counter search thread using a single `stat()` per entry with `(dev, ino)` cycle detection, virtual filesystem skipping (`/proc`, `/sys`, `/dev`, `/run`), glob (`fnmatch`) or substring matching, and file/folder filtering.
 
 *   **`uca_and_plugins_ui.hpp` (Custom Actions & Settings Dialog):**
     *   Parses and saves `~/.config/Thunar/uca.xml` (`%F`, `%f`, `%N`, `%n`, `%D`, `%d`), matches filenames using fast POSIX `fnmatch(..., FNM_CASEFOLD)`, and provides the tabbed Settings dialog (Thunarx Plugins, Custom Actions, Send To, XFCE4 Default File Manager registration, and Debug Throttle).

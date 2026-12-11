@@ -6,14 +6,18 @@ override LDFLAGS += -pthread $(shell pkg-config --libs $(PKGS))
 
 TARGET := thunar_cpp
 SRC := $(wildcard *.cpp)
+OBJ := $(SRC:.cpp=.o)
 HEADERS := $(wildcard *.hpp)
 
 .PHONY: all clean
 
 all: $(TARGET)
 
-$(TARGET): $(SRC) $(HEADERS)
-	$(CXX) $(CXXFLAGS) $(SRC) -o $@ $(LDFLAGS)
+$(TARGET): $(OBJ)
+	$(CXX) $(OBJ) -o $@ $(LDFLAGS)
+
+%.o: %.cpp $(HEADERS)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 clean:
-	rm -f $(TARGET)
+	rm -f $(TARGET) $(OBJ)

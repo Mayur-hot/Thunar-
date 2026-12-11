@@ -100,16 +100,12 @@ public:
 						continue;
 					}
 
-					bool is_d = it->is_directory(ec);
-					ec.clear();
-					if (is_d) {
-						struct stat dst{};
-						if (stat(full_s.c_str(), &dst) == 0) {
-							if (!visited_dirs.insert({dst.st_dev, dst.st_ino}).second) {
-								it.disable_recursion_pending();
-								continue;
-							}
-						}
+					struct stat est{};
+					if (stat(full_s.c_str(), &est) != 0) continue;
+					bool is_d = S_ISDIR(est.st_mode);
+					if (is_d && !visited_dirs.insert({est.st_dev, est.st_ino}).second) {
+						it.disable_recursion_pending();
+						continue;
 					}
 
 					if ((is_d && !include_dirs) || (!is_d && !include_files)) continue;
@@ -123,13 +119,15 @@ public:
 						: (fname_low.find(q_low) != std::string::npos);
 
 					if (matched) {
-						uintmax_t sz = (!is_d && it->is_regular_file(ec)) ? it->file_size(ec) : 0;
-						if (ec) { sz = 0; ec.clear(); }
-						auto mt = it->last_write_time(ec);
-						bool has_mt = !ec;
-						if (ec) ec.clear();
+						uintmax_t sz = (!is_d && S_ISREG(est.st_mode)) ? static_cast<uintmax_t>(est.st_size) : 0;
+						auto sys_tp = std::chrono::system_clock::from_time_t(est.st_mtim.tv_sec) +
+						              std::chrono::duration_cast<std::chrono::system_clock::duration>(
+						                  std::chrono::nanoseconds(est.st_mtim.tv_nsec));
+						auto mt = fs::file_time_type::clock::now() +
+						          std::chrono::duration_cast<fs::file_time_type::duration>(
+						              sys_tp - std::chrono::system_clock::now());
 
-						found.push_back({fname, full_s, is_d, sz, mt, has_mt});
+						found.push_back({fname, full_s, is_d, sz, mt, true});
 						if (found.size() >= 1500) break;
 					}
 				}
