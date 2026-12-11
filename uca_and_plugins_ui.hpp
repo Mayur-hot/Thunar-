@@ -263,6 +263,7 @@ public:
 		std::ifstream f(p);
 		std::string line;
 		while (std::getline(f, line)) {
+			while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
 			if (!line.empty()) disabled_plugins.insert(line);
 		}
 	}

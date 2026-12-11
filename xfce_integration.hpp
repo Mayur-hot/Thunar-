@@ -33,7 +33,7 @@ struct ThunarConfig {
 	bool col_show_owner = false;
 
 	static std::string query_xfconf(const std::string& prop) {
-		std::string cmd = "xfconf-query -c thunar -p " + prop + " 2>/dev/null";
+		std::string q = "'"; for (char c : prop) q += (c == '\'') ? "'\\''" : std::string(1, c); q += "'"; std::string cmd = "xfconf-query -c thunar -p " + q + " 2>/dev/null";
 		FILE* pipe = popen(cmd.c_str(), "r");
 		if (!pipe) return "";
 		char buf[128] = {0};
@@ -45,12 +45,12 @@ struct ThunarConfig {
 	}
 
 	static void set_xfconf_int(const std::string& prop, int val) {
-		std::string cmd = "xfconf-query -c thunar -p " + prop + " -n -t int -s " + std::to_string(val) + " 2>/dev/null";
+		std::string q = "'"; for (char c : prop) q += (c == '\'') ? "'\\''" : std::string(1, c); q += "'"; std::string cmd = "xfconf-query -c thunar -p " + q + " -n -t int -s " + std::to_string(val) + " 2>/dev/null";
 		int r = std::system(cmd.c_str()); (void)r;
 	}
 
 	static void set_xfconf_bool(const std::string& prop, bool val) {
-		std::string cmd = "xfconf-query -c thunar -p " + prop + " -n -t bool -s " + std::string(val ? "true" : "false") + " 2>/dev/null";
+		std::string q = "'"; for (char c : prop) q += (c == '\'') ? "'\\''" : std::string(1, c); q += "'"; std::string cmd = "xfconf-query -c thunar -p " + q + " -n -t bool -s " + std::string(val ? "true" : "false") + " 2>/dev/null";
 		int r = std::system(cmd.c_str()); (void)r;
 	}
 
