@@ -404,10 +404,13 @@ private:
 
 		g_signal_connect(dialog_, "delete-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer d) -> gboolean {
 			auto* self = static_cast<FileTransferManager*>(d);
-			self->cancelled_ = true;
 			self->paused_ = false;
 			{
 				std::lock_guard<std::mutex> lk(self->mtx_);
+				self->queue_.clear();
+				self->sync_queue_snapshot_locked();
+				self->cancel_job_id_ = self->active_job_id_;
+				self->cancelled_ = true;
 				self->snap_.paused = false;
 			}
 			self->cv_.notify_all();
@@ -858,20 +861,29 @@ private:
 				}
 
 				ec.clear();
+				fs::path backup_dir;
 				auto dst_type = fs::symlink_status(active_dst, ec).type();
 				if (!ec && dst_type == fs::file_type::directory) {
-					fs::remove_all(active_dst, ec);
+					backup_dir = active_dst.parent_path() / (".tpp_bak_" + std::to_string(getpid()) + "_" + std::to_string(i));
+					fs::rename(active_dst, backup_dir, ec);
+					if (ec) { fs::remove(stage_dst, ec); break; }
 				}
 				ec.clear();
 				fs::rename(stage_dst, active_dst, ec);
 				if (ec) {
 					ec.clear();
+					if (!backup_dir.empty()) fs::rename(backup_dir, active_dst, ec);
+					ec.clear();
 					fs::remove(stage_dst, ec);
 					break;
 				}
+				if (!backup_dir.empty()) { ec.clear(); fs::remove_all(backup_dir, ec); }
 
 				auto src_perms = fs::symlink_status(item.src, ec).permissions();
 				if (!ec) fs::permissions(active_dst, src_perms, fs::perm_options::replace, ec);
+				ec.clear();
+				auto src_mtime = fs::last_write_time(item.src, ec);
+				if (!ec) fs::last_write_time(active_dst, src_mtime, ec);
 				ec.clear();
 
 				if (job.is_move) {

@@ -573,7 +573,7 @@ static void show_sendto_edit_dialog(SettingsDialogCtx* ctx, int edit_idx) {
 	gtk_widget_destroy(dlg);
 }
 
-static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, PluginConfigManager* pcfg, UcaManager* uca, SendToManager* sendto, ThunarConfig* tcfg = nullptr, std::function<void()> on_cfg_changed = nullptr) {
+inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, PluginConfigManager* pcfg, UcaManager* uca, SendToManager* sendto, ThunarConfig* tcfg = nullptr, std::function<void()> on_cfg_changed = nullptr) {
 	GtkWidget* dialog = gtk_dialog_new_with_buttons("Thunar Plugins & Custom Actions (uca.xml)", parent,
 		GTK_DIALOG_MODAL, "_Close", GTK_RESPONSE_CLOSE, nullptr);
 	gtk_window_set_default_size(GTK_WINDOW(dialog), 560, 420);

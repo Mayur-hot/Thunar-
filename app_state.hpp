@@ -1,0 +1,165 @@
+#pragma once
+#include <cstdint>
+#include <list>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+#include <gtk/gtk.h>
+#include <gio/gio.h>
+#include "xfce_integration.hpp"
+#include "thunarx_host.hpp"
+#include "uca_and_plugins_ui.hpp"
+#include "file_transfer.hpp"
+#include "bookmarks_and_openwith.hpp"
+#include "recursive_search.hpp"
+
+enum {
+	COL_PIXBUF,
+	COL_SMALL_PIXBUF,
+	COL_NAME,
+	COL_SIZE_STR,
+	COL_DATE_STR,
+	COL_PATH,
+	COL_IS_DIR,
+	COL_RAW_SIZE,
+	COL_TYPE_STR,
+	COL_CREATED_STR,
+	COL_PERMS_STR,
+	COL_OWNER_STR,
+	NUM_COLS
+};
+
+enum class SortField {
+	NAME,
+	SIZE,
+	MODIFIED,
+	CREATED
+};
+
+struct TabContext;
+struct AppState {
+	uint64_t next_tab_id = 1;
+	std::unordered_map<uint64_t, TabContext*> tabs_by_id;
+	SortField sort_field = SortField::NAME;
+	bool sort_ascending = true;
+	bool show_thumbnails = true;
+	GtkWidget* window = nullptr;
+	GtkWidget* notebook = nullptr;
+	GtkWidget* secondary_notebook = nullptr;
+	GtkWidget* active_notebook = nullptr;
+	GtkWidget* split_paned = nullptr;
+	GtkWidget* split_btn = nullptr;
+	GtkWidget* view_menu_btn = nullptr;
+	GtkWidget* view_radio_icon = nullptr;
+	GtkWidget* view_radio_details = nullptr;
+	GtkWidget* view_radio_compact = nullptr;
+	bool syncing_view_ui = false;
+	GtkWidget* statusbar = nullptr;
+	GtkWidget* sidebar_list = nullptr;
+	GtkWidget* trash_icon_widget = nullptr;
+	GtkWidget* path_stack = nullptr;
+	GtkWidget* breadcrumb_box = nullptr;
+	std::string current_addressbar_path;
+	int last_crumb_width = 0;
+	GtkWidget* path_entry = nullptr;
+	GtkWidget* hidden_btn = nullptr;
+	GtkWidget* search_bar = nullptr;
+	GtkWidget* search_entry = nullptr;
+	GtkWidget* search_btn = nullptr;
+	guint status_ctx = 0;
+	ThunarConfig config;
+	ThunarxHost thunarx_host;
+	PluginConfigManager plugin_cfg;
+	UcaManager uca_mgr;
+	SendToManager sendto_mgr;
+	FileTransferManager transfer_mgr;
+	BookmarkManager bookmark_mgr;
+	RecursiveSearchEngine search_engine;
+	GtkWidget* search_recursive_chk = nullptr;
+	GtkWidget* search_files_chk = nullptr;
+	GtkWidget* search_dirs_chk = nullptr;
+	bool search_recursive = false;
+	bool search_files = true;
+	bool search_dirs = true;
+	std::vector<std::string> clipboard_paths;
+	bool clipboard_is_cut = false;
+	std::string search_query;
+	std::string pattern_filter;
+	std::string typeahead_query;
+	guint typeahead_timer = 0;
+	GtkWidget* filter_banner = nullptr;
+	GtkWidget* filter_banner_lbl = nullptr;
+	std::unordered_set<std::string> queued_thumbs;
+	guint thumb_refresh_timer = 0;
+	GDBusConnection* session_bus = nullptr;
+	std::unordered_map<uint32_t, std::string> uid_cache;
+	std::unordered_map<uint32_t, std::string> gid_cache;
+	std::string last_crumb_path;
+
+	struct DirCacheEntry {
+		std::string key;
+		std::string path;
+		GtkListStore* store = nullptr;
+	};
+	std::list<DirCacheEntry> dir_cache;
+
+	enum class UndoType { COPY, MOVE, TRASH };
+	struct UndoAction {
+		UndoType type;
+		std::vector<std::pair<std::string, std::string>> pairs; // (orig_src, current_dst_or_trash_path)
+	};
+	std::vector<UndoAction> undo_stack;
+	bool performing_undo = false;
+};
+
+struct RubberBandState {
+	bool active = false;
+	double start_x = 0.0;
+	double start_y = 0.0;
+	double cur_x = 0.0;
+	double cur_y = 0.0;
+};
+
+struct TabContext {
+	GtkWidget* stack = nullptr;
+	GFileMonitor* dir_monitor = nullptr;
+	guint monitor_timer = 0;
+	GtkWidget* icon_scroll = nullptr;
+	GtkWidget* list_scroll = nullptr;
+	GtkWidget* compact_scroll = nullptr;
+	GtkWidget* icon_view = nullptr;
+	GtkWidget* tree_view = nullptr;
+	GtkWidget* compact_view = nullptr;
+	GtkTreeViewColumn* col_name = nullptr;
+	GtkTreeViewColumn* col_size = nullptr;
+	GtkTreeViewColumn* col_date = nullptr;
+	GtkTreeViewColumn* col_type = nullptr;
+	GtkTreeViewColumn* col_created = nullptr;
+	GtkTreeViewColumn* col_perms = nullptr;
+	GtkTreeViewColumn* col_owner = nullptr;
+	GtkListStore* store = nullptr;
+	std::string current_path;
+	std::vector<std::string> back_history;
+	std::vector<std::string> forward_history;
+	std::unordered_map<std::string, std::vector<std::string>> last_selection_by_path;
+	uint64_t id = 0;
+	RubberBandState rb;
+};
+
+struct MenuActionData {
+	AppState* app;
+	std::vector<std::string> paths;
+};
+
+struct CrumbData {
+	AppState* app;
+	std::string path;
+};
+
+struct TabHeaderData {
+	AppState* app;
+	GtkWidget* page_widget;
+};
+

@@ -5,7 +5,7 @@ override CXXFLAGS += -Wall -Wextra -std=c++17 -pthread $(shell pkg-config --cfla
 override LDFLAGS += -pthread $(shell pkg-config --libs $(PKGS))
 
 TARGET := thunar_cpp
-SRC := main.cpp
+SRC := $(wildcard *.cpp)
 HEADERS := $(wildcard *.hpp)
 
 .PHONY: all clean

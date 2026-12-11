@@ -47,7 +47,7 @@ inline std::string get_image_resolution(const std::string& path) {
 
 	if (buf[0] == 0xFF && buf[1] == 0xD8) {
 		f.seekg(2);
-		while (f) {
+		for (int markers = 0; f && markers < 256; ++markers) {
 			unsigned char b = 0;
 			do {
 				f.read(reinterpret_cast<char*>(&b), 1);
@@ -142,8 +142,24 @@ inline std::string get_audio_duration(const std::string& path) {
 			int layer = (buf[i + 1] >> 1) & 0x03;
 			int br_idx = (buf[i + 2] >> 4) & 0x0F;
 			if (version == 3 && layer == 1 && br_idx > 0 && br_idx < 15) {
-				int bitrate = bitrates_v1_l3[br_idx] * 1000;
-				int sec = static_cast<int>((audio_bytes * 8) / bitrate);
+				const int sr_v1[4] = {44100, 48000, 32000, 0};
+				int sr = sr_v1[(buf[i + 2] >> 2) & 0x03];
+				int chan_mode = (buf[i + 3] >> 6) & 0x03;
+				std::streamsize xing_off = i + 4 + (chan_mode == 3 ? 17 : 32);
+				int sec = -1;
+				if (sr > 0 && xing_off + 12 <= read_bytes &&
+				    (std::memcmp(buf + xing_off, "Xing", 4) == 0 || std::memcmp(buf + xing_off, "Info", 4) == 0) &&
+				    (buf[xing_off + 7] & 0x01)) {
+					uint32_t frames = (static_cast<uint32_t>(buf[xing_off + 8]) << 24) |
+					                  (static_cast<uint32_t>(buf[xing_off + 9]) << 16) |
+					                  (static_cast<uint32_t>(buf[xing_off + 10]) << 8) |
+					                  buf[xing_off + 11];
+					sec = static_cast<int>((static_cast<uint64_t>(frames) * 1152ULL) / static_cast<uint64_t>(sr));
+				}
+				if (sec < 0) {
+					int bitrate = bitrates_v1_l3[br_idx] * 1000;
+					sec = static_cast<int>((audio_bytes * 8) / bitrate);
+				}
 				std::ostringstream oss;
 				oss << (sec / 60) << ":" << std::setw(2) << std::setfill('0') << (sec % 60);
 				return oss.str();

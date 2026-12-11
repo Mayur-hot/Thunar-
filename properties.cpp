@@ -1,0 +1,463 @@
+#include <atomic>
+#include <filesystem>
+#include <iomanip>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+#include <ctime>
+#include <gtk/gtk.h>
+#include <gio/gio.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <pwd.h>
+#include <grp.h>
+#include "metadata.hpp"
+
+namespace fs = std::filesystem;
+
+struct AppState;
+std::string detect_file_content_type(const std::string& full_path, const std::string& filename, bool check_magic = true);
+GIcon* create_file_gicon(const std::string& full_path, const std::string& filename);
+bool is_supported_image(const std::string& ext);
+bool is_supported_audio(const std::string& ext);
+void app_append_property_pages(AppState* app, GtkNotebook* notebook, const std::vector<std::string>& paths);
+
+static std::string format_bytes_human(uintmax_t bytes) {
+	const char* units[] = {"B", "KB", "MB", "GB", "TB"};
+	int u = 0;
+	double val = static_cast<double>(bytes);
+	while (val >= 1024.0 && u < 4) {
+		val /= 1024.0;
+		u++;
+	}
+	std::ostringstream oss;
+	if (u == 0) oss << bytes << " B";
+	else oss << std::fixed << std::setprecision(1) << val << " " << units[u] << " (" << bytes << " bytes)";
+	return oss.str();
+}
+
+static std::string format_unix_time(time_t t) {
+	if (t == 0) return "Unknown";
+	char buf[64];
+	struct tm tb{}; localtime_r(&t, &tb); std::strftime(buf, sizeof(buf), "%a %d %b %Y %I:%M:%S %p", &tb);
+	return std::string(buf);
+}
+
+struct PermDialogCtx {
+	std::string filepath;
+	GtkWidget* owner_combo;
+	GtkWidget* group_combo;
+	GtkWidget* other_combo;
+	GtkWidget* exec_check;
+	GtkWidget* mode_label;
+	bool updating = false;
+};
+
+static void apply_permissions_from_ui(PermDialogCtx* ctx) {
+	if (ctx->updating) return;
+	struct stat st;
+	if (stat(ctx->filepath.c_str(), &st) != 0) return;
+
+	int o_rw = gtk_combo_box_get_active(GTK_COMBO_BOX(ctx->owner_combo));
+	int g_rw = gtk_combo_box_get_active(GTK_COMBO_BOX(ctx->group_combo));
+	int t_rw = gtk_combo_box_get_active(GTK_COMBO_BOX(ctx->other_combo));
+	bool exec = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ctx->exec_check));
+
+	auto rw_to_bits = [](int idx, int r_bit, int w_bit) -> mode_t {
+		if (idx == 1) return r_bit;
+		if (idx == 2) return w_bit;
+		if (idx == 3) return (r_bit | w_bit);
+		return 0;
+	};
+
+	mode_t new_mode = (st.st_mode & (S_ISUID | S_ISGID | S_ISVTX));
+	new_mode |= rw_to_bits(o_rw, S_IRUSR, S_IWUSR);
+	new_mode |= rw_to_bits(g_rw, S_IRGRP, S_IWGRP);
+	new_mode |= rw_to_bits(t_rw, S_IROTH, S_IWOTH);
+	if (exec) new_mode |= (S_IXUSR | S_IXGRP | S_IXOTH);
+
+	chmod(ctx->filepath.c_str(), new_mode);
+
+	char mode_str[64];
+	snprintf(mode_str, sizeof(mode_str), "Mode: 0%o", new_mode & 0777);
+	gtk_label_set_text(GTK_LABEL(ctx->mode_label), mode_str);
+}
+
+void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::string& filepath) {
+	fs::path p(filepath);
+	std::error_code ec;
+	if (!fs::exists(p, ec) && !fs::is_symlink(p, ec)) return;
+
+	struct statx stx;
+	bool has_stx = (statx(AT_FDCWD, filepath.c_str(), AT_SYMLINK_NOFOLLOW, STATX_ALL, &stx) == 0);
+	struct stat st;
+	lstat(filepath.c_str(), &st);
+
+	bool is_sym = fs::is_symlink(p, ec);
+	bool is_dir = fs::is_directory(p, ec);
+
+	GtkWidget* dialog = gtk_dialog_new_with_buttons(
+		(p.filename().string() + " - Properties").c_str(),
+		parent,
+		GTK_DIALOG_MODAL,
+		"_Close", GTK_RESPONSE_CLOSE,
+		nullptr
+	);
+	gtk_window_set_default_size(GTK_WINDOW(dialog), 440, 460);
+	GtkWidget* content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+
+	GtkWidget* notebook = gtk_notebook_new();
+	gtk_container_set_border_width(GTK_CONTAINER(notebook), 8);
+	gtk_box_pack_start(GTK_BOX(content), notebook, TRUE, TRUE, 0);
+
+	GtkWidget* gen_grid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(gen_grid), 6);
+	gtk_grid_set_column_spacing(GTK_GRID(gen_grid), 14);
+	gtk_container_set_border_width(GTK_CONTAINER(gen_grid), 14);
+
+	int row = 0;
+
+	GIcon* gicon = nullptr;
+	if (is_dir) {
+		gicon = g_themed_icon_new("folder");
+	} else {
+		gicon = create_file_gicon(p.string(), p.filename().string());
+	}
+
+	GtkWidget* icon_widget = gtk_image_new_from_gicon(gicon, GTK_ICON_SIZE_DIALOG);
+	g_object_unref(gicon);
+
+	GtkWidget* name_lbl = gtk_label_new(nullptr);
+	gchar* escaped_name = g_markup_escape_text(p.filename().c_str(), -1);
+	gchar* markup = g_strdup_printf("<span size='large' weight='bold'>%s</span>", escaped_name);
+	gtk_label_set_markup(GTK_LABEL(name_lbl), markup);
+	gtk_widget_set_halign(name_lbl, GTK_ALIGN_START);
+	gtk_label_set_line_wrap(GTK_LABEL(name_lbl), TRUE);
+	g_free(escaped_name);
+	g_free(markup);
+
+	gtk_grid_attach(GTK_GRID(gen_grid), icon_widget, 0, row, 1, 1);
+	gtk_grid_attach(GTK_GRID(gen_grid), name_lbl, 1, row, 1, 1);
+	row++;
+
+	auto add_prop_row = [&](const char* key, const std::string& val) {
+		GtkWidget* k_lbl = gtk_label_new(nullptr);
+		gchar* km = g_strdup_printf("<b>%s</b>", key);
+		gtk_label_set_markup(GTK_LABEL(k_lbl), km);
+		g_free(km);
+		gtk_widget_set_halign(k_lbl, GTK_ALIGN_END);
+		gtk_widget_set_valign(k_lbl, GTK_ALIGN_START);
+
+		GtkWidget* v_lbl = gtk_label_new(val.c_str());
+		gtk_widget_set_halign(v_lbl, GTK_ALIGN_START);
+		gtk_widget_set_hexpand(v_lbl, TRUE);
+		gtk_label_set_xalign(GTK_LABEL(v_lbl), 0.0f);
+		gtk_label_set_selectable(GTK_LABEL(v_lbl), TRUE);
+		gtk_label_set_line_wrap(GTK_LABEL(v_lbl), TRUE);
+		gtk_label_set_line_wrap_mode(GTK_LABEL(v_lbl), PANGO_WRAP_WORD_CHAR);
+
+		gtk_grid_attach(GTK_GRID(gen_grid), k_lbl, 0, row, 1, 1);
+		gtk_grid_attach(GTK_GRID(gen_grid), v_lbl, 1, row, 1, 1);
+		row++;
+	};
+
+	auto add_spacer = [&]() {
+		GtkWidget* sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+		gtk_widget_set_margin_top(sep, 6);
+		gtk_widget_set_margin_bottom(sep, 6);
+		gtk_grid_attach(GTK_GRID(gen_grid), sep, 0, row, 2, 1);
+		row++;
+	};
+
+	add_spacer();
+
+	std::string kind_str = is_dir ? "Folder (inode/directory)" : "File";
+	if (!is_dir) {
+		std::string ctype = detect_file_content_type(p.string(), p.filename().string());
+		gchar* desc = g_content_type_get_description(ctype.c_str());
+		gchar* mime = g_content_type_get_mime_type(ctype.c_str());
+		kind_str = std::string(desc ? desc : "File") + " (" + std::string(mime ? mime : ctype) + ")";
+		g_free(desc);
+		g_free(mime);
+	}
+	if (is_sym) kind_str = "Symbolic Link -> " + kind_str;
+	add_prop_row("Kind:", kind_str);
+
+	if (is_sym) {
+		fs::path target = fs::read_symlink(p, ec);
+		add_prop_row("Link Target:", ec ? "Broken link" : target.string());
+	}
+
+	add_prop_row("Location:", p.parent_path().string());
+
+	add_spacer();
+
+	time_t t_created = (has_stx && (stx.stx_mask & STATX_BTIME)) ? stx.stx_btime.tv_sec : st.st_ctime;
+	time_t t_modified = st.st_mtime;
+	time_t t_accessed = st.st_atime;
+
+	add_prop_row("Created:", format_unix_time(t_created));
+	add_prop_row("Modified:", format_unix_time(t_modified));
+	add_prop_row("Accessed:", format_unix_time(t_accessed));
+
+	add_spacer();
+	if (is_dir) {
+		uintmax_t item_count = 0;
+		uintmax_t total_bytes = 0;
+		for (const auto& it : fs::directory_iterator(p, fs::directory_options::skip_permission_denied, ec)) {
+			item_count++;
+			if (it.is_regular_file(ec)) total_bytes += it.file_size(ec);
+		}
+		add_prop_row("Size:", format_bytes_human(total_bytes));
+		add_prop_row("Contents:", std::to_string(item_count) + " item(s)");
+	} else {
+		uintmax_t fsz = fs::file_size(p, ec);
+		std::string size_disp = format_bytes_human(fsz);
+		std::string ext = p.extension().string();
+		if (is_supported_image(ext)) {
+			std::string res = get_image_resolution(filepath);
+			if (!res.empty()) size_disp += "  [" + res + "]";
+		} else if (is_supported_audio(ext)) {
+			std::string dur = get_audio_duration(filepath);
+			if (!dur.empty()) size_disp += "  [" + dur + "]";
+		}
+		add_prop_row("Size:", size_disp);
+		add_prop_row("Contents:", "1 file");
+	}
+
+	struct statvfs vfs;
+	if (statvfs(filepath.c_str(), &vfs) == 0) {
+		uintmax_t total_cap = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
+		uintmax_t free_cap = static_cast<uintmax_t>(vfs.f_bavail) * vfs.f_frsize;
+		std::string cap_str = format_bytes_human(free_cap) + " free of " + format_bytes_human(total_cap);
+		add_prop_row("Capacity:", cap_str);
+	}
+
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), gen_grid, gtk_label_new("General"));
+
+	GtkWidget* perm_grid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(perm_grid), 10);
+	gtk_grid_set_column_spacing(GTK_GRID(perm_grid), 14);
+	gtk_container_set_border_width(GTK_CONTAINER(perm_grid), 16);
+
+	struct passwd* pw = getpwuid(st.st_uid);
+	struct group* gr = getgrgid(st.st_gid);
+	std::string owner_name = pw ? pw->pw_name : std::to_string(st.st_uid);
+	std::string group_name = gr ? gr->gr_name : std::to_string(st.st_gid);
+
+	auto make_rw_combo = [](bool r, bool w) -> GtkWidget* {
+		GtkWidget* cb = gtk_combo_box_text_new();
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(cb), "None");
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(cb), "Read only");
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(cb), "Write only");
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(cb), "Read & Write");
+		int idx = (r ? 1 : 0) + (w ? 2 : 0);
+		gtk_combo_box_set_active(GTK_COMBO_BOX(cb), idx);
+		return cb;
+	};
+
+	auto* pctx = new PermDialogCtx();
+	pctx->filepath = filepath;
+	pctx->updating = true;
+	pctx->owner_combo = make_rw_combo(st.st_mode & S_IRUSR, st.st_mode & S_IWUSR);
+	pctx->group_combo = make_rw_combo(st.st_mode & S_IRGRP, st.st_mode & S_IWGRP);
+	pctx->other_combo = make_rw_combo(st.st_mode & S_IROTH, st.st_mode & S_IWOTH);
+	pctx->exec_check = gtk_check_button_new_with_label("Allow this file to run as a program");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(pctx->exec_check), (st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0);
+
+	char init_mode[64];
+	snprintf(init_mode, sizeof(init_mode), "Mode: 0%o", st.st_mode & 0777);
+	pctx->mode_label = gtk_label_new(init_mode);
+	gtk_widget_set_halign(pctx->mode_label, GTK_ALIGN_START);
+	pctx->updating = false;
+
+	int prow = 0;
+	auto add_perm_row = [&](const std::string& label_txt, GtkWidget* widget) {
+		GtkWidget* lbl = gtk_label_new(nullptr);
+		gchar* m = g_strdup_printf("<b>%s</b>", label_txt.c_str());
+		gtk_label_set_markup(GTK_LABEL(lbl), m);
+		g_free(m);
+		gtk_widget_set_halign(lbl, GTK_ALIGN_END);
+		gtk_grid_attach(GTK_GRID(perm_grid), lbl, 0, prow, 1, 1);
+		gtk_grid_attach(GTK_GRID(perm_grid), widget, 1, prow, 1, 1);
+		prow++;
+	};
+
+	add_perm_row("Owner (" + owner_name + "):", pctx->owner_combo);
+	add_perm_row("Group (" + group_name + "):", pctx->group_combo);
+	add_perm_row("Others:", pctx->other_combo);
+
+	GtkWidget* psep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+	gtk_grid_attach(GTK_GRID(perm_grid), psep, 0, prow++, 2, 1);
+
+	add_perm_row("Program:", pctx->exec_check);
+	gtk_grid_attach(GTK_GRID(perm_grid), pctx->mode_label, 1, prow++, 1, 1);
+
+	g_signal_connect(pctx->owner_combo, "changed", G_CALLBACK(+[](GtkComboBox*, gpointer d) {
+		apply_permissions_from_ui(static_cast<PermDialogCtx*>(d));
+	}), pctx);
+	g_signal_connect(pctx->group_combo, "changed", G_CALLBACK(+[](GtkComboBox*, gpointer d) {
+		apply_permissions_from_ui(static_cast<PermDialogCtx*>(d));
+	}), pctx);
+	g_signal_connect(pctx->other_combo, "changed", G_CALLBACK(+[](GtkComboBox*, gpointer d) {
+		apply_permissions_from_ui(static_cast<PermDialogCtx*>(d));
+	}), pctx);
+	g_signal_connect(pctx->exec_check, "toggled", G_CALLBACK(+[](GtkToggleButton*, gpointer d) {
+		apply_permissions_from_ui(static_cast<PermDialogCtx*>(d));
+	}), pctx);
+
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), perm_grid, gtk_label_new("Permissions"));
+
+	app_append_property_pages(app, GTK_NOTEBOOK(notebook), {filepath});
+
+	gtk_widget_show_all(dialog);
+	gtk_dialog_run(GTK_DIALOG(dialog));
+	gtk_widget_destroy(dialog);
+	delete pctx;
+}
+
+void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const std::vector<std::string>& paths) {
+	if (paths.empty()) return;
+	if (paths.size() == 1) {
+		show_properties_dialog_win(parent, app, paths[0]);
+		return;
+	}
+
+	std::error_code ec;
+	uintmax_t file_cnt = 0;
+	uintmax_t dir_cnt = 0;
+	uintmax_t init_bytes = 0;
+	std::vector<std::string> dirs_to_scan;
+
+	for (const auto& fp : paths) {
+		ec.clear();
+		fs::path p(fp);
+		if (fs::is_directory(p, ec)) {
+			dir_cnt++;
+			dirs_to_scan.push_back(fp);
+		} else if (fs::is_regular_file(p, ec)) {
+			file_cnt++;
+			uintmax_t sz = fs::file_size(p, ec);
+			if (!ec) init_bytes += sz;
+		}
+	}
+
+	GtkWidget* dialog = gtk_dialog_new_with_buttons(
+		"Multiple Items - Properties",
+		parent,
+		GTK_DIALOG_MODAL,
+		"_Close", GTK_RESPONSE_CLOSE,
+		nullptr
+	);
+	gtk_window_set_default_size(GTK_WINDOW(dialog), 420, 300);
+	GtkWidget* content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+
+	GtkWidget* grid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+	gtk_grid_set_column_spacing(GTK_GRID(grid), 14);
+	gtk_container_set_border_width(GTK_CONTAINER(grid), 16);
+
+	int row = 0;
+	GtkWidget* icon_w = gtk_image_new_from_icon_name("document-multiple-symbolic", GTK_ICON_SIZE_DIALOG);
+	GtkWidget* title_w = gtk_label_new(nullptr);
+	gchar* mk = g_strdup_printf("<span size='large' weight='bold'>%zu Items Selected</span>", paths.size());
+	gtk_label_set_markup(GTK_LABEL(title_w), mk);
+	g_free(mk);
+	gtk_widget_set_halign(title_w, GTK_ALIGN_START);
+	gtk_grid_attach(GTK_GRID(grid), icon_w, 0, row, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), title_w, 1, row++, 1, 1);
+
+	GtkWidget* sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+	gtk_grid_attach(GTK_GRID(grid), sep, 0, row++, 2, 1);
+
+	auto add_r = [&](const char* k, const std::string& v) -> GtkWidget* {
+		GtkWidget* kl = gtk_label_new(nullptr);
+		gchar* km = g_strdup_printf("<b>%s</b>", k);
+		gtk_label_set_markup(GTK_LABEL(kl), km);
+		g_free(km);
+		gtk_widget_set_halign(kl, GTK_ALIGN_END);
+		GtkWidget* vl = gtk_label_new(v.c_str());
+		gtk_widget_set_halign(vl, GTK_ALIGN_START);
+		gtk_widget_set_hexpand(vl, TRUE);
+		gtk_label_set_xalign(GTK_LABEL(vl), 0.0f);
+		gtk_label_set_selectable(GTK_LABEL(vl), TRUE);
+		gtk_label_set_line_wrap(GTK_LABEL(vl), TRUE);
+		gtk_label_set_line_wrap_mode(GTK_LABEL(vl), PANGO_WRAP_WORD_CHAR);
+		gtk_grid_attach(GTK_GRID(grid), kl, 0, row, 1, 1);
+		gtk_grid_attach(GTK_GRID(grid), vl, 1, row++, 1, 1);
+		return vl;
+	};
+
+	std::ostringstream contents_ss;
+	contents_ss << file_cnt << " file(s), " << dir_cnt << " folder(s)";
+	add_r("Contents:", contents_ss.str());
+	add_r("Location:", fs::path(paths[0]).parent_path().string());
+	std::string init_size_txt = format_bytes_human(init_bytes) + (dirs_to_scan.empty() ? "" : " (calculating...)");
+	GtkWidget* size_lbl = add_r("Total Size:", init_size_txt);
+
+	struct statvfs vfs;
+	if (statvfs(paths[0].c_str(), &vfs) == 0) {
+		uintmax_t total_cap = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
+		uintmax_t free_cap = static_cast<uintmax_t>(vfs.f_bavail) * vfs.f_frsize;
+		add_r("Capacity:", format_bytes_human(free_cap) + " free of " + format_bytes_human(total_cap));
+	}
+
+	struct MultiPropState {
+		std::atomic<bool> cancel{false};
+		std::atomic<bool> done{false};
+		std::atomic<uintmax_t> bytes{0};
+		GtkWidget* size_lbl = nullptr;
+		guint poll_id = 0;
+	};
+	MultiPropState mp_state;
+	mp_state.bytes.store(init_bytes);
+	mp_state.size_lbl = size_lbl;
+	std::thread worker;
+
+	if (!dirs_to_scan.empty()) {
+		worker = std::thread([&mp_state, dirs_to_scan]() {
+			std::error_code wec;
+			for (const auto& d : dirs_to_scan) {
+				if (mp_state.cancel.load()) break;
+				wec.clear();
+				auto it = fs::recursive_directory_iterator(d, fs::directory_options::skip_permission_denied, wec);
+				if (wec) continue;
+				for (; it != fs::recursive_directory_iterator(); it.increment(wec)) {
+					if (mp_state.cancel.load()) break;
+					if (wec) { wec.clear(); continue; }
+					bool is_reg = it->is_regular_file(wec);
+					if (wec) { wec.clear(); continue; }
+					if (is_reg) {
+						uintmax_t sz = it->file_size(wec);
+						if (!wec) mp_state.bytes.fetch_add(sz);
+						else wec.clear();
+					}
+				}
+			}
+			mp_state.done.store(true);
+		});
+		mp_state.poll_id = g_timeout_add(100, +[](gpointer d) -> gboolean {
+			auto* st = static_cast<MultiPropState*>(d);
+			bool finished = st->done.load();
+			std::string txt = format_bytes_human(st->bytes.load()) + (finished ? "" : " (calculating...)");
+			gtk_label_set_text(GTK_LABEL(st->size_lbl), txt.c_str());
+			if (finished) st->poll_id = 0;
+			return finished ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
+		}, &mp_state);
+	}
+
+	GtkWidget* m_notebook = gtk_notebook_new();
+	gtk_container_set_border_width(GTK_CONTAINER(m_notebook), 8);
+	gtk_notebook_append_page(GTK_NOTEBOOK(m_notebook), grid, gtk_label_new("General"));
+	app_append_property_pages(app, GTK_NOTEBOOK(m_notebook), paths);
+	gtk_box_pack_start(GTK_BOX(content), m_notebook, TRUE, TRUE, 0);
+	gtk_widget_show_all(dialog);
+	gtk_dialog_run(GTK_DIALOG(dialog));
+	mp_state.cancel.store(true);
+	if (mp_state.poll_id != 0) { g_source_remove(mp_state.poll_id); mp_state.poll_id = 0; }
+	if (worker.joinable()) worker.join();
+	gtk_widget_destroy(dialog);
+}

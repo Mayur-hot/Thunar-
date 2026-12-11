@@ -6,31 +6,45 @@
 
 ## Build & Run
 
+Requires Linux >= 4.11 and glibc >= 2.28 for `statx`.
+
 ```bash
-g++ -std=c++17 -O2 -Wall -Wextra main.cpp -o thunar_cpp $(pkg-config --cflags --libs gtk+-3.0 gio-2.0 gmodule-2.0 thunarx-3) -ldl -pthread && ./thunar_cpp
+make -j"\$(nproc)" && ./thunar_cpp
 ```
+
+`Makefile` compiles each `*.cpp` to an `.o` object file (tracking `*.hpp` headers) and links `thunar_cpp` with `gtk+-3.0`, `gio-2.0`, `gmodule-2.0`, `thunarx-3`, and `-pthread`.
 
 ---
 
 ## Module Architecture
 
-*   **`main.cpp` (Core UI, Views, Navigation & State):**
+*   **`app_state.hpp` (Shared Model & State):**
+    *   List-store column enum (`COL_*`), `SortField`, `AppState`, `RubberBandState`, `TabContext`, `MenuActionData`, `CrumbData`, and `TabHeaderData`.
+
+*   **`main.cpp` (Core UI, Views, Navigation & Lifecycle):**
     *   **Multi-Tab & Dual-Pane Split View:** Detachable/reorderable tabs (`Ctrl+T`, `Ctrl+W`), split-pane mode (`F4`), and cross-pane Copy (`F5`) / Move (`F6`).
     *   **Three View Modes with Selection Preservation:** Icon View, Details View, and Compact List View with automatic selection restoration when switching views or re-sorting.
     *   **Interactive Details View Columns:** Resizable and clickable column headers (`Name`, `Size`, `Date Modified`, `Date Created`) with GTK sort direction indicators, plus a right-click column header picker to toggle **Type**, **Date Created**, **Permissions**, and **Owner** (persisted via `xfconf`).
     *   **Thunar-Style Type-Ahead Jump-to-File:** Typing printable characters jumps directly to and highlights matching files/folders across Icon, Details, and Compact views (`Backspace` edits prefix, `Esc` or 1.2s timeout resets).
-    *   **Single-Syscall Directory Loader & LRU Cache:** Uses a single `statx(STATX_BASIC_STATS | STATX_BTIME)` call per entry with per-directory UID/GID lookup caching, configurable LRU store caching (`0`–`50` folders), and in-place D-Bus `tumblerd` thumbnail updates that preserve scroll position.
+    *   **Single-Syscall Directory Loader & LRU Cache:** Uses `statx(STATX_BASIC_STATS | STATX_BTIME)` per entry, skips magic-byte sniffing on `/dev`, `/proc`, `/sys` and non-regular files (using `O_RDONLY | O_NONBLOCK | O_NOCTTY` elsewhere), inspects `#!` shebangs (`python3` -> `text/x-python3`, POSIX shells -> `application/x-shellscript`), caches LRU directory stores (`0`–`50` folders), and updates `tumblerd` thumbnails in place.
+    *   **Script Execution Safety:** Double-click/`Enter` opens Python and shell scripts in the default app; executable scripts expose **Execute** as the second context-menu action (honoring `#!` for shell scripts and running `python3`/`python` for Python).
     *   **Undo Stack & File Operations:** 30-level `Ctrl+Z` Undo stack for Copy, Move, and Trash operations, Cairo rubber-band selection, dynamic overflow breadcrumbs (`Ctrl+L`), wildcard select/filter (`Ctrl+S`), and Trash management.
     *   **Deterministic Resource Cleanup:** `TabContext` destroy notifiers, `GFileMonitor` cancellation, `GVolumeMonitor` unrefs, and timer cleanup on window close.
+
+*   **`context_menu.cpp` (Context Menu, Symlinks & Archives):**
+    *   Builds item and background menus (`show_context_menu`), creates relative/named symlinks (`Ctrl+M`), and dispatches archive extraction (`unzip`, `7z`, `unrar`, `tar`) and compression.
+
+*   **`properties.cpp` (Single & Multi-Item Properties Dialog):**
+    *   General metadata, live `chmod` permissions editor, wrapped left-aligned labels (`xalign(0.0f)` + `PANGO_WRAP_WORD_CHAR`), async folder size calculation for multi-item selections, and `thunarx-3` property-page tabs.
+
+*   **`thunarx_host.hpp` & `thunarx_host.cpp` (Native `thunarx-3` Plugin Host):**
+    *   `thunarx_host.cpp` isolates the `G_DEFINE_TYPE_WITH_CODE` boilerplate (`CppThunarxFileInfo`, `CppThunarxModule`) so multiple `.cpp` files can include `app_state.hpp` cleanly. Loads native `.so` extensions (`/usr/lib/x86_64-linux-gnu/thunarx-3`) for context menus, property pages, and bulk renamers, owning an internal `disabled_set` for safe toggle persistence.
 
 *   **`file_transfer.hpp` (Threaded Copy/Move Engine):**
     *   Background worker queue with 128 KB chunked I/O, Pause/Resume/Cancel controls, ETA/speed calculation, 220 ms anti-flash progress dialog, smart conflict resolution (`Overwrite`/`Merge`, `Rename`, `Skip`, `Cancel` + `Apply to all`), and debug speed throttling (`1`–`1024 KB/s`).
 
-*   **`thunarx_host.hpp` (Native `thunarx-3` Plugin Host):**
-    *   Implements `ThunarxFileInfo` and `ThunarxProviderPlugin` on top of `GTypeModule` to load native `.so` extensions (`/usr/lib/x86_64-linux-gnu/thunarx-3`) for context menus, property pages, and bulk renamers, owning an internal `disabled_set` for safe toggle persistence.
-
 *   **`bulk_rename.hpp` (Atomic Two-Phase Bulk Renamer):**
-    *   Live preview dialog supporting Search/Replace (Name, Extension, or Both), Prefix/Suffix, zero-padded sequence numbering, Case transforms, and enabled `ThunarxRenamer` plugin tabs, executed via collision-safe two-phase temporary renames.
+    *   Live preview dialog supporting Search/Replace (Name, Extension, or Both), Prefix/Suffix, zero-padded sequence numbering, Case transforms, and enabled `ThunarxRenamer` plugin tabs, executed via collision-safe two-phase temporary renames. Keep included in a single `.cpp`.
 
 *   **`recursive_search.hpp` (Async Recursive Search):**
     *   Lock-free generation-counter search thread with `(dev, ino)` cycle detection, virtual filesystem skipping (`/proc`, `/sys`, `/dev`, `/run`), glob (`fnmatch`) or substring matching, and file/folder filtering.

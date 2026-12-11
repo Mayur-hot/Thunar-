@@ -116,7 +116,7 @@ public:
 	}
 };
 
-static void show_open_with_dialog(GtkWindow* parent, const std::vector<std::string>& paths) {
+inline void show_open_with_dialog(GtkWindow* parent, const std::vector<std::string>& paths) {
 	if (paths.empty()) return;
 	GFile* gf = g_file_new_for_path(paths[0].c_str());
 	GtkWidget* dlg = gtk_app_chooser_dialog_new(parent, GTK_DIALOG_MODAL, gf);
