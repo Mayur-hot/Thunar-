@@ -7,6 +7,7 @@
 #include <iostream>
 #include <filesystem>
 #include <cstdlib>
+#include <cstdio>
 
 namespace fs = std::filesystem;
 
@@ -133,22 +134,7 @@ struct ThunarConfig {
 	}
 
 	void save() const {
-		std::string val = show_hidden ? "true" : "false";
-		std::string cmd = "xfconf-query -c thunar -p /last-show-hidden -n -t bool -s " + val + " 2>/dev/null";
-		int ret = std::system(cmd.c_str());
-		(void)ret;
-
-		const char* home = std::getenv("HOME");
-		if (!home) return;
-		fs::path dir = fs::path(home) / ".config/xfce4/xfconf/xfce-perchannel-xml";
-		fs::path cfg = dir / "thunar.xml";
-		std::error_code ec;
-		fs::create_directories(dir, ec);
-		std::ofstream out(cfg);
-		out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-		    << "<channel name=\"thunar\" version=\"1.0\">\n"
-		    << "  <property name=\"last-show-hidden\" type=\"bool\" value=\"" << val << "\"/>\n"
-		    << "</channel>\n";
+		set_xfconf_bool("/last-show-hidden", show_hidden);
 	}
 };
 

@@ -78,12 +78,24 @@ public:
 				auto opts = fs::directory_options::skip_permission_denied | fs::directory_options::follow_directory_symlink;
 				auto it = fs::recursive_directory_iterator(root_dir, opts, ec);
 				if (ec) it = fs::recursive_directory_iterator();
+				int err_streak = 0;
 				for (; it != fs::recursive_directory_iterator(); it.increment(ec)) {
-					if (ec) { ec.clear(); continue; }
+					if (ec) {
+						ec.clear();
+						if (++err_streak > 64) break;
+						continue;
+					}
+					err_streak = 0;
 					if (gen_ptr->load() != my_gen) return;
 
 					std::string full_s = it->path().string();
 					if (full_s == "/proc" || full_s == "/sys" || full_s == "/dev" || full_s == "/run") {
+						it.disable_recursion_pending();
+						continue;
+					}
+
+					std::string fname = it->path().filename().string();
+					if (!show_hidden && !fname.empty() && fname[0] == '.') {
 						it.disable_recursion_pending();
 						continue;
 					}
@@ -100,18 +112,12 @@ public:
 						}
 					}
 
-					std::string fname = it->path().filename().string();
-					if (!show_hidden && !fname.empty() && fname[0] == '.') {
-						if (is_d) it.disable_recursion_pending();
-						continue;
-					}
-
 					if ((is_d && !include_dirs) || (!is_d && !include_files)) continue;
 
 					std::string fname_low = fname;
 					std::transform(fname_low.begin(), fname_low.end(), fname_low.begin(), [](unsigned char c) { return std::tolower(c); });
 
-					bool is_glob = (q_low.find('*') != std::string::npos || q_low.find('?') != std::string::npos);
+					bool is_glob = (q_low.find_first_of("*?[") != std::string::npos);
 					bool matched = is_glob
 						? (fnmatch(q_low.c_str(), fname_low.c_str(), 0) == 0)
 						: (fname_low.find(q_low) != std::string::npos);

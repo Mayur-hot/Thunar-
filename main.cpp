@@ -1,3 +1,5 @@
+#include <iomanip>
+#include <fstream>
 #include <gtk/gtk.h>
 #include <gio/gio.h>
 #include <filesystem>
@@ -51,7 +53,10 @@ enum class SortField {
 	CREATED
 };
 
+#include <unordered_set>
+struct TabContext;
 struct AppState {
+	std::unordered_set<TabContext*> alive_tabs;
 	SortField sort_field = SortField::NAME;
 	bool sort_ascending = true;
 	bool show_thumbnails = true;
@@ -1079,7 +1084,7 @@ static void update_filter_banner(AppState* app) {
 		gtk_widget_set_no_show_all(app->filter_banner, TRUE);
 		gtk_widget_hide(app->filter_banner);
 	} else {
-		std::string txt = "Filtered view: "" + app->pattern_filter + """;
+		std::string txt = "Filtered view: \"" + app->pattern_filter + "\"";
 		gtk_label_set_text(GTK_LABEL(app->filter_banner_lbl), txt.c_str());
 		gtk_widget_set_no_show_all(app->filter_banner, FALSE);
 		gtk_widget_show_all(app->filter_banner);
@@ -1472,7 +1477,8 @@ static void show_rename_dialog(AppState* app, const std::string& filepath) {
 		if (!new_name.empty() && new_name != fname) {
 			fs::rename(p, p.parent_path() / new_name, ec);
 			TabContext* tab = get_active_tab(app);
-			if (tab) populate_directory(app, tab, tab->current_path);
+			if (tab) invalidate_dir_cache_for_path(app, tab->current_path);
+ populate_directory(app, tab, tab->current_path);
 		}
 	}
 	gtk_widget_destroy(dialog);
@@ -1491,6 +1497,7 @@ static void create_folder_and_rename(AppState* app) {
 	}
 
 	if (fs::create_directory(target, ec)) {
+		invalidate_dir_cache_for_path(app, tab->current_path);
 		populate_directory(app, tab, tab->current_path);
 		show_rename_dialog(app, target.string());
 	}
@@ -2110,7 +2117,8 @@ static void create_symlinks_for_paths(AppState* app, const std::vector<std::stri
 		else fs::create_symlink(src, dst, ec);
 	}
 	TabContext* tab = get_active_tab(app);
-	if (tab) populate_directory(app, tab, tab->current_path);
+	if (tab) invalidate_dir_cache_for_path(app, tab->current_path);
+ populate_directory(app, tab, tab->current_path);
 }
 
 static void extract_archive_path(AppState* app, const std::string& archive_path, const std::string& target_dir) {
@@ -3822,6 +3830,7 @@ static void perform_delete_paths(AppState* app, const std::vector<std::string>& 
 
 		std::error_code ec;
 		for (const auto& fp : paths) {
+			ec.clear();
 			fs::remove_all(fp, ec);
 		}
 	} else {
@@ -4007,6 +4016,7 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 				return TRUE;
 			}
 			guint32 uni = gdk_keyval_to_unicode(event->keyval);
+			if (event->keyval == GDK_KEY_Delete || event->keyval == GDK_KEY_KP_Delete || (shift && event->keyval == GDK_KEY_KP_Decimal)) uni = 0;
 			if (uni >= 32 && !(uni == ' ' && app->typeahead_query.empty())) {
 				char utf8_buf[8] = {0};
 				int len = g_unichar_to_utf8(uni, utf8_buf);
@@ -4094,11 +4104,11 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 				return TRUE;
 			}
 		}
-		if (event->keyval == GDK_KEY_Delete || event->keyval == GDK_KEY_KP_Delete) {
+		if (event->keyval == GDK_KEY_Delete || event->keyval == GDK_KEY_KP_Delete || (shift && event->keyval == GDK_KEY_KP_Decimal)) {
 			if (tab) {
 				auto paths = get_selected_paths(app, tab);
 				if (!paths.empty()) {
-					perform_delete_paths(app, paths, shift);
+					if (!ctrl && !alt) perform_delete_paths(app, paths, shift);
 					return TRUE;
 				}
 			}

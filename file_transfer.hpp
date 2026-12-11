@@ -93,7 +93,13 @@ static fs::path make_unique_renamed_path(const fs::path& dst) {
 
 	int idx = 2;
 	fs::path candidate = dst;
-	while (fs::symlink_status(candidate, ec).type() != fs::file_type::not_found) {
+	while (idx < 100000) {
+		ec.clear();
+		auto st = fs::symlink_status(candidate, ec);
+		if (st.type() == fs::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) {
+			break;
+		}
+		if (ec && ec != std::errc::no_such_file_or_directory) break;
 		candidate = dir / (stem + " (" + std::to_string(idx++) + ")" + ext);
 	}
 	return candidate;
@@ -523,7 +529,11 @@ private:
 			size_t remaining_in_q = 0;
 			{
 				std::lock_guard<std::mutex> lk(mtx_);
-				if (queue_.empty()) break;
+				if (queue_.empty()) {
+					snap_.active = false;
+					worker_running_ = false;
+					return;
+				}
 				job = std::move(queue_.front());
 				queue_.pop_front();
 				remaining_in_q = queue_.size();
@@ -604,6 +614,7 @@ private:
 			}
 
 			auto start_tp = std::chrono::steady_clock::now();
+			auto last_ui_tp = start_tp;
 			uintmax_t transferred_in_job = 0;
 			std::vector<std::pair<std::string, std::string>> done_pairs;
 			std::unordered_set<std::string> job_roots;
@@ -709,10 +720,12 @@ private:
 				bool file_aborted = false;
 				while (in) {
 					if (paused_ && !cancelled_ && !shutdown_) {
+						auto pause_t0 = std::chrono::steady_clock::now();
 						std::unique_lock<std::mutex> ulk(mtx_);
 						snap_.paused = true;
 						cv_.wait(ulk, [this] { return !paused_ || cancelled_ || shutdown_; });
 						snap_.paused = false;
+						start_tp += (std::chrono::steady_clock::now() - pause_t0);
 					}
 					if (cancelled_ || shutdown_) {
 						file_aborted = true;
@@ -741,12 +754,14 @@ private:
 						transferred_in_job += static_cast<uintmax_t>(got);
 
 						auto now = std::chrono::steady_clock::now();
-						double elapsed = std::chrono::duration<double>(now - start_tp).count();
-						double spd = (elapsed > 0.05) ? (static_cast<double>(transferred_in_job) / elapsed) : 0.0;
-
-						std::lock_guard<std::mutex> lk(mtx_);
-						snap_.done_bytes = transferred_in_job;
-						snap_.speed_bps = spd;
+						if (now - last_ui_tp >= std::chrono::milliseconds(40)) {
+							last_ui_tp = now;
+							double elapsed = std::chrono::duration<double>(now - start_tp).count();
+							double spd = (elapsed > 0.05) ? (static_cast<double>(transferred_in_job) / elapsed) : 0.0;
+							std::lock_guard<std::mutex> lk(mtx_);
+							snap_.done_bytes = transferred_in_job;
+							snap_.speed_bps = spd;
+						}
 					}
 				}
 

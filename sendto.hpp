@@ -7,6 +7,7 @@
 #include <vector>
 #include <string>
 #include <functional>
+#include <cstdlib>
 
 namespace fs = std::filesystem;
 

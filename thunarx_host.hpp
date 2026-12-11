@@ -304,7 +304,9 @@ public:
 			mod->path = entry.path().string();
 			g_type_module_set_name(G_TYPE_MODULE(mod), fname.c_str());
 
-			if (g_type_module_use(G_TYPE_MODULE(mod))) {
+			if (!g_type_module_use(G_TYPE_MODULE(mod))) {
+				g_object_unref(mod);
+			} else {
 				loaded_so_files.insert(fname);
 				const GType* types = nullptr;
 				gint n_types = 0;
@@ -443,8 +445,9 @@ public:
 		} else {
 			GList* fi_list = nullptr;
 			for (const auto& p : paths) {
-				fi_list = g_list_append(fi_list, cpp_thunarx_file_info_new(p));
+				fi_list = g_list_prepend(fi_list, cpp_thunarx_file_info_new(p));
 			}
+			fi_list = g_list_reverse(fi_list);
 			for (size_t idx = 0; idx < menu_providers.size(); ++idx) {
 				if (idx < menu_provider_files.size() && !is_so_enabled(menu_provider_files[idx])) continue;
 				auto* provider = menu_providers[idx];

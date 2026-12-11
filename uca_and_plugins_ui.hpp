@@ -11,8 +11,10 @@
 #include <fnmatch.h>
 #include <functional>
 #include <unistd.h>
+#include <cstdlib>
 #include "thunarx_host.hpp"
 #include "sendto.hpp"
+#include "xfce_integration.hpp"
 
 namespace fs = std::filesystem;
 
@@ -35,20 +37,20 @@ class UcaManager {
 public:
 	std::vector<UcaAction> actions;
 
-	static std::string xml_decode(std::string s) {
-		auto rep = [&](const std::string& from, const std::string& to) {
-			size_t pos = 0;
-			while ((pos = s.find(from, pos)) != std::string::npos) {
-				s.replace(pos, from.length(), to);
-				pos += to.length();
+	static std::string xml_decode(const std::string& s) {
+		std::string out;
+		out.reserve(s.size());
+		for (size_t i = 0; i < s.size(); ++i) {
+			if (s[i] == '&') {
+				if (s.compare(i, 4, "&lt;") == 0) { out += '<'; i += 3; continue; }
+				if (s.compare(i, 4, "&gt;") == 0) { out += '>'; i += 3; continue; }
+				if (s.compare(i, 6, "&quot;") == 0) { out += '"'; i += 5; continue; }
+				if (s.compare(i, 6, "&apos;") == 0) { out += '\''; i += 5; continue; }
+				if (s.compare(i, 5, "&amp;") == 0) { out += '&'; i += 4; continue; }
 			}
-		};
-		rep("&lt;", "<");
-		rep("&gt;", ">");
-		rep("&quot;", "\"");
-		rep("&apos;", "'");
-		rep("&amp;", "&");
-		return s;
+			out += s[i];
+		}
+		return out;
 	}
 
 	static std::string xml_encode(std::string s) {
@@ -603,8 +605,11 @@ static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 				if (en) p->pcfg->disabled_plugins.erase(p->fname);
 				else p->pcfg->disabled_plugins.insert(p->fname);
 				p->pcfg->save();
-				if (en && p->host && !p->host->last_dir.empty()) {
-					p->host->load_directory(p->host->last_dir, p->pcfg->disabled_plugins);
+				if (p->host) {
+					p->host->disabled_set = p->pcfg->disabled_plugins;
+					if (en && !p->host->last_dir.empty()) {
+						p->host->load_directory(p->host->last_dir, p->pcfg->disabled_plugins);
+					}
 				}
 			})), data, [](gpointer d, GClosure*) { delete static_cast<PlugToggleData*>(d); }, static_cast<GConnectFlags>(0));
 			gtk_list_box_insert(GTK_LIST_BOX(plug_list), chk, -1);

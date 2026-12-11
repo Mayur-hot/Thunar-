@@ -18,8 +18,8 @@ inline std::string get_image_resolution(const std::string& path) {
 		f.read(xml_buf, sizeof(xml_buf) - 1);
 		std::string head(xml_buf);
 		std::smatch wm, hm;
-		static const std::regex wre(R"(\bwidth\s*=\s*["']([0-9.]+))");
-		static const std::regex hre(R"(\bheight\s*=\s*["']([0-9.]+))");
+		static const std::regex wre(R"((?:^|[\s<])width\s*=\s*["']([0-9.]+))");
+		static const std::regex hre(R"((?:^|[\s<])height\s*=\s*["']([0-9.]+))");
 		if (std::regex_search(head, wm, wre) && std::regex_search(head, hm, hre)) {
 			return wm[1].str() + "x" + hm[1].str();
 		}
@@ -62,7 +62,7 @@ inline std::string get_image_resolution(const std::string& path) {
 			if (f.gcount() < 2) break;
 			uint16_t len = (static_cast<uint16_t>(len_b[0]) << 8) | len_b[1];
 			if (len < 2) break;
-			if (b == 0xC0 || b == 0xC2) {
+			if (b == 0xC0 || b == 0xC1 || b == 0xC2 || b == 0xC3) {
 				unsigned char dim[5];
 				f.read(reinterpret_cast<char*>(dim), 5);
 				if (f.gcount() < 5) break;
