@@ -154,6 +154,7 @@ struct TabContext {
 	std::string current_path;
 	std::vector<std::string> back_history;
 	std::vector<std::string> forward_history;
+	std::unordered_map<std::string, std::vector<std::string>> last_selection_by_path;
 	RubberBandState rb;
 };
 
@@ -1106,6 +1107,10 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		attach_directory_monitor(app, tab, path);
 	}
 	bool same_dir = (tab->current_path == path);
+	if (!tab->current_path.empty()) {
+		auto cur_sel = get_selected_paths(app, tab);
+		if (!cur_sel.empty()) tab->last_selection_by_path[tab->current_path] = std::move(cur_sel);
+	}
 	tab->current_path = path;
 	if (tab == get_active_tab(app)) {
 		update_addressbar(app, path);
@@ -1125,7 +1130,14 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		app->search_engine.cancel();
 	}
 
-	std::vector<std::string> prev_sel = same_dir ? get_selected_paths(app, tab) : std::vector<std::string>{};
+	std::vector<std::string> prev_sel;
+	if (same_dir) {
+		prev_sel = get_selected_paths(app, tab);
+	}
+	if (prev_sel.empty()) {
+		auto sit = tab->last_selection_by_path.find(path);
+		if (sit != tab->last_selection_by_path.end()) prev_sel = sit->second;
+	}
 	std::string cache_key = make_dir_cache_key(app, path);
 	if (app->config.dir_cache_max > 0) {
 		if (GtkListStore* cached_st = take_cached_dir_store(app, cache_key)) {
@@ -1477,8 +1489,7 @@ static void show_rename_dialog(AppState* app, const std::string& filepath) {
 		if (!new_name.empty() && new_name != fname) {
 			fs::rename(p, p.parent_path() / new_name, ec);
 			TabContext* tab = get_active_tab(app);
-			if (tab) invalidate_dir_cache_for_path(app, tab->current_path);
- populate_directory(app, tab, tab->current_path);
+			if (tab) { invalidate_dir_cache_for_path(app, tab->current_path); populate_directory(app, tab, tab->current_path); }
 		}
 	}
 	gtk_widget_destroy(dialog);
@@ -2117,8 +2128,7 @@ static void create_symlinks_for_paths(AppState* app, const std::vector<std::stri
 		else fs::create_symlink(src, dst, ec);
 	}
 	TabContext* tab = get_active_tab(app);
-	if (tab) invalidate_dir_cache_for_path(app, tab->current_path);
- populate_directory(app, tab, tab->current_path);
+	if (tab) { invalidate_dir_cache_for_path(app, tab->current_path); populate_directory(app, tab, tab->current_path); }
 }
 
 static void extract_archive_path(AppState* app, const std::string& archive_path, const std::string& target_dir) {
@@ -2400,10 +2410,12 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			perform_delete_paths(m->app, m->paths, false);
 		})), act, "user-trash-symbolic");
 
-		add_menu_item(menu, "Delete Permanently (Shift+Del)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
-			auto* m = static_cast<MenuActionData*>(d);
-			perform_delete_paths(m->app, m->paths, true);
-		})), act, "edit-delete-symbolic");
+		if (app->config.show_delete_in_context_menu) {
+			add_menu_item(menu, "Delete Permanently (Shift+Del)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				auto* m = static_cast<MenuActionData*>(d);
+				perform_delete_paths(m->app, m->paths, true);
+			})), act, "edit-delete-symbolic");
+		}
 
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
@@ -2574,6 +2586,7 @@ static void restore_selected_paths(AppState* app, TabContext* tab, const std::ve
 	if (tsel) gtk_tree_selection_unselect_all(tsel);
 	else gtk_icon_view_unselect_all(GTK_ICON_VIEW(iv));
 
+	GtkTreePath* first_tp = nullptr;
 	while (valid) {
 		gchar* fp = nullptr;
 		gtk_tree_model_get(mdl, &iter, COL_PATH, &fp, -1);
@@ -2582,11 +2595,22 @@ static void restore_selected_paths(AppState* app, TabContext* tab, const std::ve
 				GtkTreePath* tp = gtk_tree_model_get_path(mdl, &iter);
 				if (tsel) gtk_tree_selection_select_path(tsel, tp);
 				else gtk_icon_view_select_path(GTK_ICON_VIEW(iv), tp);
-				gtk_tree_path_free(tp);
+				if (!first_tp) first_tp = tp;
+				else gtk_tree_path_free(tp);
 			}
 			g_free(fp);
 		}
 		valid = gtk_tree_model_iter_next(mdl, &iter);
+	}
+	if (first_tp) {
+		if (tsel) {
+			gtk_tree_view_set_cursor(GTK_TREE_VIEW(tab->tree_view), first_tp, nullptr, FALSE);
+			gtk_tree_view_scroll_to_cell(GTK_TREE_VIEW(tab->tree_view), first_tp, nullptr, FALSE, 0.0f, 0.0f);
+		} else {
+			gtk_icon_view_set_cursor(GTK_ICON_VIEW(iv), first_tp, nullptr, FALSE);
+			gtk_icon_view_scroll_to_path(GTK_ICON_VIEW(iv), first_tp, FALSE, 0.0f, 0.0f);
+		}
+		gtk_tree_path_free(first_tp);
 	}
 }
 
@@ -3892,7 +3916,7 @@ static void perform_delete_paths(AppState* app, const std::vector<std::string>& 
 	}
 
 	TabContext* tab = get_active_tab(app);
-	if (tab) populate_directory(app, tab, tab->current_path);
+	if (tab) { invalidate_dir_cache_for_path(app, tab->current_path); populate_directory(app, tab, tab->current_path); }
 }
 
 static bool perform_typeahead_jump(AppState* app, TabContext* tab, const std::string& q_raw) {
@@ -3949,6 +3973,16 @@ static bool perform_typeahead_jump(AppState* app, TabContext* tab, const std::st
 	return true;
 }
 
+static bool is_delete_key_event(const GdkEventKey* ev) {
+	if (ev->keyval == GDK_KEY_Delete || ev->keyval == GDK_KEY_KP_Delete || ev->keyval == GDK_KEY_KP_Decimal) return true;
+	GdkKeymap* km = gdk_keymap_get_for_display(gdk_display_get_default());
+	guint kv = 0;
+	if (km && gdk_keymap_translate_keyboard_state(km, ev->hardware_keycode, static_cast<GdkModifierType>(0), ev->group, &kv, nullptr, nullptr, nullptr)) {
+		return kv == GDK_KEY_Delete || kv == GDK_KEY_KP_Delete;
+	}
+	return false;
+}
+
 static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer data) {
 	auto* app = static_cast<AppState*>(data);
 	bool ctrl = (event->state & GDK_CONTROL_MASK) != 0;
@@ -3958,6 +3992,24 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 		bool active = gtk_search_bar_get_search_mode(GTK_SEARCH_BAR(app->search_bar));
 		toggle_search_bar(app, !active);
 		return TRUE;
+	}
+	if ((event->state & GDK_MOD1_MASK) && !ctrl && !shift) {
+		TabContext* nav_tab = get_active_tab(app);
+		if (nav_tab) {
+			if (event->keyval == GDK_KEY_Left || event->keyval == GDK_KEY_KP_Left) {
+				go_back(app, nav_tab);
+				return TRUE;
+			}
+			if (event->keyval == GDK_KEY_Right || event->keyval == GDK_KEY_KP_Right) {
+				go_forward(app, nav_tab);
+				return TRUE;
+			}
+			if (event->keyval == GDK_KEY_Up || event->keyval == GDK_KEY_KP_Up) {
+				fs::path parent = fs::path(nav_tab->current_path).parent_path();
+				if (!parent.empty()) navigate_to(app, nav_tab, parent.string());
+				return TRUE;
+			}
+		}
 	}
 	if (event->keyval == GDK_KEY_F4) {
 		bool vis = app->secondary_notebook && gtk_widget_get_visible(app->secondary_notebook);
@@ -3997,7 +4049,12 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 				update_selection_statusbar(app, tab);
 				return TRUE;
 			}
-			if (event->keyval == GDK_KEY_BackSpace && !app->typeahead_query.empty()) {
+			if (event->keyval == GDK_KEY_BackSpace) {
+				if (app->typeahead_query.empty()) {
+					if (!shift) go_back(app, tab);
+					else go_forward(app, tab);
+					return TRUE;
+				}
 				app->typeahead_query.pop_back();
 				if (app->typeahead_timer != 0) g_source_remove(app->typeahead_timer);
 				app->typeahead_timer = g_timeout_add(1200, +[](gpointer d) -> gboolean {
@@ -4016,8 +4073,8 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 				return TRUE;
 			}
 			guint32 uni = gdk_keyval_to_unicode(event->keyval);
-			if (event->keyval == GDK_KEY_Delete || event->keyval == GDK_KEY_KP_Delete || (shift && event->keyval == GDK_KEY_KP_Decimal)) uni = 0;
-			if (uni >= 32 && !(uni == ' ' && app->typeahead_query.empty())) {
+			if (is_delete_key_event(event)) uni = 0;
+			if (uni >= 32 && uni != 127 && !(uni == ' ' && app->typeahead_query.empty())) {
 				char utf8_buf[8] = {0};
 				int len = g_unichar_to_utf8(uni, utf8_buf);
 				if (len > 0) {
@@ -4104,7 +4161,7 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 				return TRUE;
 			}
 		}
-		if (event->keyval == GDK_KEY_Delete || event->keyval == GDK_KEY_KP_Delete || (shift && event->keyval == GDK_KEY_KP_Decimal)) {
+		if (is_delete_key_event(event)) {
 			if (tab) {
 				auto paths = get_selected_paths(app, tab);
 				if (!paths.empty()) {

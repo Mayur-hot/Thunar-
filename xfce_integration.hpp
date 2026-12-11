@@ -15,6 +15,7 @@ struct ThunarConfig {
 	bool show_hidden = false;
 	bool show_unmounted_volumes = true;
 	bool close_window_on_last_tab = true;
+	bool show_delete_in_context_menu = false;
 	int icon_size = 48;
 	std::string view_mode = "icon";
 	int window_width = 1024;
@@ -80,6 +81,7 @@ struct ThunarConfig {
 			if (auto v = get_p("/last-show-hidden"); !v.empty()) show_hidden = (v == "true");
 			if (auto v = get_p("/misc-show-unmounted-volumes"); !v.empty()) show_unmounted_volumes = (v == "true");
 			if (auto v = get_p("/misc-close-window-on-last-tab"); !v.empty()) close_window_on_last_tab = (v == "true");
+			if (auto v = get_p("/misc-show-delete-in-context-menu"); !v.empty()) show_delete_in_context_menu = (v == "true");
 			try { if (auto v = get_p("/last-window-width"); !v.empty()) window_width = std::max(400, std::stoi(v)); } catch (...) {}
 			try { if (auto v = get_p("/last-window-height"); !v.empty()) window_height = std::max(300, std::stoi(v)); } catch (...) {}
 			if (auto v = get_p("/last-window-maximized"); !v.empty()) window_maximized = (v == "true");

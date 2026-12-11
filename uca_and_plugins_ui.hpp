@@ -763,6 +763,16 @@ static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 			if (p->second) p->second();
 		})), lt_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
 		gtk_box_pack_start(GTK_BOX(desk_vbox), last_tab_chk, FALSE, FALSE, 0);
+		GtkWidget* del_ctx_chk = gtk_check_button_new_with_label("Show \"Delete Permanently\" in right-click menu");
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(del_ctx_chk), tcfg->show_delete_in_context_menu);
+		auto* dc_pair = new std::pair<ThunarConfig*, std::function<void()>>(tcfg, on_cfg_changed);
+		g_signal_connect_data(del_ctx_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+			auto* p = static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d);
+			p->first->show_delete_in_context_menu = gtk_toggle_button_get_active(b);
+			ThunarConfig::set_xfconf_bool("/misc-show-delete-in-context-menu", p->first->show_delete_in_context_menu);
+			if (p->second) p->second();
+		})), dc_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
+		gtk_box_pack_start(GTK_BOX(desk_vbox), del_ctx_chk, FALSE, FALSE, 0);
 
 		GtkWidget* cache_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 		GtkWidget* cache_lbl = gtk_label_new("Cached folder history limit (0 = off, max 50):");
