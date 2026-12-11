@@ -21,6 +21,20 @@ struct SearchResultItem {
 	bool is_dir = false;
 	uintmax_t size = 0;
 	fs::file_time_type mtime;
+	bool has_mtime = false;
+};
+
+struct DevIno {
+	dev_t dev;
+	ino_t ino;
+	bool operator==(const DevIno& o) const { return dev == o.dev && ino == o.ino; }
+};
+
+struct DevInoHash {
+	size_t operator()(const DevIno& k) const {
+		return std::hash<uint64_t>{}(static_cast<uint64_t>(k.dev)) ^
+		       (std::hash<uint64_t>{}(static_cast<uint64_t>(k.ino)) << 1);
+	}
 };
 
 class RecursiveSearchEngine {
@@ -55,14 +69,15 @@ public:
 
 			std::error_code ec;
 			if ((include_files || include_dirs) && fs::exists(root_dir, ec) && fs::is_directory(root_dir, ec)) {
-				std::unordered_set<uint64_t> visited_dirs;
+				std::unordered_set<DevIno, DevInoHash> visited_dirs;
 				struct stat root_st{};
 				if (stat(root_dir.c_str(), &root_st) == 0) {
-					visited_dirs.insert((static_cast<uint64_t>(root_st.st_dev) << 32) ^ static_cast<uint64_t>(root_st.st_ino));
+					visited_dirs.insert({root_st.st_dev, root_st.st_ino});
 				}
 
 				auto opts = fs::directory_options::skip_permission_denied | fs::directory_options::follow_directory_symlink;
 				auto it = fs::recursive_directory_iterator(root_dir, opts, ec);
+				if (ec) it = fs::recursive_directory_iterator();
 				for (; it != fs::recursive_directory_iterator(); it.increment(ec)) {
 					if (ec) { ec.clear(); continue; }
 					if (gen_ptr->load() != my_gen) return;
@@ -78,8 +93,7 @@ public:
 					if (is_d) {
 						struct stat dst{};
 						if (stat(full_s.c_str(), &dst) == 0) {
-							uint64_t key = (static_cast<uint64_t>(dst.st_dev) << 32) ^ static_cast<uint64_t>(dst.st_ino);
-							if (!visited_dirs.insert(key).second) {
+							if (!visited_dirs.insert({dst.st_dev, dst.st_ino}).second) {
 								it.disable_recursion_pending();
 								continue;
 							}
@@ -106,9 +120,10 @@ public:
 						uintmax_t sz = (!is_d && it->is_regular_file(ec)) ? it->file_size(ec) : 0;
 						if (ec) { sz = 0; ec.clear(); }
 						auto mt = it->last_write_time(ec);
+						bool has_mt = !ec;
 						if (ec) ec.clear();
 
-						found.push_back({fname, full_s, is_d, sz, mt});
+						found.push_back({fname, full_s, is_d, sz, mt, has_mt});
 						if (found.size() >= 1500) break;
 					}
 				}

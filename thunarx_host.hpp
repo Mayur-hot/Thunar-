@@ -58,7 +58,10 @@ static gchar* cpp_fi_get_uri_scheme(ThunarxFileInfo* fi) {
 	return g_file_get_uri_scheme(self->location);
 }
 
+static gboolean cpp_fi_is_directory(ThunarxFileInfo* fi);
+
 static gchar* cpp_fi_get_mime_type(ThunarxFileInfo* fi) {
+	if (cpp_fi_is_directory(fi)) return g_strdup("inode/directory");
 	auto* self = reinterpret_cast<CppThunarxFileInfo*>(fi);
 	if (self->file_info && g_file_info_has_attribute(self->file_info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE)) {
 		const char* ct = g_file_info_get_content_type(self->file_info);
@@ -305,6 +308,7 @@ public:
 				const GType* types = nullptr;
 				gint n_types = 0;
 				mod->list_types(&types, &n_types);
+				if (!types || n_types <= 0) continue;
 				for (gint i = 0; i < n_types; ++i) {
 					bool is_menu = g_type_is_a(types[i], THUNARX_TYPE_MENU_PROVIDER);
 					bool is_prop = g_type_is_a(types[i], THUNARX_TYPE_PROPERTY_PAGE_PROVIDER);
@@ -328,6 +332,7 @@ public:
 									renamer_files.push_back(fname);
 								}
 								g_list_free(rlist);
+								if (!is_menu && !is_prop) g_object_unref(provider);
 							}
 						}
 					}

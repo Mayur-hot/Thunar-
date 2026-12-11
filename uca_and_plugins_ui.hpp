@@ -43,11 +43,11 @@ public:
 				pos += to.length();
 			}
 		};
-		rep("&amp;", "&");
 		rep("&lt;", "<");
 		rep("&gt;", ">");
 		rep("&quot;", "\"");
 		rep("&apos;", "'");
+		rep("&amp;", "&");
 		return s;
 	}
 
@@ -219,20 +219,22 @@ public:
 			all_D += shell_quote(fs::is_directory(paths[i], ec) ? paths[i] : fs::path(paths[i]).parent_path().string());
 		}
 
-		auto rep = [&](const std::string& k, const std::string& v) {
-			size_t pos = 0;
-			while ((pos = cmd.find(k, pos)) != std::string::npos) {
-				cmd.replace(pos, k.length(), v);
-				pos += v.length();
+		std::string expanded;
+		expanded.reserve(cmd.size() + all_F.size());
+		for (size_t i = 0; i < cmd.size(); ++i) {
+			if (cmd[i] == '%' && i + 1 < cmd.size()) {
+				char next = cmd[i + 1];
+				if (next == 'F') { expanded += all_F; ++i; continue; }
+				if (next == 'f') { expanded += first_f; ++i; continue; }
+				if (next == 'N') { expanded += all_N; ++i; continue; }
+				if (next == 'n') { expanded += first_n; ++i; continue; }
+				if (next == 'D') { expanded += all_D; ++i; continue; }
+				if (next == 'd') { expanded += first_d; ++i; continue; }
+				if (next == '%') { expanded += '%'; ++i; continue; }
 			}
-		};
-
-		rep("%F", all_F);
-		rep("%f", first_f);
-		rep("%N", all_N);
-		rep("%n", first_n);
-		rep("%D", all_D);
-		rep("%d", first_d);
+			expanded += cmd[i];
+		}
+		cmd = std::move(expanded);
 
 		std::string work_dir = fs::is_directory(paths[0], ec) ? paths[0] : fs::path(paths[0]).parent_path().string();
 		gchar** argv = nullptr;
@@ -425,8 +427,9 @@ static bool install_desktop_launcher() {
 	out << "MimeType=inode/directory;\n";
 	out.close();
 
-	std::string upd_cmd = "update-desktop-database \"" + apps_dir.string() + "\" 2>/dev/null";
-	int r = std::system(upd_cmd.c_str()); (void)r;
+	std::string apps_str = apps_dir.string();
+	gchar* upd_argv[] = { const_cast<gchar*>("update-desktop-database"), const_cast<gchar*>(apps_str.c_str()), nullptr };
+	g_spawn_sync(nullptr, upd_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
 	return true;
 }
 
@@ -520,8 +523,10 @@ static void show_sendto_edit_dialog(SettingsDialogCtx* ctx, int edit_idx) {
 	GtkWidget* e_target = gtk_entry_new();
 	gtk_entry_set_text(GTK_ENTRY(e_target), cur.target.c_str());
 	GtkWidget* browse_btn = gtk_button_new_with_label("Browse...");
-	g_signal_connect(browse_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
-		GtkWidget* fc = gtk_file_chooser_dialog_new("Select Folder", nullptr, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+	g_signal_connect(browse_btn, "clicked", G_CALLBACK(+[](GtkButton* btn, gpointer d) {
+		GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(btn));
+		GtkWindow* win = GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr;
+		GtkWidget* fc = gtk_file_chooser_dialog_new("Select Folder", win, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
 			"_Cancel", GTK_RESPONSE_CANCEL, "_Select", GTK_RESPONSE_ACCEPT, nullptr);
 		if (gtk_dialog_run(GTK_DIALOG(fc)) == GTK_RESPONSE_ACCEPT) {
 			gchar* fn = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));

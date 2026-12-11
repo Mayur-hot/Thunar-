@@ -30,8 +30,14 @@ public:
 	}
 
 	fs::path get_conf_path() const {
-		const char* home = std::getenv("HOME");
-		return fs::path(home ? home : "/tmp") / ".config/thunar-cpp/sendto.conf";
+		return fs::path(g_get_user_config_dir()) / "thunar-cpp/sendto.conf";
+	}
+
+	static std::string sanitize_field(std::string s) {
+		for (char& c : s) {
+			if (c == '\t' || c == '\r' || c == '\n') c = ' ';
+		}
+		return s;
 	}
 
 	void load() {
@@ -69,7 +75,10 @@ public:
 		std::ofstream out(p);
 		out << "# Thunar++ Send To targets (name\\ticon\\tkind\\ttarget)\n";
 		for (const auto& it : items) {
-			out << it.name << "\t" << it.icon << "\t" << it.kind << "\t" << it.target << "\n";
+			out << sanitize_field(it.name) << "\t"
+			    << sanitize_field(it.icon) << "\t"
+			    << sanitize_field(it.kind) << "\t"
+			    << sanitize_field(it.target) << "\n";
 		}
 	}
 
@@ -96,20 +105,34 @@ public:
 		std::error_code ec;
 
 		if (item.kind == "desktop_link") {
+			const char* xdg_desk = g_get_user_special_dir(G_USER_DIRECTORY_DESKTOP);
 			const char* home = std::getenv("HOME");
-			fs::path desk = fs::path(home ? home : "/tmp") / "Desktop";
+			fs::path desk = xdg_desk ? fs::path(xdg_desk) : (fs::path(home ? home : "/tmp") / "Desktop");
 			fs::create_directories(desk, ec);
 			size_t created = 0;
 			for (const auto& fp : paths) {
+				ec.clear();
 				fs::path src(fp);
-				if (fs::symlink_status(src, ec).type() == fs::file_type::not_found) continue;
+				auto st = fs::symlink_status(src, ec);
+				if (ec || st.type() == fs::file_type::not_found) continue;
 				std::string base = "Link to " + src.filename().string();
 				fs::path dst = desk / base;
 				int idx = 2;
-				while (fs::symlink_status(dst, ec).type() != fs::file_type::not_found) {
+				bool slot_ok = false;
+				while (idx < 10000) {
+					ec.clear();
+					auto dst_st = fs::symlink_status(dst, ec);
+					if (dst_st.type() == fs::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) {
+						ec.clear(); slot_ok = true; break;
+					}
+					if (ec && ec != std::errc::no_such_file_or_directory) break;
 					dst = desk / (base + " (" + std::to_string(idx++) + ")");
 				}
-				if (fs::is_directory(src, ec)) fs::create_directory_symlink(src, dst, ec);
+				if (!slot_ok) continue;
+				ec.clear();
+				bool is_dir = fs::is_directory(src, ec);
+				ec.clear();
+				if (is_dir) fs::create_directory_symlink(src, dst, ec);
 				else fs::create_symlink(src, dst, ec);
 				if (!ec) created++;
 			}
@@ -166,19 +189,20 @@ public:
 				if (i > 0) all_F += " ";
 				all_F += shell_quote(paths[i]);
 			}
-			auto rep = [&](const std::string& k, const std::string& v) {
-				size_t pos = 0;
-				while ((pos = cmd.find(k, pos)) != std::string::npos) {
-					cmd.replace(pos, k.length(), v);
-					pos += v.length();
+			std::string expanded;
+			expanded.reserve(cmd.size() + all_F.size());
+			bool replaced = false;
+			for (size_t i = 0; i < cmd.size(); ++i) {
+				if (cmd[i] == '%' && i + 1 < cmd.size()) {
+					char next = cmd[i + 1];
+					if (next == 'F') { expanded += all_F; replaced = true; ++i; continue; }
+					if (next == 'f') { expanded += first_f; replaced = true; ++i; continue; }
+					if (next == '%') { expanded += '%'; ++i; continue; }
 				}
-			};
-			if (cmd.find("%F") != std::string::npos || cmd.find("%f") != std::string::npos) {
-				rep("%F", all_F);
-				rep("%f", first_f);
-			} else {
-				cmd += " " + all_F;
+				expanded += cmd[i];
 			}
+			if (!replaced) expanded += " " + all_F;
+			cmd = std::move(expanded);
 			std::string work_dir = fs::is_directory(paths[0], ec) ? paths[0] : fs::path(paths[0]).parent_path().string();
 			gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 			g_spawn_async(work_dir.empty() ? nullptr : work_dir.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);

@@ -80,7 +80,6 @@ struct AppState {
 	GtkWidget* search_btn = nullptr;
 	guint status_ctx = 0;
 	ThunarConfig config;
-	PluginManager plugins;
 	ThunarxHost thunarx_host;
 	PluginConfigManager plugin_cfg;
 	UcaManager uca_mgr;
@@ -4419,7 +4418,6 @@ int main(int argc, char* argv[]) {
 	app.plugin_cfg.load();
 	app.uca_mgr.load();
 	app.sendto_mgr.load();
-	app.plugins.load_plugins("/usr/lib/x86_64-linux-gnu/thunarx-3");
 	app.thunarx_host.load_directory("/usr/lib/x86_64-linux-gnu/thunarx-3", app.plugin_cfg.disabled_plugins);
 
 	app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);

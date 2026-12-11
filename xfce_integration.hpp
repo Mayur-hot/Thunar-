@@ -7,7 +7,6 @@
 #include <iostream>
 #include <filesystem>
 #include <cstdlib>
-#include <dlfcn.h>
 
 namespace fs = std::filesystem;
 
@@ -141,15 +140,13 @@ struct ThunarConfig {
 		if (!home) return;
 		fs::path dir = fs::path(home) / ".config/xfce4/xfconf/xfce-perchannel-xml";
 		fs::path cfg = dir / "thunar.xml";
-		if (!fs::exists(cfg)) {
-			std::error_code ec;
-			fs::create_directories(dir, ec);
-			std::ofstream out(cfg);
-			out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-			    << "<channel name=\"thunar\" version=\"1.0\">\n"
-			    << "  <property name=\"last-show-hidden\" type=\"bool\" value=\"" << val << "\"/>\n"
-			    << "</channel>\n";
-		}
+		std::error_code ec;
+		fs::create_directories(dir, ec);
+		std::ofstream out(cfg);
+		out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+		    << "<channel name=\"thunar\" version=\"1.0\">\n"
+		    << "  <property name=\"last-show-hidden\" type=\"bool\" value=\"" << val << "\"/>\n"
+		    << "</channel>\n";
 	}
 };
 
@@ -163,36 +160,18 @@ inline void set_xfce_wallpaper(const std::string& image_path) {
 		q += "'";
 		return q;
 	};
-	FILE* pipe = popen("xfconf-query -c xfce4-desktop -l | grep last-image", "r");
+	FILE* pipe = popen("xfconf-query -c xfce4-desktop -l 2>/dev/null", "r");
 	if (!pipe) return;
 	char buffer[512];
 	while (fgets(buffer, sizeof(buffer), pipe) != nullptr) {
 		std::string prop(buffer);
 		size_t end = prop.find_last_not_of(" \n\r\t");
-		if (end != std::string::npos) prop.erase(end + 1);
+		if (end == std::string::npos) continue;
+		prop.erase(end + 1);
+		if (prop.size() < 11 || prop.compare(prop.size() - 11, 11, "/last-image") != 0) continue;
 		std::string cmd = "xfconf-query -c xfce4-desktop -p " + sh_quote(prop) + " -s " + sh_quote(image_path);
 		int ret = std::system(cmd.c_str());
 		(void)ret;
 	}
 	pclose(pipe);
 }
-
-class PluginManager {
-	std::vector<void*> handles;
-public:
-	std::vector<std::string> loaded_names;
-
-	void load_plugins(const std::string& dir) {
-		std::error_code ec;
-		if (!fs::exists(dir, ec)) return;
-		for (const auto& entry : fs::directory_iterator(dir, ec)) {
-			if (entry.path().extension() == ".so") {
-				loaded_names.push_back(entry.path().filename().string());
-			}
-		}
-	}
-
-	~PluginManager() {
-		for (void* h : handles) dlclose(h);
-	}
-};

@@ -1,14 +1,19 @@
-CXX = g++
-CXXFLAGS = -std=c++17 -O2 -Wall -pthread $(shell pkg-config --cflags thunarx-3)
-LDFLAGS = $(shell pkg-config --libs thunarx-3 gmodule-2.0) -ldl
+CXX ?= g++
+PKGS := thunarx-3 gtk+-3.0 gio-2.0 gmodule-2.0
+CXXFLAGS ?= -O2 -Wall -Wextra
+CXXFLAGS += -std=c++17 -pthread $(shell pkg-config --cflags $(PKGS))
+LDFLAGS += -pthread $(shell pkg-config --libs $(PKGS))
 
-TARGET = thunar_cpp
-SRC = main.cpp
+TARGET := thunar_cpp
+SRC := main.cpp
+HEADERS := $(wildcard *.hpp)
+
+.PHONY: all clean
 
 all: $(TARGET)
 
-$(TARGET): $(SRC) metadata.hpp xfce_integration.hpp thunarx_host.hpp uca_and_plugins_ui.hpp bulk_rename.hpp file_transfer.hpp bookmarks_and_openwith.hpp recursive_search.hpp
-	$(CXX) $(CXXFLAGS) $(SRC) -o $(TARGET) $(LDFLAGS)
+$(TARGET): $(SRC) $(HEADERS)
+	$(CXX) $(CXXFLAGS) $(SRC) -o $@ $(LDFLAGS)
 
 clean:
 	rm -f $(TARGET)

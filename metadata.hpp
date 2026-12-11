@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <cstring>
 #include <cstdint>
+#include <climits>
 #include <cmath>
 #include <regex>
 
@@ -17,8 +18,8 @@ inline std::string get_image_resolution(const std::string& path) {
 		f.read(xml_buf, sizeof(xml_buf) - 1);
 		std::string head(xml_buf);
 		std::smatch wm, hm;
-		std::regex wre(R"(width\s*=\s*["']([0-9.]+))");
-		std::regex hre(R"(height\s*=\s*["']([0-9.]+))");
+		static const std::regex wre(R"(\bwidth\s*=\s*["']([0-9.]+))");
+		static const std::regex hre(R"(\bheight\s*=\s*["']([0-9.]+))");
 		if (std::regex_search(head, wm, wre) && std::regex_search(head, hm, hre)) {
 			return wm[1].str() + "x" + hm[1].str();
 		}
@@ -86,19 +87,26 @@ inline std::string get_audio_duration(const std::string& path) {
 	if (f.gcount() < 44) return "";
 
 	if (std::strncmp(header, "RIFF", 4) == 0 && std::strncmp(header + 8, "WAVE", 4) == 0) {
-		const auto* uh = reinterpret_cast<const unsigned char*>(header);
-		uint32_t byte_rate = static_cast<uint32_t>(uh[28]) | (static_cast<uint32_t>(uh[29]) << 8) | (static_cast<uint32_t>(uh[30]) << 16) | (static_cast<uint32_t>(uh[31]) << 24);
+		uint32_t byte_rate = 0;
 		uint32_t data_size = 0;
-		if (std::strncmp(header + 36, "data", 4) == 0) {
-			data_size = static_cast<uint32_t>(uh[40]) | (static_cast<uint32_t>(uh[41]) << 8) | (static_cast<uint32_t>(uh[42]) << 16) | (static_cast<uint32_t>(uh[43]) << 24);
-		} else {
-			f.seekg(12, std::ios::beg);
-			unsigned char ch[8];
-			while (f.read(reinterpret_cast<char*>(ch), 8) && f.gcount() == 8) {
-				uint32_t csz = static_cast<uint32_t>(ch[4]) | (static_cast<uint32_t>(ch[5]) << 8) | (static_cast<uint32_t>(ch[6]) << 16) | (static_cast<uint32_t>(ch[7]) << 24);
-				if (std::strncmp(reinterpret_cast<char*>(ch), "data", 4) == 0) { data_size = csz; break; }
+		f.seekg(12, std::ios::beg);
+		unsigned char ch[8];
+		while (f.read(reinterpret_cast<char*>(ch), 8) && f.gcount() == 8) {
+			uint32_t csz = static_cast<uint32_t>(ch[4]) | (static_cast<uint32_t>(ch[5]) << 8) | (static_cast<uint32_t>(ch[6]) << 16) | (static_cast<uint32_t>(ch[7]) << 24);
+			if (std::strncmp(reinterpret_cast<char*>(ch), "fmt ", 4) == 0 && csz >= 12) {
+				unsigned char fmt_b[12];
+				f.read(reinterpret_cast<char*>(fmt_b), 12);
+				if (f.gcount() == 12) {
+					byte_rate = static_cast<uint32_t>(fmt_b[8]) | (static_cast<uint32_t>(fmt_b[9]) << 8) | (static_cast<uint32_t>(fmt_b[10]) << 16) | (static_cast<uint32_t>(fmt_b[11]) << 24);
+				}
+				f.seekg((csz - 12) + (csz & 1), std::ios::cur);
+			} else if (std::strncmp(reinterpret_cast<char*>(ch), "data", 4) == 0) {
+				data_size = csz;
+				f.seekg(csz + (csz & 1), std::ios::cur);
+			} else {
 				f.seekg(csz + (csz & 1), std::ios::cur);
 			}
+			if (byte_rate > 0 && data_size > 0) break;
 		}
 		if (byte_rate > 0 && data_size > 0) {
 			uint32_t sec = data_size / byte_rate;
@@ -107,6 +115,10 @@ inline std::string get_audio_duration(const std::string& path) {
 			return oss.str();
 		}
 	}
+
+	bool is_mp3 = path.size() >= 4 &&
+		(path.substr(path.size() - 4) == ".mp3" || path.substr(path.size() - 4) == ".MP3");
+	if (!is_mp3) return "";
 
 	std::streamoff mp3_offset = 0;
 	const auto* uh0 = reinterpret_cast<const unsigned char*>(header);

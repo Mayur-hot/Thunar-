@@ -18,10 +18,10 @@ struct BookmarkEntry {
 class BookmarkManager {
 public:
 	std::vector<BookmarkEntry> bookmarks;
+	std::vector<std::string> extra_lines;
 
 	static fs::path get_bookmarks_file() {
-		const char* home = std::getenv("HOME");
-		return fs::path(home ? home : "/tmp") / ".config/gtk-3.0/bookmarks";
+		return fs::path(g_get_user_config_dir()) / "gtk-3.0/bookmarks";
 	}
 
 	static std::string normalize_path(std::string p) {
@@ -31,6 +31,7 @@ public:
 
 	void load() {
 		bookmarks.clear();
+		extra_lines.clear();
 		fs::path bm_file = get_bookmarks_file();
 		std::error_code ec;
 		if (!fs::exists(bm_file, ec)) return;
@@ -45,9 +46,9 @@ public:
 			std::string uri = (sp == std::string::npos) ? line : line.substr(0, sp);
 			std::string custom_lbl = (sp == std::string::npos) ? "" : line.substr(sp + 1);
 
-			if (uri.rfind("file://", 0) != 0) continue;
+			if (uri.rfind("file://", 0) != 0) { extra_lines.push_back(line); continue; }
 			gchar* local_p = g_filename_from_uri(uri.c_str(), nullptr, nullptr);
-			if (!local_p) continue;
+			if (!local_p) { extra_lines.push_back(line); continue; }
 			std::string path_str = normalize_path(local_p);
 			g_free(local_p);
 
@@ -76,6 +77,7 @@ public:
 			out << "\n";
 			g_free(uri);
 		}
+		for (const auto& raw : extra_lines) out << raw << "\n";
 	}
 
 	bool has_bookmark(const std::string& raw_path) const {
@@ -87,6 +89,7 @@ public:
 	}
 
 	bool add_bookmark(const std::string& raw_path) {
+		load();
 		std::string path = normalize_path(raw_path);
 		if (path.empty() || path == "trash:///") return false;
 		std::error_code ec;
@@ -101,6 +104,7 @@ public:
 	}
 
 	bool remove_bookmark(const std::string& raw_path) {
+		load();
 		std::string path = normalize_path(raw_path);
 		auto it = std::remove_if(bookmarks.begin(), bookmarks.end(), [&](const BookmarkEntry& b) {
 			return b.path == path;
@@ -121,19 +125,29 @@ static void show_open_with_dialog(GtkWindow* parent, const std::vector<std::stri
 	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK) {
 		GAppInfo* app_info = gtk_app_chooser_get_app_info(GTK_APP_CHOOSER(dlg));
 		if (app_info) {
-			GList* file_list = nullptr;
-			for (const auto& p : paths) {
-				file_list = g_list_append(file_list, g_file_new_for_path(p.c_str()));
-			}
 			GError* err = nullptr;
-			if (!g_app_info_launch(app_info, file_list, nullptr, &err)) {
-				GtkWidget* msg = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK,
+			gboolean ok = FALSE;
+			if (g_app_info_supports_files(app_info) || !g_app_info_supports_uris(app_info)) {
+				GList* file_list = nullptr;
+				for (const auto& p : paths) file_list = g_list_append(file_list, g_file_new_for_path(p.c_str()));
+				ok = g_app_info_launch(app_info, file_list, nullptr, &err);
+				g_list_free_full(file_list, g_object_unref);
+			} else {
+				GList* uri_list = nullptr;
+				for (const auto& p : paths) {
+					gchar* u = g_filename_to_uri(p.c_str(), nullptr, nullptr);
+					if (u) uri_list = g_list_append(uri_list, u);
+				}
+				ok = g_app_info_launch_uris(app_info, uri_list, nullptr, &err);
+				g_list_free_full(uri_list, g_free);
+			}
+			if (!ok) {
+				GtkWidget* msg = gtk_message_dialog_new(GTK_WINDOW(dlg), GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK,
 					"Failed to launch application: %s", err ? err->message : "Unknown error");
 				gtk_dialog_run(GTK_DIALOG(msg));
 				gtk_widget_destroy(msg);
 				if (err) g_error_free(err);
 			}
-			g_list_free_full(file_list, g_object_unref);
 			g_object_unref(app_info);
 		}
 	}

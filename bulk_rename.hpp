@@ -7,6 +7,8 @@
 #include <cctype>
 #include <iomanip>
 #include <sstream>
+#include <unordered_set>
+#include <unistd.h>
 #include "thunarx_host.hpp"
 
 namespace fs = std::filesystem;
@@ -241,7 +243,9 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 	g_signal_connect_swapped(ctx->pad_spin, "value-changed", G_CALLBACK(refresh_bulk_preview), ctx);
 	g_signal_connect_swapped(ctx->case_combo, "changed", G_CALLBACK(refresh_bulk_preview), ctx);
 	g_signal_connect_swapped(ctx->scope_combo, "changed", G_CALLBACK(refresh_bulk_preview), ctx);
-	g_signal_connect_swapped(notebook, "switch-page", G_CALLBACK(refresh_bulk_preview), ctx);
+	g_signal_connect(notebook, "switch-page", G_CALLBACK(+[](GtkNotebook*, GtkWidget*, guint, gpointer d) {
+		refresh_bulk_preview(static_cast<BulkRenameCtx*>(d));
+	}), ctx);
 
 	refresh_bulk_preview(ctx);
 	gtk_widget_show_all(dialog);
@@ -252,31 +256,50 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 		struct PendingRen { fs::path orig; fs::path tmp; fs::path final_dst; };
 		std::vector<PendingRen> plan;
 
+		std::unordered_set<std::string> seen_targets;
+		bool has_dup_target = false;
 		for (size_t i = 0; i < ctx->paths.size(); ++i) {
 			fs::path p(ctx->paths[i]);
 			std::string new_name = compute_bulk_new_name(ctx, p, i);
-			if (!new_name.empty() && new_name.find('/') == std::string::npos && new_name != p.filename().string()) {
-				fs::path tmp_p = p.parent_path() / (".thunar_bulk_tmp_" + std::to_string(i) + "_" + p.filename().string());
-				plan.push_back({p, tmp_p, p.parent_path() / new_name});
+			if (new_name.empty() || new_name == "." || new_name == ".." || new_name.find('/') != std::string::npos) continue;
+			fs::path final_dst = p.parent_path() / new_name;
+			if (!seen_targets.insert(final_dst.string()).second) {
+				has_dup_target = true;
+				break;
+			}
+			if (new_name != p.filename().string()) {
+				fs::path tmp_p;
+				for (unsigned nonce = 0; nonce < 10000; ++nonce) {
+					fs::path cand = p.parent_path() / (".tpp_" + std::to_string(getpid()) + "_" + std::to_string(i) + "_" + std::to_string(nonce));
+					ec.clear();
+					auto st = fs::symlink_status(cand, ec);
+					if (st.type() == fs::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) {
+						tmp_p = std::move(cand);
+						break;
+					}
+				}
+				if (!tmp_p.empty()) plan.push_back({p, std::move(tmp_p), std::move(final_dst)});
 			}
 		}
+		if (has_dup_target) plan.clear();
 
-		// Phase 1: Move sources to temporary names so swap/shift sequences (1->2, 2->3) don't block each other
 		for (auto& item : plan) {
 			ec.clear();
 			fs::rename(item.orig, item.tmp, ec);
 			if (ec) item.tmp.clear();
 		}
 
-		// Phase 2: Move temporary names to final destinations (restoring original if destination still collides)
 		for (auto& item : plan) {
 			if (item.tmp.empty()) continue;
 			ec.clear();
-			if (fs::symlink_status(item.final_dst, ec).type() == fs::file_type::not_found) {
+			auto dst_st = fs::symlink_status(item.final_dst, ec);
+			if (dst_st.type() == fs::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) {
+				ec.clear();
 				fs::rename(item.tmp, item.final_dst, ec);
 				if (!ec) did_rename = true;
-				else fs::rename(item.tmp, item.orig, ec);
+				else { ec.clear(); fs::rename(item.tmp, item.orig, ec); }
 			} else {
+				ec.clear();
 				fs::rename(item.tmp, item.orig, ec);
 			}
 		}
