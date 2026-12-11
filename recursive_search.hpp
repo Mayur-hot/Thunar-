@@ -12,6 +12,8 @@
 #include <memory>
 #include <unordered_set>
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <ctime>
 
 namespace fs = std::filesystem;
 
@@ -55,7 +57,11 @@ public:
 		bool show_hidden,
 		bool include_files,
 		bool include_dirs,
-		std::function<void(uint64_t gen, std::vector<SearchResultItem> results)> on_done
+		std::function<void(uint64_t gen, std::vector<SearchResultItem> results)> on_done,
+		int date_mode = 0,
+		time_t day_start = 0,
+		time_t day_end = 0,
+		int date_cmp = 2
 	) {
 		auto gen_ptr = generation;
 		uint64_t my_gen = gen_ptr->fetch_add(1) + 1;
@@ -63,7 +69,7 @@ public:
 		std::string q_low = query;
 		std::transform(q_low.begin(), q_low.end(), q_low.begin(), [](unsigned char c) { return std::tolower(c); });
 
-		std::thread([gen_ptr, my_gen, root_dir, q_low, show_hidden, include_files, include_dirs, on_done = std::move(on_done)]() mutable {
+		std::thread([gen_ptr, my_gen, root_dir, q_low, show_hidden, include_files, include_dirs, date_mode, day_start, day_end, date_cmp, on_done = std::move(on_done)]() mutable {
 			std::vector<SearchResultItem> found;
 			found.reserve(256);
 
@@ -113,10 +119,27 @@ public:
 					std::string fname_low = fname;
 					std::transform(fname_low.begin(), fname_low.end(), fname_low.begin(), [](unsigned char c) { return std::tolower(c); });
 
-					bool is_glob = (q_low.find_first_of("*?[") != std::string::npos);
-					bool matched = is_glob
-						? (fnmatch(q_low.c_str(), fname_low.c_str(), 0) == 0)
-						: (fname_low.find(q_low) != std::string::npos);
+					bool matched = true;
+					if (!q_low.empty()) {
+						bool is_glob = (q_low.find_first_of("*?[") != std::string::npos);
+						matched = is_glob
+							? (fnmatch(q_low.c_str(), fname_low.c_str(), 0) == 0)
+							: (fname_low.find(q_low) != std::string::npos);
+					}
+					if (matched && date_mode != 0) {
+						time_t ts = static_cast<time_t>(est.st_mtim.tv_sec);
+						if (date_mode == 2) {
+							struct statx stx{};
+							if (statx(AT_FDCWD, full_s.c_str(), 0, STATX_BTIME, &stx) == 0 && (stx.stx_mask & STATX_BTIME))
+								ts = static_cast<time_t>(stx.stx_btime.tv_sec);
+							else
+								ts = 0;
+						}
+						if (ts <= 0) matched = false;
+						else if (date_cmp == 0) matched = (ts >= day_start);
+						else if (date_cmp == 1) matched = (ts < day_end);
+						else matched = (ts >= day_start && ts < day_end);
+					}
 
 					if (matched) {
 						uintmax_t sz = (!is_d && S_ISREG(est.st_mode)) ? static_cast<uintmax_t>(est.st_size) : 0;

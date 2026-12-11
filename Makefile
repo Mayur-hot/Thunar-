@@ -11,7 +11,7 @@ SRC := $(wildcard *.cpp)
 OBJ := $(SRC:.cpp=.o)
 HEADERS := $(wildcard *.hpp)
 
-.PHONY: all clean install uninstall
+.PHONY: all clean install uninstall smoke
 
 all: $(TARGET)
 
@@ -26,6 +26,18 @@ install: $(TARGET)
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/$(TARGET)
+
+smoke: $(TARGET)
+	./$(TARGET) --version | grep -q '^Thunar++ '
+	./$(TARGET) --help | grep -q -- '--new-window'
+	! ./$(TARGET) --definitely-unknown-flag 2>/dev/null
+	./$(TARGET) --definitely-unknown-flag 2>/dev/null; test $$? -eq 2
+	@if command -v xvfb-run >/dev/null 2>&1; then \
+		timeout 2s xvfb-run -a ./$(TARGET) -n /tmp; \
+		rc=$$?; test $$rc -eq 0 -o $$rc -eq 124; \
+	else \
+		echo "[SKIP] xvfb-run not installed"; \
+	fi
 
 clean:
 	rm -f $(TARGET) $(OBJ)

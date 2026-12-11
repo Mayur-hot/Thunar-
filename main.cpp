@@ -853,12 +853,29 @@ static void queue_tumbler_thumbnails_batch(AppState* app, const std::vector<std:
 	for (gchar* u : uri_ptrs) g_free(u);
 }
 
+static void sync_search_datetime_now(AppState* app);
+
+static std::pair<time_t, time_t> search_day_bounds(AppState* app) {
+	if (app->search_date_y == 0) sync_search_datetime_now(app);
+	struct tm t0{};
+	t0.tm_year = app->search_date_y - 1900;
+	t0.tm_mon = app->search_date_m;
+	t0.tm_mday = app->search_date_d;
+	t0.tm_hour = app->search_date_hour;
+	t0.tm_min = app->search_date_min;
+	t0.tm_isdst = -1;
+	time_t start_t = mktime(&t0);
+	return {start_t, start_t + 60};
+}
+
 static std::string make_dir_cache_key(AppState* app, const std::string& path) {
 	std::ostringstream oss;
 	oss << path << "|" << static_cast<int>(app->sort_field) << "|" << app->sort_ascending
 	    << "|" << app->config.show_hidden << "|" << app->config.icon_size
 	    << "|" << app->show_thumbnails << "|" << app->search_query
 	    << "|" << app->search_files << "|" << app->search_dirs << "|" << app->pattern_filter
+	    << "|" << app->search_date_mode << "|" << app->search_date_y << "-" << app->search_date_m << "-" << app->search_date_d
+	    << " " << app->search_date_hour << ":" << app->search_date_min << "|" << app->search_date_cmp
 	    << "|" << app->config.col_show_created << "|" << app->config.col_show_perms << "|" << app->config.col_show_owner;
 	return oss.str();
 }
@@ -1024,8 +1041,9 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		sync_sidebar_selection(app, path);
 	}
 
-	if (app->search_recursive && !app->search_query.empty()) {
+	if (app->search_recursive && (!app->search_query.empty() || app->search_date_mode != 0)) {
 		uint64_t tid = tab->id;
+		auto bounds = search_day_bounds(app);
 		bind_store_to_tab(tab, create_file_list_store());
 		g_object_unref(tab->store);
 		gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
@@ -1033,7 +1051,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		app->search_engine.start_search(path, app->search_query, app->config.show_hidden, app->search_files, app->search_dirs, [app, tid](uint64_t, std::vector<SearchResultItem> res) {
 			auto it = app->tabs_by_id.find(tid);
 			if (it != app->tabs_by_id.end() && get_active_tab(app) == it->second) populate_search_results(app, it->second, res);
-		});
+		}, app->search_date_mode, bounds.first, bounds.second, app->search_date_cmp);
 		return;
 	} else {
 		app->search_engine.cancel();
@@ -1143,12 +1161,23 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 			std::error_code ec;
 			is_d = entry.is_directory(ec);
 		}
-		if (has_search && ((is_d && !app->search_dirs) || (!is_d && !app->search_files))) continue;
+		bool date_active = (app->search_date_mode != 0);
+		if ((has_search || date_active) && ((is_d && !app->search_dirs) || (!is_d && !app->search_files))) continue;
 
 		bool sz_ok = (!is_d && has_st && (stx.stx_mask & STATX_SIZE));
 		uintmax_t sz = sz_ok ? static_cast<uintmax_t>(stx.stx_size) : 0;
 		time_t mt_sec = (has_st && (stx.stx_mask & STATX_MTIME)) ? static_cast<time_t>(stx.stx_mtime.tv_sec) : 0;
-		uint64_t bt = (has_st && (stx.stx_mask & STATX_BTIME)) ? static_cast<uint64_t>(stx.stx_btime.tv_sec) : static_cast<uint64_t>(mt_sec);
+		bool has_bt = (has_st && (stx.stx_mask & STATX_BTIME));
+		uint64_t bt = has_bt ? static_cast<uint64_t>(stx.stx_btime.tv_sec) : static_cast<uint64_t>(mt_sec);
+		if (date_active) {
+			auto bounds = search_day_bounds(app);
+			time_t ts = (app->search_date_mode == 2) ? (has_bt ? static_cast<time_t>(bt) : 0) : mt_sec;
+			if (ts <= 0) continue;
+			bool date_ok = (app->search_date_cmp == 0) ? (ts >= bounds.first)
+			             : (app->search_date_cmp == 1) ? (ts < bounds.second)
+			             : (ts >= bounds.first && ts < bounds.second);
+			if (!date_ok) continue;
+		}
 		mode_t md = (has_st && (stx.stx_mask & (STATX_TYPE | STATX_MODE))) ? stx.stx_mode : 0;
 		entries.push_back({std::move(full_s), std::move(name), std::move(nlow), is_d, sz_ok, sz, mt_sec, bt, md, stx.stx_uid, stx.stx_gid, has_st});
 	}
@@ -1571,16 +1600,46 @@ void clear_pattern_filter(AppState* app) {
 	gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, "Filter cleared");
 }
 
+static void sync_search_datetime_now(AppState* app) {
+	if (!app) return;
+	time_t now_t = time(nullptr);
+	struct tm now_tm{};
+	localtime_r(&now_t, &now_tm);
+	app->search_date_y = now_tm.tm_year + 1900;
+	app->search_date_m = now_tm.tm_mon;
+	app->search_date_d = now_tm.tm_mday;
+	app->search_date_hour = now_tm.tm_hour;
+	app->search_date_min = now_tm.tm_min;
+	if (app->search_date_btn) {
+		char b[32];
+		snprintf(b, sizeof(b), "%04d-%02d-%02d", app->search_date_y, app->search_date_m + 1, app->search_date_d);
+		gtk_button_set_label(GTK_BUTTON(app->search_date_btn), b);
+	}
+	if (app->search_calendar) {
+		gtk_calendar_select_month(GTK_CALENDAR(app->search_calendar), app->search_date_m, app->search_date_y);
+		gtk_calendar_select_day(GTK_CALENDAR(app->search_calendar), app->search_date_d);
+	}
+	if (app->search_hour_spin) {
+		gtk_spin_button_set_value(GTK_SPIN_BUTTON(app->search_hour_spin), app->search_date_hour);
+	}
+	if (app->search_min_spin) {
+		gtk_spin_button_set_value(GTK_SPIN_BUTTON(app->search_min_spin), app->search_date_min);
+	}
+}
+
 void toggle_search_bar(AppState* app, bool show) {
 	if (!app->search_bar) return;
 	gtk_search_bar_set_search_mode(GTK_SEARCH_BAR(app->search_bar), show);
 	if (app->search_btn) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->search_btn), show);
 	if (show) {
+		if (app->search_date_mode == 0) sync_search_datetime_now(app);
 		gtk_widget_grab_focus(app->search_entry);
 	} else {
 		app->search_engine.cancel();
 		gtk_entry_set_text(GTK_ENTRY(app->search_entry), "");
 		app->search_query.clear();
+		app->search_date_mode = 0;
+		if (app->search_date_combo) gtk_combo_box_set_active(GTK_COMBO_BOX(app->search_date_combo), 0);
 		TabContext* tab = get_active_tab(app);
 		if (tab) populate_directory(app, tab, tab->current_path);
 	}
@@ -3842,7 +3901,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.2"
+#define THUNAR_CPP_VERSION "1.0.3"
 
 int main(int argc, char* argv[]) {
 	std::vector<std::string> cli_paths;
@@ -4111,10 +4170,91 @@ int main(int argc, char* argv[]) {
 		if (tab) populate_directory(a, tab, tab->current_path);
 	})), &app);
 
+	app.search_date_combo = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.search_date_combo), "All Date");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.search_date_combo), "Modified");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.search_date_combo), "Created");
+	gtk_combo_box_set_active(GTK_COMBO_BOX(app.search_date_combo), 0);
+	app.search_date_btn = gtk_menu_button_new();
+	gtk_button_set_label(GTK_BUTTON(app.search_date_btn), "Date");
+	gtk_widget_set_sensitive(app.search_date_btn, FALSE);
+	GtkWidget* date_pop = gtk_popover_new(app.search_date_btn);
+	app.search_calendar = gtk_calendar_new();
+	gtk_container_add(GTK_CONTAINER(date_pop), app.search_calendar);
+	gtk_widget_show(app.search_calendar);
+	gtk_menu_button_set_popover(GTK_MENU_BUTTON(app.search_date_btn), date_pop);
+	gtk_widget_set_sensitive(app.search_date_btn, FALSE);
+	g_signal_connect(app.search_date_combo, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->search_date_mode = gtk_combo_box_get_active(cb);
+		bool on = (a->search_date_mode != 0);
+		gtk_widget_set_sensitive(a->search_date_btn, on);
+		if (a->search_hour_spin) gtk_widget_set_sensitive(a->search_hour_spin, on);
+		if (a->search_min_spin) gtk_widget_set_sensitive(a->search_min_spin, on);
+		if (a->search_date_cmp_combo) gtk_widget_set_sensitive(a->search_date_cmp_combo, on);
+		if (TabContext* tab = get_active_tab(a)) populate_directory(a, tab, tab->current_path);
+	})), &app);
+	g_signal_connect(app.search_calendar, "day-selected", G_CALLBACK((+[](GtkCalendar* cal, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		guint y = 0, m = 0, day = 0;
+		gtk_calendar_get_date(cal, &y, &m, &day);
+		a->search_date_y = static_cast<int>(y);
+		a->search_date_m = static_cast<int>(m);
+		a->search_date_d = static_cast<int>(day);
+		char b[32];
+		snprintf(b, sizeof(b), "%04u-%02u-%02u", y, m + 1, day);
+		gtk_button_set_label(GTK_BUTTON(a->search_date_btn), b);
+		if (a->search_date_mode != 0) {
+			if (TabContext* tab = get_active_tab(a)) populate_directory(a, tab, tab->current_path);
+		}
+	})), &app);
 	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_entry, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_files_chk, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_dirs_chk, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_recursive_chk, FALSE, FALSE, 0);
+	app.search_hour_spin = gtk_spin_button_new_with_range(0, 23, 1);
+	gtk_spin_button_set_value(GTK_SPIN_BUTTON(app.search_hour_spin), app.search_date_hour);
+	gtk_spin_button_set_wrap(GTK_SPIN_BUTTON(app.search_hour_spin), TRUE);
+	gtk_widget_set_tooltip_text(app.search_hour_spin, "Hour (0-23)");
+	gtk_widget_set_sensitive(app.search_hour_spin, FALSE);
+	app.search_min_spin = gtk_spin_button_new_with_range(0, 59, 1);
+	gtk_spin_button_set_value(GTK_SPIN_BUTTON(app.search_min_spin), app.search_date_min);
+	gtk_spin_button_set_wrap(GTK_SPIN_BUTTON(app.search_min_spin), TRUE);
+	gtk_widget_set_tooltip_text(app.search_min_spin, "Minute (0-59)");
+	gtk_widget_set_sensitive(app.search_min_spin, FALSE);
+	g_signal_connect(app.search_hour_spin, "value-changed", G_CALLBACK((+[](GtkSpinButton* sb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->search_date_hour = gtk_spin_button_get_value_as_int(sb);
+		if (a->search_date_mode != 0) {
+			if (TabContext* tab = get_active_tab(a)) populate_directory(a, tab, tab->current_path);
+		}
+	})), &app);
+	g_signal_connect(app.search_min_spin, "value-changed", G_CALLBACK((+[](GtkSpinButton* sb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->search_date_min = gtk_spin_button_get_value_as_int(sb);
+		if (a->search_date_mode != 0) {
+			if (TabContext* tab = get_active_tab(a)) populate_directory(a, tab, tab->current_path);
+		}
+	})), &app);
+	app.search_date_cmp_combo = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.search_date_cmp_combo), "After");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.search_date_cmp_combo), "Before");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.search_date_cmp_combo), "Exact");
+	gtk_combo_box_set_active(GTK_COMBO_BOX(app.search_date_cmp_combo), 0);
+	gtk_widget_set_sensitive(app.search_date_cmp_combo, FALSE);
+	g_signal_connect(app.search_date_cmp_combo, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->search_date_cmp = gtk_combo_box_get_active(cb);
+		if (a->search_date_mode != 0) {
+			if (TabContext* tab = get_active_tab(a)) populate_directory(a, tab, tab->current_path);
+		}
+	})), &app);
+	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_date_combo, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_date_cmp_combo, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_date_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_hour_spin, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(search_hbox), gtk_label_new(":"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_min_spin, FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(app.search_bar), search_hbox);
 	gtk_search_bar_connect_entry(GTK_SEARCH_BAR(app.search_bar), GTK_ENTRY(app.search_entry));
 	gtk_box_pack_start(GTK_BOX(vbox), app.search_bar, FALSE, FALSE, 0);
@@ -4268,33 +4408,40 @@ int main(int argc, char* argv[]) {
 
 	const char* home = std::getenv("HOME");
 	std::string fallback_dir = home ? home : "/";
-	auto resolve_cli_dir = [&](std::string arg) -> std::string {
-		if (arg == "trash:///") return arg;
+	struct CliTarget { std::string dir; std::string select_file; };
+	auto resolve_cli_target = [&](std::string arg) -> CliTarget {
+		if (arg == "trash:///") return {arg, ""};
 		if (arg.rfind("file://", 0) == 0) {
 			gchar* local_p = g_filename_from_uri(arg.c_str(), nullptr, nullptr);
 			if (local_p) { arg = local_p; g_free(local_p); }
 		}
 		std::error_code ec;
-		fs::path p = fs::absolute(arg, ec);
-		if (!ec && fs::exists(p, ec)) {
-			return fs::is_directory(p, ec) ? p.string() : p.parent_path().string();
+		fs::path fp = fs::absolute(arg, ec);
+		if (!ec && fs::exists(fp, ec)) {
+			if (fs::is_directory(fp, ec)) {
+				std::string d = fp.string();
+				while (d.size() > 1 && d.back() == '/') d.pop_back();
+				return {d, ""};
+			}
+			return {fp.parent_path().string(), fp.string()};
 		}
-		return "";
+		return {"", ""};
 	};
-	std::vector<std::string> open_dirs;
+	std::vector<CliTarget> open_targets;
 	for (const auto& raw : cli_paths) {
-		std::string d = resolve_cli_dir(raw);
-		if (!d.empty()) open_dirs.push_back(std::move(d));
+		CliTarget t = resolve_cli_target(raw);
+		if (!t.dir.empty()) open_targets.push_back(std::move(t));
 	}
-	if (open_dirs.empty()) open_dirs.push_back(fallback_dir);
+	if (open_targets.empty()) open_targets.push_back({fallback_dir, ""});
 	GApplication* single_app = nullptr;
 	if (!new_window) {
 		single_app = g_application_new("org.thunarcpp.FileManager", G_APPLICATION_HANDLES_OPEN);
 		if (g_application_register(single_app, nullptr, nullptr) && g_application_get_is_remote(single_app)) {
 			std::vector<GFile*> files;
-			files.reserve(open_dirs.size());
-			for (const auto& d : open_dirs) {
-				files.push_back(d == "trash:///" ? g_file_new_for_uri(d.c_str()) : g_file_new_for_path(d.c_str()));
+			files.reserve(open_targets.size());
+			for (const auto& t : open_targets) {
+				const std::string& item = t.select_file.empty() ? t.dir : t.select_file;
+				files.push_back(item == "trash:///" ? g_file_new_for_uri(item.c_str()) : g_file_new_for_path(item.c_str()));
 			}
 			g_application_open(single_app, files.data(), static_cast<gint>(files.size()), "");
 			for (GFile* gf : files) g_object_unref(gf);
@@ -4309,12 +4456,26 @@ int main(int argc, char* argv[]) {
 				std::string target = lp ? lp : (uri ? uri : "");
 				g_free(lp);
 				g_free(uri);
-				if (!target.empty()) create_new_tab(a, target);
+				if (!target.empty()) {
+					std::error_code oec;
+					if (target != "trash:///" && fs::exists(target, oec) && !fs::is_directory(target, oec)) {
+						create_new_tab(a, fs::path(target).parent_path().string());
+						if (TabContext* tab = get_active_tab(a)) restore_selected_paths(a, tab, {target});
+					} else {
+						while (target.size() > 1 && target.back() == '/') target.pop_back();
+						create_new_tab(a, target);
+					}
+				}
 			}
 			if (a->window) gtk_window_present(GTK_WINDOW(a->window));
 		}), &app);
 	}
-	for (const auto& d : open_dirs) create_new_tab(&app, d);
+	for (const auto& t : open_targets) {
+		create_new_tab(&app, t.dir);
+		if (!t.select_file.empty()) {
+			if (TabContext* tab = get_active_tab(&app)) restore_selected_paths(&app, tab, {t.select_file});
+		}
+	}
 
 	gtk_widget_show_all(app.window);
 	gtk_main();
