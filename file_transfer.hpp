@@ -26,6 +26,7 @@ struct TransferItem {
 	uintmax_t size = 0;
 	bool is_dir = false;
 	bool prompt_checked = false;
+	bool existed_at_start = false;
 };
 
 struct TransferJob {
@@ -556,15 +557,18 @@ private:
 						continue;
 					} else if (act == ConflictAction::RENAME) {
 						root_dst = make_unique_renamed_path(root_dst);
+						dst_st = fs::file_status(fs::file_type::not_found);
 						root_resolved = true;
 					} else if (act == ConflictAction::OVERWRITE) {
 						root_resolved = true;
 					}
 				}
 
+				bool existed_before = (!ec && dst_st.type() != fs::file_type::not_found);
 				if (st.type() == fs::file_type::directory) {
-					items.push_back({src, root_dst, 0, true, root_resolved});
-					for (auto it = fs::recursive_directory_iterator(src, fs::directory_options::skip_permission_denied, ec);
+					items.push_back({src, root_dst, 0, true, root_resolved, existed_before});
+					auto opts = fs::directory_options::skip_permission_denied;
+					for (auto it = fs::recursive_directory_iterator(src, opts, ec);
 					     it != fs::recursive_directory_iterator(); ++it) {
 						fs::path rel = fs::relative(it->path(), src, ec);
 						fs::path dst_p = root_dst / rel;
@@ -573,13 +577,13 @@ private:
 						bool is_reg = (!ec && sub_st.type() == fs::file_type::regular);
 						uintmax_t fsz = is_reg ? it->file_size(ec) : 0;
 						if (ec) { fsz = 0; ec.clear(); }
-						items.push_back({it->path(), dst_p, fsz, is_d, false});
+						items.push_back({it->path(), dst_p, fsz, is_d, false, false});
 						total_b += fsz;
 					}
 				} else {
 					uintmax_t fsz = (st.type() == fs::file_type::regular) ? fs::file_size(src, ec) : 0;
 					if (ec) { fsz = 0; ec.clear(); }
-					items.push_back({src, root_dst, fsz, false, root_resolved});
+					items.push_back({src, root_dst, fsz, false, root_resolved, existed_before});
 					total_b += fsz;
 				}
 			}
@@ -619,7 +623,9 @@ private:
 				if (item.is_dir) {
 					fs::create_directories(item.dst, ec);
 					if (!ec && job_roots.count(item.src.string())) {
-						done_pairs.emplace_back(item.src.string(), item.dst.string());
+						if (job.is_move || !item.existed_at_start) {
+							done_pairs.emplace_back(item.src.string(), item.dst.string());
+						}
 					}
 					continue;
 				}
@@ -648,7 +654,9 @@ private:
 				if (job.is_move) {
 					fs::rename(item.src, active_dst, ec);
 					if (!ec) {
-						if (job_roots.count(item.src.string())) done_pairs.emplace_back(item.src.string(), active_dst.string());
+						if (job.is_move || !item.existed_at_start) {
+							if (job_roots.count(item.src.string())) done_pairs.emplace_back(item.src.string(), active_dst.string());
+						}
 						transferred_in_job += item.size;
 						std::lock_guard<std::mutex> lk(mtx_);
 						snap_.done_bytes = transferred_in_job;
@@ -664,7 +672,9 @@ private:
 					ec.clear();
 					fs::copy_symlink(item.src, active_dst, ec);
 					if (!ec && job_roots.count(item.src.string())) {
-						done_pairs.emplace_back(item.src.string(), active_dst.string());
+						if (job.is_move || !item.existed_at_start) {
+							done_pairs.emplace_back(item.src.string(), active_dst.string());
+						}
 					}
 					if (job.is_move && !ec) fs::remove(item.src, ec);
 					std::lock_guard<std::mutex> lk(mtx_);
@@ -772,7 +782,9 @@ private:
 				}
 
 				if (job_roots.count(item.src.string())) {
-					done_pairs.emplace_back(item.src.string(), active_dst.string());
+					if (job.is_move || !item.existed_at_start) {
+						done_pairs.emplace_back(item.src.string(), active_dst.string());
+					}
 				}
 				{
 					std::lock_guard<std::mutex> lk(mtx_);
