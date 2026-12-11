@@ -1100,6 +1100,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	if (tab->current_path != path || !tab->dir_monitor) {
 		attach_directory_monitor(app, tab, path);
 	}
+	bool same_dir = (tab->current_path == path);
 	tab->current_path = path;
 	if (tab == get_active_tab(app)) {
 		update_addressbar(app, path);
@@ -1119,7 +1120,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		app->search_engine.cancel();
 	}
 
-	std::vector<std::string> prev_sel = (tab->current_path == path) ? get_selected_paths(app, tab) : std::vector<std::string>{};
+	std::vector<std::string> prev_sel = same_dir ? get_selected_paths(app, tab) : std::vector<std::string>{};
 	std::string cache_key = make_dir_cache_key(app, path);
 	if (app->config.dir_cache_max > 0) {
 		if (GtkListStore* cached_st = take_cached_dir_store(app, cache_key)) {
@@ -2861,7 +2862,7 @@ static gboolean on_tree_button_press(GtkWidget* widget, GdkEventButton* event, g
 			return TRUE;
 		}
 		GtkTreePath* tp = nullptr;
-		if (gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(widget), event->x, event->y, &tp, nullptr, nullptr, nullptr)) {
+		if (gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(widget), bx, by, &tp, nullptr, nullptr, nullptr)) {
 			GtkTreeSelection* sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(widget));
 			if (!gtk_tree_selection_path_is_selected(sel, tp)) {
 				gtk_tree_selection_unselect_all(sel);
@@ -3036,26 +3037,30 @@ static void on_tab_close_this(GtkMenuItem*, gpointer d) {
 }
 
 static void on_tab_close_all(GtkMenuItem*, gpointer d) {
-    auto* td = static_cast<TabHeaderData*>(d);
-    GtkWidget* nb = gtk_widget_get_parent(td->page_widget);
-    if (!nb || !GTK_IS_NOTEBOOK(nb)) nb = td->app->notebook;
-    while (gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb)) > 0) {
-        GtkWidget* page = gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 0);
-        close_tab_widget(td->app, page);
-    }
-    if (!get_active_tab(td->app)) update_addressbar(td->app, "");
+	auto* td = static_cast<TabHeaderData*>(d);
+	AppState* app = td->app;
+	GtkWidget* nb = gtk_widget_get_parent(td->page_widget);
+	if (!nb || !GTK_IS_NOTEBOOK(nb)) nb = app->notebook;
+	while (gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb)) > 1) {
+		close_tab_widget(app, gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 0));
+	}
+	if (gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb)) == 1) {
+		close_tab_widget(app, gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 0));
+	}
 }
 
 static void on_tab_close_others(GtkMenuItem*, gpointer d) {
-    auto* td = static_cast<TabHeaderData*>(d);
-    GtkWidget* nb = gtk_widget_get_parent(td->page_widget);
-    if (!nb || !GTK_IS_NOTEBOOK(nb)) nb = td->app->notebook;
-    int i = 0;
-    while (i < gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb))) {
-        GtkWidget* page = gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), i);
-        if (page != td->page_widget) close_tab_widget(td->app, page);
-        else i++;
-    }
+	auto* td = static_cast<TabHeaderData*>(d);
+	AppState* app = td->app;
+	GtkWidget* keep = td->page_widget;
+	GtkWidget* nb = gtk_widget_get_parent(keep);
+	if (!nb || !GTK_IS_NOTEBOOK(nb)) nb = app->notebook;
+	int i = 0;
+	while (i < gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb))) {
+		GtkWidget* pg = gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), i);
+		if (pg != keep) close_tab_widget(app, pg);
+		else i++;
+	}
 }
 
 static gboolean on_tab_header_button_press(GtkWidget*, GdkEventButton* event, gpointer d) {
@@ -3697,15 +3702,21 @@ static void perform_undo(AppState* app) {
 	std::string desc;
 
 	if (act.type == AppState::UndoType::COPY) {
-		desc = "Undid Copy";
+		desc = "Undid Copy (moved to Trash)";
 		for (const auto& pr : act.pairs) {
+			fs::path src(pr.first);
 			fs::path dst(pr.second);
+			std::error_code eq_ec;
+			if (dst.empty() || dst == src) continue;
+			if (fs::equivalent(src, dst, eq_ec)) continue;
 			if (fs::symlink_status(dst, ec).type() != fs::file_type::not_found) {
-				fs::remove_all(dst, ec);
-				if (!ec) restored++;
+				GFile* gf = g_file_new_for_path(dst.c_str());
+				if (g_file_trash(gf, nullptr, nullptr)) restored++;
+				g_object_unref(gf);
 			}
 			invalidate_dir_cache_for_path(app, dst.parent_path().string());
 		}
+		update_trash_sidebar_icon(app);
 	} else if (act.type == AppState::UndoType::MOVE) {
 		desc = "Undid Move";
 		for (const auto& pr : act.pairs) {

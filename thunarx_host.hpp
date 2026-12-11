@@ -297,6 +297,7 @@ public:
 			if (entry.path().extension() != ".so") continue;
 			std::string fname = entry.path().filename().string();
 			if (disabled.count(fname)) continue;
+			if (fname == "thunar-uca.so") continue;
 			if (loaded_so_files.count(fname)) continue;
 
 			auto* mod = static_cast<CppThunarxModule*>(g_object_new(cpp_thunarx_module_get_type(), nullptr));
