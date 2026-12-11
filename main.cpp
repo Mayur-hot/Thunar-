@@ -1,3 +1,4 @@
+#include <cstdio>
 #include <atomic>
 #include <thread>
 #include <iomanip>
@@ -569,6 +570,15 @@ static void set_addressbar_mode(AppState* app, bool edit_mode) {
 void update_addressbar(AppState* app, const std::string& path) {
 	if (!app || !app->path_entry || !app->breadcrumb_box) return;
 	app->current_addressbar_path = path;
+	if (app->window) {
+		std::string title_path = path;
+		while (title_path.size() > 1 && title_path.back() == '/') title_path.pop_back();
+		std::string title_name;
+		if (title_path == "/") title_name = "File System";
+		else if (!title_path.empty()) title_name = fs::path(title_path).filename().string();
+		std::string win_title = title_name.empty() ? "Thunar++" : (title_name + " - Thunar++");
+		gtk_window_set_title(GTK_WINDOW(app->window), win_title.c_str());
+	}
 	if (g_strcmp0(gtk_entry_get_text(GTK_ENTRY(app->path_entry)), path.c_str()) != 0) {
 		gtk_entry_set_text(GTK_ENTRY(app->path_entry), path.c_str());
 	}
@@ -583,12 +593,15 @@ void update_addressbar(AppState* app, const std::string& path) {
 		return;
 	}
 
-	fs::path p(path);
+	std::string clean_path = path;
+	while (clean_path.size() > 1 && clean_path.back() == '/') clean_path.pop_back();
+	fs::path p(clean_path);
 	std::vector<std::pair<std::string, std::string>> segments;
 	fs::path accum;
 	for (const auto& part : p) {
-		accum /= part;
 		std::string label = part.string();
+		if (label.empty()) continue;
+		accum /= part;
 		if (label == "/") label = "File System";
 		segments.push_back({label, accum.string()});
 	}
@@ -2878,7 +2891,7 @@ void open_new_window(AppState* app) {
 		target_dir = home ? home : "/";
 	}
 
-	gchar* argv_spawn[] = { exe_path, const_cast<gchar*>(target_dir.c_str()), nullptr };
+	gchar* argv_spawn[] = { exe_path, const_cast<gchar*>("-n"), const_cast<gchar*>(target_dir.c_str()), nullptr };
 	g_spawn_async(nullptr, argv_spawn, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr);
 }
 static void push_undo_action(AppState* app, AppState::UndoType type, std::vector<std::pair<std::string, std::string>> pairs) {
@@ -3829,8 +3842,40 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
+#define THUNAR_CPP_VERSION "1.0.2"
+
 int main(int argc, char* argv[]) {
-	gtk_init(&argc, &argv);
+	std::vector<std::string> cli_paths;
+	bool new_window = false;
+	bool parse_opts = true;
+	for (int i = 1; i < argc; ++i) {
+		std::string a = argv[i];
+		if (parse_opts && a == "--") { parse_opts = false; continue; }
+		if (parse_opts && (a == "--version" || a == "-V")) {
+			std::printf("Thunar++ %s\n", THUNAR_CPP_VERSION);
+			return 0;
+		}
+		if (parse_opts && (a == "--help" || a == "-h")) {
+			std::printf("Usage: %s [OPTION...] [--] [PATH|URI...]\n"
+			            "  -h, --help        Show help\n"
+			            "  -n, --new-window  Open in a new window\n"
+			            "  -V, --version     Show version\n", argv[0]);
+			return 0;
+		}
+		if (parse_opts && (a == "-n" || a == "--new-window")) {
+			new_window = true;
+			continue;
+		}
+		if (parse_opts && a.size() > 1 && a[0] == '-') {
+			std::fprintf(stderr, "Unknown option: %s\n", a.c_str());
+			return 2;
+		}
+		cli_paths.push_back(std::move(a));
+	}
+	int gtk_argc = 1;
+	char* gtk_argv_buf[] = { argv[0], nullptr };
+	char** gtk_argv = gtk_argv_buf;
+	gtk_init(&gtk_argc, &gtk_argv);
 
 	AppState app;
 	app.transfer_mgr.on_items_transferred = [&app](bool is_move, std::vector<std::pair<std::string, std::string>> pairs) {
@@ -4222,23 +4267,59 @@ int main(int argc, char* argv[]) {
 	}
 
 	const char* home = std::getenv("HOME");
-	std::string start_dir = home ? home : "/";
-	if (argc > 1) {
-		std::string arg = argv[1];
+	std::string fallback_dir = home ? home : "/";
+	auto resolve_cli_dir = [&](std::string arg) -> std::string {
+		if (arg == "trash:///") return arg;
 		if (arg.rfind("file://", 0) == 0) {
 			gchar* local_p = g_filename_from_uri(arg.c_str(), nullptr, nullptr);
 			if (local_p) { arg = local_p; g_free(local_p); }
 		}
 		std::error_code ec;
-		if (fs::exists(arg, ec)) {
-			start_dir = fs::is_directory(arg, ec) ? arg : fs::path(arg).parent_path().string();
+		fs::path p = fs::absolute(arg, ec);
+		if (!ec && fs::exists(p, ec)) {
+			return fs::is_directory(p, ec) ? p.string() : p.parent_path().string();
 		}
+		return "";
+	};
+	std::vector<std::string> open_dirs;
+	for (const auto& raw : cli_paths) {
+		std::string d = resolve_cli_dir(raw);
+		if (!d.empty()) open_dirs.push_back(std::move(d));
 	}
-	create_new_tab(&app, start_dir);
+	if (open_dirs.empty()) open_dirs.push_back(fallback_dir);
+	GApplication* single_app = nullptr;
+	if (!new_window) {
+		single_app = g_application_new("org.thunarcpp.FileManager", G_APPLICATION_HANDLES_OPEN);
+		if (g_application_register(single_app, nullptr, nullptr) && g_application_get_is_remote(single_app)) {
+			std::vector<GFile*> files;
+			files.reserve(open_dirs.size());
+			for (const auto& d : open_dirs) {
+				files.push_back(d == "trash:///" ? g_file_new_for_uri(d.c_str()) : g_file_new_for_path(d.c_str()));
+			}
+			g_application_open(single_app, files.data(), static_cast<gint>(files.size()), "");
+			for (GFile* gf : files) g_object_unref(gf);
+			g_object_unref(single_app);
+			return 0;
+		}
+		g_signal_connect(single_app, "open", G_CALLBACK(+[](GApplication*, GFile** files, gint n_files, const gchar*, gpointer d) {
+			auto* a = static_cast<AppState*>(d);
+			for (gint i = 0; i < n_files; ++i) {
+				char* lp = g_file_get_path(files[i]);
+				char* uri = lp ? nullptr : g_file_get_uri(files[i]);
+				std::string target = lp ? lp : (uri ? uri : "");
+				g_free(lp);
+				g_free(uri);
+				if (!target.empty()) create_new_tab(a, target);
+			}
+			if (a->window) gtk_window_present(GTK_WINDOW(a->window));
+		}), &app);
+	}
+	for (const auto& d : open_dirs) create_new_tab(&app, d);
 
 	gtk_widget_show_all(app.window);
 	gtk_main();
 	app.transfer_mgr.on_batch_finished = nullptr;
+	if (single_app) g_object_unref(single_app);
 	if (app.thumb_refresh_timer != 0) { g_source_remove(app.thumb_refresh_timer); app.thumb_refresh_timer = 0; }
 	if (app.typeahead_timer != 0) { g_source_remove(app.typeahead_timer); app.typeahead_timer = 0; }
 	if (sbus) {

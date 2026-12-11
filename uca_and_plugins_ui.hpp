@@ -31,6 +31,8 @@ struct UcaAction {
 	bool other_files = false;
 	bool text_files = false;
 	bool video_files = false;
+	size_t range_min = 0;
+	size_t range_max = 0;
 };
 
 class UcaManager {
@@ -116,6 +118,20 @@ public:
 			a.other_files = (blk.find("<other-files/>") != std::string::npos);
 			a.text_files = (blk.find("<text-files/>") != std::string::npos);
 			a.video_files = (blk.find("<video-files/>") != std::string::npos);
+			if (size_t rp = blk.find("<range "); rp != std::string::npos) {
+				size_t re = blk.find('>', rp);
+				std::string rtag = (re != std::string::npos) ? blk.substr(rp, re - rp) : "";
+				auto parse_attr = [&](const char* k) -> size_t {
+					std::string pat = std::string(k) + "=\"";
+					size_t p = rtag.find(pat);
+					if (p == std::string::npos) return 0;
+					p += pat.size();
+					size_t q = rtag.find('"', p);
+					try { return (q != std::string::npos) ? std::stoul(rtag.substr(p, q - p)) : 0; } catch (...) { return 0; }
+				};
+				a.range_min = parse_attr("min");
+				a.range_max = parse_attr("max");
+			}
 
 			if (!a.name.empty() && !a.command.empty()) actions.push_back(a);
 			pos = end_pos + 9;
@@ -142,6 +158,12 @@ public:
 			if (a.other_files) out << "\t<other-files/>\n";
 			if (a.text_files) out << "\t<text-files/>\n";
 			if (a.video_files) out << "\t<video-files/>\n";
+			if (a.range_min > 0 || a.range_max > 0) {
+				out << "\t<range";
+				if (a.range_min > 0) out << " min=\"" << a.range_min << "\"";
+				if (a.range_max > 0) out << " max=\"" << a.range_max << "\"";
+				out << "/>\n";
+			}
 			out << "</action>\n";
 		}
 		out << "</actions>\n";
@@ -160,6 +182,8 @@ public:
 	bool matches_selection(const UcaAction& act, const std::vector<std::string>& paths, bool is_background) const {
 		if (paths.empty()) return false;
 		if (is_background) return act.directories;
+		if (act.range_min > 0 && paths.size() < act.range_min) return false;
+		if (act.range_max > 0 && paths.size() > act.range_max) return false;
 
 		std::error_code ec;
 		std::unordered_map<std::string, std::string> ext_mime_cache;

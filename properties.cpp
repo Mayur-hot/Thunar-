@@ -209,7 +209,11 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 		uintmax_t total_bytes = 0;
 		for (const auto& it : fs::directory_iterator(p, fs::directory_options::skip_permission_denied, ec)) {
 			item_count++;
-			if (it.is_regular_file(ec)) total_bytes += it.file_size(ec);
+			std::error_code iec;
+			if (it.is_regular_file(iec)) {
+				uintmax_t sz = it.file_size(iec);
+				if (!iec) total_bytes += sz;
+			}
 		}
 		add_prop_row("Size:", format_bytes_human(total_bytes));
 		add_prop_row("Contents:", std::to_string(item_count) + " item(s)");

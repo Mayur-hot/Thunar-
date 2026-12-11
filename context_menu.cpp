@@ -1,4 +1,5 @@
 #include <filesystem>
+#include <unistd.h>
 #include <string>
 #include <vector>
 #include <gtk/gtk.h>
@@ -205,22 +206,13 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 	if (!is_background) {
 		std::error_code ec;
 		bool is_single_dir = (!multi && fs::is_directory(filepaths[0], ec));
-		bool is_sh = false;
-		bool is_single_exec = (!multi && !is_single_dir && is_executable_or_script(filepaths[0], &is_sh));
+		bool is_single_exec = (!multi && !is_single_dir && is_executable_or_script(filepaths[0]));
 
 		if (is_single_exec) {
 			add_menu_item(menu, "Execute", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
 				execute_local_program(m->paths[0]);
 			})), act, "system-run-symbolic");
-			if (is_sh) {
-				std::string ed_lbl = get_default_app_label_for_file(filepaths[0]);
-				add_menu_item(menu, ed_lbl.c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
-					auto* m = static_cast<MenuActionData*>(d);
-					gchar* uri = g_filename_to_uri(m->paths[0].c_str(), nullptr, nullptr);
-					if (uri) { g_app_info_launch_default_for_uri(uri, nullptr, nullptr); g_free(uri); }
-				})), act, "document-open-symbolic");
-			}
 		} else {
 			std::string open_lbl = multi
 				? ("Open " + std::to_string(filepaths.size()) + " Items")

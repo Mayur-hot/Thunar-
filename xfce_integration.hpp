@@ -4,7 +4,6 @@
 #include <vector>
 #include <unordered_map>
 #include <fstream>
-#include <iostream>
 #include <filesystem>
 #include <cstdlib>
 #include <cstdio>
@@ -31,18 +30,6 @@ struct ThunarConfig {
 	bool col_show_created = false;
 	bool col_show_perms = false;
 	bool col_show_owner = false;
-
-	static std::string query_xfconf(const std::string& prop) {
-		std::string q = "'"; for (char c : prop) q += (c == '\'') ? "'\\''" : std::string(1, c); q += "'"; std::string cmd = "xfconf-query -c thunar -p " + q + " 2>/dev/null";
-		FILE* pipe = popen(cmd.c_str(), "r");
-		if (!pipe) return "";
-		char buf[128] = {0};
-		std::string res;
-		if (fgets(buf, sizeof(buf), pipe) != nullptr) res = buf;
-		pclose(pipe);
-		while (!res.empty() && (res.back() == '\n' || res.back() == '\r')) res.pop_back();
-		return res;
-	}
 
 	static void set_xfconf_int(const std::string& prop, int val) {
 		std::string q = "'"; for (char c : prop) q += (c == '\'') ? "'\\''" : std::string(1, c); q += "'"; std::string cmd = "xfconf-query -c thunar -p " + q + " -n -t int -s " + std::to_string(val) + " 2>/dev/null";

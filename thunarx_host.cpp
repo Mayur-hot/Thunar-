@@ -48,13 +48,6 @@ static gboolean cpp_fi_is_directory(ThunarxFileInfo* fi);
 static gchar* cpp_fi_get_mime_type(ThunarxFileInfo* fi) {
 	if (cpp_fi_is_directory(fi)) return g_strdup("inode/directory");
 	auto* self = reinterpret_cast<CppThunarxFileInfo*>(fi);
-	if (self->file_info && g_file_info_has_attribute(self->file_info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE)) {
-		const char* ct = g_file_info_get_content_type(self->file_info);
-		if (ct && g_strcmp0(ct, "application/octet-stream") != 0) {
-			gchar* mime = g_content_type_get_mime_type(ct);
-			if (mime) return mime;
-		}
-	}
 	gchar* base = g_file_get_basename(self->location);
 	if (base) {
 		gboolean uncertain = FALSE;

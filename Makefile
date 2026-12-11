@@ -1,4 +1,6 @@
 CXX ?= g++
+PREFIX ?= /usr/local
+BINDIR ?= $(PREFIX)/bin
 PKGS := thunarx-3 gtk+-3.0 gio-2.0 gmodule-2.0
 CXXFLAGS ?= -O2
 override CXXFLAGS += -Wall -Wextra -std=c++17 -pthread $(shell pkg-config --cflags $(PKGS))
@@ -9,7 +11,7 @@ SRC := $(wildcard *.cpp)
 OBJ := $(SRC:.cpp=.o)
 HEADERS := $(wildcard *.hpp)
 
-.PHONY: all clean
+.PHONY: all clean install uninstall
 
 all: $(TARGET)
 
@@ -18,6 +20,12 @@ $(TARGET): $(OBJ)
 
 %.o: %.cpp $(HEADERS)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+install: $(TARGET)
+	install -Dm755 $(TARGET) $(DESTDIR)$(BINDIR)/$(TARGET)
+
+uninstall:
+	rm -f $(DESTDIR)$(BINDIR)/$(TARGET)
 
 clean:
 	rm -f $(TARGET) $(OBJ)
