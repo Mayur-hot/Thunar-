@@ -1,3 +1,6 @@
 thunar_cpp
 *.o
 *.py
+
+.patch_backup_*
+p[0-9]*.py
