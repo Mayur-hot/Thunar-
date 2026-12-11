@@ -15,6 +15,8 @@
 #include <functional>
 #include <sstream>
 #include <iomanip>
+#include <ctime>
+#include <unistd.h>
 
 namespace fs = std::filesystem;
 
@@ -73,7 +75,9 @@ static std::string format_conflict_meta(const fs::path& p) {
 			ftime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
 		std::time_t cftime = std::chrono::system_clock::to_time_t(sctp);
 		char buf[64];
-		std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", std::localtime(&cftime));
+		struct tm tm_buf{};
+		localtime_r(&cftime, &tm_buf);
+		std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tm_buf);
 		oss << "  •  Modified: " << buf;
 	}
 	return oss.str();
@@ -275,15 +279,15 @@ private:
 		gtk_label_set_ellipsize(GTK_LABEL(title_lbl_), PANGO_ELLIPSIZE_END);
 		gtk_label_set_width_chars(GTK_LABEL(title_lbl_), 54);
 		gtk_label_set_max_width_chars(GTK_LABEL(title_lbl_), 54);
-		gtk_label_set_ellipsize(GTK_LABEL(stats_lbl_), PANGO_ELLIPSIZE_END);
-		gtk_label_set_width_chars(GTK_LABEL(stats_lbl_), 54);
-		gtk_label_set_max_width_chars(GTK_LABEL(stats_lbl_), 54);
 
 		progress_bar_ = gtk_progress_bar_new();
 		gtk_progress_bar_set_show_text(GTK_PROGRESS_BAR(progress_bar_), TRUE);
 
 		stats_lbl_ = gtk_label_new("");
 		gtk_widget_set_halign(stats_lbl_, GTK_ALIGN_START);
+		gtk_label_set_ellipsize(GTK_LABEL(stats_lbl_), PANGO_ELLIPSIZE_END);
+		gtk_label_set_width_chars(GTK_LABEL(stats_lbl_), 54);
+		gtk_label_set_max_width_chars(GTK_LABEL(stats_lbl_), 54);
 
 		GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 		pause_btn_ = gtk_button_new_with_label("Pause");
@@ -554,9 +558,6 @@ private:
 						root_dst = make_unique_renamed_path(root_dst);
 						root_resolved = true;
 					} else if (act == ConflictAction::OVERWRITE) {
-						if (dst_st.type() != fs::file_type::directory) {
-							fs::remove(root_dst, ec);
-						}
 						root_resolved = true;
 					}
 				}
@@ -658,7 +659,13 @@ private:
 				}
 
 				if (fs::is_symlink(item.src, ec)) {
+					ec.clear();
+					fs::remove(active_dst, ec);
+					ec.clear();
 					fs::copy_symlink(item.src, active_dst, ec);
+					if (!ec && job_roots.count(item.src.string())) {
+						done_pairs.emplace_back(item.src.string(), active_dst.string());
+					}
 					if (job.is_move && !ec) fs::remove(item.src, ec);
 					std::lock_guard<std::mutex> lk(mtx_);
 					snap_.done_files = i + 1;
@@ -672,22 +679,28 @@ private:
 					continue;
 				}
 
-				if (fs::symlink_status(active_dst, ec).type() == fs::file_type::regular) {
-					fs::remove(active_dst, ec);
+				ec.clear();
+				fs::path stage_dst;
+				for (unsigned nonce = 0; nonce < 10000; ++nonce) {
+					fs::path cand = active_dst.parent_path() / (".tpp_part_" + std::to_string(getpid()) + "_" + std::to_string(i) + "_" + std::to_string(nonce));
+					ec.clear();
+					auto cst = fs::symlink_status(cand, ec);
+					if (cst.type() == fs::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) {
+						stage_dst = std::move(cand);
+						break;
+					}
 				}
+				if (stage_dst.empty()) continue;
 				ec.clear();
 				std::ifstream in(item.src, std::ios::binary);
-				std::ofstream out(active_dst, std::ios::binary | std::ios::trunc);
-				if (!in || !out) continue;
+				std::ofstream out(stage_dst, std::ios::binary | std::ios::trunc);
+				if (!in || !out) { fs::remove(stage_dst, ec); continue; }
 
 				bool file_aborted = false;
 				while (in) {
 					if (paused_ && !cancelled_ && !shutdown_) {
-						{
-							std::lock_guard<std::mutex> lk(mtx_);
-							snap_.paused = true;
-						}
 						std::unique_lock<std::mutex> ulk(mtx_);
+						snap_.paused = true;
 						cv_.wait(ulk, [this] { return !paused_ || cancelled_ || shutdown_; });
 						snap_.paused = false;
 					}
@@ -733,7 +746,20 @@ private:
 				out.close();
 
 				if (file_aborted || !write_ok) {
-					fs::remove(active_dst, ec);
+					fs::remove(stage_dst, ec);
+					break;
+				}
+
+				ec.clear();
+				auto dst_type = fs::symlink_status(active_dst, ec).type();
+				if (!ec && dst_type == fs::file_type::directory) {
+					fs::remove_all(active_dst, ec);
+				}
+				ec.clear();
+				fs::rename(stage_dst, active_dst, ec);
+				if (ec) {
+					ec.clear();
+					fs::remove(stage_dst, ec);
 					break;
 				}
 
