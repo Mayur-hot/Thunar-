@@ -3003,16 +3003,29 @@ static void close_tab_widget(AppState* app, GtkWidget* page_widget) {
     GtkWidget* parent_nb = gtk_widget_get_parent(page_widget);
     if (!parent_nb || !GTK_IS_NOTEBOOK(parent_nb)) parent_nb = app->notebook;
     int idx = gtk_notebook_page_num(GTK_NOTEBOOK(parent_nb), page_widget);
-    if (idx >= 0) {
-        app->search_engine.cancel();
-        gtk_notebook_remove_page(GTK_NOTEBOOK(parent_nb), idx);
-        if (gtk_notebook_get_n_pages(GTK_NOTEBOOK(parent_nb)) == 0) {
-            if (parent_nb == app->secondary_notebook) {
-                toggle_split_view(app, false);
-            } else if (app->secondary_notebook && gtk_widget_get_visible(app->secondary_notebook) &&
-                        gtk_notebook_get_n_pages(GTK_NOTEBOOK(app->secondary_notebook)) > 0) {
-                set_active_pane(app, app->secondary_notebook);
-            }
+    if (idx < 0) return;
+
+    int primary_n = app->notebook ? gtk_notebook_get_n_pages(GTK_NOTEBOOK(app->notebook)) : 0;
+    int secondary_n = (app->secondary_notebook && gtk_widget_get_visible(app->secondary_notebook))
+        ? gtk_notebook_get_n_pages(GTK_NOTEBOOK(app->secondary_notebook)) : 0;
+
+    if (primary_n + secondary_n <= 1) {
+        if (app->config.close_window_on_last_tab) {
+            gtk_window_close(GTK_WINDOW(app->window));
+        } else if (app->statusbar) {
+            gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), 0, "No active tab");
+        }
+        return;
+    }
+
+    app->search_engine.cancel();
+    gtk_notebook_remove_page(GTK_NOTEBOOK(parent_nb), idx);
+    if (gtk_notebook_get_n_pages(GTK_NOTEBOOK(parent_nb)) == 0) {
+        if (parent_nb == app->secondary_notebook) {
+            toggle_split_view(app, false);
+        } else if (app->secondary_notebook && gtk_widget_get_visible(app->secondary_notebook) &&
+                    gtk_notebook_get_n_pages(GTK_NOTEBOOK(app->secondary_notebook)) > 0) {
+            set_active_pane(app, app->secondary_notebook);
         }
     }
 }

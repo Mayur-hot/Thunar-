@@ -748,6 +748,17 @@ static void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		})), cb_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
 		gtk_box_pack_start(GTK_BOX(desk_vbox), unm_chk, FALSE, FALSE, 0);
 
+		GtkWidget* last_tab_chk = gtk_check_button_new_with_label("Close Thunar++ when closing the last tab (Ctrl+W)");
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(last_tab_chk), tcfg->close_window_on_last_tab);
+		auto* lt_pair = new std::pair<ThunarConfig*, std::function<void()>>(tcfg, on_cfg_changed);
+		g_signal_connect_data(last_tab_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+			auto* p = static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d);
+			p->first->close_window_on_last_tab = gtk_toggle_button_get_active(b);
+			ThunarConfig::set_xfconf_bool("/misc-close-window-on-last-tab", p->first->close_window_on_last_tab);
+			if (p->second) p->second();
+		})), lt_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
+		gtk_box_pack_start(GTK_BOX(desk_vbox), last_tab_chk, FALSE, FALSE, 0);
+
 		GtkWidget* cache_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 		GtkWidget* cache_lbl = gtk_label_new("Cached folder history limit (0 = off, max 50):");
 		gtk_widget_set_halign(cache_lbl, GTK_ALIGN_START);
