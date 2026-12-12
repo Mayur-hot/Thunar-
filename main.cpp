@@ -28,7 +28,7 @@ static bool is_x11_display(GtkWidget* w) {
 #include <algorithm>
 #include <unordered_set>
 #include <unordered_map>
-#include <regex>
+#include <fnmatch.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <fcntl.h>
@@ -525,20 +525,8 @@ bool is_supported_audio(const std::string& ext) {
 	return (e == ".wav" || e == ".mp3" || e == ".ogg" || e == ".flac");
 }
 
-static std::regex wildcard_to_regex(const std::string& pat) {
-	std::string rx = "^";
-	for (char c : pat) {
-		switch (c) {
-			case '*': rx += ".*"; break;
-			case '?': rx += "."; break;
-			case '.': case '^': case '$': case '+': case '(': case ')':
-			case '[': case ']': case '{': case '}': case '|': case '\\':
-				rx += '\\'; rx += c; break;
-			default: rx += c; break;
-		}
-	}
-	rx += "$";
-	return std::regex(rx, std::regex_constants::icase);
+static bool wildcard_match(const std::string& pat, const std::string& text) {
+	return fnmatch(pat.c_str(), text.c_str(), FNM_CASEFOLD) == 0;
 }
 
 void navigate_to(AppState* app, TabContext* tab, const std::string& path) {
@@ -1141,19 +1129,11 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 
 	std::string query_lower = to_lower(app->search_query);
 	bool has_search = !query_lower.empty();
-	bool search_is_glob = has_search && (query_lower.find('*') != std::string::npos || query_lower.find('?') != std::string::npos);
-	std::regex search_re;
-	if (search_is_glob) {
-		try { search_re = wildcard_to_regex(query_lower); } catch (...) { search_is_glob = false; }
-	}
+	bool search_is_glob = has_search && (query_lower.find_first_of("*?[") != std::string::npos);
 
 	std::string filter_lower = to_lower(app->pattern_filter);
 	bool has_filter = !filter_lower.empty();
-	bool filter_is_glob = has_filter && (filter_lower.find('*') != std::string::npos || filter_lower.find('?') != std::string::npos);
-	std::regex filter_re;
-	if (filter_is_glob) {
-		try { filter_re = wildcard_to_regex(filter_lower); } catch (...) { filter_is_glob = false; }
-	}
+	bool filter_is_glob = has_filter && (filter_lower.find_first_of("*?[") != std::string::npos);
 
 	std::error_code iter_ec;
 	for (const auto& entry : fs::directory_iterator(path, fs::directory_options::skip_permission_denied, iter_ec)) {
@@ -1161,11 +1141,11 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		if (!app->config.show_hidden && !name.empty() && name[0] == '.') continue;
 		std::string nlow = to_lower(name);
 		if (has_search) {
-			bool smatch = search_is_glob ? std::regex_match(nlow, search_re) : (nlow.find(query_lower) != std::string::npos);
+			bool smatch = search_is_glob ? wildcard_match(query_lower, nlow) : (nlow.find(query_lower) != std::string::npos);
 			if (!smatch) continue;
 		}
 		if (has_filter) {
-			bool fmatch = filter_is_glob ? std::regex_match(nlow, filter_re) : (nlow.find(filter_lower) != std::string::npos);
+			bool fmatch = filter_is_glob ? wildcard_match(filter_lower, nlow) : (nlow.find(filter_lower) != std::string::npos);
 			if (!fmatch) continue;
 		}
 		std::string full_s = entry.path().string();
@@ -1541,34 +1521,31 @@ void show_select_by_pattern_dialog(AppState* app) {
 	if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
 		std::string pat = gtk_entry_get_text(GTK_ENTRY(entry));
 		if (!pat.empty()) {
-			try {
-				std::regex re = wildcard_to_regex(pat);
-				gtk_icon_view_unselect_all(GTK_ICON_VIEW(tab->icon_view));
-				gtk_icon_view_unselect_all(GTK_ICON_VIEW(tab->compact_view));
-				GtkTreeSelection* tsel = gtk_tree_view_get_selection(GTK_TREE_VIEW(tab->tree_view));
-				gtk_tree_selection_unselect_all(tsel);
+			gtk_icon_view_unselect_all(GTK_ICON_VIEW(tab->icon_view));
+			gtk_icon_view_unselect_all(GTK_ICON_VIEW(tab->compact_view));
+			GtkTreeSelection* tsel = gtk_tree_view_get_selection(GTK_TREE_VIEW(tab->tree_view));
+			gtk_tree_selection_unselect_all(tsel);
 
-				GtkTreeIter iter;
-				gboolean valid = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(tab->store), &iter);
-				int matches = 0;
-				while (valid) {
-					gchar* name = nullptr;
-					gtk_tree_model_get(GTK_TREE_MODEL(tab->store), &iter, COL_NAME, &name, -1);
-					if (name && std::regex_match(std::string(name), re)) {
-						GtkTreePath* tp = gtk_tree_model_get_path(GTK_TREE_MODEL(tab->store), &iter);
-						gtk_icon_view_select_path(GTK_ICON_VIEW(tab->icon_view), tp);
-						gtk_icon_view_select_path(GTK_ICON_VIEW(tab->compact_view), tp);
-						gtk_tree_selection_select_path(tsel, tp);
-						gtk_tree_path_free(tp);
-						matches++;
-					}
-					g_free(name);
-					valid = gtk_tree_model_iter_next(GTK_TREE_MODEL(tab->store), &iter);
+			GtkTreeIter iter;
+			gboolean valid = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(tab->store), &iter);
+			int matches = 0;
+			while (valid) {
+				gchar* name = nullptr;
+				gtk_tree_model_get(GTK_TREE_MODEL(tab->store), &iter, COL_NAME, &name, -1);
+				if (name && wildcard_match(pat, name)) {
+					GtkTreePath* tp = gtk_tree_model_get_path(GTK_TREE_MODEL(tab->store), &iter);
+					gtk_icon_view_select_path(GTK_ICON_VIEW(tab->icon_view), tp);
+					gtk_icon_view_select_path(GTK_ICON_VIEW(tab->compact_view), tp);
+					gtk_tree_selection_select_path(tsel, tp);
+					gtk_tree_path_free(tp);
+					matches++;
 				}
-				gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
-				std::string msg = "Selected " + std::to_string(matches) + " item(s) matching \"" + pat + "\"";
-				gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, msg.c_str());
-			} catch (...) {}
+				g_free(name);
+				valid = gtk_tree_model_iter_next(GTK_TREE_MODEL(tab->store), &iter);
+			}
+			gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
+			std::string msg = "Selected " + std::to_string(matches) + " item(s) matching \"" + pat + "\"";
+			gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, msg.c_str());
 		}
 	}
 	gtk_widget_destroy(dialog);

@@ -6,8 +6,33 @@
 #include <cstring>
 #include <cstdint>
 #include <climits>
+#include <cctype>
 #include <cmath>
-#include <regex>
+
+inline std::string extract_svg_dim(const std::string& head, const std::string& attr) {
+	size_t pos = 0;
+	while ((pos = head.find(attr, pos)) != std::string::npos) {
+		if (pos > 0) {
+			unsigned char prev = static_cast<unsigned char>(head[pos - 1]);
+			if (!std::isspace(prev) && prev != '<') {
+				pos += attr.size();
+				continue;
+			}
+		}
+		size_t i = pos + attr.size();
+		while (i < head.size() && std::isspace(static_cast<unsigned char>(head[i]))) ++i;
+		if (i >= head.size() || head[i] != '=') { pos += attr.size(); continue; }
+		++i;
+		while (i < head.size() && std::isspace(static_cast<unsigned char>(head[i]))) ++i;
+		if (i >= head.size() || (head[i] != '"' && head[i] != '\'')) { pos += attr.size(); continue; }
+		++i;
+		size_t start = i;
+		while (i < head.size() && (std::isdigit(static_cast<unsigned char>(head[i])) || head[i] == '.')) ++i;
+		if (i > start) return head.substr(start, i - start);
+		pos = i;
+	}
+	return "";
+}
 
 inline std::string get_image_resolution(const std::string& path) {
 	std::ifstream f(path, std::ios::binary);
@@ -17,12 +42,9 @@ inline std::string get_image_resolution(const std::string& path) {
 		char xml_buf[1024] = {0};
 		f.read(xml_buf, sizeof(xml_buf) - 1);
 		std::string head(xml_buf);
-		std::smatch wm, hm;
-		static const std::regex wre(R"((?:^|[\s<])width\s*=\s*["']([0-9.]+))");
-		static const std::regex hre(R"((?:^|[\s<])height\s*=\s*["']([0-9.]+))");
-		if (std::regex_search(head, wm, wre) && std::regex_search(head, hm, hre)) {
-			return wm[1].str() + "x" + hm[1].str();
-		}
+		std::string w = extract_svg_dim(head, "width");
+		std::string h = extract_svg_dim(head, "height");
+		if (!w.empty() && !h.empty()) return w + "x" + h;
 		return "";
 	}
 
