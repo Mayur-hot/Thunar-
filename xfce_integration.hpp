@@ -7,8 +7,32 @@
 #include <filesystem>
 #include <cstdlib>
 #include <cstdio>
+#include <unistd.h>
+#include <glib.h>
 
 namespace fs = std::filesystem;
+
+inline std::string detect_thunarx_extensions_dir() {
+	std::vector<std::string> candidates;
+#ifdef THUNARX_EXTENSIONS_DIR
+	candidates.emplace_back(THUNARX_EXTENSIONS_DIR);
+#endif
+	candidates.emplace_back("/usr/lib/x86_64-linux-gnu/thunarx-3");
+	candidates.emplace_back("/usr/lib/aarch64-linux-gnu/thunarx-3");
+	candidates.emplace_back("/usr/lib64/thunarx-3");
+	candidates.emplace_back("/usr/lib/thunarx-3");
+	candidates.emplace_back("/usr/local/lib/thunarx-3");
+
+	std::error_code ec;
+	for (const auto& dir : candidates) {
+		if (!dir.empty() && fs::exists(dir, ec) && fs::is_directory(dir, ec)) return dir;
+		ec.clear();
+	}
+	for (const auto& dir : candidates) {
+		if (!dir.empty()) return dir;
+	}
+	return "/usr/lib/thunarx-3";
+}
 
 struct ThunarConfig {
 	bool show_hidden = false;
@@ -31,14 +55,100 @@ struct ThunarConfig {
 	bool col_show_perms = false;
 	bool col_show_owner = false;
 
+	static fs::path get_ini_path() {
+		const char* xdg = std::getenv("XDG_CONFIG_HOME");
+		if (xdg && *xdg) return fs::path(xdg) / "thunar-cpp/settings.ini";
+		const char* home = std::getenv("HOME");
+		return fs::path(home ? home : "/tmp") / ".config/thunar-cpp/settings.ini";
+	}
+
+	static std::unordered_map<std::string, std::string> read_ini_map() {
+		std::unordered_map<std::string, std::string> out;
+		std::ifstream in(get_ini_path());
+		if (!in) return out;
+		std::string line;
+		while (std::getline(in, line)) {
+			while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+			if (line.empty() || line[0] == '#' || line[0] == '[') continue;
+			size_t eq = line.find('=');
+			if (eq == std::string::npos) continue;
+			out[line.substr(0, eq)] = line.substr(eq + 1);
+		}
+		return out;
+	}
+
+	static void write_ini_value(const std::string& prop, const std::string& val) {
+		auto kv = read_ini_map();
+		kv[prop] = val;
+		std::vector<std::string> keys;
+		keys.reserve(kv.size());
+		for (const auto& it : kv) keys.push_back(it.first);
+		std::sort(keys.begin(), keys.end());
+		fs::path ini = get_ini_path();
+		std::error_code ec;
+		fs::create_directories(ini.parent_path(), ec);
+		std::ofstream out(ini);
+		if (!out) return;
+		out << "[thunar]\n";
+		for (const auto& k : keys) out << k << "=" << kv[k] << "\n";
+	}
+
+	static bool has_xfconf_query() {
+		static int cached = -1;
+		if (cached != -1) return cached == 1;
+		const char* path_env = std::getenv("PATH");
+		if (path_env) {
+			size_t start = 0;
+			std::string pstr(path_env);
+			while (start <= pstr.size()) {
+				size_t colon = pstr.find(':', start);
+				std::string dir = (colon == std::string::npos) ? pstr.substr(start) : pstr.substr(start, colon - start);
+				if (!dir.empty() && access((dir + "/xfconf-query").c_str(), X_OK) == 0) {
+					cached = 1;
+					return true;
+				}
+				if (colon == std::string::npos) break;
+				start = colon + 1;
+			}
+		}
+		cached = 0;
+		return false;
+	}
+
+	static void spawn_xfconf_set(const std::string& channel, const std::string& prop,
+	                             const char* type_name, const std::string& val) {
+		gchar* argv[] = {
+			const_cast<gchar*>("xfconf-query"),
+			const_cast<gchar*>("-c"), const_cast<gchar*>(channel.c_str()),
+			const_cast<gchar*>("-p"), const_cast<gchar*>(prop.c_str()),
+			const_cast<gchar*>("-n"),
+			const_cast<gchar*>("-t"), const_cast<gchar*>(type_name),
+			const_cast<gchar*>("-s"), const_cast<gchar*>(val.c_str()),
+			nullptr
+		};
+		g_spawn_sync(nullptr, argv, nullptr,
+		             static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
+		             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+	}
+
 	static void set_xfconf_int(const std::string& prop, int val) {
-		std::string q = "'"; for (char c : prop) q += (c == '\'') ? "'\\''" : std::string(1, c); q += "'"; std::string cmd = "xfconf-query -c thunar -p " + q + " -n -t int -s " + std::to_string(val) + " 2>/dev/null";
-		int r = std::system(cmd.c_str()); (void)r;
+		std::string s = std::to_string(val);
+		write_ini_value(prop, s);
+		if (!has_xfconf_query()) return;
+		spawn_xfconf_set("thunar", prop, "int", s);
 	}
 
 	static void set_xfconf_bool(const std::string& prop, bool val) {
-		std::string q = "'"; for (char c : prop) q += (c == '\'') ? "'\\''" : std::string(1, c); q += "'"; std::string cmd = "xfconf-query -c thunar -p " + q + " -n -t bool -s " + std::string(val ? "true" : "false") + " 2>/dev/null";
-		int r = std::system(cmd.c_str()); (void)r;
+		std::string s = val ? "true" : "false";
+		write_ini_value(prop, s);
+		if (!has_xfconf_query()) return;
+		spawn_xfconf_set("thunar", prop, "bool", s);
+	}
+
+	static void set_xfconf_string(const std::string& prop, const std::string& val) {
+		write_ini_value(prop, val);
+		if (!has_xfconf_query()) return;
+		spawn_xfconf_set("thunar", prop, "string", val);
 	}
 
 	void load() {
@@ -58,6 +168,10 @@ struct ThunarConfig {
 				props[std::move(key)] = std::move(val);
 			}
 			pclose(pipe);
+		}
+
+		if (props.empty()) {
+			props = read_ini_map();
 		}
 
 		if (!props.empty()) {
@@ -111,15 +225,13 @@ struct ThunarConfig {
 	void save_window_state() const {
 		std::string thunar_v = (view_mode == "details") ? "ThunarDetailsView"
 			: ((view_mode == "compact") ? "ThunarCompactView" : "ThunarIconView");
-		std::string batch =
-			"xfconf-query -c thunar -p /last-window-width -n -t int -s " + std::to_string(window_width) + " 2>/dev/null; "
-			"xfconf-query -c thunar -p /last-window-height -n -t int -s " + std::to_string(window_height) + " 2>/dev/null; "
-			"xfconf-query -c thunar -p /last-window-maximized -n -t bool -s " + std::string(window_maximized ? "true" : "false") + " 2>/dev/null; "
-			"xfconf-query -c thunar -p /last-separator-position -n -t int -s " + std::to_string(separator_position) + " 2>/dev/null; "
-			"xfconf-query -c thunar -p /last-view -n -t string -s " + thunar_v + " 2>/dev/null";
-		if (window_x >= 0) batch += "; xfconf-query -c thunar -p /last-window-x -n -t int -s " + std::to_string(window_x) + " 2>/dev/null";
-		if (window_y >= 0) batch += "; xfconf-query -c thunar -p /last-window-y -n -t int -s " + std::to_string(window_y) + " 2>/dev/null";
-		int r = std::system(batch.c_str()); (void)r;
+		set_xfconf_int("/last-window-width", window_width);
+		set_xfconf_int("/last-window-height", window_height);
+		set_xfconf_bool("/last-window-maximized", window_maximized);
+		set_xfconf_int("/last-separator-position", separator_position);
+		set_xfconf_string("/last-view", thunar_v);
+		if (window_x >= 0) set_xfconf_int("/last-window-x", window_x);
+		if (window_y >= 0) set_xfconf_int("/last-window-y", window_y);
 	}
 
 	void save() const {
@@ -128,27 +240,28 @@ struct ThunarConfig {
 };
 
 inline void set_xfce_wallpaper(const std::string& image_path) {
-	auto sh_quote = [](const std::string& s) {
-		std::string q = "'";
-		for (char c : s) {
-			if (c == '\'') q += "'\\''";
-			else q += c;
-		}
-		q += "'";
-		return q;
+	if (!ThunarConfig::has_xfconf_query()) return;
+	gchar* out = nullptr;
+	gchar* list_argv[] = {
+		const_cast<gchar*>("xfconf-query"),
+		const_cast<gchar*>("-c"), const_cast<gchar*>("xfce4-desktop"),
+		const_cast<gchar*>("-l"), nullptr
 	};
-	FILE* pipe = popen("xfconf-query -c xfce4-desktop -l 2>/dev/null", "r");
-	if (!pipe) return;
-	char buffer[512];
-	while (fgets(buffer, sizeof(buffer), pipe) != nullptr) {
-		std::string prop(buffer);
-		size_t end = prop.find_last_not_of(" \n\r\t");
-		if (end == std::string::npos) continue;
-		prop.erase(end + 1);
-		if (prop.size() < 11 || prop.compare(prop.size() - 11, 11, "/last-image") != 0) continue;
-		std::string cmd = "xfconf-query -c xfce4-desktop -p " + sh_quote(prop) + " -s " + sh_quote(image_path);
-		int ret = std::system(cmd.c_str());
-		(void)ret;
+	if (!g_spawn_sync(nullptr, list_argv, nullptr,
+	                  static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL),
+	                  nullptr, nullptr, &out, nullptr, nullptr, nullptr) || !out) {
+		g_free(out);
+		return;
 	}
-	pclose(pipe);
+	std::string listing(out);
+	g_free(out);
+	size_t pos = 0;
+	while (pos < listing.size()) {
+		size_t nl = listing.find('\n', pos);
+		std::string prop = (nl == std::string::npos) ? listing.substr(pos) : listing.substr(pos, nl - pos);
+		pos = (nl == std::string::npos) ? listing.size() : (nl + 1);
+		while (!prop.empty() && (prop.back() == '\r' || prop.back() == ' ' || prop.back() == '\t')) prop.pop_back();
+		if (prop.size() < 11 || prop.compare(prop.size() - 11, 11, "/last-image") != 0) continue;
+		ThunarConfig::spawn_xfconf_set("xfce4-desktop", prop, "string", image_path);
+	}
 }

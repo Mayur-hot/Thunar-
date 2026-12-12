@@ -67,6 +67,7 @@ struct AppState {
 	GtkWidget* hidden_btn = nullptr;
 	GtkWidget* search_bar = nullptr;
 	GtkWidget* search_entry = nullptr;
+	GtkWidget* sel_span_btn = nullptr;
 	GtkWidget* search_btn = nullptr;
 	guint status_ctx = 0;
 	ThunarConfig config;
@@ -102,6 +103,7 @@ struct AppState {
 	std::string pattern_filter;
 	std::string typeahead_query;
 	guint typeahead_timer = 0;
+	guint sel_span_status_timer = 0;
 	GtkWidget* filter_banner = nullptr;
 	GtkWidget* filter_banner_lbl = nullptr;
 	std::unordered_set<std::string> queued_thumbs;
@@ -158,6 +160,8 @@ struct TabContext {
 	std::vector<std::string> forward_history;
 	std::unordered_map<std::string, std::vector<std::string>> last_selection_by_path;
 	uint64_t id = 0;
+	std::vector<std::string> span_saved_paths;
+	std::vector<std::string> span_filled_paths;
 	RubberBandState rb;
 };
 

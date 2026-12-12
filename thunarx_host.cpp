@@ -1,5 +1,7 @@
 #include "thunarx_host.hpp"
 
+std::string detect_file_content_type(const std::string& full_path, const std::string& filename, bool check_magic = true);
+
 struct CppThunarxFileInfo {
 	GObject parent_instance;
 	GFile* location;
@@ -48,17 +50,17 @@ static gboolean cpp_fi_is_directory(ThunarxFileInfo* fi);
 static gchar* cpp_fi_get_mime_type(ThunarxFileInfo* fi) {
 	if (cpp_fi_is_directory(fi)) return g_strdup("inode/directory");
 	auto* self = reinterpret_cast<CppThunarxFileInfo*>(fi);
+	gchar* full_p = g_file_get_path(self->location);
 	gchar* base = g_file_get_basename(self->location);
-	if (base) {
-		gboolean uncertain = FALSE;
-		gchar* guessed_ct = g_content_type_guess(base, nullptr, 0, &uncertain);
+	if (full_p && base) {
+		std::string ctype = detect_file_content_type(full_p, base, true);
+		g_free(full_p);
 		g_free(base);
-		if (guessed_ct) {
-			gchar* mime = g_content_type_get_mime_type(guessed_ct);
-			g_free(guessed_ct);
-			if (mime) return mime;
-		}
+		gchar* mime = g_content_type_get_mime_type(ctype.c_str());
+		return mime ? mime : g_strdup(ctype.c_str());
 	}
+	g_free(full_p);
+	g_free(base);
 	return g_strdup("application/octet-stream");
 }
 

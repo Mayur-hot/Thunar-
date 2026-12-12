@@ -466,7 +466,8 @@ static void set_xfce_default_file_manager(bool use_cpp) {
 
 	if (use_cpp) {
 		install_desktop_launcher();
-		int r1 = std::system("xdg-mime default thunar-cpp.desktop inode/directory 2>/dev/null"); (void)r1;
+		gchar* xm_argv[] = { const_cast<gchar*>("xdg-mime"), const_cast<gchar*>("default"), const_cast<gchar*>("thunar-cpp.desktop"), const_cast<gchar*>("inode/directory"), nullptr };
+		g_spawn_sync(nullptr, xm_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
 
 		fs::path xfce_cfg = fs::path(home) / ".config/xfce4";
 		std::error_code ec;
@@ -491,7 +492,8 @@ static void set_xfce_default_file_manager(bool use_cpp) {
 		std::ofstream out(helpers);
 		for (const auto& l : lines) out << l << "\n";
 	} else {
-		int r1 = std::system("xdg-mime default thunar.desktop inode/directory 2>/dev/null"); (void)r1;
+		gchar* xm_argv[] = { const_cast<gchar*>("xdg-mime"), const_cast<gchar*>("default"), const_cast<gchar*>("thunar.desktop"), const_cast<gchar*>("inode/directory"), nullptr };
+		g_spawn_sync(nullptr, xm_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
 		fs::path helpers = fs::path(home) / ".config/xfce4/helpers.rc";
 		std::error_code ec;
 		if (fs::exists(helpers, ec)) {
@@ -609,13 +611,13 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 
 	GtkWidget* plug_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	gtk_container_set_border_width(GTK_CONTAINER(plug_vbox), 12);
-	GtkWidget* info_lbl = gtk_label_new("Enable or disable Thunarx-3 (.so) extensions in /usr/lib/x86_64-linux-gnu/thunarx-3:");
+	std::string pdir = detect_thunarx_extensions_dir();
+	GtkWidget* info_lbl = gtk_label_new(("Enable or disable Thunarx-3 (.so) extensions in " + pdir + ":").c_str());
 	gtk_widget_set_halign(info_lbl, GTK_ALIGN_START);
 	gtk_box_pack_start(GTK_BOX(plug_vbox), info_lbl, FALSE, FALSE, 0);
 
 	GtkWidget* plug_list = gtk_list_box_new();
 	std::error_code ec;
-	std::string pdir = "/usr/lib/x86_64-linux-gnu/thunarx-3";
 	if (fs::exists(pdir, ec)) {
 		for (const auto& entry : fs::directory_iterator(pdir, ec)) {
 			if (entry.path().extension() != ".so") continue;

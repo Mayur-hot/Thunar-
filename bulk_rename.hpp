@@ -288,10 +288,26 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 			gtk_widget_destroy(md);
 		}
 
-		for (auto& item : plan) {
+		bool phase1_ok = true;
+		for (size_t k = 0; k < plan.size(); ++k) {
 			ec.clear();
-			fs::rename(item.orig, item.tmp, ec);
-			if (ec) item.tmp.clear();
+			fs::rename(plan[k].orig, plan[k].tmp, ec);
+			if (ec) {
+				phase1_ok = false;
+				for (size_t r = k; r > 0; --r) {
+					ec.clear();
+					fs::rename(plan[r - 1].tmp, plan[r - 1].orig, ec);
+				}
+				plan.clear();
+				break;
+			}
+		}
+		if (!phase1_ok) {
+			GtkWidget* md = gtk_message_dialog_new(
+				GTK_WINDOW(dialog), GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK,
+				"Bulk rename aborted; all items were restored.");
+			gtk_dialog_run(GTK_DIALOG(md));
+			gtk_widget_destroy(md);
 		}
 
 		for (auto& item : plan) {

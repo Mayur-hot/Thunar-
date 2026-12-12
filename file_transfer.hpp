@@ -514,7 +514,8 @@ private:
 			if (holder->alive->load()) {
 				par = holder->self->dialog_ ? GTK_WINDOW(holder->self->dialog_) : holder->self->pending_parent_;
 			}
-			bool is_dir = fs::is_directory(r->dst);
+			std::error_code dec;
+			bool is_dir = fs::is_directory(r->dst, dec);
 
 			GtkWidget* dlg = gtk_dialog_new_with_buttons(
 				is_dir ? "Folder Already Exists" : "File Already Exists",

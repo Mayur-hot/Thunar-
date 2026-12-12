@@ -9,6 +9,7 @@ extern "C" {
 #include <vector>
 #include <string>
 #include <unordered_set>
+#include "xfce_integration.hpp"
 
 namespace fs = std::filesystem;
 
@@ -36,8 +37,23 @@ public:
 	std::unordered_set<std::string> disabled_set;
 	std::string last_dir;
 
+	static std::string detect_extensions_dir() {
+		return detect_thunarx_extensions_dir();
+	}
+
 	bool is_so_enabled(const std::string& so_name) const {
 		return disabled_set.count(so_name) == 0;
+	}
+
+	bool has_archive_plugin() const {
+		for (const auto& so : loaded_so_files) {
+			if (is_so_enabled(so) && so.find("archive") != std::string::npos) return true;
+		}
+		return false;
+	}
+
+	void load_directory(const std::unordered_set<std::string>& disabled = {}) {
+		load_directory(detect_extensions_dir(), disabled);
 	}
 
 	void load_directory(const std::string& dir_path, const std::unordered_set<std::string>& disabled = {}) {

@@ -29,6 +29,8 @@ void perform_undo(AppState* app);
 void show_select_by_pattern_dialog(AppState* app);
 void show_filter_by_pattern_dialog(AppState* app);
 void clear_pattern_filter(AppState* app);
+bool can_select_between_endpoints(AppState* app, TabContext* tab);
+void select_between_endpoints(AppState* app, TabContext* tab);
 void set_active_view_mode(AppState* app, const std::string& mode);
 void show_multi_properties_dialog(AppState* app, const std::vector<std::string>& paths);
 void app_open_bulk_rename(AppState* app, const std::vector<std::string>& paths);
@@ -39,13 +41,46 @@ std::string to_lower(std::string s);
 std::string shell_quote_arg(const std::string& arg);
 void app_refresh_active_dir(AppState* app);
 
+static bool has_cli_tool(const char* name) {
+	gchar* found = g_find_program_in_path(name);
+	if (!found) return false;
+	g_free(found);
+	return true;
+}
+
+static bool ends_with_ci(const std::string& low, const char* ext) {
+	std::string e(ext);
+	return low.size() > e.size() && low.compare(low.size() - e.size(), e.size(), e) == 0;
+}
+
 bool is_archive_file(const std::string& path) {
 	std::string low = to_lower(fs::path(path).filename().string());
-	const char* exts[] = {".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".7z", ".rar"};
+	const char* exts[] = {".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".gz", ".bz2", ".7z", ".rar"};
 	for (const char* ext : exts) {
-		std::string e(ext);
-		if (low.size() > e.size() && low.compare(low.size() - e.size(), e.size(), e) == 0) return true;
+		if (ends_with_ci(low, ext)) return true;
 	}
+	return false;
+}
+
+static bool can_extract_archive(const std::string& path) {
+	std::string low = to_lower(fs::path(path).filename().string());
+	if (ends_with_ci(low, ".tar.xz") || ends_with_ci(low, ".txz")) {
+		return has_cli_tool("tar") && has_cli_tool("xz");
+	}
+	if (ends_with_ci(low, ".tar.gz") || ends_with_ci(low, ".tgz")) {
+		return has_cli_tool("tar") && (has_cli_tool("gzip") || has_cli_tool("gunzip"));
+	}
+	if (ends_with_ci(low, ".tar.bz2") || ends_with_ci(low, ".tbz2")) {
+		return has_cli_tool("tar") && (has_cli_tool("bzip2") || has_cli_tool("bunzip2"));
+	}
+	if (ends_with_ci(low, ".tar")) {
+		return has_cli_tool("tar");
+	}
+	if (ends_with_ci(low, ".gz")) return has_cli_tool("gunzip") || has_cli_tool("gzip");
+	if (ends_with_ci(low, ".bz2")) return has_cli_tool("bunzip2") || has_cli_tool("bzip2");
+	if (ends_with_ci(low, ".rar")) return has_cli_tool("unrar") || has_cli_tool("rar");
+	if (ends_with_ci(low, ".zip")) return has_cli_tool("unzip");
+	if (ends_with_ci(low, ".7z")) return has_cli_tool("7z");
 	return false;
 }
 
@@ -73,6 +108,42 @@ void create_symlinks_for_paths(AppState* app, const std::vector<std::string>& pa
 	app_refresh_active_dir(app);
 }
 
+static AppState* g_archive_refresh_app = nullptr;
+
+struct ArchiveWatchCtx {
+	GtkStatusbar* statusbar;
+	guint status_ctx;
+	std::string done_msg;
+	std::string fail_msg;
+};
+
+static void spawn_archive_cmd(GtkStatusbar* statusbar, guint status_ctx, const std::string& workdir,
+                              const std::string& cmd, const std::string& start_msg,
+                              const std::string& done_msg, const std::string& fail_msg) {
+	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
+	GPid pid = 0;
+	if (g_spawn_async(workdir.c_str(), argv, nullptr,
+	                  static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD),
+	                  nullptr, nullptr, &pid, nullptr)) {
+		gtk_statusbar_pop(statusbar, status_ctx);
+		gtk_statusbar_push(statusbar, status_ctx, start_msg.c_str());
+		g_object_ref(statusbar);
+		auto* ctx = new ArchiveWatchCtx{statusbar, status_ctx, done_msg, fail_msg};
+		g_child_watch_add(pid, +[](GPid child_pid, gint wait_status, gpointer d) {
+			auto* c = static_cast<ArchiveWatchCtx*>(d);
+			g_spawn_close_pid(child_pid);
+			GError* err = nullptr;
+			bool ok = g_spawn_check_wait_status(wait_status, &err);
+			if (err) g_error_free(err);
+			if (ok && g_archive_refresh_app) app_refresh_active_dir(g_archive_refresh_app);
+			gtk_statusbar_pop(c->statusbar, c->status_ctx);
+			gtk_statusbar_push(c->statusbar, c->status_ctx, (ok ? c->done_msg : c->fail_msg).c_str());
+			g_object_unref(c->statusbar);
+			delete c;
+		}, ctx);
+	}
+}
+
 void extract_archive_win(GtkWindow* parent, GtkStatusbar* statusbar, guint status_ctx, const std::string& archive_path, const std::string& target_dir) {
 	(void)parent;
 	std::string low = to_lower(fs::path(archive_path).filename().string());
@@ -80,22 +151,38 @@ void extract_archive_win(GtkWindow* parent, GtkStatusbar* statusbar, guint statu
 	std::string q_dir = shell_quote_arg(target_dir);
 	std::string cmd;
 
-	if (low.size() > 4 && low.substr(low.size() - 4) == ".zip") {
+	if (ends_with_ci(low, ".tar.gz") || ends_with_ci(low, ".tgz") ||
+	    ends_with_ci(low, ".tar.xz") || ends_with_ci(low, ".txz") ||
+	    ends_with_ci(low, ".tar.bz2") || ends_with_ci(low, ".tbz2") ||
+	    ends_with_ci(low, ".tar")) {
+		cmd = "tar -xf " + q_arc + " -C " + q_dir;
+	} else if (ends_with_ci(low, ".gz")) {
+		fs::path out_p = make_unique_renamed_path(fs::path(target_dir) / fs::path(archive_path).stem());
+		std::string q_out = shell_quote_arg(out_p.string());
+		const char* gunzip_cmd = has_cli_tool("gunzip") ? "gunzip -c " : "gzip -dc ";
+		cmd = std::string(gunzip_cmd) + q_arc + " > " + q_out;
+	} else if (ends_with_ci(low, ".bz2")) {
+		fs::path out_p = make_unique_renamed_path(fs::path(target_dir) / fs::path(archive_path).stem());
+		std::string q_out = shell_quote_arg(out_p.string());
+		const char* bunzip_cmd = has_cli_tool("bunzip2") ? "bunzip2 -c " : "bzip2 -dc ";
+		cmd = std::string(bunzip_cmd) + q_arc + " > " + q_out;
+	} else if (ends_with_ci(low, ".zip")) {
 		cmd = "unzip -o " + q_arc + " -d " + q_dir;
-	} else if (low.size() > 3 && low.substr(low.size() - 3) == ".7z") {
+	} else if (ends_with_ci(low, ".7z")) {
 		cmd = "7z x -y -o" + q_dir + " " + q_arc;
-	} else if (low.size() > 4 && low.substr(low.size() - 4) == ".rar") {
-		cmd = "unrar x -o+ " + q_arc + " " + q_dir + "/";
+	} else if (ends_with_ci(low, ".rar")) {
+		cmd = has_cli_tool("unrar")
+			? ("unrar x -o+ " + q_arc + " " + q_dir + "/")
+			: ("rar x -o+ " + q_arc + " " + q_dir + "/");
 	} else {
 		cmd = "tar -xf " + q_arc + " -C " + q_dir;
 	}
 
-	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
-	if (g_spawn_async(target_dir.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr)) {
-		gtk_statusbar_pop(statusbar, status_ctx);
-		gtk_statusbar_push(statusbar, status_ctx,
-			("Extracting " + fs::path(archive_path).filename().string() + "...").c_str());
-	}
+	std::string fname = fs::path(archive_path).filename().string();
+	spawn_archive_cmd(statusbar, status_ctx, target_dir, cmd,
+	                  "Extracting " + fname + "...",
+	                  "Extracted " + fname,
+	                  "Failed to extract " + fname);
 }
 
 void show_extract_to_dialog_win(GtkWindow* parent, GtkStatusbar* statusbar, guint status_ctx, const std::string& archive_path) {
@@ -126,10 +213,14 @@ void show_compress_dialog_win(GtkWindow* parent, GtkStatusbar* statusbar, guint 
 	gtk_entry_set_activates_default(GTK_ENTRY(name_entry), TRUE);
 
 	GtkWidget* fmt_combo = gtk_combo_box_text_new();
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".zip");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".tar.gz");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".tar.xz");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".7z");
+	if (has_cli_tool("zip")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".zip");
+	if (has_cli_tool("tar") && has_cli_tool("gzip")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".tar.gz");
+	if (has_cli_tool("tar")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".tar.xz");
+	if (has_cli_tool("7z")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".7z");
+	if (has_cli_tool("rar")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".rar");
+	if (!gtk_tree_model_iter_n_children(gtk_combo_box_get_model(GTK_COMBO_BOX(fmt_combo)), nullptr)) {
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".tar.gz");
+	}
 	gtk_combo_box_set_active(GTK_COMBO_BOX(fmt_combo), 0);
 
 	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
@@ -157,14 +248,13 @@ void show_compress_dialog_win(GtkWindow* parent, GtkStatusbar* statusbar, guint 
 			if (ext == ".zip") cmd = "zip -r " + q_out + rel_items;
 			else if (ext == ".tar.gz") cmd = "tar -czf " + q_out + rel_items;
 			else if (ext == ".tar.xz") cmd = "tar -cJf " + q_out + rel_items;
+			else if (ext == ".rar") cmd = "rar a -r " + q_out + rel_items;
 			else cmd = "7z a " + q_out + rel_items;
 
-			gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
-			if (g_spawn_async(parent_dir.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr)) {
-				gtk_statusbar_pop(statusbar, status_ctx);
-				gtk_statusbar_push(statusbar, status_ctx,
-					("Compressing to " + stem + ext + "...").c_str());
-			}
+			spawn_archive_cmd(statusbar, status_ctx, parent_dir.string(), cmd,
+			                  "Compressing to " + stem + ext + "...",
+			                  "Created " + stem + ext,
+			                  "Failed to create " + stem + ext);
 		}
 	}
 	gtk_widget_destroy(dlg);
@@ -267,6 +357,13 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			m->app->clipboard_is_cut = false;
 		})), act, "edit-copy-symbolic");
 
+		if (multi && cur_tab && can_select_between_endpoints(app, cur_tab)) {
+			add_menu_item(menu, "Select Between (<=>) (Ctrl+Shift+Space)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				auto* m = static_cast<MenuActionData*>(d);
+				select_between_endpoints(m->app, get_active_tab(m->app));
+			})), act, "edit-select-all-symbolic");
+		}
+
 		add_menu_item(menu, "Make Link (Ctrl+M)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			create_symlinks_for_paths(m->app, m->paths);
@@ -300,20 +397,23 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			}
 		}
 
-		if (!multi && is_archive_file(filepaths[0])) {
-			add_menu_item(menu, "Extract Here", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+		g_archive_refresh_app = app;
+		if (!app->thunarx_host.has_archive_plugin()) {
+			if (!multi && is_archive_file(filepaths[0]) && can_extract_archive(filepaths[0])) {
+				add_menu_item(menu, "Extract Here", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+					auto* m = static_cast<MenuActionData*>(d);
+					extract_archive_win(GTK_WINDOW(m->app->window), GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx, m->paths[0], fs::path(m->paths[0]).parent_path().string());
+				})), act, "package-x-generic-symbolic");
+				add_menu_item(menu, "Extract To...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+					auto* m = static_cast<MenuActionData*>(d);
+					show_extract_to_dialog_win(GTK_WINDOW(m->app->window), GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx, m->paths[0]);
+				})), act, "folder-open-symbolic");
+			}
+			add_menu_item(menu, "Create Archive...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
-				extract_archive_win(GTK_WINDOW(m->app->window), GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx, m->paths[0], fs::path(m->paths[0]).parent_path().string());
+				show_compress_dialog_win(GTK_WINDOW(m->app->window), GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx, m->paths);
 			})), act, "package-x-generic-symbolic");
-			add_menu_item(menu, "Extract To...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
-				auto* m = static_cast<MenuActionData*>(d);
-				show_extract_to_dialog_win(GTK_WINDOW(m->app->window), GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx, m->paths[0]);
-			})), act, "folder-open-symbolic");
 		}
-		add_menu_item(menu, "Compress...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
-			auto* m = static_cast<MenuActionData*>(d);
-			show_compress_dialog_win(GTK_WINDOW(m->app->window), GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx, m->paths);
-		})), act, "package-x-generic-symbolic");
 
 		std::string ren_lbl = multi ? ("Bulk Rename (" + std::to_string(filepaths.size()) + " items)...") : "Rename...";
 		add_menu_item(menu, ren_lbl.c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
