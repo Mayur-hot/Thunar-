@@ -4,15 +4,12 @@
 
 ---
 
-## Build, Smoke Test & Install
+## Build & Install
 
 Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 26.04 LTS packages (`build-essential`, `pkg-config`, `libgtk-3-dev`, `libglib2.0-dev`, `libthunarx-3-dev`; the `thunar` app package itself is optional, and `gvfs` enables `trash:///` and sidebar mounts outside Xfce). Verified against Ubuntu 26.04 LTS packages (`build-essential`, `pkg-config`, `libgtk-3-dev`, `libglib2.0-dev`, `libthunarx-3-dev`; the `thunar` app package itself is optional, and `gvfs` enables `trash:///` and sidebar mounts outside Xfce).
 
 ```bash
 make -j"\$(nproc)" && ./thunar_cpp
-make -j"\$(nproc)" test
-make -j"\$(nproc)" test
-make -j"\$(nproc)" smoke
 sudo make install
 ```
 
@@ -33,7 +30,7 @@ sudo make install
     *   **Three View Modes with Selection Preservation:** Icon View, Details View, and Compact List View with automatic selection restoration when switching views or re-sorting.
     *   **Interactive Details View Columns:** Resizable and clickable column headers (`Name`, `Size`, `Date Modified`, `Date Created`) with GTK sort direction indicators, plus a right-click column header picker to toggle **Type**, **Date Created**, **Permissions**, and **Owner** (persisted via `xfconf`).
     *   **Thunar-Style Type-Ahead Jump-to-File:** Typing printable characters jumps directly to and highlights matching files/folders across Icon, Details, and Compact views (`Backspace` edits prefix, `Esc` or 1.2s timeout resets).
-    *   **Single-Syscall Directory Loader & LRU Cache:** Uses `statx(STATX_BASIC_STATS | STATX_BTIME)` per entry, skips magic-byte sniffing on `/dev`, `/proc`, `/sys` and non-regular files (using `O_RDONLY | O_NONBLOCK | O_NOCTTY` elsewhere), inspects `#!` shebangs (`python3` -> `text/x-python3`, POSIX shells -> `application/x-shellscript`), caches `ctype -> mime` and LRU directory stores (`0`–`50` folders), gates `Date Created` formatting on column visibility, and updates `tumblerd` thumbnails in place.
+    *   **Single-Syscall Directory Loader & LRU Cache:** Uses `statx(STATX_BASIC_STATS | STATX_BTIME)` per entry, skips magic-byte sniffing on `/dev`, `/proc`, `/sys` and non-regular files (using `O_RDONLY | O_NONBLOCK | O_NOCTTY` elsewhere), inspects `#!` shebangs (`python3` -> `text/x-python3`, POSIX shells -> `application/x-shellscript`), caches `ctype -> mime` and LRU directory stores (`0`–`50` folders), gates `Date Created` formatting on column visibility, uses `tumblerd` (`org.freedesktop.thumbnails.Thumbnailer1`, checked via `NameHasOwner` / `ListActivatableNames`) with in-place updates, and falls back to `GdkPixbuf` for `.jpg`/`.jpeg`/`.png` (plus `.svg` when an `svg` loader is registered) when `tumblerd` is unavailable.
     *   **Script Execution Safety:** Double-click/`Enter` opens Python and shell scripts in the default app; executable scripts expose **Execute** as the second context-menu action (honoring `#!` for shell scripts and running `python3`/`python` for Python).
     *   **Undo Stack & File Operations:** 30-level `Ctrl+Z` Undo stack for Copy, Move, and Trash operations, Cairo rubber-band selection, dynamic overflow breadcrumbs (`Ctrl+L`), folder-name window titles, wildcard select/filter (`Ctrl+S`), path-persisted endpoint span selection toggle (`<=>` / `Ctrl+Shift+Space`, also in multi-item context menus), and Trash management.
     *   **X11 / Wayland Window Geometry Guard:** `is_x11_display()` (`GDK_IS_X11_DISPLAY` under `GDK_WINDOWING_X11`) gates `gtk_window_move()` and `gtk_window_get_position()` so Wayland sessions persist size without overwriting saved X11 coordinates; tiled states skip geometry overwrites.

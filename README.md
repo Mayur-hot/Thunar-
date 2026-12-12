@@ -22,14 +22,12 @@ sudo apt update
 sudo apt install -y build-essential pkg-config libgtk-3-dev libglib2.0-dev libthunarx-3-dev
 ```
 
-Optional runtime packages: `gvfs` (`trash:///` and sidebar mounts outside Xfce), `tumbler` (thumbnails), `xfconf` (XFCE settings sync), and archive CLI tools above. The `thunar` binary itself is not required.
+Optional runtime packages: `gvfs` (`trash:///` and sidebar mounts outside Xfce), `tumbler` (thumbnails; without it, `GdkPixbuf` still thumbnails `.jpg`/`.jpeg`/`.png`, plus `.svg` if an SVG loader is installed), `xfconf` (XFCE settings sync), and archive CLI tools above. The `thunar` binary itself is not required.
 
-## Build, Test & Install
+## Build & Install
 
 ```bash
 make -j"\$(nproc)"
-make -j"\$(nproc)" test
-make -j"\$(nproc)" smoke
 sudo make install
 ```
 
