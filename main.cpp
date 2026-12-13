@@ -4,19 +4,6 @@
 #include <iomanip>
 #include <fstream>
 #include <gtk/gtk.h>
-#ifdef GDK_WINDOWING_X11
-#include <gdk/gdkx.h>
-#endif
-
-static bool is_x11_display(GtkWidget* w) {
-#ifdef GDK_WINDOWING_X11
-	GdkDisplay* d = w ? gtk_widget_get_display(w) : gdk_display_get_default();
-	return d && GDK_IS_X11_DISPLAY(d);
-#else
-	(void)w;
-	return false;
-#endif
-}
 #include <gio/gio.h>
 #include <filesystem>
 #include <vector>
@@ -30,7 +17,6 @@ static bool is_x11_display(GtkWidget* w) {
 #include <unordered_map>
 #include <fnmatch.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <pwd.h>
@@ -354,8 +340,6 @@ static void attach_directory_monitor(AppState* app, TabContext* tab, const std::
 	}
 }
 
-void populate_directory(AppState* app, TabContext* tab, const std::string& path);
-TabContext* get_active_tab(AppState* app);
 void create_new_tab(AppState* app, const std::string& path);
 void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, bool permanent);
 
@@ -433,8 +417,7 @@ GIcon* create_file_gicon(const std::string& full_path, const std::string& filena
 	return gicon ? gicon : g_themed_icon_new("text-x-generic");
 }
 
-bool is_executable_or_script(const std::string& path, bool* out_is_script = nullptr) {
-	if (out_is_script) *out_is_script = false;
+bool is_executable_or_script(const std::string& path) {
 	std::error_code ec;
 	if (!fs::is_regular_file(path, ec)) return false;
 	std::string ctype = detect_file_content_type(path, fs::path(path).filename().string());
@@ -866,11 +849,12 @@ static std::pair<time_t, time_t> search_day_bounds(AppState* app) {
 	t0.tm_year = app->search_date_y - 1900;
 	t0.tm_mon = app->search_date_m;
 	t0.tm_mday = app->search_date_d;
-	t0.tm_hour = app->search_date_hour;
-	t0.tm_min = app->search_date_min;
+	t0.tm_hour = 0;
+	t0.tm_min = 0;
+	t0.tm_sec = 0;
 	t0.tm_isdst = -1;
 	time_t start_t = mktime(&t0);
-	return {start_t, start_t + 60};
+	return {start_t, start_t + 86400};
 }
 
 static std::string make_dir_cache_key(AppState* app, const std::string& path) {
@@ -880,7 +864,7 @@ static std::string make_dir_cache_key(AppState* app, const std::string& path) {
 	    << "|" << app->show_thumbnails << "|" << app->search_query
 	    << "|" << app->search_files << "|" << app->search_dirs << "|" << app->pattern_filter
 	    << "|" << app->search_date_mode << "|" << app->search_date_y << "-" << app->search_date_m << "-" << app->search_date_d
-	    << " " << app->search_date_hour << ":" << app->search_date_min << "|" << app->search_date_cmp
+	    << "|" << app->search_date_cmp
 	    << "|" << app->config.col_show_created << "|" << app->config.col_show_perms << "|" << app->config.col_show_owner;
 	return oss.str();
 }
@@ -1607,8 +1591,6 @@ static void sync_search_datetime_now(AppState* app) {
 	app->search_date_y = now_tm.tm_year + 1900;
 	app->search_date_m = now_tm.tm_mon;
 	app->search_date_d = now_tm.tm_mday;
-	app->search_date_hour = now_tm.tm_hour;
-	app->search_date_min = now_tm.tm_min;
 	if (app->search_date_btn) {
 		char b[32];
 		snprintf(b, sizeof(b), "%04d-%02d-%02d", app->search_date_y, app->search_date_m + 1, app->search_date_d);
@@ -1618,17 +1600,12 @@ static void sync_search_datetime_now(AppState* app) {
 		gtk_calendar_select_month(GTK_CALENDAR(app->search_calendar), app->search_date_m, app->search_date_y);
 		gtk_calendar_select_day(GTK_CALENDAR(app->search_calendar), app->search_date_d);
 	}
-	if (app->search_hour_spin) {
-		gtk_spin_button_set_value(GTK_SPIN_BUTTON(app->search_hour_spin), app->search_date_hour);
-	}
-	if (app->search_min_spin) {
-		gtk_spin_button_set_value(GTK_SPIN_BUTTON(app->search_min_spin), app->search_date_min);
-	}
+
 }
 
 void toggle_search_bar(AppState* app, bool show) {
 	if (!app->search_bar) return;
-	gtk_search_bar_set_search_mode(GTK_SEARCH_BAR(app->search_bar), show);
+	gtk_revealer_set_reveal_child(GTK_REVEALER(app->search_bar), show);
 	if (app->search_btn) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->search_btn), show);
 	if (show) {
 		if (app->search_date_mode == 0) sync_search_datetime_now(app);
@@ -1727,7 +1704,6 @@ GtkWidget* add_menu_item(GtkWidget* menu, const char* label, GCallback cb, gpoin
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
 	return item;
 }
-void refresh_sidebar(AppState* app);
 
 bool is_archive_file(const std::string& path);
 void create_symlinks_for_paths(AppState* app, const std::vector<std::string>& paths);
@@ -3390,7 +3366,7 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 	bool shift = (event->state & GDK_SHIFT_MASK) != 0;
 
 	if (event->keyval == GDK_KEY_F3) {
-		bool active = gtk_search_bar_get_search_mode(GTK_SEARCH_BAR(app->search_bar));
+		bool active = gtk_revealer_get_reveal_child(GTK_REVEALER(app->search_bar));
 		toggle_search_bar(app, !active);
 		return TRUE;
 	}
@@ -3587,7 +3563,7 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 		return TRUE;
 	}
 	if ((event->state & GDK_CONTROL_MASK) && (event->keyval == GDK_KEY_f || event->keyval == GDK_KEY_F)) {
-		bool active = gtk_search_bar_get_search_mode(GTK_SEARCH_BAR(app->search_bar));
+		bool active = gtk_revealer_get_reveal_child(GTK_REVEALER(app->search_bar));
 		toggle_search_bar(app, !active);
 		return TRUE;
 	}
@@ -4116,39 +4092,18 @@ int main(int argc, char* argv[]) {
 
 	app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	gtk_window_set_default_size(GTK_WINDOW(app.window), app.config.window_width, app.config.window_height);
-	if (is_x11_display(app.window) && app.config.window_x >= 0 && app.config.window_y >= 0) {
-		gtk_window_move(GTK_WINDOW(app.window), app.config.window_x, app.config.window_y);
-	}
 	if (app.config.window_maximized) {
 		gtk_window_maximize(GTK_WINDOW(app.window));
 	}
 	gtk_window_set_title(GTK_WINDOW(app.window), "Thunar++");
 	gtk_window_set_icon_name(GTK_WINDOW(app.window), "system-file-manager");
 
-	g_signal_connect(app.window, "configure-event", G_CALLBACK((+[](GtkWidget* w, GdkEventConfigure*, gpointer d) -> gboolean {
+	g_signal_connect(app.window, "delete-event", G_CALLBACK((+[](GtkWidget* w, GdkEvent*, gpointer d) -> gboolean {
 		auto* a = static_cast<AppState*>(d);
-		GdkWindow* gw = gtk_widget_get_window(w);
-		GdkWindowState st = gw ? gdk_window_get_state(gw) : static_cast<GdkWindowState>(0);
-		int tiled_mask = GDK_WINDOW_STATE_TILED | GDK_WINDOW_STATE_LEFT_TILED |
-		                 GDK_WINDOW_STATE_RIGHT_TILED | GDK_WINDOW_STATE_TOP_TILED |
-		                 GDK_WINDOW_STATE_BOTTOM_TILED;
-		if (!a->config.window_maximized && (st & tiled_mask) == 0) {
+		a->config.window_maximized = gtk_window_is_maximized(GTK_WINDOW(w));
+		if (!a->config.window_maximized) {
 			gtk_window_get_size(GTK_WINDOW(w), &a->config.window_width, &a->config.window_height);
-			if (is_x11_display(w)) {
-				gtk_window_get_position(GTK_WINDOW(w), &a->config.window_x, &a->config.window_y);
-			}
 		}
-		return FALSE;
-	})), &app);
-
-	g_signal_connect(app.window, "window-state-event", G_CALLBACK((+[](GtkWidget*, GdkEventWindowState* ev, gpointer d) -> gboolean {
-		auto* a = static_cast<AppState*>(d);
-		a->config.window_maximized = (ev->new_window_state & GDK_WINDOW_STATE_MAXIMIZED) != 0;
-		return FALSE;
-	})), &app);
-
-	g_signal_connect(app.window, "delete-event", G_CALLBACK((+[](GtkWidget*, GdkEvent*, gpointer d) -> gboolean {
-		auto* a = static_cast<AppState*>(d);
 		a->config.save_window_state();
 		return FALSE;
 	})), &app);
@@ -4322,11 +4277,12 @@ int main(int argc, char* argv[]) {
 	gtk_widget_set_no_show_all(app.filter_banner, TRUE);
 	gtk_box_pack_start(GTK_BOX(vbox), app.filter_banner, FALSE, FALSE, 0);
 
-	app.search_bar = gtk_search_bar_new();
-	GtkWidget* search_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	app.search_bar = gtk_revealer_new();
+	gtk_revealer_set_transition_type(GTK_REVEALER(app.search_bar), GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN);
+	GtkWidget* search_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	app.search_entry = gtk_search_entry_new();
-	gtk_entry_set_width_chars(GTK_ENTRY(app.search_entry), 10);
-	app.search_recursive_chk = gtk_check_button_new_with_label("Include Subfolders");
+	gtk_entry_set_width_chars(GTK_ENTRY(app.search_entry), 18);
+	app.search_recursive_chk = gtk_check_button_new_with_label("Recursive");
 	g_signal_connect(app.search_recursive_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->search_recursive = gtk_toggle_button_get_active(b);
@@ -4370,8 +4326,6 @@ int main(int argc, char* argv[]) {
 		a->search_date_mode = gtk_combo_box_get_active(cb);
 		bool on = (a->search_date_mode != 0);
 		gtk_widget_set_sensitive(a->search_date_btn, on);
-		if (a->search_hour_spin) gtk_widget_set_sensitive(a->search_hour_spin, on);
-		if (a->search_min_spin) gtk_widget_set_sensitive(a->search_min_spin, on);
 		if (a->search_date_cmp_combo) gtk_widget_set_sensitive(a->search_date_cmp_combo, on);
 		if (TabContext* tab = get_active_tab(a)) populate_directory(a, tab, tab->current_path);
 	})), &app);
@@ -4389,34 +4343,14 @@ int main(int argc, char* argv[]) {
 			if (TabContext* tab = get_active_tab(a)) populate_directory(a, tab, tab->current_path);
 		}
 	})), &app);
-	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_entry, TRUE, TRUE, 0);
-	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_files_chk, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_dirs_chk, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_recursive_chk, FALSE, FALSE, 0);
-	app.search_hour_spin = gtk_spin_button_new_with_range(0, 23, 1);
-	gtk_spin_button_set_value(GTK_SPIN_BUTTON(app.search_hour_spin), app.search_date_hour);
-	gtk_spin_button_set_wrap(GTK_SPIN_BUTTON(app.search_hour_spin), TRUE);
-	gtk_widget_set_tooltip_text(app.search_hour_spin, "Hour (0-23)");
-	gtk_widget_set_sensitive(app.search_hour_spin, FALSE);
-	app.search_min_spin = gtk_spin_button_new_with_range(0, 59, 1);
-	gtk_spin_button_set_value(GTK_SPIN_BUTTON(app.search_min_spin), app.search_date_min);
-	gtk_spin_button_set_wrap(GTK_SPIN_BUTTON(app.search_min_spin), TRUE);
-	gtk_widget_set_tooltip_text(app.search_min_spin, "Minute (0-59)");
-	gtk_widget_set_sensitive(app.search_min_spin, FALSE);
-	g_signal_connect(app.search_hour_spin, "value-changed", G_CALLBACK((+[](GtkSpinButton* sb, gpointer d) {
-		auto* a = static_cast<AppState*>(d);
-		a->search_date_hour = gtk_spin_button_get_value_as_int(sb);
-		if (a->search_date_mode != 0) {
-			if (TabContext* tab = get_active_tab(a)) populate_directory(a, tab, tab->current_path);
-		}
-	})), &app);
-	g_signal_connect(app.search_min_spin, "value-changed", G_CALLBACK((+[](GtkSpinButton* sb, gpointer d) {
-		auto* a = static_cast<AppState*>(d);
-		a->search_date_min = gtk_spin_button_get_value_as_int(sb);
-		if (a->search_date_mode != 0) {
-			if (TabContext* tab = get_active_tab(a)) populate_directory(a, tab, tab->current_path);
-		}
-	})), &app);
+	auto add_search_item = [&](GtkWidget* w) {
+		gtk_box_pack_start(GTK_BOX(search_hbox), w, FALSE, FALSE, 0);
+	};
+	add_search_item(app.search_entry);
+	add_search_item(app.search_files_chk);
+	add_search_item(app.search_dirs_chk);
+	add_search_item(app.search_recursive_chk);
+
 	app.search_date_cmp_combo = gtk_combo_box_text_new();
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.search_date_cmp_combo), "After");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.search_date_cmp_combo), "Before");
@@ -4430,18 +4364,24 @@ int main(int argc, char* argv[]) {
 			if (TabContext* tab = get_active_tab(a)) populate_directory(a, tab, tab->current_path);
 		}
 	})), &app);
-	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_date_combo, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_date_cmp_combo, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_date_btn, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_hour_spin, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(search_hbox), gtk_label_new(":"), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(search_hbox), app.search_min_spin, FALSE, FALSE, 0);
+	add_search_item(app.search_date_combo);
+	add_search_item(app.search_date_cmp_combo);
+	add_search_item(app.search_date_btn);
+	gtk_widget_set_halign(search_hbox, GTK_ALIGN_CENTER);
+	gtk_widget_set_hexpand(search_hbox, FALSE);
+	gtk_widget_set_margin_start(search_hbox, 8);
+	gtk_widget_set_margin_end(search_hbox, 8);
+	gtk_widget_set_margin_top(search_hbox, 4);
+	gtk_widget_set_margin_bottom(search_hbox, 4);
 	GtkWidget* search_scroll = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(search_scroll), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
 	gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(search_scroll), 120);
 	gtk_container_add(GTK_CONTAINER(search_scroll), search_hbox);
-	gtk_container_add(GTK_CONTAINER(app.search_bar), search_scroll);
-	gtk_search_bar_connect_entry(GTK_SEARCH_BAR(app.search_bar), GTK_ENTRY(app.search_entry));
+
+	GtkWidget* search_wrap = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_box_pack_start(GTK_BOX(search_wrap), search_scroll, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(search_wrap), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 0);
+	gtk_container_add(GTK_CONTAINER(app.search_bar), search_wrap);
 	gtk_box_pack_start(GTK_BOX(vbox), app.search_bar, FALSE, FALSE, 0);
 
 	GtkWidget* paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
@@ -4544,7 +4484,7 @@ int main(int argc, char* argv[]) {
 	g_signal_connect(app.search_btn, "toggled", G_CALLBACK((+[](GtkToggleButton* btn, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		bool active = gtk_toggle_button_get_active(btn);
-		if (gtk_search_bar_get_search_mode(GTK_SEARCH_BAR(a->search_bar)) != active)
+		if (gtk_revealer_get_reveal_child(GTK_REVEALER(a->search_bar)) != active)
 			toggle_search_bar(a, active);
 	})), &app);
 

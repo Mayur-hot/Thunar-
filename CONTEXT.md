@@ -6,14 +6,13 @@
 
 ## Build & Install
 
-Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 26.04 LTS packages (`build-essential`, `pkg-config`, `libgtk-3-dev`, `libglib2.0-dev`, `libthunarx-3-dev`; the `thunar` app package itself is optional, and `gvfs` enables `trash:///` and sidebar mounts outside Xfce). Verified against Ubuntu 26.04 LTS packages (`build-essential`, `pkg-config`, `libgtk-3-dev`, `libglib2.0-dev`, `libthunarx-3-dev`; the `thunar` app package itself is optional, and `gvfs` enables `trash:///` and sidebar mounts outside Xfce).
+Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 26.04 LTS packages (`build-essential`, `pkg-config`, `libgtk-3-dev`, `libglib2.0-dev`, `libthunarx-3-dev`; the `thunar` app package itself is optional, and `gvfs` enables `trash:///` and sidebar mounts outside Xfce).
 
 ```bash
 make -j"\$(nproc)" && ./thunar_cpp
-sudo make install
 ```
 
-`Makefile` compiles each `*.cpp` to an `.o` object file (tracking `*.hpp` headers), links `thunar_cpp` with `gtk+-3.0`, `gio-2.0`, `gmodule-2.0`, `thunarx-3`, and `-pthread`, and supports `PREFIX` / `DESTDIR` for `install` and `uninstall`.
+`Makefile` compiles each `*.cpp` to an `.o` object file (tracking `*.hpp` headers), links `thunar_cpp` with `gtk+-3.0`, `gio-2.0`, `gmodule-2.0`, `thunarx-3`, and `-pthread`.
 
 ---
 
@@ -26,16 +25,14 @@ sudo make install
     *   **CLI & Single-Instance Tabs:** Supports `-h`/`--help`, `-V`/`--version`, `-n`/`--new-window`, and `--`. Reuses an open session as tabs by default via `GApplication`; passing a file path opens its parent folder and selects the file.
     *   **Multi-Tab & Dual-Pane Split View:** Detachable/reorderable tabs (`Ctrl+T`, `Ctrl+W`), split-pane mode (`F4`), and cross-pane Copy (`F5`) / Move (`F6`).
     *   **Customizable Toolbar Layout:** Right-click **Settings** to reorder toolbar items (`Move Up`, `Move Down`, `Default`), persisted in `xfconf` (`/misc-toolbar-layout` on channel `thunar`; default `back,fwd,up,new_tab,new_win,split,path,search,arrange,view,settings,sel_span,hidden`).
-    *   **Search Bar with Date/Time Filter:** Text/glob filter, `Files`/`Folders`/`Include Subfolders`, plus `All Date`/`Modified`/`Created`, `After`/`Before`/`Exact`, calendar popover, and `HH:MM` spin buttons (lazy-synced to local time when opening `Ctrl+F` / `F3`).
+    *   **Search Bar with Date/Time Filter:** Single-row centered `GtkRevealer` bar with text/glob filter, `Files`/`Folders`/`Recursive`, plus `All Date`/`Modified`/`Created`, `After`/`Before`/`Exact`, and calendar popover (lazy-synced to local date when opening `Ctrl+F` / `F3`).
     *   **Three View Modes with Selection Preservation:** Icon View, Details View, and Compact List View with automatic selection restoration when switching views or re-sorting.
     *   **Interactive Details View Columns:** Resizable and clickable column headers (`Name`, `Size`, `Date Modified`, `Date Created`) with GTK sort direction indicators, plus a right-click column header picker to toggle **Type**, **Date Created**, **Permissions**, and **Owner** (persisted via `xfconf`).
     *   **Thunar-Style Type-Ahead Jump-to-File:** Typing printable characters jumps directly to and highlights matching files/folders across Icon, Details, and Compact views (`Backspace` edits prefix, `Esc` or 1.2s timeout resets).
     *   **Single-Syscall Directory Loader & LRU Cache:** Uses `statx(STATX_BASIC_STATS | STATX_BTIME)` per entry, skips magic-byte sniffing on `/dev`, `/proc`, `/sys` and non-regular files (using `O_RDONLY | O_NONBLOCK | O_NOCTTY` elsewhere), inspects `#!` shebangs (`python3` -> `text/x-python3`, POSIX shells -> `application/x-shellscript`), caches `ctype -> mime` and LRU directory stores (`0`–`50` folders), gates `Date Created` formatting on column visibility, uses `tumblerd` (`org.freedesktop.thumbnails.Thumbnailer1`, checked via `NameHasOwner` / `ListActivatableNames`) with in-place updates, and falls back to `GdkPixbuf` for `.jpg`/`.jpeg`/`.png` (plus `.svg` when an `svg` loader is registered) when `tumblerd` is unavailable.
     *   **Script Execution Safety:** Double-click/`Enter` opens Python and shell scripts in the default app; executable scripts expose **Execute** as the second context-menu action (honoring `#!` for shell scripts and running `python3`/`python` for Python).
     *   **Undo Stack & File Operations:** 30-level `Ctrl+Z` Undo stack for Copy, Move, and Trash operations, Cairo rubber-band selection, dynamic overflow breadcrumbs (`Ctrl+L`), folder-name window titles, wildcard select/filter (`Ctrl+S`), path-persisted endpoint span selection toggle (`<=>` / `Ctrl+Shift+Space`, also in multi-item context menus), and Trash management.
-    *   **X11 / Wayland Window Geometry Guard:** `is_x11_display()` (`GDK_IS_X11_DISPLAY` under `GDK_WINDOWING_X11`) gates `gtk_window_move()` and `gtk_window_get_position()` so Wayland sessions persist size without overwriting saved X11 coordinates; tiled states skip geometry overwrites.
-    *   **X11 / Wayland Window Geometry Guard:** `is_x11_display()` (`GDK_IS_X11_DISPLAY` under `GDK_WINDOWING_X11`) gates `gtk_window_move()` and `gtk_window_get_position()` so Wayland sessions persist size without overwriting saved X11 coordinates; tiled states skip geometry overwrites.
-    *   **Deterministic Resource Cleanup:** `TabContext` destroy notifiers, `GFileMonitor` cancellation, `GVolumeMonitor` unrefs, and timer cleanup on window close.
+            *   **Deterministic Resource Cleanup:** `TabContext` destroy notifiers, `GFileMonitor` cancellation, `GVolumeMonitor` unrefs, and timer cleanup on window close.
 
 *   **`context_menu.cpp` (Context Menu, Symlinks & Archives):**
     *   Builds item and background menus (`show_context_menu`), creates relative/named symlinks (`Ctrl+M`), dispatches archive extraction (`unzip`, `7z`, `unrar`, `tar`) and compression, and watches archive child exit codes via `g_child_watch_add`.

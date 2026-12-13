@@ -9,8 +9,8 @@
 #include <gtk/gtk.h>
 #include <gio/gio.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <fcntl.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <pwd.h>
 #include <grp.h>

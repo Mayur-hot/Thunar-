@@ -43,8 +43,6 @@ struct ThunarConfig {
 	std::string view_mode = "icon";
 	int window_width = 1024;
 	int window_height = 650;
-	int window_x = -1;
-	int window_y = -1;
 	bool window_maximized = false;
 	int separator_position = 200;
 	int dir_cache_max = 5;
@@ -187,8 +185,6 @@ struct ThunarConfig {
 			try { if (auto v = get_p("/last-window-height"); !v.empty()) window_height = std::max(300, std::stoi(v)); } catch (...) {}
 			if (auto v = get_p("/last-window-maximized"); !v.empty()) window_maximized = (v == "true");
 			try { if (auto v = get_p("/last-separator-position"); !v.empty()) separator_position = std::max(100, std::stoi(v)); } catch (...) {}
-			try { if (auto v = get_p("/last-window-x"); !v.empty()) window_x = std::stoi(v); } catch (...) {}
-			try { if (auto v = get_p("/last-window-y"); !v.empty()) window_y = std::stoi(v); } catch (...) {}
 			try { if (auto v = get_p("/misc-dir-cache-max"); !v.empty()) dir_cache_max = std::clamp(std::stoi(v), 0, 50); } catch (...) {}
 			if (auto v = get_p("/misc-debug-copy-throttle"); !v.empty()) debug_copy_throttle = (v == "true");
 			try { if (auto v = get_p("/misc-debug-copy-kbps"); !v.empty()) debug_copy_kbps = std::clamp(std::stoi(v), 1, 1024); } catch (...) {}
@@ -230,8 +226,6 @@ struct ThunarConfig {
 		set_xfconf_bool("/last-window-maximized", window_maximized);
 		set_xfconf_int("/last-separator-position", separator_position);
 		set_xfconf_string("/last-view", thunar_v);
-		if (window_x >= 0) set_xfconf_int("/last-window-x", window_x);
-		if (window_y >= 0) set_xfconf_int("/last-window-y", window_y);
 	}
 
 	void save() const {

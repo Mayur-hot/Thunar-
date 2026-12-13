@@ -7,10 +7,10 @@ Fast, lightweight **C++17 / GTK3 / GIO** file manager built as a modern replacem
 * **Tabs & split view:** Reorderable/detachable tabs (`Ctrl+T`, `Ctrl+W`), dual-pane split (`F4`), and cross-pane Copy (`F5`) / Move (`F6`).
 * **Three views:** Icon, Details (resizable/sortable columns + right-click picker for Type, Date Created, Permissions, Owner), and Compact List with selection preservation.
 * **Navigation & selection:** Overflow breadcrumbs (`Ctrl+L`), type-ahead jump, rubber-band drag, wildcard select (`Ctrl+S`) / filter, and path-persisted endpoint span toggle (**`<=>`** / `Ctrl+Shift+Space`, also in multi-item context menus).
-* **Search:** Name/glob + `Files`/`Folders`/`Include Subfolders` + Modified/Created date & `HH:MM` filters.
+* **Search:** Name/glob + `Files`/`Folders`/`Recursive` + Modified/Created date filters.
 * **File operations:** Threaded Copy/Move queue with Pause/Resume/Cancel, ETA, conflict prompts, 30-level `Ctrl+Z` Undo (Copy/Move/Trash), two-phase Bulk Rename (`F2` on multi-select), and async Properties sizing.
 * **Plugins & archive fallbacks:** Auto-detects `thunarx-3` `extensionsdir` via `pkg-config` (with multi-arch fallbacks). When no archive plugin is loaded, exposes **Create Archive...**, **Extract Here**, and **Extract To...** gated on installed CLI tools (`zip`, `unzip`, `tar`, `gzip`/`gunzip`, `bzip2`/`bunzip2`, `xz`, `7z`, `rar`/`unrar`).
-* **Config & desktop behavior:** Uses `xfconf` when available and falls back to `~/.config/thunar-cpp/settings.ini`. Guards X11 window positioning on Wayland and avoids overwriting normal geometry while tiled.
+* **Config & desktop behavior:** Uses `xfconf` when available and falls back to `~/.config/thunar-cpp/settings.ini`. Delegates window placement and edge-tiling natively to the window manager.
 
 ## Requirements
 
@@ -28,10 +28,7 @@ Optional runtime packages: `gvfs` (`trash:///` and sidebar mounts outside Xfce),
 
 ```bash
 make -j"\$(nproc)"
-sudo make install
 ```
-
-`Makefile` supports `PREFIX` and `DESTDIR` for `install` and `uninstall`.
 
 ## Key Shortcuts
 

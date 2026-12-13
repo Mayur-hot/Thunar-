@@ -9,7 +9,7 @@ GtkWidget* add_menu_item(GtkWidget* menu, const char* label, GCallback cb, gpoin
 bool should_show_menu_icons();
 bool is_supported_image(const std::string& ext);
 std::string detect_file_content_type(const std::string& full_path, const std::string& filename, bool check_magic = true);
-bool is_executable_or_script(const std::string& path, bool* out_is_script = nullptr);
+bool is_executable_or_script(const std::string& path);
 std::string get_default_app_label_for_file(const std::string& path);
 void execute_local_program(const std::string& path);
 void launch_local_file_uri(const std::string& path);

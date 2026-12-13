@@ -91,10 +91,6 @@ struct AppState {
 	int search_date_y = 0;
 	int search_date_m = 0;
 	int search_date_d = 0;
-	GtkWidget* search_hour_spin = nullptr;
-	GtkWidget* search_min_spin = nullptr;
-	int search_date_hour = 0;
-	int search_date_min = 0;
 	GtkWidget* search_date_cmp_combo = nullptr;
 	int search_date_cmp = 0;
 	std::vector<std::string> clipboard_paths;
