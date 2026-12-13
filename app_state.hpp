@@ -56,6 +56,20 @@ struct AppState {
 	GtkWidget* view_radio_details = nullptr;
 	GtkWidget* view_radio_compact = nullptr;
 	bool syncing_view_ui = false;
+	bool desktop_mode = false;
+	std::string desktop_wallpaper;
+	std::string desktop_wp_mode = "fit"; // "center", "stretch", "fit"
+	std::string desktop_align = "left";
+	std::string desktop_dir;
+	bool desktop_show_computer = true;
+	bool desktop_show_user = true;
+	bool desktop_show_trash = true;
+	bool desktop_show_mounted = true;
+	bool desktop_show_unmounted = false;
+	int desktop_wp_w = 0;
+	int desktop_wp_h = 0;
+	GdkPixbuf* desktop_wp_raw = nullptr;
+	GdkPixbuf* desktop_wp_scaled = nullptr;
 	GtkWidget* statusbar = nullptr;
 	GtkWidget* sidebar_list = nullptr;
 	GtkWidget* trash_icon_widget = nullptr;

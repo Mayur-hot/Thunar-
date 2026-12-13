@@ -34,6 +34,7 @@ make -j"\$(nproc)"
 
 | Shortcut | Action |
 | :--- | :--- |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Switch to Icon / Details / Compact view |
 | `Ctrl+T` / `Ctrl+W` | New / close tab |
 | `F4` | Toggle split view |
 | `F5` / `F6` | Copy / move to other pane |

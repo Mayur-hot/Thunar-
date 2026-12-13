@@ -9,10 +9,10 @@
 Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 26.04 LTS packages (`build-essential`, `pkg-config`, `libgtk-3-dev`, `libglib2.0-dev`, `libthunarx-3-dev`; the `thunar` app package itself is optional, and `gvfs` enables `trash:///` and sidebar mounts outside Xfce).
 
 ```bash
-make -j"\$(nproc)" && ./thunar_cpp_1.0.4
+make -j"\$(nproc)" && ./thunar_cpp_1.05
 ```
 
-`Makefile` compiles each `*.cpp` to an `.o` object file (tracking `*.hpp` headers), links `thunar_cpp_1.0.4` with `gtk+-3.0`, `gio-2.0`, `gmodule-2.0`, `thunarx-3`, and `-pthread`.
+`Makefile` compiles each `*.cpp` to an `.o` object file (tracking `*.hpp` headers), links `thunar_cpp_1.05` with `gtk+-3.0`, `gio-2.0`, `gmodule-2.0`, `thunarx-3`, and `-pthread`.
 
 ---
 
@@ -26,7 +26,7 @@ make -j"\$(nproc)" && ./thunar_cpp_1.0.4
     *   **Multi-Tab & Dual-Pane Split View:** Detachable/reorderable tabs (`Ctrl+T`, `Ctrl+W`), split-pane mode (`F4`), and cross-pane Copy (`F5`) / Move (`F6`).
     *   **Customizable Toolbar Layout:** Right-click **Settings** to reorder toolbar items (`Move Up`, `Move Down`, `Default`), persisted in `xfconf` (`/misc-toolbar-layout` on channel `thunar`; default `back,fwd,up,new_tab,new_win,split,path,search,arrange,view,settings,sel_span,hidden`).
     *   **Search Bar with Date/Time Filter:** Single-row centered `GtkRevealer` bar with text/glob filter, `Files`/`Folders`/`Recursive`, plus `All Date`/`Modified`/`Created`, `After`/`Before`/`Exact`, and calendar popover (lazy-synced to local date when opening `Ctrl+F` / `F3`).
-    *   **Three View Modes with Selection Preservation:** Icon View, Details View, and Compact List View with automatic selection restoration when switching views or re-sorting.
+    *   **Three View Modes with Selection Preservation:** Icon View (`Ctrl+1`), Details View (`Ctrl+2`), and Compact List View (`Ctrl+3`) with automatic selection restoration when switching views or re-sorting.
     *   **Interactive Details View Columns:** Resizable and clickable column headers (`Name`, `Size`, `Date Modified`, `Date Created`) with GTK sort direction indicators, plus a right-click column header picker to toggle **Type**, **Date Created**, **Permissions**, and **Owner** (persisted via `xfconf`).
     *   **Thunar-Style Type-Ahead Jump-to-File:** Typing printable characters jumps directly to and highlights matching files/folders across Icon, Details, and Compact views (`Backspace` edits prefix, `Esc` or 1.2s timeout resets).
     *   **Single-Syscall Directory Loader & LRU Cache:** Uses `statx(STATX_BASIC_STATS | STATX_BTIME)` per entry, skips magic-byte sniffing on `/dev`, `/proc`, `/sys` and non-regular files (using `O_RDONLY | O_NONBLOCK | O_NOCTTY` elsewhere), inspects `#!` shebangs (`python3` -> `text/x-python3`, POSIX shells -> `application/x-shellscript`), caches `ctype -> mime` and LRU directory stores (`0`–`50` folders), gates `Date Created` formatting on column visibility, uses `tumblerd` (`org.freedesktop.thumbnails.Thumbnailer1`, checked via `NameHasOwner` / `ListActivatableNames`) with in-place updates, and falls back to `GdkPixbuf` for `.jpg`/`.jpeg`/`.png` (plus `.svg` when an `svg` loader is registered) when `tumblerd` is unavailable.

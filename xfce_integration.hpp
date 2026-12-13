@@ -36,7 +36,7 @@ inline std::string detect_thunarx_extensions_dir() {
 
 struct ThunarConfig {
 	bool show_hidden = false;
-	bool show_unmounted_volumes = true;
+	bool show_unmounted_volumes = false;
 	bool close_window_on_last_tab = true;
 	bool show_delete_in_context_menu = false;
 	int icon_size = 48;
@@ -150,26 +150,26 @@ struct ThunarConfig {
 	}
 
 	void load() {
-		std::unordered_map<std::string, std::string> props;
-		FILE* pipe = popen("xfconf-query -c thunar -l -v 2>/dev/null", "r");
-		if (pipe) {
-			char buf[512] = {0};
-			while (fgets(buf, sizeof(buf), pipe) != nullptr) {
-				std::string line(buf);
-				while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
-				if (line.empty() || line[0] != '/') continue;
-				size_t sp = line.find_first_of(" \t");
-				if (sp == std::string::npos) continue;
-				std::string key = line.substr(0, sp);
-				size_t val_start = line.find_first_not_of(" \t", sp);
-				std::string val = (val_start == std::string::npos) ? "" : line.substr(val_start);
-				props[std::move(key)] = std::move(val);
-			}
-			pclose(pipe);
-		}
+		std::unordered_map<std::string, std::string> props = read_ini_map();
 
-		if (props.empty()) {
-			props = read_ini_map();
+		const char* home = std::getenv("HOME");
+		if (home) {
+			fs::path cfg = fs::path(home) / ".config/xfce4/xfconf/xfce-perchannel-xml/thunar.xml";
+			std::ifstream f(cfg);
+			std::string line;
+			while (std::getline(f, line)) {
+				size_t np = line.find("name=\"");
+				size_t vp = line.find("value=\"");
+				if (np == std::string::npos || vp == std::string::npos) continue;
+				np += 6;
+				size_t ne = line.find('"', np);
+				vp += 7;
+				size_t ve = line.find('"', vp);
+				if (ne == std::string::npos || ve == std::string::npos) continue;
+				std::string key = line.substr(np, ne - np);
+				if (!key.empty() && key[0] != '/') key = "/" + key;
+				if (!props.count(key)) props[key] = line.substr(vp, ve - vp);
+			}
 		}
 
 		if (!props.empty()) {
@@ -195,24 +195,6 @@ struct ThunarConfig {
 			if (auto v = get_p("/last-view"); !v.empty()) {
 				if (v == "ThunarDetailsView") view_mode = "details";
 				else if (v == "ThunarCompactView") view_mode = "compact";
-				else view_mode = "icon";
-			}
-			return;
-		}
-
-		// Fallback to reading thunar.xml directly if xfconfd is unavailable
-		const char* home = std::getenv("HOME");
-		if (!home) return;
-		fs::path cfg = fs::path(home) / ".config/xfce4/xfconf/xfce-perchannel-xml/thunar.xml";
-		if (!fs::exists(cfg)) return;
-		std::ifstream f(cfg);
-		std::string line;
-		while (std::getline(f, line)) {
-			if (line.find("last-show-hidden") != std::string::npos)
-				show_hidden = (line.find("true") != std::string::npos);
-			if (line.find("last-view") != std::string::npos) {
-				if (line.find("ThunarDetailsView") != std::string::npos) view_mode = "details";
-				else if (line.find("ThunarCompactView") != std::string::npos) view_mode = "compact";
 				else view_mode = "icon";
 			}
 		}
