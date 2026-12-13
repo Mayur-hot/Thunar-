@@ -5,7 +5,7 @@ A lightweight, native C++17 / GTK3 file manager and desktop icon manager inspire
 ## Features
 
 * **Desktop Mode (`-d` / `--desktop`):**
-  * Turns `~/Desktop` into a full desktop icon layer (`GDK_WINDOW_TYPE_HINT_DESKTOP`) with direct Cairo wallpaper rendering across all views.
+  * Turns `~/Desktop` into a full desktop icon layer (`GDK_WINDOW_TYPE_HINT_DESKTOP`) with cached Cairo surface wallpaper rendering across all views.
   * **Desktop Icons Submenu:** Switch between **Left Side (Windows Style)**, **Top Side (KDE Style)**, and **Right Side** icon placement, plus toggle **Computer**, **User Directory**, **Trash**, **Mounted Volumes**, and **Unmounted Volumes**.
   * **Desktop Properties Dialog:**
     * *Backgrounds:* Browse `/usr/share/backgrounds` (or any custom image) with **Center**, **Stretch**, and **Fit** display styles.
@@ -39,7 +39,7 @@ sudo apt install -y build-essential pkg-config libgtk-3-dev libglib2.0-dev libth
 
 ```bash
 # Build stripped binary (thunar_cpp_1.05)
-make -j"\$(nproc)"
+make -j"$(nproc)"
 
 # Run File Manager
 ./thunar_cpp_1.05
@@ -89,7 +89,7 @@ make clean
 
 * `main.cpp` — Application lifecycle, window/desktop initialization, directory loading, view modes, zoom, search bar, and keyboard shortcuts.
 * `context_menu.cpp` — File, folder, virtual desktop item (`Computer`, `Trash`), and background context menus (`Sort By`, `Desktop Icons`, `Desktop Properties`).
-* `win7_theme.hpp` — Optional Windows 7 (Aero) / System Default GTK3 theme switcher.
+* `win7_theme.hpp` — Windows 7 (Aero Light / Aero Dark) and System Default GTK3 theme engine.
 * `desktop_props.hpp` — 3-tab **Desktop Properties** dialog (`General Settings`, `Backgrounds`, and `Display` with 10-second resolution confirmation).
 * `properties.cpp` — Single and multi-file Properties dialog (permissions, ownership, disk usage, emblems).
 * `app_state.hpp` — Shared application, tab, cache, and desktop state definitions.
