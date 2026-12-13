@@ -4037,7 +4037,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.3"
+#define THUNAR_CPP_VERSION "1.0.4"
 
 int main(int argc, char* argv[]) {
 	std::vector<std::string> cli_paths;

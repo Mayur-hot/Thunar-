@@ -9,10 +9,10 @@
 Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 26.04 LTS packages (`build-essential`, `pkg-config`, `libgtk-3-dev`, `libglib2.0-dev`, `libthunarx-3-dev`; the `thunar` app package itself is optional, and `gvfs` enables `trash:///` and sidebar mounts outside Xfce).
 
 ```bash
-make -j"\$(nproc)" && ./thunar_cpp
+make -j"\$(nproc)" && ./thunar_cpp_1.0.4
 ```
 
-`Makefile` compiles each `*.cpp` to an `.o` object file (tracking `*.hpp` headers), links `thunar_cpp` with `gtk+-3.0`, `gio-2.0`, `gmodule-2.0`, `thunarx-3`, and `-pthread`.
+`Makefile` compiles each `*.cpp` to an `.o` object file (tracking `*.hpp` headers), links `thunar_cpp_1.0.4` with `gtk+-3.0`, `gio-2.0`, `gmodule-2.0`, `thunarx-3`, and `-pthread`.
 
 ---
 

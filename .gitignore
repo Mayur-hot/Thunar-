@@ -1,2 +1,3 @@
 *.o
 thunar_cpp
+thunar_cpp_*

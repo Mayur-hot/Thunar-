@@ -6,7 +6,7 @@ CXXFLAGS ?= -O2
 override CXXFLAGS += -Wall -Wextra -std=c++17 -pthread -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables $(if $(THUNARX_EXTDIR),-DTHUNARX_EXTENSIONS_DIR=\"$(THUNARX_EXTDIR)\",) $(shell pkg-config --cflags $(PKGS))
 override LDFLAGS += -pthread -Wl,--gc-sections $(shell pkg-config --libs $(PKGS))
 
-TARGET := thunar_cpp
+TARGET := thunar_cpp_1.0.4
 SRC := $(wildcard *.cpp)
 OBJ := $(SRC:.cpp=.o)
 HEADERS := $(wildcard *.hpp)
