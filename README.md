@@ -14,7 +14,7 @@ A lightweight, native C++17 / GTK3 file manager and desktop icon manager inspire
 * **Views, Sorting & Tabs:**
   * **Icon View (`Ctrl+1`)**, **Details View (`Ctrl+2`)**, and **Compact List View (`Ctrl+3`)** with selection preservation and unified icon zoom (`Ctrl++`, `Ctrl+-`, `Ctrl+0`, `Ctrl+Scroll`).
   * **Sort By** context menu (**Name**, **Size**, **Date Modified**, **Date Created**, **Ascending Order**) in both File Manager and Desktop mode.
-  * Multi-tab browsing, split dual-pane view (`F3`), breadcrumb/editable path bar (`Ctrl+L`), and Places/Devices/Network sidebar.
+  * Multi-tab browsing, split dual-pane view (`Split View button`), breadcrumb/editable path bar (`Ctrl+L`), and Places/Devices/Network sidebar.
 * **Search & Pattern Selection:**
   * Single-row centered search bar (`Ctrl+F`) with glob/substring matching, `Files` / `Folders` / `Recursive` toggles, and `Modified` / `Created` date filters (`After`, `Before`, `Exact`).
   * Select by Pattern (`Ctrl+S`) and Filter by Pattern (`Ctrl+K`).
@@ -77,7 +77,7 @@ make clean
 | `Ctrl+F` | Toggle centered search & date filter bar |
 | `Ctrl+L` / `Alt+D` | Focus editable path bar |
 | `Ctrl+T` / `Ctrl+W` | New tab / Close current tab |
-| `F3` | Toggle dual-pane split view |
+| `Split View button` | Toggle dual-pane split view |
 | `F2` | Rename file (or open Bulk Rename when multiple items are selected) |
 | `Ctrl+H` | Toggle hidden files |
 | `Ctrl+Z` | Undo last move, rename, or trash operation |
