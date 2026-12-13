@@ -60,6 +60,7 @@ struct AppState {
 	std::string desktop_wallpaper;
 	std::string desktop_wp_mode = "fit"; // "center", "stretch", "fit"
 	std::string desktop_align = "left";
+	std::string desktop_theme = "system";
 	std::string desktop_dir;
 	bool desktop_show_computer = true;
 	bool desktop_show_user = true;

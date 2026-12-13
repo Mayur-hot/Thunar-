@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <functional>
 #include "app_state.hpp"
+#include "win7_theme.hpp"
 
 namespace fs = std::filesystem;
 
@@ -233,7 +234,37 @@ inline void show_desktop_properties_dialog(GtkWindow* parent, AppState* app) {
 	add_icon_toggle("Mounted Volumes", &app->desktop_show_mounted);
 	add_icon_toggle("Unmounted Volumes", &app->desktop_show_unmounted);
 
-	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), gen_vbox, gtk_label_new("General Settings"));
+	gtk_box_pack_start(GTK_BOX(gen_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 8);
+
+	GtkWidget* thm_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	GtkWidget* thm_lbl = gtk_label_new(nullptr);
+	gtk_label_set_markup(GTK_LABEL(thm_lbl), "<b>Theme:</b>");
+	gtk_widget_set_halign(thm_lbl, GTK_ALIGN_START);
+
+	GtkWidget* thm_combo = gtk_combo_box_text_new();
+	const auto& themes = get_classic_themes();
+	int active_idx = static_cast<int>(themes.size()) - 1;
+	for (size_t i = 0; i < themes.size(); ++i) {
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(thm_combo), themes[i].label);
+		if (app->desktop_theme == themes[i].id) active_idx = static_cast<int>(i);
+	}
+	gtk_combo_box_set_active(GTK_COMBO_BOX(thm_combo), active_idx);
+
+	g_signal_connect(thm_combo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		int idx = gtk_combo_box_get_active(cb);
+		const auto& list = get_classic_themes();
+		if (idx >= 0 && idx < static_cast<int>(list.size())) {
+			a->desktop_theme = list[idx].id;
+			apply_win7_or_system_theme(a->desktop_theme, a->desktop_mode);
+			persist_desktop_prefs_and_refresh(a);
+		}
+	}), app);
+
+	gtk_box_pack_start(GTK_BOX(thm_hbox), thm_lbl, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(thm_hbox), thm_combo, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(gen_vbox), thm_hbox, FALSE, FALSE, 0);
+
 
 	// Tab 2: Backgrounds (/usr/share/backgrounds + Center / Stretch / Fit)
 	GtkWidget* bg_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -354,7 +385,6 @@ inline void show_desktop_properties_dialog(GtkWindow* parent, AppState* app) {
 	gtk_box_pack_end(GTK_BOX(bg_ctrl_hbox), browse_wp_btn, FALSE, FALSE, 0);
 
 	gtk_box_pack_start(GTK_BOX(bg_vbox), bg_ctrl_hbox, FALSE, FALSE, 4);
-	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), bg_vbox, gtk_label_new("Backgrounds"));
 
 	// Tab 3: Display (Resolution & DPI)
 	GtkWidget* disp_grid = gtk_grid_new();
@@ -455,7 +485,9 @@ inline void show_desktop_properties_dialog(GtkWindow* parent, AppState* app) {
 	gtk_grid_attach(GTK_GRID(disp_grid), dpi_spin, 1, 2, 1, 1);
 	gtk_grid_attach(GTK_GRID(disp_grid), apply_disp_btn, 1, 3, 1, 1);
 
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), bg_vbox, gtk_label_new("Backgrounds"));
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), disp_grid, gtk_label_new("Display"));
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), gen_vbox, gtk_label_new("General Settings"));
 
 	// Bottom Close button
 	GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);

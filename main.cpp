@@ -27,6 +27,7 @@
 namespace fs = std::filesystem;
 
 #include "app_state.hpp"
+#include "win7_theme.hpp"
 
 GIcon* create_file_gicon(const std::string& full_path, const std::string& filename);
 
@@ -2738,6 +2739,7 @@ static void save_desktop_prefs(AppState* app) {
 	out << "wallpaper=" << app->desktop_wallpaper << "\n";
 	out << "wp_mode=" << app->desktop_wp_mode << "\n";
 	out << "align=" << app->desktop_align << "\n";
+	out << "theme=" << app->desktop_theme << "\n";
 	out << "show_computer=" << (app->desktop_show_computer ? "true" : "false") << "\n";
 	out << "show_user=" << (app->desktop_show_user ? "true" : "false") << "\n";
 	out << "show_trash=" << (app->desktop_show_trash ? "true" : "false") << "\n";
@@ -2760,6 +2762,9 @@ void load_desktop_prefs(AppState* app) {
 		} else if (line.rfind("align=", 0) == 0) {
 			std::string al = line.substr(6);
 			if (al == "left" || al == "top" || al == "right") app->desktop_align = al;
+		} else if (line.rfind("theme=", 0) == 0) {
+			std::string th = line.substr(6);
+			if (th == "win7" || th == "win7_dark" || th == "system") app->desktop_theme = th;
 		} else if (line.rfind("show_computer=", 0) == 0) {
 			app->desktop_show_computer = (line.substr(14) == "true");
 		} else if (line.rfind("show_user=", 0) == 0) {
@@ -4905,6 +4910,7 @@ int main(int argc, char* argv[]) {
 		}
 	}
 
+	apply_win7_or_system_theme(app.desktop_theme, app.desktop_mode);
 	gtk_widget_show_all(app.window);
 	if (app.desktop_mode) {
 		GtkCssProvider* dcss = gtk_css_provider_new();

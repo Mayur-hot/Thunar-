@@ -8,9 +8,9 @@ A lightweight, native C++17 / GTK3 file manager and desktop icon manager inspire
   * Turns `~/Desktop` into a full desktop icon layer (`GDK_WINDOW_TYPE_HINT_DESKTOP`) with direct Cairo wallpaper rendering across all views.
   * **Desktop Icons Submenu:** Switch between **Left Side (Windows Style)**, **Top Side (KDE Style)**, and **Right Side** icon placement, plus toggle **Computer**, **User Directory**, **Trash**, **Mounted Volumes**, and **Unmounted Volumes**.
   * **Desktop Properties Dialog:**
-    * *General Settings:* Show/hide desktop icons (`Computer`, `User Directory`, `Trash`, `Mounted Volumes`, `Unmounted Volumes`).
     * *Backgrounds:* Browse `/usr/share/backgrounds` (or any custom image) with **Center**, **Stretch**, and **Fit** display styles.
     * *Display:* Change monitor resolution (`xrandr`) with a **10-second confirmation & auto-revert** prompt and adjust UI/Font DPI.
+    * *General Settings:* Show/hide desktop icons (`Computer`, `User Directory`, `Trash`, `Mounted Volumes`, `Unmounted Volumes`) and switch themes (**Windows 7 Aero Light**, **Windows 7 Aero Dark**, or **System Default**).
 * **Views, Sorting & Tabs:**
   * **Icon View (`Ctrl+1`)**, **Details View (`Ctrl+2`)**, and **Compact List View (`Ctrl+3`)** with selection preservation and unified icon zoom (`Ctrl++`, `Ctrl+-`, `Ctrl+0`, `Ctrl+Scroll`).
   * **Sort By** context menu (**Name**, **Size**, **Date Modified**, **Date Created**, **Ascending Order**) in both File Manager and Desktop mode.
@@ -89,6 +89,7 @@ make clean
 
 * `main.cpp` — Application lifecycle, window/desktop initialization, directory loading, view modes, zoom, search bar, and keyboard shortcuts.
 * `context_menu.cpp` — File, folder, virtual desktop item (`Computer`, `Trash`), and background context menus (`Sort By`, `Desktop Icons`, `Desktop Properties`).
+* `win7_theme.hpp` — Optional Windows 7 (Aero) / System Default GTK3 theme switcher.
 * `desktop_props.hpp` — 3-tab **Desktop Properties** dialog (`General Settings`, `Backgrounds`, and `Display` with 10-second resolution confirmation).
 * `properties.cpp` — Single and multi-file Properties dialog (permissions, ownership, disk usage, emblems).
 * `app_state.hpp` — Shared application, tab, cache, and desktop state definitions.
