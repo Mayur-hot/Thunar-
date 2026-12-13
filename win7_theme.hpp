@@ -159,6 +159,7 @@ inline void apply_win7_or_system_theme(const std::string& theme_id, bool is_desk
 			"linear-gradient(to right, #101822, #182332)",
 			"linear-gradient(to right, #2b415e 0%, #22344d 49%, #1a293d 51%, #23364f 100%)"
 		);
+		css += "menu separator, .menu separator, menuitem separator { background-color: #4f6f99; min-height: 1px; margin: 4px 6px; }";
 	}
 
 	if (css.empty()) {
