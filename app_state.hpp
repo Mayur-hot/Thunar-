@@ -71,6 +71,7 @@ struct AppState {
 	int desktop_wp_h = 0;
 	GdkPixbuf* desktop_wp_raw = nullptr;
 	GdkPixbuf* desktop_wp_scaled = nullptr;
+	cairo_surface_t* desktop_wp_surface = nullptr;
 	GtkWidget* statusbar = nullptr;
 	GtkWidget* sidebar_list = nullptr;
 	GtkWidget* trash_icon_widget = nullptr;
