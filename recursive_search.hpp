@@ -1,5 +1,5 @@
 #pragma once
-#include <gtk/gtk.h>
+#include <glib.h>
 #include <fnmatch.h>
 #include <filesystem>
 #include <vector>

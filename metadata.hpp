@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <climits>
 #include <cctype>
-#include <cstdlib>
 
 inline std::string extract_svg_dim(const std::string& head, const std::string& attr) {
 	size_t pos = 0;

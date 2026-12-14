@@ -3,7 +3,6 @@
 #include <string>
 #include <vector>
 #include <gtk/gtk.h>
-#include "app_state.hpp"
 #include "desktop_props.hpp"
 
 GtkWidget* add_menu_item(GtkWidget* menu, const char* label, GCallback cb, gpointer data, const char* icon_name = nullptr);
@@ -34,7 +33,7 @@ void perform_redo(AppState* app);
 void show_select_by_pattern_dialog(AppState* app);
 void show_filter_by_pattern_dialog(AppState* app);
 void clear_pattern_filter(AppState* app);
-bool can_select_between_endpoints(AppState* app, TabContext* tab);
+bool can_select_between_endpoints(TabContext* tab);
 void select_between_endpoints(AppState* app, TabContext* tab);
 void set_active_view_mode(AppState* app, const std::string& mode);
 void set_sort_mode(AppState* app, SortField field, bool toggle_order);
@@ -156,8 +155,7 @@ static void spawn_archive_cmd(GtkStatusbar* statusbar, guint status_ctx, const s
 	}
 }
 
-void extract_archive_win(GtkWindow* parent, GtkStatusbar* statusbar, guint status_ctx, const std::string& archive_path, const std::string& target_dir) {
-	(void)parent;
+void extract_archive_win(GtkStatusbar* statusbar, guint status_ctx, const std::string& archive_path, const std::string& target_dir) {
 	std::string low = to_lower(fs::path(archive_path).filename().string());
 	std::string q_arc = shell_quote_arg(archive_path);
 	std::string q_dir = shell_quote_arg(target_dir);
@@ -186,8 +184,6 @@ void extract_archive_win(GtkWindow* parent, GtkStatusbar* statusbar, guint statu
 		cmd = has_cli_tool("unrar")
 			? ("unrar x -o+ " + q_arc + " " + q_dir + "/")
 			: ("rar x -o+ " + q_arc + " " + q_dir + "/");
-	} else {
-		cmd = "tar -xf " + q_arc + " -C " + q_dir;
 	}
 
 	std::string fname = fs::path(archive_path).filename().string();
@@ -204,7 +200,7 @@ void show_extract_to_dialog_win(GtkWindow* parent, GtkStatusbar* statusbar, guin
 	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
 		gchar* folder = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
 		if (folder) {
-			extract_archive_win(parent, statusbar, status_ctx, archive_path, folder);
+			extract_archive_win(statusbar, status_ctx, archive_path, folder);
 			g_free(folder);
 		}
 	}
@@ -276,6 +272,7 @@ void show_compress_dialog_win(GtkWindow* parent, GtkStatusbar* statusbar, guint 
 void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<std::string>& filepaths, bool is_background) {
 	if (filepaths.empty()) return;
 	GtkWidget* menu = gtk_menu_new();
+	if (app && app->window) gtk_menu_attach_to_widget(GTK_MENU(menu), app->window, nullptr);
 	g_object_ref_sink(menu);
 	g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkMenuShell* m, gpointer) {
 		g_idle_add(+[](gpointer ptr) -> gboolean {
@@ -445,8 +442,8 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			m->app->clipboard_is_cut = false;
 		})), act, "edit-copy-symbolic");
 
-		if (multi && cur_tab && can_select_between_endpoints(app, cur_tab)) {
-			add_menu_item(menu, "Select Between (<=>) (Ctrl+Shift+Space)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+		if (multi && cur_tab && can_select_between_endpoints(cur_tab)) {
+			add_menu_item(menu, "Select Between (⇄) (Ctrl+Shift+Space)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
 				select_between_endpoints(m->app, get_active_tab(m->app));
 			})), act, "edit-select-all-symbolic");
@@ -490,7 +487,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			if (!multi && is_archive_file(filepaths[0]) && can_extract_archive(filepaths[0])) {
 				add_menu_item(menu, "Extract Here", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 					auto* m = static_cast<MenuActionData*>(d);
-					extract_archive_win(GTK_WINDOW(m->app->window), GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx, m->paths[0], fs::path(m->paths[0]).parent_path().string());
+					extract_archive_win(GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx, m->paths[0], fs::path(m->paths[0]).parent_path().string());
 				})), act, "package-x-generic-symbolic");
 				add_menu_item(menu, "Extract To...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 					auto* m = static_cast<MenuActionData*>(d);
@@ -778,7 +775,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			AppState* ap = m->app;
 			g_idle_add(+[](gpointer ptr) -> gboolean {
 				auto* a = static_cast<AppState*>(ptr);
-				show_desktop_properties_dialog(nullptr, a);
+				show_desktop_properties_dialog(a);
 				return G_SOURCE_REMOVE;
 			}, ap);
 		})), act, "preferences-desktop-wallpaper-symbolic");

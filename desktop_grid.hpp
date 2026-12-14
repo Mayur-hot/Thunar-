@@ -1,0 +1,748 @@
+#pragma once
+#include <gtk/gtk.h>
+#include <gio/gio.h>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+#include <unordered_map>
+#include <unordered_set>
+#include <algorithm>
+#include <cstdlib>
+#include "app_state.hpp"
+
+namespace fs = std::filesystem;
+
+GIcon* create_file_gicon(const std::string& full_path, const std::string& filename);
+void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<std::string>& filepaths, bool is_background);
+void open_new_window_for_path(const std::string& target_dir);
+void launch_local_file_uri(const std::string& path);
+bool mount_unmounted_desktop_uri(AppState* app, const std::string& uri, bool open_after);
+void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, bool permanent);
+
+struct Win7DesktopItem {
+	std::string path;
+	std::string label;
+	bool is_dir = false;
+	GdkPixbuf* pixbuf = nullptr;
+	int col = -1;
+	int row = -1;
+	GtkWidget* event_box = nullptr;
+};
+
+struct Win7DesktopGrid {
+	AppState* app = nullptr;
+	GtkWidget* scroll = nullptr;
+	GtkWidget* fixed = nullptr;
+	std::vector<Win7DesktopItem> items;
+	std::unordered_set<std::string> selected;
+
+	int cell_w = 104;
+	int cell_h = 118;
+	int pad_x = 12;
+	int pad_y = 12;
+	int max_rows = 6;
+	int last_alloc_h = 0;
+
+	bool drop_active = false;
+	bool drop_into_folder = false;
+	int drop_col = -1;
+	int drop_row = -1;
+
+	bool rb_active = false;
+	double rb_x0 = 0, rb_y0 = 0, rb_x1 = 0, rb_y1 = 0;
+
+	static fs::path grid_ini_path() {
+		return ThunarConfig::get_ini_path().parent_path() / "desktop_grid.ini";
+	}
+
+	std::unordered_map<std::string, std::pair<int, int>> load_saved_coords() const {
+		std::unordered_map<std::string, std::pair<int, int>> out;
+		std::ifstream in(grid_ini_path());
+		std::string line;
+		while (std::getline(in, line)) {
+			while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+			size_t t1 = line.find('\t');
+			if (t1 == std::string::npos) continue;
+			size_t t2 = line.find('\t', t1 + 1);
+			if (t2 == std::string::npos) continue;
+			int c = std::atoi(line.substr(0, t1).c_str());
+			int r = std::atoi(line.substr(t1 + 1, t2 - t1 - 1).c_str());
+			std::string p = line.substr(t2 + 1);
+			if (c >= 0 && r >= 0 && !p.empty()) out[p] = {c, r};
+		}
+		return out;
+	}
+
+	void save_coords() const {
+		fs::path p = grid_ini_path();
+		std::error_code ec;
+		fs::create_directories(p.parent_path(), ec);
+		std::ofstream out(p);
+		for (const auto& it : items) {
+			if (it.col >= 0 && it.row >= 0) {
+				out << it.col << "\t" << it.row << "\t" << it.path << "\n";
+			}
+		}
+	}
+
+	void compute_grid_metrics() {
+		int ico = app ? app->config.icon_size : 48;
+		cell_w = std::max(88, ico + 54);
+		cell_h = std::max(96, ico + 68);
+		int h = (scroll ? gtk_widget_get_allocated_height(scroll) : 0);
+		if (h <= 100 && app && app->window) h = gtk_widget_get_allocated_height(app->window);
+		if (h <= 100) {
+			GdkDisplay* disp = gdk_display_get_default();
+			GdkMonitor* mon = disp ? gdk_display_get_primary_monitor(disp) : nullptr;
+			if (!mon && disp && gdk_display_get_n_monitors(disp) > 0) mon = gdk_display_get_monitor(disp, 0);
+			GdkRectangle wa{0, 0, 1024, 768};
+			if (mon) gdk_monitor_get_workarea(mon, &wa);
+			h = wa.height;
+		}
+		max_rows = std::max(1, (h - pad_y - 18) / cell_h);
+	}
+
+	std::pair<int, int> cell_to_pixel(int col, int row) const {
+		int avail_w = (scroll ? gtk_widget_get_allocated_width(scroll) : 0);
+		if (avail_w <= 100 && app && app->window) avail_w = gtk_widget_get_allocated_width(app->window);
+		if (avail_w <= 100) avail_w = 1024;
+		if (app && app->desktop_align == "right") {
+			return {std::max(pad_x, avail_w - pad_x - (col + 1) * cell_w), pad_y + row * cell_h};
+		}
+		if (app && app->desktop_align == "top") {
+			int max_cols = std::max(1, (avail_w - pad_x * 2) / cell_w);
+			int idx = col * max_rows + row;
+			return {pad_x + (idx % max_cols) * cell_w, pad_y + (idx / max_cols) * cell_h};
+		}
+		return {pad_x + col * cell_w, pad_y + row * cell_h};
+	}
+
+	std::pair<int, int> pixel_to_cell(double px, double py) const {
+		int avail_w = (scroll ? gtk_widget_get_allocated_width(scroll) : 0);
+		if (avail_w <= 100 && app && app->window) avail_w = gtk_widget_get_allocated_width(app->window);
+		if (avail_w <= 100) avail_w = 1024;
+		int r = std::clamp(static_cast<int>((py - pad_y) / cell_h), 0, std::max(0, max_rows - 1));
+		int c = (app && app->desktop_align == "right")
+			? std::max(0, static_cast<int>((avail_w - pad_x - px) / cell_w))
+			: std::max(0, static_cast<int>((px - pad_x) / cell_w));
+		return {c, r};
+	}
+
+	int find_item_at_cell(int col, int row) const {
+		for (size_t i = 0; i < items.size(); ++i) {
+			if (items[i].col == col && items[i].row == row) return static_cast<int>(i);
+		}
+		return -1;
+	}
+
+	std::pair<int, int> next_free_cell(const std::unordered_set<uint64_t>& occupied) const {
+		for (int c = 0; c < 200; ++c) {
+			for (int r = 0; r < max_rows; ++r) {
+				uint64_t k = (static_cast<uint64_t>(static_cast<uint32_t>(c)) << 32) | static_cast<uint32_t>(r);
+				if (!occupied.count(k)) return {c, r};
+			}
+		}
+		return {0, 0};
+	}
+
+	void update_selection_styles() {
+		for (auto& it : items) {
+			if (!it.event_box) continue;
+			GtkStyleContext* sc = gtk_widget_get_style_context(it.event_box);
+			if (selected.count(it.path)) gtk_style_context_add_class(sc, "win7-desk-selected");
+			else gtk_style_context_remove_class(sc, "win7-desk-selected");
+		}
+	}
+
+	void reposition_all_widgets() {
+		if (!fixed) return;
+		compute_grid_metrics();
+		int max_col_used = 0;
+		for (auto& it : items) {
+			if (it.row >= max_rows) it.row = max_rows - 1;
+			max_col_used = std::max(max_col_used, it.col);
+			if (it.event_box) {
+				auto [px, py] = cell_to_pixel(it.col, it.row);
+				gtk_fixed_move(GTK_FIXED(fixed), it.event_box, px, py);
+			}
+		}
+		gtk_widget_set_size_request(fixed, pad_x * 2 + (max_col_used + 1) * cell_w, pad_y * 2 + max_rows * cell_h);
+		gtk_widget_queue_draw(fixed);
+	}
+
+	void clear_items() {
+		if (fixed) {
+			GList* ch = gtk_container_get_children(GTK_CONTAINER(fixed));
+			for (GList* l = ch; l != nullptr; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
+			g_list_free(ch);
+		}
+		for (auto& it : items) {
+			if (it.pixbuf) g_object_unref(it.pixbuf);
+		}
+		items.clear();
+	}
+
+	void reload();
+};
+
+inline Win7DesktopGrid* g_win7_desk = nullptr;
+
+static const GtkTargetEntry win7_desk_dnd_targets[] = {
+	{ const_cast<gchar*>("text/uri-list"), 0, 0 }
+};
+
+inline void win7_desk_trash_with_confirm(AppState* app, const std::vector<std::string>& paths) {
+	if (!app || paths.empty()) return;
+	std::string msg = (paths.size() == 1)
+		? ("Move \"" + fs::path(paths[0]).filename().string() + "\" to Trash?")
+		: ("Move " + std::to_string(paths.size()) + " selected items to Trash?");
+	GtkWidget* dlg = gtk_message_dialog_new(
+		GTK_WINDOW(app->window), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", msg.c_str());
+	gtk_dialog_add_buttons(GTK_DIALOG(dlg), "_Cancel", GTK_RESPONSE_CANCEL, "_Move to Trash", GTK_RESPONSE_ACCEPT, nullptr);
+	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
+	gint res = gtk_dialog_run(GTK_DIALOG(dlg));
+	gtk_widget_destroy(dlg);
+	if (res == GTK_RESPONSE_ACCEPT) {
+		perform_delete_paths(app, paths, false);
+		if (g_win7_desk) g_win7_desk->reload();
+	}
+}
+
+inline void Win7DesktopGrid::reload() {
+	if (!app || !fixed) return;
+	clear_items();
+	compute_grid_metrics();
+
+	GtkIconTheme* theme = gtk_icon_theme_get_default();
+	int ico_sz = app->config.icon_size;
+
+	auto load_ico = [&](GIcon* gi) -> GdkPixbuf* {
+		GdkPixbuf* pb = nullptr;
+		GtkIconInfo* info = gtk_icon_theme_lookup_by_gicon(theme, gi, ico_sz, GTK_ICON_LOOKUP_USE_BUILTIN);
+		if (info) {
+			pb = gtk_icon_info_load_icon(info, nullptr);
+			g_object_unref(info);
+		}
+		g_object_unref(gi);
+		return pb;
+	};
+
+	auto add_entry = [&](const std::string& path, const std::string& label, bool is_dir, GdkPixbuf* pb) {
+		Win7DesktopItem it;
+		it.path = path;
+		it.label = label;
+		it.is_dir = is_dir;
+		it.pixbuf = pb;
+		items.push_back(std::move(it));
+	};
+
+	if (app->desktop_show_computer) {
+		add_entry("/", "Computer", true, load_ico(g_themed_icon_new_with_default_fallbacks("computer")));
+	}
+	if (app->desktop_show_user) {
+		const char* h = std::getenv("HOME");
+		std::string udir = h ? h : "/";
+		std::string uname = fs::path(udir).filename().string();
+		if (uname.empty()) uname = "Home";
+		add_entry(udir, uname, true, load_ico(g_themed_icon_new_with_default_fallbacks("user-home")));
+	}
+	if (app->desktop_show_trash) {
+		bool full = false;
+		if (const char* h = std::getenv("HOME")) {
+			std::error_code ec;
+			fs::path tf = fs::path(h) / ".local/share/Trash/files";
+			if (fs::exists(tf, ec) && fs::is_directory(tf, ec)) {
+				auto dit = fs::directory_iterator(tf, ec);
+				full = (!ec && dit != fs::directory_iterator());
+			}
+		}
+		const char* tico = full ? "user-trash-full" : "user-trash";
+		add_entry("trash:///", "Trash", true, load_ico(g_themed_icon_new_with_default_fallbacks(tico)));
+	}
+	if (app->desktop_show_mounted || app->desktop_show_unmounted) {
+		GVolumeMonitor* vmon = g_volume_monitor_get();
+		GList* vols = g_volume_monitor_get_volumes(vmon);
+		for (GList* vl = vols; vl != nullptr; vl = vl->next) {
+			GVolume* vol = G_VOLUME(vl->data);
+			GMount* mnt = g_volume_get_mount(vol);
+			char* vn = g_volume_get_name(vol);
+			GIcon* vi = g_volume_get_icon(vol);
+			if (mnt && app->desktop_show_mounted) {
+				GFile* rt = g_mount_get_root(mnt);
+				char* mp = g_file_get_path(rt);
+				if (mp) {
+					GIcon* gi = vi ? G_ICON(g_object_ref(vi)) : g_themed_icon_new_with_default_fallbacks("drive-removable-media");
+					add_entry(mp, vn ? vn : "Volume", true, load_ico(gi));
+					g_free(mp);
+				}
+				g_object_unref(rt);
+			} else if (!mnt && app->desktop_show_unmounted && g_volume_can_mount(vol)) {
+				char* vid = g_volume_get_identifier(vol, G_VOLUME_IDENTIFIER_KIND_UUID);
+				if (!vid) vid = g_volume_get_identifier(vol, G_VOLUME_IDENTIFIER_KIND_UNIX_DEVICE);
+				std::string key = (vid && *vid) ? vid : (vn ? vn : "Volume");
+				g_free(vid);
+				GIcon* gi = vi ? G_ICON(g_object_ref(vi)) : g_themed_icon_new_with_default_fallbacks("drive-harddisk");
+				add_entry("unmounted://" + key, std::string(vn ? vn : "Volume") + " (Unmounted)", true, load_ico(gi));
+			}
+			if (mnt) g_object_unref(mnt);
+			if (vi) g_object_unref(vi);
+			g_free(vn);
+		}
+		g_list_free_full(vols, g_object_unref);
+		g_object_unref(vmon);
+	}
+
+	std::error_code ec;
+	if (!app->desktop_dir.empty() && fs::exists(app->desktop_dir, ec) && fs::is_directory(app->desktop_dir, ec)) {
+		std::vector<fs::directory_entry> dentries;
+		for (const auto& de : fs::directory_iterator(app->desktop_dir, fs::directory_options::skip_permission_denied, ec)) {
+			std::string fn = de.path().filename().string();
+			if (!app->config.show_hidden && !fn.empty() && fn[0] == '.') continue;
+			dentries.push_back(de);
+		}
+		std::sort(dentries.begin(), dentries.end(), [](const fs::directory_entry& a, const fs::directory_entry& b) {
+			std::error_code e1, e2;
+			bool da = a.is_directory(e1), db = b.is_directory(e2);
+			if (da != db) return da > db;
+			return a.path().filename().string() < b.path().filename().string();
+		});
+		for (const auto& de : dentries) {
+			std::string fp = de.path().string();
+			std::string fn = de.path().filename().string();
+			bool is_d = de.is_directory(ec);
+			GdkPixbuf* pb = nullptr;
+			if (!is_d && app->show_thumbnails) {
+				std::string ext = de.path().extension().string();
+				std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+				if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".svg" || ext == ".gif" || ext == ".webp") {
+					pb = gdk_pixbuf_new_from_file_at_scale(fp.c_str(), ico_sz, ico_sz, TRUE, nullptr);
+				}
+			}
+			if (!pb) {
+				GIcon* gi = is_d ? g_themed_icon_new("folder") : create_file_gicon(fp, fn);
+				pb = load_ico(gi);
+			}
+			add_entry(fp, fn, is_d, pb);
+		}
+	}
+
+	auto saved = load_saved_coords();
+	auto cell_key = [](int c, int r) -> uint64_t {
+		return (static_cast<uint64_t>(static_cast<uint32_t>(c)) << 32) | static_cast<uint32_t>(r);
+	};
+	std::unordered_set<uint64_t> occupied;
+	for (auto& it : items) {
+		auto sit = saved.find(it.path);
+		if (sit != saved.end()) {
+			int c = sit->second.first;
+			int r = std::min(sit->second.second, max_rows - 1);
+			if (!occupied.count(cell_key(c, r))) {
+				it.col = c;
+				it.row = r;
+				occupied.insert(cell_key(c, r));
+			}
+		}
+	}
+	for (auto& it : items) {
+		if (it.col < 0 || it.row < 0) {
+			auto [fc, fr] = next_free_cell(occupied);
+			it.col = fc;
+			it.row = fr;
+			occupied.insert(cell_key(fc, fr));
+		}
+	}
+	save_coords();
+
+	int max_col_used = 0;
+	for (auto& it : items) {
+		max_col_used = std::max(max_col_used, it.col);
+		GtkWidget* ebox = gtk_event_box_new();
+		gtk_event_box_set_visible_window(GTK_EVENT_BOX(ebox), TRUE);
+		gtk_widget_set_size_request(ebox, cell_w - 6, cell_h - 6);
+		gtk_widget_set_tooltip_text(ebox, it.label.c_str());
+		gtk_style_context_add_class(gtk_widget_get_style_context(ebox), "win7-desk-item");
+
+		GtkWidget* vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+		gtk_container_set_border_width(GTK_CONTAINER(vbox), 4);
+		GtkWidget* img = it.pixbuf ? gtk_image_new_from_pixbuf(it.pixbuf) : gtk_image_new_from_icon_name("text-x-generic", GTK_ICON_SIZE_DIALOG);
+		gtk_widget_set_size_request(img, ico_sz, ico_sz);
+
+		glong ulen = g_utf8_strlen(it.label.c_str(), -1);
+		std::string disp_lbl = it.label;
+		if (ulen > 56) {
+			const gchar* cut = g_utf8_offset_to_pointer(it.label.c_str(), 54);
+			disp_lbl = std::string(it.label.c_str(), cut - it.label.c_str()) + "...";
+		}
+		GtkWidget* lbl = gtk_label_new(disp_lbl.c_str());
+		gtk_label_set_line_wrap(GTK_LABEL(lbl), TRUE);
+		gtk_label_set_line_wrap_mode(GTK_LABEL(lbl), PANGO_WRAP_WORD_CHAR);
+		gtk_label_set_lines(GTK_LABEL(lbl), 4);
+		gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+		gtk_label_set_justify(GTK_LABEL(lbl), GTK_JUSTIFY_CENTER);
+		gtk_label_set_xalign(GTK_LABEL(lbl), 0.5f);
+		gtk_label_set_yalign(GTK_LABEL(lbl), 0.0f);
+		gtk_widget_set_size_request(lbl, cell_w - 14, -1);
+
+		gtk_box_pack_start(GTK_BOX(vbox), img, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(vbox), lbl, TRUE, TRUE, 0);
+		gtk_container_add(GTK_CONTAINER(ebox), vbox);
+
+		g_object_set_data_full(G_OBJECT(ebox), "item_path", g_strdup(it.path.c_str()), g_free);
+		gtk_widget_add_events(ebox, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
+
+		g_signal_connect(ebox, "button-press-event", G_CALLBACK((+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
+			auto* grid = static_cast<Win7DesktopGrid*>(d);
+			const char* p = static_cast<const char*>(g_object_get_data(G_OBJECT(w), "item_path"));
+			if (!p) return FALSE;
+			std::string path(p);
+
+			if (ev->type == GDK_2BUTTON_PRESS && ev->button == 1) {
+				if (path.rfind("unmounted://", 0) == 0) {
+					mount_unmounted_desktop_uri(grid->app, path, true);
+				} else {
+					std::error_code ec;
+					if (path == "trash:///" || fs::is_directory(path, ec)) open_new_window_for_path(path);
+					else launch_local_file_uri(path);
+				}
+				return TRUE;
+			}
+			if (ev->type == GDK_BUTTON_PRESS) {
+				bool ctrl = (ev->state & GDK_CONTROL_MASK) != 0;
+				if (ev->button == 1) {
+					if (ctrl) {
+						if (grid->selected.count(path)) grid->selected.erase(path);
+						else grid->selected.insert(path);
+					} else if (!grid->selected.count(path)) {
+						grid->selected.clear();
+						grid->selected.insert(path);
+					}
+					grid->update_selection_styles();
+					return FALSE;
+				}
+				if (ev->button == 3) {
+					if (!grid->selected.count(path)) {
+						grid->selected.clear();
+						grid->selected.insert(path);
+						grid->update_selection_styles();
+					}
+					std::vector<std::string> sel(grid->selected.begin(), grid->selected.end());
+					show_context_menu(grid->app, ev, sel, false);
+					return TRUE;
+				}
+			}
+			return FALSE;
+		})), this);
+
+		gtk_drag_source_set(ebox, GDK_BUTTON1_MASK, win7_desk_dnd_targets, 1, static_cast<GdkDragAction>(GDK_ACTION_MOVE | GDK_ACTION_COPY));
+		if (it.pixbuf) gtk_drag_source_set_icon_pixbuf(ebox, it.pixbuf);
+		g_signal_connect(ebox, "drag-data-get", G_CALLBACK((+[](GtkWidget* w, GdkDragContext*, GtkSelectionData* sel_data, guint, guint, gpointer d) {
+			auto* grid = static_cast<Win7DesktopGrid*>(d);
+			const char* p = static_cast<const char*>(g_object_get_data(G_OBJECT(w), "item_path"));
+			std::vector<std::string> to_drag(grid->selected.begin(), grid->selected.end());
+			if (p && !grid->selected.count(p)) to_drag = {p};
+			std::vector<gchar*> uris;
+			for (const auto& s : to_drag) {
+				if (s.rfind("trash://", 0) == 0 || s.rfind("unmounted://", 0) == 0) uris.push_back(g_strdup(s.c_str()));
+				else if (gchar* u = g_filename_to_uri(s.c_str(), nullptr, nullptr)) uris.push_back(u);
+			}
+			uris.push_back(nullptr);
+			gtk_selection_data_set_uris(sel_data, uris.data());
+			for (gchar* u : uris) g_free(u);
+		})), this);
+
+		auto [px, py] = cell_to_pixel(it.col, it.row);
+		gtk_fixed_put(GTK_FIXED(fixed), ebox, px, py);
+		it.event_box = ebox;
+	}
+
+	update_selection_styles();
+	gtk_widget_set_size_request(fixed, pad_x * 2 + (max_col_used + 1) * cell_w, pad_y * 2 + max_rows * cell_h);
+	gtk_widget_show_all(fixed);
+}
+
+inline GtkWidget* create_win7_desktop_widget(AppState* app) {
+	auto* grid = new Win7DesktopGrid();
+	grid->app = app;
+	g_win7_desk = grid;
+
+	grid->scroll = gtk_scrolled_window_new(nullptr, nullptr);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(grid->scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
+
+	grid->fixed = gtk_fixed_new();
+	gtk_widget_set_has_window(grid->fixed, TRUE);
+	gtk_widget_set_app_paintable(grid->fixed, TRUE);
+	gtk_widget_add_events(grid->fixed, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
+	gtk_container_add(GTK_CONTAINER(grid->scroll), grid->fixed);
+
+	g_signal_connect(grid->fixed, "draw", G_CALLBACK((+[](GtkWidget* w, cairo_t* cr, gpointer d) -> gboolean {
+		auto* g = static_cast<Win7DesktopGrid*>(d);
+		AppState* a = g->app;
+		int width = gtk_widget_get_allocated_width(w);
+		int height = gtk_widget_get_allocated_height(w);
+		if (width <= 0 || height <= 0) return FALSE;
+
+		cairo_save(cr);
+		cairo_set_source_rgb(cr, 0.11, 0.14, 0.19);
+		cairo_paint(cr);
+
+		static std::string last_mode;
+		if (a && a->desktop_wp_raw) {
+			if (!a->desktop_wp_scaled || a->desktop_wp_w != width || a->desktop_wp_h != height || last_mode != a->desktop_wp_mode) {
+				if (a->desktop_wp_scaled) { g_object_unref(a->desktop_wp_scaled); a->desktop_wp_scaled = nullptr; }
+				int sw = std::max(1, gdk_pixbuf_get_width(a->desktop_wp_raw));
+				int sh = std::max(1, gdk_pixbuf_get_height(a->desktop_wp_raw));
+				if (a->desktop_wp_mode == "center") {
+					a->desktop_wp_scaled = GDK_PIXBUF(g_object_ref(a->desktop_wp_raw));
+				} else if (a->desktop_wp_mode == "stretch") {
+					a->desktop_wp_scaled = gdk_pixbuf_scale_simple(a->desktop_wp_raw, width, height, GDK_INTERP_BILINEAR);
+				} else {
+					double sc = std::min(static_cast<double>(width) / sw, static_cast<double>(height) / sh);
+					int nw = std::max(1, static_cast<int>(sw * sc + 0.5));
+					int nh = std::max(1, static_cast<int>(sh * sc + 0.5));
+					a->desktop_wp_scaled = gdk_pixbuf_scale_simple(a->desktop_wp_raw, nw, nh, GDK_INTERP_BILINEAR);
+				}
+				a->desktop_wp_w = width;
+				a->desktop_wp_h = height;
+				last_mode = a->desktop_wp_mode;
+			}
+			if (a->desktop_wp_scaled) {
+				int pw = gdk_pixbuf_get_width(a->desktop_wp_scaled);
+				int ph = gdk_pixbuf_get_height(a->desktop_wp_scaled);
+				gdk_cairo_set_source_pixbuf(cr, a->desktop_wp_scaled, (width - pw) / 2, (height - ph) / 2);
+				cairo_paint(cr);
+			}
+		}
+
+		if (g->drop_active && g->drop_col >= 0 && g->drop_row >= 0) {
+			auto [gx, gy] = g->cell_to_pixel(g->drop_col, g->drop_row);
+			cairo_rectangle(cr, gx + 1.5, gy + 1.5, g->cell_w - 9.0, g->cell_h - 9.0);
+			if (g->drop_into_folder) {
+				cairo_set_source_rgba(cr, 0.18, 0.78, 0.52, 0.26);
+				cairo_fill_preserve(cr);
+				cairo_set_source_rgba(cr, 0.30, 0.92, 0.65, 0.95);
+			} else {
+				cairo_set_source_rgba(cr, 0.25, 0.65, 1.0, 0.24);
+				cairo_fill_preserve(cr);
+				cairo_set_source_rgba(cr, 0.45, 0.80, 1.0, 0.95);
+			}
+			cairo_set_line_width(cr, 2.0);
+			cairo_stroke(cr);
+		}
+
+		if (g->rb_active) {
+			double rx = std::min(g->rb_x0, g->rb_x1);
+			double ry = std::min(g->rb_y0, g->rb_y1);
+			double rw = std::abs(g->rb_x1 - g->rb_x0);
+			double rh = std::abs(g->rb_y1 - g->rb_y0);
+			if (rw > 2.0 || rh > 2.0) {
+				cairo_rectangle(cr, rx + 0.5, ry + 0.5, rw, rh);
+				cairo_set_source_rgba(cr, 0.20, 0.55, 0.95, 0.22);
+				cairo_fill_preserve(cr);
+				cairo_set_source_rgba(cr, 0.35, 0.72, 1.0, 0.90);
+				cairo_set_line_width(cr, 1.0);
+				cairo_stroke(cr);
+			}
+		}
+		cairo_restore(cr);
+		return FALSE;
+	})), grid);
+
+	g_signal_connect(grid->fixed, "button-press-event", G_CALLBACK((+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
+		auto* g = static_cast<Win7DesktopGrid*>(d);
+		if (ev->type == GDK_BUTTON_PRESS && ev->button == 1) {
+			g->selected.clear();
+			g->update_selection_styles();
+			g->rb_active = true;
+			g->rb_x0 = g->rb_x1 = ev->x;
+			g->rb_y0 = g->rb_y1 = ev->y;
+			gtk_widget_queue_draw(w);
+			return TRUE;
+		}
+		if (ev->type == GDK_BUTTON_PRESS && ev->button == 3) {
+			g->selected.clear();
+			g->update_selection_styles();
+			show_context_menu(g->app, ev, {g->app->desktop_dir}, true);
+			return TRUE;
+		}
+		return FALSE;
+	})), grid);
+
+	g_signal_connect(grid->fixed, "motion-notify-event", G_CALLBACK((+[](GtkWidget* w, GdkEventMotion* ev, gpointer d) -> gboolean {
+		auto* g = static_cast<Win7DesktopGrid*>(d);
+		if (!g->rb_active) return FALSE;
+		g->rb_x1 = ev->x;
+		g->rb_y1 = ev->y;
+		GdkRectangle rbox{
+			static_cast<int>(std::min(g->rb_x0, g->rb_x1)),
+			static_cast<int>(std::min(g->rb_y0, g->rb_y1)),
+			std::max(1, static_cast<int>(std::abs(g->rb_x1 - g->rb_x0))),
+			std::max(1, static_cast<int>(std::abs(g->rb_y1 - g->rb_y0)))
+		};
+		g->selected.clear();
+		for (const auto& it : g->items) {
+			auto [ix, iy] = g->cell_to_pixel(it.col, it.row);
+			GdkRectangle ir{ix, iy, g->cell_w - 6, g->cell_h - 6};
+			if (gdk_rectangle_intersect(&rbox, &ir, nullptr)) g->selected.insert(it.path);
+		}
+		g->update_selection_styles();
+		gtk_widget_queue_draw(w);
+		return TRUE;
+	})), grid);
+
+	g_signal_connect(grid->fixed, "button-release-event", G_CALLBACK((+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
+		auto* g = static_cast<Win7DesktopGrid*>(d);
+		if (ev->button == 1 && g->rb_active) {
+			g->rb_active = false;
+			gtk_widget_queue_draw(w);
+			return TRUE;
+		}
+		return FALSE;
+	})), grid);
+
+	gtk_drag_dest_set(grid->fixed, GTK_DEST_DEFAULT_DROP, win7_desk_dnd_targets, 1, static_cast<GdkDragAction>(GDK_ACTION_MOVE | GDK_ACTION_COPY));
+
+	g_signal_connect(grid->fixed, "drag-motion", G_CALLBACK((+[](GtkWidget* w, GdkDragContext* ctx, gint x, gint y, guint time, gpointer d) -> gboolean {
+		auto* g = static_cast<Win7DesktopGrid*>(d);
+		auto [c, r] = g->pixel_to_cell(x, y);
+		int hit = g->find_item_at_cell(c, r);
+		bool into_folder = false;
+		if (hit >= 0) {
+			const auto& target_item = g->items[hit];
+			if (target_item.is_dir && target_item.path != "/" && target_item.path != g->app->desktop_dir &&
+			    target_item.path.rfind("unmounted://", 0) != 0 && !g->selected.count(target_item.path)) {
+				into_folder = true;
+			}
+		}
+		if (!g->drop_active || g->drop_col != c || g->drop_row != r || g->drop_into_folder != into_folder) {
+			g->drop_active = true;
+			g->drop_col = c;
+			g->drop_row = r;
+			g->drop_into_folder = into_folder;
+			gtk_widget_queue_draw(w);
+		}
+		gdk_drag_status(ctx, GDK_ACTION_MOVE, time);
+		return TRUE;
+	})), grid);
+
+	g_signal_connect(grid->fixed, "drag-leave", G_CALLBACK((+[](GtkWidget* w, GdkDragContext*, guint, gpointer d) {
+		auto* g = static_cast<Win7DesktopGrid*>(d);
+		if (g->drop_active) {
+			g->drop_active = false;
+			gtk_widget_queue_draw(w);
+		}
+	})), grid);
+
+	g_signal_connect(grid->fixed, "drag-data-received", G_CALLBACK((+[](GtkWidget* w, GdkDragContext* ctx, gint x, gint y, GtkSelectionData* sel_data, guint, guint time, gpointer d) {
+		auto* g = static_cast<Win7DesktopGrid*>(d);
+		g->drop_active = false;
+		gtk_widget_queue_draw(w);
+
+		gchar** uris = gtk_selection_data_get_uris(sel_data);
+		if (!uris) { gtk_drag_finish(ctx, FALSE, FALSE, time); return; }
+
+		auto [drop_c, drop_r] = g->pixel_to_cell(x, y);
+		int hit_idx = g->find_item_at_cell(drop_c, drop_r);
+
+		std::unordered_set<std::string> desk_set;
+		for (const auto& it : g->items) desk_set.insert(it.path);
+
+		std::vector<std::string> paths;
+		bool all_on_desktop = true;
+		bool all_real_files = true;
+		for (int i = 0; uris[i] != nullptr; ++i) {
+			std::string u(uris[i]);
+			std::string p;
+			if (u.rfind("trash://", 0) == 0 || u.rfind("unmounted://", 0) == 0) p = u;
+			else if (gchar* lp = g_filename_from_uri(uris[i], nullptr, nullptr)) { p = lp; g_free(lp); }
+			if (p.empty()) continue;
+			if (!desk_set.count(p)) all_on_desktop = false;
+			if (fs::path(p).parent_path().string() != g->app->desktop_dir) all_real_files = false;
+			paths.push_back(std::move(p));
+		}
+		g_strfreev(uris);
+		if (paths.empty()) { gtk_drag_finish(ctx, FALSE, FALSE, time); return; }
+
+		if (hit_idx >= 0) {
+			const auto& target = g->items[hit_idx];
+			bool is_self = (std::find(paths.begin(), paths.end(), target.path) != paths.end());
+			if (!is_self && target.is_dir && target.path != "/" && target.path.rfind("unmounted://", 0) != 0) {
+				if (target.path == "trash:///" && all_real_files) {
+					struct TrashReq { AppState* app; std::vector<std::string> p; };
+					auto* tr = new TrashReq{g->app, std::move(paths)};
+					g_idle_add(+[](gpointer ptr) -> gboolean {
+						std::unique_ptr<TrashReq> h(static_cast<TrashReq*>(ptr));
+						win7_desk_trash_with_confirm(h->app, h->p);
+						return G_SOURCE_REMOVE;
+					}, tr);
+					gtk_drag_finish(ctx, TRUE, FALSE, time);
+					return;
+				}
+				if (target.path != "trash:///" && all_real_files) {
+					bool is_copy = (gdk_drag_context_get_selected_action(ctx) == GDK_ACTION_COPY);
+					g->app->transfer_mgr.enqueue(GTK_WINDOW(g->app->window), paths, target.path, !is_copy);
+					gtk_drag_finish(ctx, TRUE, FALSE, time);
+					return;
+				}
+			}
+		}
+
+		if (all_on_desktop) {
+			auto cell_key = [](int c, int r) -> uint64_t {
+				return (static_cast<uint64_t>(static_cast<uint32_t>(c)) << 32) | static_cast<uint32_t>(r);
+			};
+			if (paths.size() == 1 && hit_idx >= 0 && g->items[hit_idx].path != paths[0]) {
+				for (auto& it : g->items) {
+					if (it.path == paths[0]) {
+						std::swap(it.col, g->items[hit_idx].col);
+						std::swap(it.row, g->items[hit_idx].row);
+						break;
+					}
+				}
+			} else {
+				std::unordered_set<std::string> moving(paths.begin(), paths.end());
+				std::unordered_set<uint64_t> occ;
+				for (const auto& it : g->items) {
+					if (!moving.count(it.path)) occ.insert(cell_key(it.col, it.row));
+				}
+				int cur_c = drop_c, cur_r = drop_r;
+				for (auto& it : g->items) {
+					if (!moving.count(it.path)) continue;
+					while (occ.count(cell_key(cur_c, cur_r))) {
+						if (++cur_r >= g->max_rows) { cur_r = 0; ++cur_c; }
+					}
+					it.col = cur_c;
+					it.row = cur_r;
+					occ.insert(cell_key(cur_c, cur_r));
+				}
+			}
+			g->save_coords();
+			g->reposition_all_widgets();
+			gtk_drag_finish(ctx, TRUE, FALSE, time);
+			return;
+		}
+
+		bool is_copy = (gdk_drag_context_get_selected_action(ctx) == GDK_ACTION_COPY);
+		g->app->transfer_mgr.enqueue(GTK_WINDOW(g->app->window), paths, g->app->desktop_dir, !is_copy);
+		gtk_drag_finish(ctx, TRUE, FALSE, time);
+	})), grid);
+
+	g_signal_connect(grid->scroll, "size-allocate", G_CALLBACK((+[](GtkWidget*, GdkRectangle* alloc, gpointer d) {
+		auto* g = static_cast<Win7DesktopGrid*>(d);
+		if (!alloc || alloc->height <= 100 || alloc->height == g->last_alloc_h) return;
+		g->last_alloc_h = alloc->height;
+		g_idle_add(+[](gpointer ptr) -> gboolean {
+			auto* gr = static_cast<Win7DesktopGrid*>(ptr);
+			gr->reposition_all_widgets();
+			return G_SOURCE_REMOVE;
+		}, g);
+	})), grid);
+
+	g_signal_connect(grid->scroll, "destroy", G_CALLBACK((+[](GtkWidget*, gpointer d) {
+		auto* g = static_cast<Win7DesktopGrid*>(d);
+		if (g_win7_desk == g) g_win7_desk = nullptr;
+		delete g;
+	})), grid);
+
+	return grid->scroll;
+}

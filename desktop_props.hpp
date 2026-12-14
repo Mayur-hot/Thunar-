@@ -182,8 +182,7 @@ inline void confirm_resolution_change(
 	if (on_done) on_done(kept);
 }
 
-inline void show_desktop_properties_dialog(GtkWindow* parent, AppState* app) {
-	(void)parent;
+inline void show_desktop_properties_dialog(AppState* app) {
 	if (!app) return;
 	load_desktop_prefs(app);
 

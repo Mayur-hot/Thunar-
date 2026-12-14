@@ -1,6 +1,5 @@
 #pragma once
 #include <gtk/gtk.h>
-#include <gio/gio.h>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -14,7 +13,6 @@
 #include <cstdlib>
 #include "thunarx_host.hpp"
 #include "sendto.hpp"
-#include "xfce_integration.hpp"
 
 namespace fs = std::filesystem;
 

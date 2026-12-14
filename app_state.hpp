@@ -76,6 +76,11 @@ struct AppState {
 	GtkWidget* statusbar = nullptr;
 	GtkWidget* preview_revealer = nullptr;
 	GtkWidget* preview_btn = nullptr;
+	GtkWidget* pane_radio_places = nullptr;
+	GtkWidget* pane_radio_tree = nullptr;
+	GtkWidget* pane_radio_hidden = nullptr;
+	GtkWidget* pane_chk_preview = nullptr;
+	bool syncing_pane_ui = false;
 	GtkWidget* preview_image = nullptr;
 	GtkWidget* preview_title = nullptr;
 	GtkWidget* preview_meta = nullptr;

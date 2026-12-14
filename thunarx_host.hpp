@@ -3,7 +3,6 @@
 extern "C" {
 #include <thunarx/thunarx.h>
 }
-#include <gio/gio.h>
 #include <gmodule.h>
 #include <filesystem>
 #include <vector>

@@ -7,8 +7,6 @@
 #include <fstream>
 #include <filesystem>
 #include <cstdlib>
-#include <cstdio>
-#include <unistd.h>
 #include <glib.h>
 
 namespace fs = std::filesystem;
@@ -48,6 +46,7 @@ struct ThunarConfig {
 	bool close_window_on_last_tab = true;
 	bool restore_session_tabs = false;
 	bool show_delete_in_context_menu = false;
+	bool show_preview_pane = false;
 	int icon_size = 48;
 	std::string view_mode = "icon";
 	std::string side_pane_mode = "places";
@@ -182,6 +181,7 @@ struct ThunarConfig {
 			if (auto v = get_p("/misc-close-window-on-last-tab"); !v.empty()) close_window_on_last_tab = (v == "true");
 			if (auto v = get_p("/misc-restore-session-tabs"); !v.empty()) restore_session_tabs = (v == "true");
 			if (auto v = get_p("/misc-show-delete-in-context-menu"); !v.empty()) show_delete_in_context_menu = (v == "true");
+			if (auto v = get_p("/misc-show-preview-pane"); !v.empty()) show_preview_pane = (v == "true");
 			auto parse_i = [](const std::string& str, int& out) {
 				int tmp = 0;
 				if (!str.empty() && std::from_chars(str.data(), str.data() + str.size(), tmp).ec == std::errc{}) out = tmp;

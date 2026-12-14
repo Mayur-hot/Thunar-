@@ -1,6 +1,5 @@
 #pragma once
 #include <gtk/gtk.h>
-#include <gio/gio.h>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
