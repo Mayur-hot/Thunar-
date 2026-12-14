@@ -1,3 +1,20 @@
+## Thunar++ `v1.07`
+
+### ✨ New Features
+* **10-Level Undo & Redo Stack (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`):**
+  * Replaced the 30-level undo-only history with a bounded **10-level Undo and Redo** stack supporting Copy, Move, Trash, Single Rename, and Bulk Rename, plus a **Redo** option in the background context menu.
+* **Breadcrumb & Desktop Icon Drag-and-Drop:**
+  * Drag and drop files or folders directly onto parent breadcrumb segments in the path bar or onto Desktop icons (`Trash`, `Computer`, mounted drives, and folders).
+* **Tab Pinning & Session Restore:**
+  * Right-click any tab to **Pin Tab / Unpin Tab** (moving pinned tabs to the front of the tab bar and protecting them from accidental closes).
+  * Added **Restore previous open tabs on startup** in **Settings -> XFCE4 Integration**, persisting open and pinned tabs in `~/.config/thunar-cpp/session.ini`.
+* **Quick-Preview Popup (`Space`):**
+  * Press **`Space`** on any selected item to open a lightweight quick-look dialog (`Space` or `Esc` closes) showing scaled images, the first 16 KB of text/code files, audio track durations, or folder item counts.
+
+### 🔧 Build & Documentation
+* Bumped release target and version string to `v1.07` (`thunar_cpp_1.07`).
+* Updated `README.md` and `CONTEXT.md` with `v1.07` shortcuts, architecture notes, and configuration keys.
+
 # Thunar++ (`thunar_cpp_1.06`)
 
 A lightweight, native C++17 / GTK3 file manager and desktop icon manager inspired by Thunar and PCManFM.
