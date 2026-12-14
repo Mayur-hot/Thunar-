@@ -8,13 +8,11 @@
 
 Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 26.04 LTS packages (`build-essential`, `pkg-config`, `libgtk-3-dev`, `libglib2.0-dev`, `libthunarx-3-dev`; the `thunar` app package itself is optional, and `gvfs` enables `trash:///` and sidebar/desktop volume mounts outside Xfce).
 
-```bash
-make && ./thunar_cpp_1.08
-```
+    make && ./thunar_cpp_1.08
 
-* **`Makefile` Targets & Optimizations (`pch.hpp`):**
-  * `all` (default): Builds a precompiled header (`pch.hpp.gch`) for GTK3/GIO/STL headers, compiles each `*.cpp` in parallel (`-j$(nproc)`) with `-std=c++17 -O2 -pipe -MMD -MP` (plus auto-detected `ccache` and `mold`/`lld` linkers), links `thunar_cpp_1.08`, and strips unneeded symbols.
-  * `release`: Clean rebuild with `-flto=auto` whole-program link-time optimization.
+* **`Makefile` Targets & Size/Speed Optimizations:**
+  * `all` (default): Compiles each `*.cpp` in parallel (`-j$(nproc)`) with `-std=c++17 -O2 -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables` (plus auto-detected `ccache` and `mold`/`lld` linkers), links `thunar_cpp_1.08` with `-Wl,--gc-sections,--as-needed,-O1`, and strips unneeded symbols.
+  * `release`: Clean rebuild with `-Os -flto=auto` whole-program size + link-time optimization (~410 KB stripped binary).
   * `debug`: Builds an unstripped `-O1 -g -fsanitize=address,undefined` binary (`thunar_cpp_debug`) for runtime memory and UB testing.
   * `install` / `uninstall`: Installs `$(BINDIR)/thunar-cpp` (plus `$(BINDIR)/thunar_cpp_1.08` symlink) and `$(APPDIR)/thunar-cpp.desktop` (`PREFIX ?= /usr/local`).
 
@@ -22,22 +20,22 @@ make && ./thunar_cpp_1.08
 
 ## Module Architecture
 
-*   **`pch.hpp` (Precompiled Header):** Precompiles `<gtk/gtk.h>`, `<gio/gio.h>`, `<filesystem>`, and core C++17 STL headers into `pch.hpp.gch` for fast parallel builds.
-*   **`app_state.hpp` (Shared Model & State):** List-store column enum (`COL_*` including `COL_HAS_THUMB`), `SortField`, `AppState`, `RubberBandState`, `TabContext`, `MenuActionData`, `CrumbData`, and `TabHeaderData`.
-*   **`main.cpp` (Core UI, Views, Side Panel, Desktop Layer & Lifecycle):**
-    *   **CLI & Single-Instance Tabs:** Supports `-h`/`--help`, `-V`/`--version` (`Thunar++ 1.08`), `-n`/`--new-window`, `-d`/`--desktop`, `-w`/`--wallpaper`, and `--`. Reuses an open session as tabs by default via `GApplication`; passing a file path opens its parent folder and selects the file.
-    *   **Side Panel (`Ctrl+E` & `Ctrl+B`):** `GtkStack` switching between **Places** (`ThunarShortcutsView`) and a lazy-loaded **Directory Tree** (`ThunarTreeView` with auto-expansion sync and drag-and-drop), plus `Ctrl+B` visibility toggle, persisted in `xfconf` (`/last-side-pane`) first with `settings.ini` fallback.
-    *   **Desktop Mode (`-d` / `--desktop`):** Renders `~/Desktop` inside a `GDK_WINDOW_TYPE_HINT_DESKTOP` (`keep-below`) window with cached wallpaper scaling (`center`, `stretch`, `fit`), virtual icons (`Computer`, `Home`, `Trash`, mounted volumes, and `unmounted://<id>` volumes that mount and open on double-click), and live `GVolumeMonitor` auto-refresh.
-    *   **Multi-Tab, Tab Pinning & Dual-Pane Split View:** Detachable/reorderable/pinnable tabs (`Ctrl+T`, `Ctrl+W`, optional startup restore in `session.ini`), clean split-pane toggling (`F4`) that tears down secondary tabs on unsplit, and cross-pane Copy (`F5`) / Move (`F6`).
-    *   **Customizable Toolbar & Help Dialog (`F1`):** Right-click **Settings** to reorder toolbar items (`Move Up`, `Move Down`, `Default`), plus a **Help (`F1`)** button opening a 3-tab dialog (**Keyboard Shortcuts**, **Features**, and **About & Author**).
-    *   **Three View Modes & Lazy Viewport Thumbnails:** Icon View (`Ctrl+1`), Details View (`Ctrl+2`), and Compact List View (`Ctrl+3`) with selection restoration, `tumblerd` D-Bus batching, initial 32-thumbnail budget, and `decode_visible_thumbnails()` on scroll.
-    *   **`dir_fd`-Relative `statx` + `openat` Loader & LRU Cache:** Opens the target directory once (`O_RDONLY | O_DIRECTORY | O_CLOEXEC`), issues `statx(dir_fd, name, AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS | STATX_BTIME)` per entry, sniffs `#!` shebangs via `openat(dir_fd, ...)` without redundant `stat()` calls, caches `ctype -> mime` and LRU directory stores (`0`–`50` folders), and viewport-culls rubber-band selection.
-    *   **10-Level Undo & Redo Stack (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`):** Full Undo and Redo across Copy, Move, Trash (with GVFS relative `.trashinfo` path resolution), Single Rename, and Bulk Rename.
-*   **`context_menu.cpp`:** Item, virtual desktop item, and background menus (`show_context_menu`), **Create New** submenu (`Folder`, `Blank File`, `~/Templates`), symlinks (`Ctrl+M`), and archive extract/compress.
-*   **`desktop_props.hpp` & `win7_theme.hpp`:** 3-tab **Desktop Properties** (`Backgrounds`, `Display` with 10-second `xrandr` auto-revert, `General Settings`) and `win7` / `win7_dark` / `system` GTK3 CSS themes.
-*   **`properties.cpp`:** Single & multi-item Properties dialog with live `chmod` permissions, `statvfs` disk capacity, detached `shared_ptr` threaded folder size scanners, and `thunarx-3` property pages.
-*   **`thunarx_host.hpp` & `thunarx_host.cpp`:** Native `thunarx-3` `.so` plugin host with clean `~ThunarxHost()` provider and `GTypeModule` release on shutdown.
-*   **`file_transfer.hpp`:** Threaded 128 KB chunked Copy/Move engine with weak-pointer `pending_parent_` safety, mutex-synchronized Pause/Resume/Cancel, ETA/speed calculation, smart conflict resolution, and debug throttling (`1`–`1024 KB/s`).
-*   **`bulk_rename.hpp`:** Live-preview atomic two-phase batch renamer with dotfile-aware stem/extension splitting and `ThunarxRenamer` plugin tabs.
-*   **`recursive_search.hpp`:** Lock-free generation-counter async search using single-syscall `statx()` with `(dev, ino)` cycle detection and birth-time filtering.
-*   **`uca_and_plugins_ui.hpp`, `sendto.hpp`, `bookmarks_and_openwith.hpp`, `metadata.hpp` & `xfce_integration.hpp`:** `uca.xml` editor/matcher (with trimmed `;`-pattern tokens), `sendto.conf` targets, GTK3 bookmarks (`Ctrl+D`), overflow-safe binary image/audio header parsers (`metadata.hpp`), `xfconf`-first config reader with `settings.ini` fallback, and XFCE4 desktop/file-manager replacement toggles.
+* **`app_state.hpp` (Shared Model & State):** List-store column enum (`COL_*` including `COL_ICON_NAME` and `COL_HAS_THUMB`), `SortField`, `AppState` (including right-side Preview Pane widgets), `RubberBandState`, `TabContext`, `MenuActionData`, `CrumbData`, and `TabHeaderData`.
+* **`main.cpp` (Core UI, Views, Side Panel, Desktop Layer & Lifecycle):**
+  * **CLI & Single-Instance Tabs:** Supports `-h`/`--help`, `-V`/`--version` (`Thunar++ 1.08`), `-n`/`--new-window`, `-d`/`--desktop`, `-w`/`--wallpaper`, and `--`. Reuses an open session as tabs by default via `GApplication`; passing a file path opens its parent folder and selects the file.
+  * **Side Panel (`Ctrl+E` & `Ctrl+B`):** `GtkStack` switching between **Places** (`ThunarShortcutsView`) and a lazy-loaded **Directory Tree** (`ThunarTreeView` with auto-expansion sync and drag-and-drop), plus `Ctrl+B` visibility toggle, persisted in `xfconf` (`/last-side-pane`) first with `settings.ini` fallback.
+  * **Desktop Mode (`-d` / `--desktop`):** Renders `~/Desktop` inside a `GDK_WINDOW_TYPE_HINT_DESKTOP` (`keep-below`) window with cached wallpaper scaling (`center`, `stretch`, `fit`), virtual icons (`Computer`, `Home`, `Trash`, mounted volumes, and `unmounted://<id>` volumes that mount and open on double-click), and live `GVolumeMonitor` auto-refresh.
+  * **Multi-Tab, Tab Pinning, Keyboard Tab Switching & Dual-Pane Split View:** Detachable/reorderable/pinnable tabs (`Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, `Alt+1..9`, middle-click folder to open in new tab, optional startup restore in `session.ini`), clean split-pane toggling (`F4`) that tears down secondary tabs on unsplit, and cross-pane Copy (`F5`) / Move (`F6`).
+  * **Collapsible Preview Side Pane (`Ctrl+P`) & Location Bar `Tab` Completion (`Ctrl+L`):** Right-side `260px` `GtkRevealer` previewing images (scaled `GdkPixbuf` + resolution), UTF-8 text/code snippets (first 4 KB), audio duration, and file metadata; editable location bar supports `~` expansion and POSIX `Tab`-key directory completion.
+  * **Customizable Toolbar & Help Dialog (`F1`):** Right-click **Settings** to reorder toolbar items (`Move Up`, `Move Down`, `Default`), plus a **Help (`F1`)** button opening a 3-tab dialog (**Keyboard Shortcuts**, **Features**, and **About & Author**).
+  * **Three View Modes & Lazy Viewport Thumbnails:** Icon View (`Ctrl+1`), Details View (`Ctrl+2`), and Compact List View (`Ctrl+3`) with selection restoration, async D-Bus `g_bus_get` `tumblerd` batching, initial 32-thumbnail budget, and `decode_visible_thumbnails()` on scroll.
+  * **POSIX `fdopendir` + `dir_fd`-Relative `statx` + `openat` Loader & LRU Cache:** Opens the target directory once (`O_RDONLY | O_DIRECTORY | O_CLOEXEC`), enumerates entries via `fdopendir`/`readdir` without duplicate `lstat()` calls, issues `statx(dir_fd, name, AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS | STATX_BTIME)` per entry, sniffs `#!` shebangs via `openat(dir_fd, ...)`, caches `ctype -> mime` and LRU directory stores (`0`–`50` folders), and viewport-culls rubber-band selection.
+  * **10-Level Undo & Redo Stack (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`):** Full Undo and Redo across Copy, Move, Trash (with GVFS relative `.trashinfo` path resolution), Single Rename, and Bulk Rename.
+* **`context_menu.cpp`:** Item (including **Open in New Tab** / **Open in New Window** for folders), virtual desktop item, and background menus (`show_context_menu`), **Create New** submenu (`Folder`, `Blank File`, `~/Templates`), symlinks (`Ctrl+M`), and archive extract/compress.
+* **`desktop_props.hpp` & `win7_theme.hpp`:** 3-tab **Desktop Properties** (`Backgrounds`, `Display` with 10-second `xrandr` auto-revert, `General Settings`) and compact token-substituted `win7` / `win7_dark` / `system` GTK3 CSS themes.
+* **`properties.cpp`:** Single & multi-item Properties dialog with live `chmod` permissions, `statvfs` disk capacity, on-demand threaded **Checksums** tab (`MD5`, `SHA-1`, `SHA-256` via GLib `GChecksum`), lifetime-safe `std::shared_ptr` threaded folder size scanners, and `thunarx-3` property pages.
+* **`thunarx_host.hpp` & `thunarx_host.cpp`:** Native `thunarx-3` `.so` plugin host with clean `~ThunarxHost()` provider and `GTypeModule` release on shutdown.
+* **`file_transfer.hpp`:** Threaded 128 KB chunked Copy/Move engine with weak-pointer `pending_parent_` safety, mutex-synchronized Pause/Resume/Cancel, ETA/speed calculation, smart conflict resolution, and debug throttling (`1`–`1024 KB/s`).
+* **`bulk_rename.hpp`:** Live-preview atomic two-phase batch renamer with dotfile-aware stem/extension splitting and `ThunarxRenamer` plugin tabs.
+* **`recursive_search.hpp`:** Lock-free generation-counter async search using single-syscall `statx()` with `(dev, ino)` cycle detection and birth-time filtering.
+* **`uca_and_plugins_ui.hpp`, `sendto.hpp`, `bookmarks_and_openwith.hpp`, `metadata.hpp` & `xfce_integration.hpp`:** `uca.xml` editor/matcher (with `<charconv>` `std::from_chars`), `sendto.conf` targets, GTK3 bookmarks (`Ctrl+D`), overflow-safe binary image/audio header parsers (`metadata.hpp`), zero-spawn `xfconf` XML config reader with `settings.ini` fallback, async `xfconf-query` persistence, and XFCE4 desktop/file-manager replacement toggles.

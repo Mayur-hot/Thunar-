@@ -3,6 +3,8 @@
 #include <filesystem>
 #include <iomanip>
 #include <sstream>
+#include <fstream>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -239,9 +241,10 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 			}
 			dir_scan->done.store(true);
 		}).detach();
-		dir_scan->poll_id = g_timeout_add(100, +[](gpointer d) -> gboolean {
-			auto* st = static_cast<SingleDirScan*>(d);
-			if (st->cancel.load()) return G_SOURCE_REMOVE;
+		auto* poll_holder = new std::shared_ptr<SingleDirScan>(dir_scan);
+		dir_scan->poll_id = g_timeout_add_full(G_PRIORITY_DEFAULT, 100, +[](gpointer d) -> gboolean {
+			auto& st = *static_cast<std::shared_ptr<SingleDirScan>*>(d);
+			if (st->cancel.load()) { st->poll_id = 0; return G_SOURCE_REMOVE; }
 			bool fin = st->done.load();
 			std::string sz_t = format_bytes_human(st->bytes.load()) + (fin ? "" : " (calculating...)");
 			std::string ct_t = std::to_string(st->items.load()) + " item(s)" + (fin ? "" : "...");
@@ -249,7 +252,9 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 			gtk_label_set_text(GTK_LABEL(st->contents_lbl), ct_t.c_str());
 			if (fin) st->poll_id = 0;
 			return fin ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
-		}, dir_scan.get());
+		}, poll_holder, [](gpointer d) {
+			delete static_cast<std::shared_ptr<SingleDirScan>*>(d);
+		});
 	} else {
 		uintmax_t fsz = 0;
 		if (fs::is_regular_file(p, ec)) {
@@ -352,12 +357,119 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), perm_grid, gtk_label_new("Permissions"));
 
+	struct HashCalcState {
+		std::string filepath;
+		std::atomic<bool> cancel{false};
+		std::atomic<bool> running{false};
+		std::atomic<bool> done{false};
+		std::mutex mtx;
+		std::string md5, sha1, sha256;
+		GtkWidget* md5_entry = nullptr;
+		GtkWidget* sha1_entry = nullptr;
+		GtkWidget* sha256_entry = nullptr;
+		GtkWidget* calc_btn = nullptr;
+		guint poll_id = 0;
+	};
+	auto hash_state = std::make_shared<HashCalcState>();
+	hash_state->filepath = filepath;
+
+	if (!is_dir && !is_sym) {
+		GtkWidget* hgrid = gtk_grid_new();
+		gtk_grid_set_row_spacing(GTK_GRID(hgrid), 10);
+		gtk_grid_set_column_spacing(GTK_GRID(hgrid), 8);
+		gtk_container_set_border_width(GTK_CONTAINER(hgrid), 16);
+
+		auto add_hash_row = [&](int r_idx, const char* title) -> GtkWidget* {
+			GtkWidget* lbl = gtk_label_new(nullptr);
+			gchar* mk = g_strdup_printf("<b>%s</b>", title);
+			gtk_label_set_markup(GTK_LABEL(lbl), mk);
+			g_free(mk);
+			gtk_widget_set_halign(lbl, GTK_ALIGN_END);
+			GtkWidget* ent = gtk_entry_new();
+			gtk_editable_set_editable(GTK_EDITABLE(ent), FALSE);
+			gtk_widget_set_hexpand(ent, TRUE);
+			gtk_entry_set_placeholder_text(GTK_ENTRY(ent), "Click Calculate...");
+			GtkWidget* cp_btn = gtk_button_new_from_icon_name("edit-copy-symbolic", GTK_ICON_SIZE_BUTTON);
+			gtk_widget_set_tooltip_text(cp_btn, "Copy checksum");
+			g_signal_connect(cp_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+				const char* txt = gtk_entry_get_text(GTK_ENTRY(d));
+				if (txt && *txt) gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), txt, -1);
+			}), ent);
+			gtk_grid_attach(GTK_GRID(hgrid), lbl, 0, r_idx, 1, 1);
+			gtk_grid_attach(GTK_GRID(hgrid), ent, 1, r_idx, 1, 1);
+			gtk_grid_attach(GTK_GRID(hgrid), cp_btn, 2, r_idx, 1, 1);
+			return ent;
+		};
+
+		hash_state->md5_entry = add_hash_row(0, "MD5:");
+		hash_state->sha1_entry = add_hash_row(1, "SHA-1:");
+		hash_state->sha256_entry = add_hash_row(2, "SHA-256:");
+
+		hash_state->calc_btn = gtk_button_new_with_label("Calculate Checksums");
+		gtk_grid_attach(GTK_GRID(hgrid), hash_state->calc_btn, 1, 3, 2, 1);
+
+		auto* h_holder = new std::shared_ptr<HashCalcState>(hash_state);
+		g_signal_connect_data(hash_state->calc_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+			auto& hs = *static_cast<std::shared_ptr<HashCalcState>*>(d);
+			if (hs->running.exchange(true)) return;
+			gtk_widget_set_sensitive(hs->calc_btn, FALSE);
+			gtk_button_set_label(GTK_BUTTON(hs->calc_btn), "Calculating...");
+			auto worker_hs = hs;
+			std::thread([worker_hs]() {
+				GChecksum* c_md5 = g_checksum_new(G_CHECKSUM_MD5);
+				GChecksum* c_sha1 = g_checksum_new(G_CHECKSUM_SHA1);
+				GChecksum* c_sha256 = g_checksum_new(G_CHECKSUM_SHA256);
+				std::ifstream in(worker_hs->filepath, std::ios::binary);
+				std::vector<char> buf(131072);
+				while (in && !worker_hs->cancel.load()) {
+					in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+					std::streamsize n = in.gcount();
+					if (n > 0) {
+						const auto* ubuf = reinterpret_cast<const guchar*>(buf.data());
+						g_checksum_update(c_md5, ubuf, n);
+						g_checksum_update(c_sha1, ubuf, n);
+						g_checksum_update(c_sha256, ubuf, n);
+					}
+				}
+				if (!worker_hs->cancel.load()) {
+					std::lock_guard<std::mutex> lk(worker_hs->mtx);
+					worker_hs->md5 = g_checksum_get_string(c_md5);
+					worker_hs->sha1 = g_checksum_get_string(c_sha1);
+					worker_hs->sha256 = g_checksum_get_string(c_sha256);
+				}
+				g_checksum_free(c_md5);
+				g_checksum_free(c_sha1);
+				g_checksum_free(c_sha256);
+				worker_hs->done.store(true);
+			}).detach();
+			auto* poll_hs = new std::shared_ptr<HashCalcState>(hs);
+			hs->poll_id = g_timeout_add_full(G_PRIORITY_DEFAULT, 80, +[](gpointer pd) -> gboolean {
+				auto& st = *static_cast<std::shared_ptr<HashCalcState>*>(pd);
+				if (st->cancel.load()) { st->poll_id = 0; return G_SOURCE_REMOVE; }
+				if (!st->done.load()) return G_SOURCE_CONTINUE;
+				{
+					std::lock_guard<std::mutex> lk(st->mtx);
+					gtk_entry_set_text(GTK_ENTRY(st->md5_entry), st->md5.c_str());
+					gtk_entry_set_text(GTK_ENTRY(st->sha1_entry), st->sha1.c_str());
+					gtk_entry_set_text(GTK_ENTRY(st->sha256_entry), st->sha256.c_str());
+				}
+				gtk_button_set_label(GTK_BUTTON(st->calc_btn), "Done");
+				st->poll_id = 0;
+				return G_SOURCE_REMOVE;
+			}, poll_hs, [](gpointer pd) { delete static_cast<std::shared_ptr<HashCalcState>*>(pd); });
+		}), h_holder, [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<HashCalcState>*>(d); }, static_cast<GConnectFlags>(0));
+
+		gtk_notebook_append_page(GTK_NOTEBOOK(notebook), hgrid, gtk_label_new("Checksums"));
+	}
+
 	app_append_property_pages(app, GTK_NOTEBOOK(notebook), {filepath});
 
 	gtk_widget_show_all(dialog);
 	gtk_dialog_run(GTK_DIALOG(dialog));
 	dir_scan->cancel.store(true);
 	if (dir_scan->poll_id != 0) { g_source_remove(dir_scan->poll_id); dir_scan->poll_id = 0; }
+	hash_state->cancel.store(true);
+	if (hash_state->poll_id != 0) { g_source_remove(hash_state->poll_id); hash_state->poll_id = 0; }
 	gtk_widget_destroy(dialog);
 	delete pctx;
 }
@@ -481,15 +593,18 @@ void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const st
 			}
 			mp_state->done.store(true);
 		}).detach();
-		mp_state->poll_id = g_timeout_add(100, +[](gpointer d) -> gboolean {
-			auto* st = static_cast<MultiPropState*>(d);
-			if (st->cancel.load()) return G_SOURCE_REMOVE;
+		auto* mp_holder = new std::shared_ptr<MultiPropState>(mp_state);
+		mp_state->poll_id = g_timeout_add_full(G_PRIORITY_DEFAULT, 100, +[](gpointer d) -> gboolean {
+			auto& st = *static_cast<std::shared_ptr<MultiPropState>*>(d);
+			if (st->cancel.load()) { st->poll_id = 0; return G_SOURCE_REMOVE; }
 			bool finished = st->done.load();
 			std::string txt = format_bytes_human(st->bytes.load()) + (finished ? "" : " (calculating...)");
 			gtk_label_set_text(GTK_LABEL(st->size_lbl), txt.c_str());
 			if (finished) st->poll_id = 0;
 			return finished ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
-		}, mp_state.get());
+		}, mp_holder, [](gpointer d) {
+			delete static_cast<std::shared_ptr<MultiPropState>*>(d);
+		});
 	}
 
 	GtkWidget* m_notebook = gtk_notebook_new();

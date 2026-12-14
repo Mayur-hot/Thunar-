@@ -6,11 +6,11 @@
 #include <sstream>
 #include <vector>
 #include <string>
+#include <charconv>
 #include <unordered_set>
 #include <unordered_map>
 #include <fnmatch.h>
 #include <functional>
-#include <unistd.h>
 #include <cstdlib>
 #include "thunarx_host.hpp"
 #include "sendto.hpp"
@@ -127,7 +127,7 @@ public:
 					if (p == std::string::npos) return 0;
 					p += pat.size();
 					size_t q = rtag.find('"', p);
-					try { return (q != std::string::npos) ? std::stoul(rtag.substr(p, q - p)) : 0; } catch (...) { return 0; }
+					size_t out_v = 0; if (q != std::string::npos) std::from_chars(rtag.data() + p, rtag.data() + q, out_v); return out_v;
 				};
 				a.range_min = parse_attr("min");
 				a.range_max = parse_attr("max");
@@ -224,21 +224,14 @@ public:
 		return true;
 	}
 
-	static std::string shell_quote(const std::string& s) {
-		gchar* q = g_shell_quote(s.c_str());
-		std::string out = q ? q : s;
-		g_free(q);
-		return out;
-	}
-
 	static void execute_action(const UcaAction& act, const std::vector<std::string>& paths) {
 		if (paths.empty()) return;
 		std::error_code ec;
 		std::string cmd = act.command;
 
-		std::string first_f = shell_quote(paths[0]);
-		std::string first_n = shell_quote(fs::path(paths[0]).filename().string());
-		std::string first_d = shell_quote(fs::is_directory(paths[0], ec) ? paths[0] : fs::path(paths[0]).parent_path().string());
+		std::string first_f = shell_quote_arg(paths[0]);
+		std::string first_n = shell_quote_arg(fs::path(paths[0]).filename().string());
+		std::string first_d = shell_quote_arg(fs::is_directory(paths[0], ec) ? paths[0] : fs::path(paths[0]).parent_path().string());
 
 		std::string all_F, all_N, all_D;
 		all_F.reserve(paths.size() * 64);
@@ -246,9 +239,9 @@ public:
 		all_D.reserve(paths.size() * 48);
 		for (size_t i = 0; i < paths.size(); ++i) {
 			if (i > 0) { all_F += " "; all_N += " "; all_D += " "; }
-			all_F += shell_quote(paths[i]);
-			all_N += shell_quote(fs::path(paths[i]).filename().string());
-			all_D += shell_quote(fs::is_directory(paths[i], ec) ? paths[i] : fs::path(paths[i]).parent_path().string());
+			all_F += shell_quote_arg(paths[i]);
+			all_N += shell_quote_arg(fs::path(paths[i]).filename().string());
+			all_D += shell_quote_arg(fs::is_directory(paths[i], ec) ? paths[i] : fs::path(paths[i]).parent_path().string());
 		}
 
 		std::string expanded;
@@ -306,9 +299,6 @@ public:
 		for (const auto& name : disabled_plugins) out << name << "\n";
 	}
 
-	bool is_enabled(const std::string& filename) const {
-		return disabled_plugins.count(filename) == 0;
-	}
 };
 
 struct SettingsDialogCtx {
@@ -623,7 +613,7 @@ static void set_xfce_default_desktop(bool use_cpp) {
 
 	std::string exe = get_self_exe_path();
 	std::string exec_cmd = (exe.find(' ') != std::string::npos) ? ("\"" + exe + "\"") : exe;
-	std::string bre_pat = UcaManager::shell_quote(escape_bre_pattern(exe) + " -d");
+	std::string bre_pat = shell_quote_arg(escape_bre_pattern(exe) + " -d");
 	std::string sess_prop = find_xfdesktop_session_prop();
 
 	fs::path autostart_dir = fs::path(home) / ".config/autostart";
@@ -869,7 +859,7 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 			if (entry.path().extension() != ".so") continue;
 			std::string fname = entry.path().filename().string();
 			GtkWidget* chk = gtk_check_button_new_with_label(fname.c_str());
-			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk), pcfg->is_enabled(fname));
+			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk), (pcfg->disabled_plugins.count(fname) == 0));
 			struct PlugToggleData { ThunarxHost* host; PluginConfigManager* pcfg; std::string fname; };
 			auto* data = new PlugToggleData{host, pcfg, fname};
 			g_signal_connect_data(chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {

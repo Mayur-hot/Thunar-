@@ -89,13 +89,6 @@ public:
 		save();
 	}
 
-	static std::string shell_quote(const std::string& s) {
-		gchar* q = g_shell_quote(s.c_str());
-		std::string out = q ? q : s;
-		g_free(q);
-		return out;
-	}
-
 	static void execute_target(
 		GtkWindow* parent,
 		const SendToTarget& item,
@@ -146,7 +139,7 @@ public:
 			std::string all_f;
 			for (size_t i = 0; i < paths.size(); ++i) {
 				if (i > 0) all_f += " ";
-				all_f += shell_quote(paths[i]);
+				all_f += shell_quote_arg(paths[i]);
 			}
 			std::string cmd = "if command -v blueman-sendto >/dev/null 2>&1; then blueman-sendto " + all_f +
 				"; elif command -v bluetooth-sendto >/dev/null 2>&1; then bluetooth-sendto " + all_f +
@@ -161,7 +154,7 @@ public:
 		if (item.kind == "mail") {
 			std::string args;
 			for (const auto& fp : paths) {
-				args += " --attach " + shell_quote(fp);
+				args += " --attach " + shell_quote_arg(fp);
 			}
 			std::string cmd = "xdg-email" + args;
 			gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
@@ -185,12 +178,12 @@ public:
 
 		if (item.kind == "command" && !item.target.empty()) {
 			std::string cmd = item.target;
-			std::string first_f = shell_quote(paths[0]);
+			std::string first_f = shell_quote_arg(paths[0]);
 			std::string all_F;
 			all_F.reserve(paths.size() * 64);
 			for (size_t i = 0; i < paths.size(); ++i) {
 				if (i > 0) all_F += " ";
-				all_F += shell_quote(paths[i]);
+				all_F += shell_quote_arg(paths[i]);
 			}
 			std::string expanded;
 			expanded.reserve(cmd.size() + all_F.size());

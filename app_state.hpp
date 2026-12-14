@@ -19,6 +19,7 @@ enum {
 	COL_PIXBUF,
 	COL_SMALL_PIXBUF,
 	COL_NAME,
+	COL_ICON_NAME,
 	COL_SIZE_STR,
 	COL_DATE_STR,
 	COL_PATH,
@@ -73,6 +74,13 @@ struct AppState {
 	GdkPixbuf* desktop_wp_raw = nullptr;
 	GdkPixbuf* desktop_wp_scaled = nullptr;
 	GtkWidget* statusbar = nullptr;
+	GtkWidget* preview_revealer = nullptr;
+	GtkWidget* preview_btn = nullptr;
+	GtkWidget* preview_image = nullptr;
+	GtkWidget* preview_title = nullptr;
+	GtkWidget* preview_meta = nullptr;
+	GtkWidget* preview_text_scroll = nullptr;
+	GtkWidget* preview_text_view = nullptr;
 	GtkWidget* main_paned = nullptr;
 	GtkWidget* sidebar_stack = nullptr;
 	GtkWidget* sidebar_list = nullptr;

@@ -26,9 +26,9 @@ BASE_CXXFLAGS := -Wall -Wextra -std=c++17 -pipe -pthread \
 	$(if $(THUNARX_EXTDIR),-DTHUNARX_EXTENSIONS_DIR=\"$(THUNARX_EXTDIR)\",) \
 	$(PKG_CFLAGS)
 
-CXXFLAGS ?= -O1
-override CXXFLAGS += $(BASE_CXXFLAGS) -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables
-override LDFLAGS += $(FAST_LD) -pthread -Wl,--gc-sections $(PKG_LIBS)
+CXXFLAGS ?= -O2
+override CXXFLAGS += $(BASE_CXXFLAGS) -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables
+override LDFLAGS += $(FAST_LD) -pthread -Wl,--gc-sections,--as-needed,-O1 $(PKG_LIBS)
 
 .PHONY: all release debug install uninstall clean
 
@@ -36,7 +36,7 @@ all: $(TARGET)
 
 release:
 	$(MAKE) clean
-	$(MAKE) CXXFLAGS="-O2 -flto=auto" LDFLAGS="-flto=auto" $(TARGET)
+	$(MAKE) CXXFLAGS="-Os -flto=auto" LDFLAGS="-flto=auto" $(TARGET)
 
 $(TARGET): $(OBJ)
 	$(CXX) $(OBJ) -o $@ $(LDFLAGS)

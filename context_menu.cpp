@@ -51,7 +51,6 @@ void app_open_bulk_rename(AppState* app, const std::vector<std::string>& paths);
 namespace fs = std::filesystem;
 
 std::string to_lower(std::string s);
-std::string shell_quote_arg(const std::string& arg);
 void app_refresh_active_dir(AppState* app);
 
 static bool has_cli_tool(const char* name) {
@@ -399,6 +398,16 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 					}
 				}
 			})), act, "document-open-symbolic");
+			if (is_single_dir && !app->desktop_mode) {
+				add_menu_item(menu, "Open in New Tab", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+					auto* m = static_cast<MenuActionData*>(d);
+					create_new_tab(m->app, m->paths[0]);
+				})), act, "tab-new-symbolic");
+				add_menu_item(menu, "Open in New Window", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+					auto* m = static_cast<MenuActionData*>(d);
+					open_new_window_for_path(m->paths[0]);
+				})), act, "window-new-symbolic");
+			}
 			if (!multi && !is_single_dir && access(filepaths[0].c_str(), X_OK) == 0) {
 				std::string ct = detect_file_content_type(filepaths[0], fs::path(filepaths[0]).filename().string());
 				if (ct == "text/x-python3" || ct == "text/x-python" ||

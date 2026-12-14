@@ -1,7 +1,4 @@
 *.o
-thunar_cpp
-thunar_cpp_*
-*.o
-*.d
 *.gch
-thunar_cpp_*
+thunar_cpp_1.08
+thunar_cpp_debug

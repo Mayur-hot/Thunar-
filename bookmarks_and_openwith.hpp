@@ -3,7 +3,6 @@
 #include <gio/gio.h>
 #include <filesystem>
 #include <fstream>
-#include <sstream>
 #include <vector>
 #include <string>
 #include <algorithm>
@@ -80,21 +79,13 @@ public:
 		for (const auto& raw : extra_lines) out << raw << "\n";
 	}
 
-	bool has_bookmark(const std::string& raw_path) const {
-		std::string path = normalize_path(raw_path);
-		for (const auto& b : bookmarks) {
-			if (b.path == path) return true;
-		}
-		return false;
-	}
-
 	bool add_bookmark(const std::string& raw_path) {
 		load();
 		std::string path = normalize_path(raw_path);
 		if (path.empty() || path == "trash:///") return false;
 		std::error_code ec;
 		if (!fs::exists(path, ec) || !fs::is_directory(path, ec)) return false;
-		if (has_bookmark(path)) return false;
+		for (const auto& b : bookmarks) if (b.path == path) return false;
 
 		std::string lbl = fs::path(path).filename().string();
 		if (lbl.empty()) lbl = "/";

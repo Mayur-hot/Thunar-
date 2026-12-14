@@ -68,10 +68,6 @@ public:
 		return false;
 	}
 
-	void load_directory(const std::unordered_set<std::string>& disabled = {}) {
-		load_directory(detect_thunarx_extensions_dir(), disabled);
-	}
-
 	void load_directory(const std::string& dir_path, const std::unordered_set<std::string>& disabled = {}) {
 		last_dir = dir_path;
 		disabled_set = disabled;
