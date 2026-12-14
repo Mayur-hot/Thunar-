@@ -666,6 +666,7 @@ private:
 					auto opts = fs::directory_options::skip_permission_denied;
 					for (auto it = fs::recursive_directory_iterator(src, opts, ec);
 					     it != fs::recursive_directory_iterator(); ++it) {
+						if (cancelled_ || shutdown_) break;
 						fs::path rel = fs::relative(it->path(), src, ec);
 						fs::path dst_p = root_dst / rel;
 						auto sub_st = it->symlink_status(ec);

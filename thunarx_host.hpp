@@ -33,6 +33,7 @@ public:
 	std::vector<std::string> property_provider_files;
 	std::vector<ThunarxRenamer*> renamers;
 	std::vector<std::string> renamer_files;
+	std::vector<GTypeModule*> loaded_modules;
 	std::unordered_set<std::string> loaded_so_files;
 	std::unordered_set<std::string> disabled_set;
 	std::string last_dir;
@@ -76,6 +77,7 @@ public:
 			if (!g_type_module_use(G_TYPE_MODULE(mod))) {
 				g_object_unref(mod);
 			} else {
+				loaded_modules.push_back(G_TYPE_MODULE(mod));
 				loaded_so_files.insert(fname);
 				const GType* types = nullptr;
 				gint n_types = 0;
