@@ -4,12 +4,12 @@
 * **Windows 7-Style Interactive Desktop Grid (`desktop_grid.hpp`):**
   * Wired `Win7DesktopGrid` into Desktop mode (`-d` / `--desktop`) with persistent per-icon `(col, row)` grid coordinates (`desktop_grid.ini`), free cell repositioning, rubber-band multi-select over icons, and live `~/Desktop` + volume auto-refresh.
   * **Visual Drag-and-Drop Grid Snap Guide & Desktop Sort:** Dragging icons over the desktop reveals a faint full-screen grid snap overlay with a highlighted drop slot (or green drop badge over folders, drives, and Trash); right-clicking the desktop -> **Sort By** (Name, Size, Date Modified, Ascending/Descending) cleanly sorts and packs icons onto the grid.
-  * **Desktop Keyboard Shortcuts:** Added full support for `F2` Rename / Bulk Rename, `Ctrl+A` Select All, `Ctrl+C`/`Ctrl+X`/`Ctrl+V` Copy/Cut/Paste, and `Delete`/`Shift+Delete` directly on the desktop grid.
+  * **Desktop Keyboard Shortcuts & Live OSD Toast:** Added full support for `F2` Rename / Bulk Rename, `Ctrl+Shift+N` New Folder, `Ctrl+A` Select All, `Ctrl+S` Select by Pattern, `Ctrl+C`/`Ctrl+X`/`Ctrl+V` Copy/Cut/Paste, `Ctrl+Z`/`Ctrl+Y` Undo/Redo, `Ctrl+H` Hidden Files, `Ctrl++`/`-`/`0` Icon Zoom, `F5` Refresh, and `Delete`/`Shift+Delete` directly on the desktop grid with a semi-transparent Cairo OSD notification pill.
 * **POSIX Sequential I/O (`POSIX_FADV_SEQUENTIAL`) & Zero-Allocation Hot Paths:**
   * Upgraded `FileTransferManager` (`file_transfer.hpp`) and Properties **Checksums** (`properties.cpp`) to raw POSIX `open()` + `posix_fadvise(POSIX_FADV_SEQUENTIAL)` for faster kernel read-ahead and lower CPU overhead.
   * Replaced locale-bound `::tolower` and `std::istringstream` shebang parsing in `main.cpp` with vectorizable ASCII case folding and zero-allocation `std::string_view` parsing, and skipped redundant thumbnail MD5 lookups beyond the initial viewport budget.
 * **LeakSanitizer & Hardening Fixes:**
-  * Fixed `GtkListStore` reference counting in recursive search results, URI-unescaped `trash::orig-path` during Trash Undo, guarded recursive directory copy edge cases, and eliminated widget teardown warnings.
+  * Fixed `GtkListStore` reference counting in recursive search results, upgraded Trash view/restore/empty and Trash Undo to non-blocking local `Trash/files` + `.trashinfo` operations with preserved desktop icon coordinates, added natural filename collation sorting + 120 ms search debouncing, made Copy Redo asynchronous via `FileTransferManager`, and eliminated widget teardown warnings.
 
 ---
 
