@@ -110,12 +110,17 @@ public:
 			a.description = extract_tag(blk, "description");
 			std::string pat = extract_tag(blk, "patterns");
 			a.patterns = pat.empty() ? "*" : pat;
-			a.directories = (blk.find("<directories/>") != std::string::npos);
-			a.audio_files = (blk.find("<audio-files/>") != std::string::npos);
-			a.image_files = (blk.find("<image-files/>") != std::string::npos);
-			a.other_files = (blk.find("<other-files/>") != std::string::npos);
-			a.text_files = (blk.find("<text-files/>") != std::string::npos);
-			a.video_files = (blk.find("<video-files/>") != std::string::npos);
+			auto has_flag = [&](const char* t) {
+				std::string a = std::string("<") + t + "/>";
+				std::string b = std::string("<") + t + " />";
+				return blk.find(a) != std::string::npos || blk.find(b) != std::string::npos;
+			};
+			a.directories = has_flag("directories");
+			a.audio_files = has_flag("audio-files");
+			a.image_files = has_flag("image-files");
+			a.other_files = has_flag("other-files");
+			a.text_files = has_flag("text-files");
+			a.video_files = has_flag("video-files");
 			if (size_t rp = blk.find("<range "); rp != std::string::npos) {
 				size_t re = blk.find('>', rp);
 				std::string rtag = (re != std::string::npos) ? blk.substr(rp, re - rp) : "";

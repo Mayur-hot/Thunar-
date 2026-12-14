@@ -16,6 +16,7 @@
 #include <sstream>
 #include <iomanip>
 #include <ctime>
+#include <fcntl.h>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -686,6 +687,7 @@ private:
 					     it != fs::recursive_directory_iterator(); ++it) {
 						if (cancelled_ || shutdown_) break;
 						fs::path rel = fs::relative(it->path(), src, ec);
+						if (ec || rel.empty() || rel == ".") { ec.clear(); continue; }
 						fs::path dst_p = root_dst / rel;
 						auto sub_st = it->symlink_status(ec);
 						bool is_d = (!ec && sub_st.type() == fs::file_type::directory);
@@ -816,12 +818,19 @@ private:
 				}
 				if (stage_dst.empty()) continue;
 				ec.clear();
-				std::ifstream in(item.src, std::ios::binary);
-				std::ofstream out(stage_dst, std::ios::binary | std::ios::trunc);
-				if (!in || !out) { fs::remove(stage_dst, ec); continue; }
+				int in_fd = open(item.src.c_str(), O_RDONLY | O_CLOEXEC);
+				int out_fd = (in_fd >= 0) ? open(stage_dst.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) : -1;
+				if (in_fd < 0 || out_fd < 0) {
+					if (in_fd >= 0) close(in_fd);
+					if (out_fd >= 0) close(out_fd);
+					fs::remove(stage_dst, ec);
+					continue;
+				}
+				posix_fadvise(in_fd, 0, 0, POSIX_FADV_SEQUENTIAL);
 
 				bool file_aborted = false;
-				while (in) {
+				bool read_err = false;
+				while (true) {
 					{
 						std::unique_lock<std::mutex> ulk(mtx_);
 						if (paused_.load() && !cancelled_.load() && !shutdown_.load()) {
@@ -838,18 +847,22 @@ private:
 					}
 
 					int cap_kbps = debug_throttle_kbps.load();
-					std::streamsize max_read = static_cast<std::streamsize>(buffer.size());
+					size_t max_read = buffer.size();
 					if (cap_kbps > 0) {
-						max_read = std::max<std::streamsize>(1024, std::min<std::streamsize>(max_read, (cap_kbps * 1024) / 10));
+						max_read = std::max<size_t>(1024, std::min<size_t>(max_read, static_cast<size_t>((cap_kbps * 1024) / 10)));
 					}
 					auto chunk_t0 = std::chrono::steady_clock::now();
-					in.read(buffer.data(), max_read);
-					std::streamsize got = in.gcount();
+					ssize_t got = read(in_fd, buffer.data(), max_read);
+					if (got < 0) { read_err = true; break; }
+					if (got == 0) break;
 					if (got > 0) {
-						if (!out.write(buffer.data(), got)) {
-							file_aborted = true;
-							break;
+						ssize_t off = 0;
+						while (off < got) {
+							ssize_t w = write(out_fd, buffer.data() + off, static_cast<size_t>(got - off));
+							if (w <= 0) { file_aborted = true; break; }
+							off += w;
 						}
+						if (file_aborted) break;
 						if (cap_kbps > 0) {
 							double target_sec = static_cast<double>(got) / (static_cast<double>(cap_kbps) * 1024.0);
 							auto wake_tp = chunk_t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(target_sec));
@@ -870,10 +883,8 @@ private:
 					}
 				}
 
-				out.flush();
-				bool write_ok = static_cast<bool>(out) && !in.bad();
-				in.close();
-				out.close();
+				bool write_ok = !read_err && !file_aborted && (close(out_fd) == 0);
+				close(in_fd);
 
 				if (file_aborted || !write_ok) {
 					fs::remove(stage_dst, ec);

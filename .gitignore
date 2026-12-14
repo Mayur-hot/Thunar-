@@ -2,3 +2,6 @@
 *.gch
 thunar_cpp_1.08
 thunar_cpp_debug
+thunar_cpp_*
+*.o
+lsan.supp

@@ -418,17 +418,18 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 				GChecksum* c_md5 = g_checksum_new(G_CHECKSUM_MD5);
 				GChecksum* c_sha1 = g_checksum_new(G_CHECKSUM_SHA1);
 				GChecksum* c_sha256 = g_checksum_new(G_CHECKSUM_SHA256);
-				std::ifstream in(worker_hs->filepath, std::ios::binary);
-				std::vector<char> buf(131072);
-				while (in && !worker_hs->cancel.load()) {
-					in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
-					std::streamsize n = in.gcount();
-					if (n > 0) {
-						const auto* ubuf = reinterpret_cast<const guchar*>(buf.data());
-						g_checksum_update(c_md5, ubuf, n);
-						g_checksum_update(c_sha1, ubuf, n);
-						g_checksum_update(c_sha256, ubuf, n);
+				int fd = open(worker_hs->filepath.c_str(), O_RDONLY | O_CLOEXEC);
+				if (fd >= 0) {
+					posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
+					std::vector<guchar> buf(131072);
+					while (!worker_hs->cancel.load()) {
+						ssize_t n = read(fd, buf.data(), buf.size());
+						if (n <= 0) break;
+						g_checksum_update(c_md5, buf.data(), n);
+						g_checksum_update(c_sha1, buf.data(), n);
+						g_checksum_update(c_sha256, buf.data(), n);
 					}
+					close(fd);
 				}
 				if (!worker_hs->cancel.load()) {
 					std::lock_guard<std::mutex> lk(worker_hs->mtx);

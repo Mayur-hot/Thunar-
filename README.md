@@ -1,20 +1,33 @@
-## Thunar++ `v1.08`
+## Thunar++ `v1.09`
 
-### ✨ What's New in `v1.08`
-* **Windows 7 2D Desktop Icon Grid (`-d` / `--desktop`) (`desktop_grid.hpp`):**
-  * Column-first Windows 7-style desktop layout with bottom horizontal overflow scrollbar, free `(col, row)` drag-and-drop grid placement persisted to `~/.config/thunar-cpp/desktop_grid.ini`, live glowing drop-slot & folder/Trash target guides, rubber-band multi-select, and Trash confirmation dialogs.
-* **Unified Panes Toolbar Menu & Collapsible Preview Side Pane (`Ctrl+P`):**
-  * Single **Panes** toolbar dropdown switches the left side panel between **Places**, **Directory Tree (`Ctrl+E`)**, or **Hidden (`Ctrl+B`)**, and toggles the persistent right-hand **File Preview Pane (`Ctrl+P`)** showing image thumbnails & resolution (PNG, JPG, BMP, SVG, GIF, WebP), UTF-8/ASCII text & code snippets (first 4 KB with line count & encoding), audio duration, and file metadata.
-* **Location Bar `Tab` Auto-Completion (`Ctrl+L`) & Checksums Tab in Properties:**
-  * Press **`Tab`** inside the editable location bar (`Ctrl+L`) for `~` expansion and directory auto-completion; open any file's **Properties -> Checksums** tab to compute `MD5`, `SHA-1`, and `SHA-256` hashes asynchronously.
-* **Keyboard Tab Switching, 4-Line Icon Labels & Open Folder in New Tab:**
-  * Cycle tabs with **`Ctrl+Tab`** / **`Ctrl+Shift+Tab`**, jump directly to tabs 1–9 with **`Alt+1`..`Alt+9`**, middle-click or right-click (**Open in New Tab**) any folder, and view up to 4 lines of filename text in Icon View.
-* **Built-in Help, Shortcuts & About Dialog (`F1`):**
-  * Added a **Help (`?`)** toolbar button (`F1`) with three tabs: **Keyboard Shortcuts**, **Features**, and **About & Author**.
-* **Lean LTO Build & Zero-Exception Runtime (`Makefile` & `win7_theme.hpp`):**
-  * Compiled with `-std=c++17 -fno-exceptions -fno-rtti`, `<charconv>` `std::from_chars`, `-Wl,--gc-sections,--as-needed,-O1`, automatic multi-core parallelism (`-j$(nproc)`), `-pipe`, auto-detected `ccache` / `mold` / `lld` linkers, and a size-optimized `make release` (`-Os -flto=auto`) target.
-* **Split View, XFCE4 Desktop Replacement, Undo/Redo & Hardening Fixes:**
-  * Fixed split/unsplit/re-split state (`F4`), XFCE4 Desktop replacement toggle (`thunar-cpp -d`), `Redo` semantics across `Copy`, `Move`, `Trash` (including GVFS relative `.trashinfo` paths), Single Rename, and Bulk Rename, POSIX `fdopendir`/`readdir` + `statx`/`openat` MIME sniffing, async `tumblerd` D-Bus registration, lifetime-safe `std::shared_ptr` Properties directory scanners, and 64-bit WAV chunk seek bounds in `metadata.hpp`.
+### ✨ What's New in `v1.09`
+* **Windows 7-Style Interactive Desktop Grid (`desktop_grid.hpp`):**
+  * Wired `Win7DesktopGrid` into Desktop mode (`-d` / `--desktop`) with persistent per-icon `(col, row)` grid coordinates (`desktop_grid.ini`), free cell repositioning, rubber-band multi-select over icons, and live `~/Desktop` + volume auto-refresh.
+  * **Visual Drag-and-Drop Grid Snap Guide & Desktop Sort:** Dragging icons over the desktop reveals a faint full-screen grid snap overlay with a highlighted drop slot (or green drop badge over folders, drives, and Trash); right-clicking the desktop -> **Sort By** (Name, Size, Date Modified, Ascending/Descending) cleanly sorts and packs icons onto the grid.
+  * **Desktop Keyboard Shortcuts:** Added full support for `F2` Rename / Bulk Rename, `Ctrl+A` Select All, `Ctrl+C`/`Ctrl+X`/`Ctrl+V` Copy/Cut/Paste, and `Delete`/`Shift+Delete` directly on the desktop grid.
+* **POSIX Sequential I/O (`POSIX_FADV_SEQUENTIAL`) & Zero-Allocation Hot Paths:**
+  * Upgraded `FileTransferManager` (`file_transfer.hpp`) and Properties **Checksums** (`properties.cpp`) to raw POSIX `open()` + `posix_fadvise(POSIX_FADV_SEQUENTIAL)` for faster kernel read-ahead and lower CPU overhead.
+  * Replaced locale-bound `::tolower` and `std::istringstream` shebang parsing in `main.cpp` with vectorizable ASCII case folding and zero-allocation `std::string_view` parsing, and skipped redundant thumbnail MD5 lookups beyond the initial viewport budget.
+* **LeakSanitizer & Hardening Fixes:**
+  * Fixed `GtkListStore` reference counting in recursive search results, URI-unescaped `trash::orig-path` during Trash Undo, guarded recursive directory copy edge cases, and eliminated widget teardown warnings.
+
+---
+
+## Features
+
+* **Desktop Mode (`-d` / `--desktop`):**
+  * Turns `~/Desktop` into a Windows 7-style interactive desktop icon grid (`GDK_WINDOW_TYPE_HINT_DESKTOP`) with persistent icon positions, live drag-and-drop grid snap guides, and cached wallpaper rendering (`Center`, `Stretch`, `Fit`).
+  * **Interactive Desktop Volumes & DnD:** Double-click unmounted drives on the Desktop to mount and open them; right-click to **Mount**, **Unmount**, or **Eject**; drag-and-drop files onto `Trash`, mounted drives, and folders, or right-click -> **Sort By** to arrange icons.
+  * **Desktop Properties Dialog:** *Backgrounds* (incremental async scanner up to 500 wallpapers + `Center`/`Stretch`/`Fit`), *Display* (`xrandr` resolution with 10-second auto-revert + DPI), and *General Settings* (desktop icon toggles + **Windows 7 Aero Light**, **Windows 7 Aero Dark**, or **System Default** themes).
+* **Views, Side Panel, Tabs & Split View:**
+  * **Icon View (`Ctrl+1`)**, **Details View (`Ctrl+2`)**, and **Compact List View (`Ctrl+3`)** with viewport-lazy thumbnail decoding and unified zoom (`Ctrl++`, `Ctrl+-`, `Ctrl+0`, `Ctrl+Scroll`).
+  * **Places, Directory Tree & Preview Side Panels** (`Ctrl+E` to switch Places/Tree, `Ctrl+B` to show/hide left pane, `Ctrl+P` to toggle right Preview pane), multi-tab browsing with **Tab Pinning**, **Keyboard Tab Switching** (`Ctrl+Tab` / `Alt+1..9`), middle-click/right-click **Open in New Tab**, optional **Session Restore**, dual-pane split view (`F4`, `F5` Copy, `F6` Move), and overflow breadcrumbs with `Tab` auto-completion (`Ctrl+L`).
+* **Search & Pattern Selection:**
+  * Centered search bar (`Ctrl+F` / `F3`) with glob/substring matching, `Files`/`Folders`/`Recursive` toggles, and `Modified`/`Created` date filters (`After`, `Before`, `Exact`).
+  * Select by Pattern (`Ctrl+S`), Filter by Pattern, and endpoint span selection (`<=>` / `Ctrl+Shift+Space`).
+* **File Operations, Custom Actions & XFCE4 Integration:**
+  * Asynchronous 128 KB POSIX sequential chunked copy/move/delete/trash with conflict resolution, pause/resume/cancel, debug speed throttling, and **10-level Undo & Redo** (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`).
+  * **Create New** submenu (`Folder...`, `Blank File...`, `~/Templates`), atomic two-phase Bulk Rename (`F2`), archive extract/compress (`7z`, `unzip`, `tar`, `unrar`), `~/.config/Thunar/uca.xml` editor, `Send To` targets, native `thunarx-3` `.so` plugins, and one-click XFCE4 default file manager/desktop integration.
 
 ---
 
@@ -29,10 +42,10 @@
 
 ## Build, Install & Run
 
-    # Fast parallel build (produces thunar_cpp_1.08)
+    # Fast parallel build (produces thunar_cpp_1.09)
     make
 
-    # Size-optimized LTO release build
+    # Size-optimized LTO release build (~415 KB stripped)
     make release
 
     # Build unstripped AddressSanitizer + UBSan debug binary (thunar_cpp_debug)
@@ -42,8 +55,8 @@
     sudo make install
 
     # Run File Manager or Desktop Mode
-    ./thunar_cpp_1.08
-    ./thunar_cpp_1.08 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+    ./thunar_cpp_1.09
+    ./thunar_cpp_1.09 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 
 ---
 
@@ -51,10 +64,10 @@
 
 | Flag | Description |
 | :--- | :--- |
-| `-d`, `--desktop` | Launch in Desktop mode (`~/Desktop` Windows 7 2D grid icon & wallpaper manager) |
+| `-d`, `--desktop` | Launch in Desktop mode (`~/Desktop` icon & wallpaper manager) |
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.08` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.09` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---
@@ -76,7 +89,7 @@
 | `F4` | Toggle dual-pane split view (`F5` Copy / `F6` Move across panes) |
 | `F2` | Rename file (or open Bulk Rename when multiple items are selected) |
 | `Ctrl+S` | Select by pattern |
-| `Ctrl+Shift+Space` | Toggle selection span (`⇄`) between first and last selected items |
+| `Ctrl+Shift+Space` | Toggle selection span (`<=>`) between first and last selected items |
 | `Ctrl+M` | Create symbolic link |
 | `Ctrl+D` | Add current folder to GTK3 bookmarks |
 | `Ctrl+H` | Toggle hidden files |
