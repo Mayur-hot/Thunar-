@@ -140,7 +140,7 @@ static bool is_trash_non_empty() {
 	const char* home = std::getenv("HOME");
 	if (home) {
 		std::error_code ec;
-		fs::path trash_files = fs::path(home) / ".local/share/Trash/files";
+		fs::path trash_files = fs::path(g_get_user_data_dir()) / "Trash/files";
 		if (fs::exists(trash_files, ec) && fs::is_directory(trash_files, ec)) {
 			auto it = fs::directory_iterator(trash_files, ec);
 			if (!ec && it != fs::directory_iterator()) return true;
@@ -208,73 +208,103 @@ static void populate_trash_directory(AppState* app, TabContext* tab) {
 	if (tab->store) g_object_unref(tab->store);
 	tab->store = trash_store;
 	GtkIconTheme* theme = gtk_icon_theme_get_default();
-
-	GFile* trash_root = g_file_new_for_uri("trash:///");
-	GFileEnumerator* enumerator = g_file_enumerate_children(
-		trash_root,
-		"standard::name,standard::display-name,standard::size,standard::type,standard::icon,trash::*",
-		G_FILE_QUERY_INFO_NONE,
-		nullptr,
-		nullptr
-	);
-
-	if (enumerator) {
-		GFileInfo* info = nullptr;
-		while ((info = g_file_enumerator_next_file(enumerator, nullptr, nullptr)) != nullptr) {
-			const char* raw_name = g_file_info_get_name(info);
-			const char* disp_name = g_file_info_get_display_name(info);
-			std::string name = disp_name ? disp_name : (raw_name ? raw_name : "Item");
-			bool is_dir = (g_file_info_get_file_type(info) == G_FILE_TYPE_DIRECTORY);
-			goffset sz = g_file_info_get_size(info);
-			GFile* child_gf = g_file_enumerator_get_child(enumerator, info);
-			char* exact_uri = child_gf ? g_file_get_uri(child_gf) : nullptr;
-			std::string trash_uri = exact_uri ? exact_uri : ("trash:///" + std::string(raw_name ? raw_name : ""));
-			g_free(exact_uri);
-			if (child_gf) g_object_unref(child_gf);
-
-			GIcon* gicon = g_file_info_get_icon(info);
-			GdkPixbuf* pix = nullptr;
-			GdkPixbuf* small_pix = nullptr;
+	int sm_sz = get_small_icon_size(app->config.icon_size);
+	std::unordered_set<std::string> seen_names;
+	std::error_code ec;
+	fs::path data_dir(g_get_user_data_dir());
+	fs::path tf_dir = data_dir / "Trash/files";
+	fs::path ti_dir = data_dir / "Trash/info";
+	if (fs::exists(tf_dir, ec) && fs::is_directory(tf_dir, ec)) {
+		for (const auto& de : fs::directory_iterator(tf_dir, fs::directory_options::skip_permission_denied, ec)) {
+			std::string bname = de.path().filename().string();
+			if (bname.empty()) continue;
+			seen_names.insert(bname);
+			auto st = de.symlink_status(ec);
+			bool is_dir = (!ec && st.type() == fs::file_type::directory);
+			uintmax_t sz = (!is_dir && !ec && st.type() == fs::file_type::regular) ? de.file_size(ec) : 0;
+			if (ec) { sz = 0; ec.clear(); }
+			std::string del_date;
+			fs::path inf = ti_dir / (bname + ".trashinfo");
+			if (fs::exists(inf, ec)) {
+				std::ifstream tin(inf); std::string ln;
+				while (std::getline(tin, ln)) {
+					while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+					if (ln.rfind("DeletionDate=", 0) == 0) { del_date = ln.substr(13); break; }
+				}
+			}
+			GIcon* gicon = is_dir ? g_themed_icon_new("folder") : create_file_gicon(de.path().string(), bname);
+			GdkPixbuf* pix = nullptr; GdkPixbuf* small_pix = nullptr;
 			if (gicon) {
 				GtkIconInfo* il = gtk_icon_theme_lookup_by_gicon(theme, gicon, app->config.icon_size, GTK_ICON_LOOKUP_USE_BUILTIN);
 				if (il) { pix = gtk_icon_info_load_icon(il, nullptr); g_object_unref(il); }
-				GtkIconInfo* is = gtk_icon_theme_lookup_by_gicon(theme, gicon, 16, GTK_ICON_LOOKUP_USE_BUILTIN);
+				GtkIconInfo* is = gtk_icon_theme_lookup_by_gicon(theme, gicon, sm_sz, GTK_ICON_LOOKUP_USE_BUILTIN);
 				if (is) { small_pix = gtk_icon_info_load_icon(is, nullptr); g_object_unref(is); }
+				g_object_unref(gicon);
 			}
-
+			gchar* esc_name = g_uri_escape_string(bname.c_str(), nullptr, TRUE);
+			std::string trash_uri = "trash:///" + std::string(esc_name ? esc_name : bname);
+			g_free(esc_name);
 			std::string size_str = is_dir ? "--" : (std::to_string(sz / 1024) + " KB");
-			const char* del_date = g_file_info_get_attribute_string(info, "trash::deletion-date");
-
 			GtkTreeIter iter;
-			gtk_list_store_append(tab->store, &iter);
-			gtk_list_store_set(tab->store, &iter,
-				COL_PIXBUF, pix,
-				COL_SMALL_PIXBUF, small_pix,
-				COL_NAME, name.c_str(),
-				COL_ICON_NAME, make_icon_label(name).c_str(),
-				COL_SIZE_STR, size_str.c_str(),
-				COL_DATE_STR, del_date ? del_date : "",
-				COL_PATH, trash_uri.c_str(),
-				COL_IS_DIR, is_dir,
-				COL_RAW_SIZE, static_cast<guint64>(is_dir ? 0 : sz),
-				-1);
+			gtk_list_store_insert_with_values(tab->store, &iter, -1,
+				COL_PIXBUF, pix, COL_SMALL_PIXBUF, small_pix,
+				COL_NAME, bname.c_str(), COL_ICON_NAME, make_icon_label(bname).c_str(),
+				COL_SIZE_STR, size_str.c_str(), COL_DATE_STR, del_date.c_str(),
+				COL_PATH, trash_uri.c_str(), COL_IS_DIR, is_dir,
+				COL_RAW_SIZE, static_cast<guint64>(is_dir ? 0 : sz), -1);
 			if (pix) g_object_unref(pix);
 			if (small_pix) g_object_unref(small_pix);
-			g_object_unref(info);
 		}
-		g_object_unref(enumerator);
 	}
-	g_object_unref(trash_root);
-	sync_active_view_model(tab);
 
+	if (seen_names.empty()) {
+		GFile* trash_root = g_file_new_for_uri("trash:///");
+		GFileEnumerator* enumerator = g_file_enumerate_children(trash_root, "standard::name,standard::display-name,standard::size,standard::type,standard::icon,trash::*", G_FILE_QUERY_INFO_NONE, nullptr, nullptr);
+		if (enumerator) {
+			GFileInfo* info = nullptr;
+			while ((info = g_file_enumerator_next_file(enumerator, nullptr, nullptr)) != nullptr) {
+				const char* raw_name = g_file_info_get_name(info);
+				const char* disp_name = g_file_info_get_display_name(info);
+				std::string name = disp_name ? disp_name : (raw_name ? raw_name : "Item");
+				bool is_dir = (g_file_info_get_file_type(info) == G_FILE_TYPE_DIRECTORY);
+				goffset sz = g_file_info_get_size(info);
+				GFile* child_gf = g_file_enumerator_get_child(enumerator, info);
+				char* exact_uri = child_gf ? g_file_get_uri(child_gf) : nullptr;
+				std::string trash_uri = exact_uri ? exact_uri : ("trash:///" + std::string(raw_name ? raw_name : ""));
+				g_free(exact_uri);
+				if (child_gf) g_object_unref(child_gf);
+				GIcon* gicon = g_file_info_get_icon(info);
+				GdkPixbuf* pix = nullptr; GdkPixbuf* small_pix = nullptr;
+				if (gicon) {
+					GtkIconInfo* il = gtk_icon_theme_lookup_by_gicon(theme, gicon, app->config.icon_size, GTK_ICON_LOOKUP_USE_BUILTIN);
+					if (il) { pix = gtk_icon_info_load_icon(il, nullptr); g_object_unref(il); }
+					GtkIconInfo* is = gtk_icon_theme_lookup_by_gicon(theme, gicon, sm_sz, GTK_ICON_LOOKUP_USE_BUILTIN);
+					if (is) { small_pix = gtk_icon_info_load_icon(is, nullptr); g_object_unref(is); }
+				}
+				std::string size_str = is_dir ? "--" : (std::to_string(sz / 1024) + " KB");
+				const char* del_date = g_file_info_get_attribute_string(info, "trash::deletion-date");
+				GtkTreeIter iter;
+				gtk_list_store_insert_with_values(tab->store, &iter, -1,
+					COL_PIXBUF, pix, COL_SMALL_PIXBUF, small_pix,
+					COL_NAME, name.c_str(), COL_ICON_NAME, make_icon_label(name).c_str(),
+					COL_SIZE_STR, size_str.c_str(), COL_DATE_STR, del_date ? del_date : "",
+					COL_PATH, trash_uri.c_str(), COL_IS_DIR, is_dir,
+					COL_RAW_SIZE, static_cast<guint64>(is_dir ? 0 : sz), -1);
+				if (pix) g_object_unref(pix);
+				if (small_pix) g_object_unref(small_pix);
+				g_object_unref(info);
+			}
+			g_object_unref(enumerator);
+		}
+		g_object_unref(trash_root);
+	}
+
+	sync_active_view_model(tab);
 	GtkWidget* tab_hdr = gtk_notebook_get_tab_label(GTK_NOTEBOOK(gtk_widget_get_parent(tab->stack) ? gtk_widget_get_parent(tab->stack) : app->notebook), tab->stack);
 	if (tab_hdr && GTK_IS_EVENT_BOX(tab_hdr)) {
 		GtkWidget* hbox = gtk_bin_get_child(GTK_BIN(tab_hdr));
 		GList* children = gtk_container_get_children(GTK_CONTAINER(hbox));
-		if (children) {
-			gtk_label_set_text(GTK_LABEL(children->data), "Trash");
-			g_list_free(children);
-		}
+		if (children) { gtk_label_set_text(GTK_LABEL(children->data), "Trash"); g_list_free(children); }
 	}
 }
 
@@ -343,7 +373,9 @@ void restore_trash_items(AppState* app, const std::vector<std::string>& uris) {
 	g_timeout_add(60, +[](gpointer d) -> gboolean { auto* a = static_cast<AppState*>(d); if (a && a->window) app_refresh_active_dir(a); return G_SOURCE_REMOVE; }, app);
 }
 
+static void show_desktop_osd(AppState* app, const std::string& msg);
 void empty_trash_bin(AppState* app) {
+	if (!app) return;
 	GtkWidget* dlg = gtk_message_dialog_new(
 		GTK_WINDOW(app->window),
 		GTK_DIALOG_MODAL,
@@ -356,22 +388,42 @@ void empty_trash_bin(AppState* app) {
 	gtk_widget_destroy(dlg);
 	if (res != GTK_RESPONSE_ACCEPT) return;
 
-	GFile* trash_root = g_file_new_for_uri("trash:///");
-	GFileEnumerator* enumerator = g_file_enumerate_children(trash_root, "standard::name", G_FILE_QUERY_INFO_NONE, nullptr, nullptr);
-	if (enumerator) {
-		GFileInfo* info = nullptr;
-		while ((info = g_file_enumerator_next_file(enumerator, nullptr, nullptr)) != nullptr) {
-			GFile* child = g_file_get_child(trash_root, g_file_info_get_name(info));
-			g_file_delete(child, nullptr, nullptr);
-			g_object_unref(child);
-			g_object_unref(info);
+	std::thread([app]() {
+		std::error_code ec;
+		fs::path data_dir(g_get_user_data_dir());
+		for (const char* sub : {"Trash/files", "Trash/info"}) {
+			fs::path dir = data_dir / sub;
+			if (fs::exists(dir, ec) && fs::is_directory(dir, ec)) {
+				for (const auto& de : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
+					fs::remove_all(de.path(), ec);
+				}
+			}
 		}
-		g_object_unref(enumerator);
-	}
-	g_object_unref(trash_root);
-
-	TabContext* tab = get_active_tab(app);
-	if (tab) populate_directory(app, tab, tab->current_path);
+		if (is_trash_non_empty()) {
+			GFile* trash_root = g_file_new_for_uri("trash:///");
+			GFileEnumerator* enumerator = g_file_enumerate_children(trash_root, "standard::name", G_FILE_QUERY_INFO_NONE, nullptr, nullptr);
+			if (enumerator) {
+				GFileInfo* info = nullptr;
+				while ((info = g_file_enumerator_next_file(enumerator, nullptr, nullptr)) != nullptr) {
+					GFile* child = g_file_get_child(trash_root, g_file_info_get_name(info));
+					g_file_delete(child, nullptr, nullptr);
+					g_object_unref(child);
+					g_object_unref(info);
+				}
+				g_object_unref(enumerator);
+			}
+			g_object_unref(trash_root);
+		}
+		g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
+			auto* a = static_cast<AppState*>(d);
+			if (a && a->window) {
+				update_trash_sidebar_icon(a);
+				app_refresh_active_dir(a);
+				show_desktop_osd(a, "Trash Emptied");
+			}
+			return G_SOURCE_REMOVE;
+		}, app);
+	}).detach();
 }
 
 static void invalidate_dir_cache_for_path(AppState* app, const std::string& path);
@@ -1881,7 +1933,6 @@ void toggle_search_bar(AppState* app, bool show) {
 	}
 }
 
-static void show_desktop_osd(AppState* app, const std::string& msg);
 void change_zoom(AppState* app, int delta) {
 	int next_size = (delta == 0) ? 48 : std::clamp(app->config.icon_size + delta, 24, 256);
 	app->config.icon_size = next_size;
@@ -2007,7 +2058,11 @@ void app_refresh_active_dir(AppState* app) {
 		g_win7_desk->reload();
 		return;
 	}
-	app_refresh_active_dir(app);
+	TabContext* tab = get_active_tab(app);
+	if (tab) {
+		invalidate_dir_cache_for_path(app, tab->current_path);
+		populate_directory(app, tab, tab->current_path);
+	}
 }
 
 
@@ -4244,86 +4299,80 @@ static void execute_history_step(AppState* app, bool is_redo) {
 			update_trash_sidebar_icon(app);
 		} else {
 		desc = "Restored from Trash";
+		fs::path data_dir(g_get_user_data_dir());
+		fs::path tf_dir = data_dir / "Trash/files";
+		fs::path ti_dir = data_dir / "Trash/info";
+		const char* hm = std::getenv("HOME");
 		for (const auto& pr : act.pairs) {
+			ec.clear();
 			fs::path orig_p(pr.first);
-			fs::path trash_p(pr.second);
 			fs::create_directories(orig_p.parent_path(), ec);
+			ec.clear();
 			fs::path target = orig_p;
 			if (fs::symlink_status(target, ec).type() != fs::file_type::not_found) {
 				target = make_unique_renamed_path(target);
 			}
-			if (!trash_p.empty() && fs::symlink_status(trash_p, ec).type() != fs::file_type::not_found) {
-				fs::rename(trash_p, target, ec);
-				if (!ec) {
-					restored++;
-					fs::path info_f = trash_p.parent_path().parent_path() / "info" / (trash_p.filename().string() + ".trashinfo");
-					fs::remove(info_f, ec);
-				}
-			} else {
-				std::string want_p = pr.first;
-				while (want_p.size() > 1 && want_p.back() == '/') want_p.pop_back();
-				bool local_restored = false;
-				const char* hm = std::getenv("HOME");
-				fs::path data_dir(g_get_user_data_dir());
-				fs::path ti_dir = data_dir / "Trash/info";
-				fs::path tf_dir = data_dir / "Trash/files";
-				if (fs::exists(ti_dir, ec) && fs::is_directory(ti_dir, ec)) {
-					for (const auto& de : fs::directory_iterator(ti_dir, fs::directory_options::skip_permission_denied, ec)) {
-						if (de.path().extension() != ".trashinfo") continue;
-						std::ifstream tin(de.path()); std::string ln, raw_p;
-						while (std::getline(tin, ln)) { while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back(); if (ln.rfind("Path=", 0) == 0) { raw_p = ln.substr(5); break; } }
-						tin.close();
-						if (raw_p.empty()) continue;
-						gchar* up = g_uri_unescape_string(raw_p.c_str(), nullptr); std::string ap = up ? up : raw_p; g_free(up);
-						while (ap.size() > 1 && ap.back() == '/') ap.pop_back();
-						if (!ap.empty() && ap[0] != '/' && hm) ap = std::string(hm) + "/" + ap;
-						if (ap == want_p) {
-							fs::path tf_item = tf_dir / de.path().stem();
-							if (fs::symlink_status(tf_item, ec).type() != fs::file_type::not_found) {
-								ec.clear(); fs::rename(tf_item, target, ec);
-								if (!ec) { fs::remove(de.path(), ec); restored++; local_restored = true; }
-							}
-							break;
-						}
+			ec.clear();
+			bool item_ok = false;
+			std::string bn;
+			if (pr.second.rfind("trash:///", 0) == 0) {
+				std::string rel = pr.second.substr(9);
+				gchar* un = g_uri_unescape_string(rel.c_str(), nullptr);
+				bn = un ? un : rel; g_free(un);
+				while (!bn.empty() && bn.back() == '/') bn.pop_back();
+				if (bn.find('/') != std::string::npos) bn = fs::path(bn).filename().string();
+			} else if (!pr.second.empty()) {
+				bn = fs::path(pr.second).filename().string();
+			}
+			if (!bn.empty()) {
+				fs::path sf = tf_dir / bn;
+				fs::path inf = ti_dir / (bn + ".trashinfo");
+				if (fs::symlink_status(sf, ec).type() != fs::file_type::not_found) {
+					ec.clear();
+					fs::rename(sf, target, ec);
+					if (ec) {
+						ec.clear();
+						fs::copy(sf, target, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+						if (!ec) fs::remove_all(sf, ec);
 					}
-				}
-				if (!local_restored) {
-					GFile* trash_root = g_file_new_for_uri("trash:///");
-					GFileEnumerator* en = g_file_enumerate_children(trash_root, "standard::name,trash::orig-path", G_FILE_QUERY_INFO_NONE, nullptr, nullptr);
-					if (en) {
-						GFileInfo* info = nullptr;
-						while ((info = g_file_enumerator_next_file(en, nullptr, nullptr)) != nullptr) {
-							const char* op = g_file_info_get_attribute_byte_string(info, "trash::orig-path");
-							gchar* unesc = op ? g_uri_unescape_string(op, nullptr) : nullptr;
-							std::string op_abs = unesc ? unesc : (op ? op : "");
-							g_free(unesc);
-							while (op_abs.size() > 1 && op_abs.back() == '/') op_abs.pop_back();
-							bool matched_orig = false;
-							if (!op_abs.empty()) {
-								if (op_abs[0] == '/') matched_orig = (want_p == op_abs);
-								else { std::string hc = hm ? (std::string(hm) + "/" + op_abs) : op_abs; matched_orig = (want_p == hc) || (want_p.size() > op_abs.size() + 1 && want_p[want_p.size() - op_abs.size() - 1] == '/' && want_p.compare(want_p.size() - op_abs.size(), op_abs.size(), op_abs) == 0); }
-							}
-							if (matched_orig) {
-								GFile* child = g_file_get_child(trash_root, g_file_info_get_name(info));
-								GFile* dest_gf = g_file_new_for_path(target.c_str());
-								if (g_file_move(child, dest_gf, G_FILE_COPY_NO_FALLBACK_FOR_MOVE, nullptr, nullptr, nullptr, nullptr)) restored++;
-								g_object_unref(dest_gf);
-								g_object_unref(child);
-								g_object_unref(info);
-								break;
-							}
-							g_object_unref(info);
-						}
-						g_object_unref(en);
-					}
-					g_object_unref(trash_root);
+					if (!ec) { fs::remove(inf, ec); item_ok = true; }
 				}
 			}
+			if (!item_ok && fs::exists(ti_dir, ec) && fs::is_directory(ti_dir, ec)) {
+				std::string want_p = pr.first;
+				while (want_p.size() > 1 && want_p.back() == '/') want_p.pop_back();
+				for (const auto& de : fs::directory_iterator(ti_dir, fs::directory_options::skip_permission_denied, ec)) {
+					if (de.path().extension() != ".trashinfo") continue;
+					std::ifstream tin(de.path()); std::string ln, raw_p;
+					while (std::getline(tin, ln)) { while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back(); if (ln.rfind("Path=", 0) == 0) { raw_p = ln.substr(5); break; } }
+					tin.close();
+					if (raw_p.empty()) continue;
+					gchar* up = g_uri_unescape_string(raw_p.c_str(), nullptr); std::string ap = up ? up : raw_p; g_free(up);
+					while (ap.size() > 1 && ap.back() == '/') ap.pop_back();
+					if (!ap.empty() && ap[0] != '/' && hm) ap = std::string(hm) + "/" + ap;
+					if (ap == want_p) {
+						fs::path sf = tf_dir / de.path().stem();
+						if (fs::symlink_status(sf, ec).type() != fs::file_type::not_found) {
+							ec.clear(); fs::rename(sf, target, ec);
+							if (ec) { ec.clear(); fs::copy(sf, target, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec); if (!ec) fs::remove_all(sf, ec); }
+							if (!ec) { fs::remove(de.path(), ec); item_ok = true; }
+						}
+						break;
+					}
+				}
+			}
+			if (!item_ok && pr.second.rfind("trash:///", 0) == 0) {
+				GFile* child = g_file_new_for_uri(pr.second.c_str());
+				GFile* dest_gf = g_file_new_for_path(target.c_str());
+				if (g_file_move(child, dest_gf, G_FILE_COPY_NONE, nullptr, nullptr, nullptr, nullptr)) item_ok = true;
+				g_object_unref(dest_gf);
+				g_object_unref(child);
+			}
+			if (item_ok) restored++;
 			invalidate_dir_cache_for_path(app, orig_p.parent_path().string());
 		}
 		update_trash_sidebar_icon(app);
-		}
-	} else if (act.type == AppState::UndoType::RENAME) {
+		}	} else if (act.type == AppState::UndoType::RENAME) {
 		desc = is_redo ? "Redid Rename" : "Undid Rename";
 		struct PendingUndoRen { fs::path cur; fs::path tmp; fs::path orig; };
 		std::vector<PendingUndoRen> plan;
@@ -4419,36 +4468,71 @@ void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, 
 			ec.clear();
 			fs::remove_all(fp, ec);
 		}
+		if (app && app->desktop_mode && g_win7_desk) g_win7_desk->forget_coords(paths);
 	} else {
-		const char* home = std::getenv("HOME");
-		fs::path trash_files = fs::path(home ? home : "/tmp") / ".local/share/Trash/files";
-		fs::path trash_info  = fs::path(home ? home : "/tmp") / ".local/share/Trash/info";
+		fs::path trash_files = fs::path(g_get_user_data_dir()) / "Trash/files";
+		fs::path trash_info  = fs::path(g_get_user_data_dir()) / "Trash/info";
 		std::error_code ec;
 		fs::create_directories(trash_files, ec);
 		fs::create_directories(trash_info, ec);
 
 		std::vector<std::pair<std::string, std::string>> trashed_pairs;
 		for (const auto& fp : paths) {
+			ec.clear();
+			std::unordered_set<std::string> before_trash;
+			if (fs::exists(trash_files, ec) && fs::is_directory(trash_files, ec)) {
+				for (const auto& de : fs::directory_iterator(trash_files, fs::directory_options::skip_permission_denied, ec)) {
+					before_trash.insert(de.path().filename().string());
+				}
+			}
 			GFile* gf = g_file_new_for_path(fp.c_str());
 			GError* err = nullptr;
 			bool ok = g_file_trash(gf, nullptr, &err);
 			g_object_unref(gf);
-
 			if (ok) {
-				trashed_pairs.emplace_back(fp, "");
+				if (err) g_error_free(err);
+				std::string trashed_loc;
+				if (fs::exists(trash_files, ec) && fs::is_directory(trash_files, ec)) {
+					for (const auto& de : fs::directory_iterator(trash_files, fs::directory_options::skip_permission_denied, ec)) {
+						std::string fn = de.path().filename().string();
+						if (!before_trash.count(fn)) { trashed_loc = de.path().string(); break; }
+					}
+				}
+				if (trashed_loc.empty()) {
+					std::string fname_want = fs::path(fp).filename().string();
+					GFile* tr = g_file_new_for_uri("trash:///");
+					GFileEnumerator* en = g_file_enumerate_children(tr, "standard::name,trash::orig-path", G_FILE_QUERY_INFO_NONE, nullptr, nullptr);
+					if (en) {
+						GFileInfo* info = nullptr;
+						while ((info = g_file_enumerator_next_file(en, nullptr, nullptr)) != nullptr) {
+							const char* op = g_file_info_get_attribute_byte_string(info, "trash::orig-path");
+							gchar* u = op ? g_uri_unescape_string(op, nullptr) : nullptr;
+							std::string ops = u ? u : (op ? op : ""); g_free(u);
+							while (ops.size() > 1 && ops.back() == '/') ops.pop_back();
+							if (!ops.empty() && fs::path(ops).filename().string() == fname_want) {
+								GFile* ch = g_file_get_child(tr, g_file_info_get_name(info));
+								char* uri_s = g_file_get_uri(ch);
+								if (uri_s) { trashed_loc = uri_s; g_free(uri_s); }
+								g_object_unref(ch);
+							}
+							g_object_unref(info);
+						}
+						g_object_unref(en);
+					}
+					g_object_unref(tr);
+				}
+				trashed_pairs.emplace_back(fp, std::move(trashed_loc));
 			} else {
 				if (err) g_error_free(err);
 				fs::path src(fp);
 				if (fs::symlink_status(src, ec).type() == fs::file_type::not_found) continue;
-
 				std::string base_name = src.filename().string();
 				std::string dest_name = base_name;
 				int idx = 2;
 				while (fs::symlink_status(trash_files / dest_name, ec).type() != fs::file_type::not_found ||
-				       fs::symlink_status(trash_info / (dest_name + ".trashinfo"), ec).type() != fs::file_type::not_found) {
+					   fs::symlink_status(trash_info / (dest_name + ".trashinfo"), ec).type() != fs::file_type::not_found) {
 					dest_name = src.stem().string() + "." + std::to_string(idx++) + src.extension().string();
 				}
-
 				fs::path dst_file = trash_files / dest_name;
 				fs::rename(src, dst_file, ec);
 				if (ec) {
@@ -4456,7 +4540,6 @@ void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, 
 					fs::copy(src, dst_file, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
 					if (!ec) fs::remove_all(src, ec);
 				}
-
 				if (!ec) {
 					std::time_t now = std::time(nullptr);
 					char tbuf[64];
@@ -6160,9 +6243,9 @@ int main(int argc, char* argv[]) {
 	g_signal_connect(monitor, "volume-removed", G_CALLBACK(on_vol_changed), &app);
 
 	GFileMonitor* tmon = nullptr;
-	if (const char* h_env = std::getenv("HOME")) {
+	{
 		std::error_code ec;
-		fs::path tf = fs::path(h_env) / ".local/share/Trash/files";
+		fs::path tf = fs::path(g_get_user_data_dir()) / "Trash/files";
 		fs::create_directories(tf, ec);
 		GFile* tgf = g_file_new_for_path(tf.c_str());
 		tmon = g_file_monitor_directory(tgf, G_FILE_MONITOR_NONE, nullptr, nullptr);

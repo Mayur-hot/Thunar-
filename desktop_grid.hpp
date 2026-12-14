@@ -78,6 +78,18 @@ struct Win7DesktopGrid {
 		return out;
 	}
 
+	void forget_coords(const std::vector<std::string>& rm_paths) const {
+		auto merged = load_saved_coords();
+		bool changed = false;
+		for (const auto& rp : rm_paths) if (merged.erase(rp) > 0) changed = true;
+		if (!changed) return;
+		fs::path p = grid_ini_path();
+		std::error_code ec;
+		fs::create_directories(p.parent_path(), ec);
+		std::ofstream out(p);
+		for (const auto& kv : merged) out << kv.second.first << "\t" << kv.second.second << "\t" << kv.first << "\n";
+	}
+
 	void save_coords() const {
 		auto merged = load_saved_coords();
 		for (const auto& it : items) {
@@ -322,9 +334,9 @@ inline void Win7DesktopGrid::reload() {
 	}
 	if (app->desktop_show_trash) {
 		bool full = false;
-		if (const char* h = std::getenv("HOME")) {
+		{
 			std::error_code ec;
-			fs::path tf = fs::path(h) / ".local/share/Trash/files";
+			fs::path tf = fs::path(g_get_user_data_dir()) / "Trash/files";
 			if (fs::exists(tf, ec) && fs::is_directory(tf, ec)) {
 				auto dit = fs::directory_iterator(tf, ec);
 				full = (!ec && dit != fs::directory_iterator());

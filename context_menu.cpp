@@ -292,7 +292,8 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		})), nullptr, "document-open-symbolic");
 		add_menu_item(menu, "Empty Trash", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
-			empty_trash_bin(m->app);
+			AppState* ap = m->app;
+			g_idle_add(+[](gpointer ptr) -> gboolean { empty_trash_bin(static_cast<AppState*>(ptr)); return G_SOURCE_REMOVE; }, ap);
 		})), act, "user-trash-symbolic");
 		gtk_widget_show_all(menu);
 		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
@@ -366,7 +367,8 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		}
 		add_menu_item(menu, "Empty Trash", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
-			empty_trash_bin(m->app);
+			AppState* ap = m->app;
+			g_idle_add(+[](gpointer ptr) -> gboolean { empty_trash_bin(static_cast<AppState*>(ptr)); return G_SOURCE_REMOVE; }, ap);
 		})), act, "user-trash-symbolic");
 		gtk_widget_show_all(menu);
 		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
@@ -615,13 +617,15 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 
 		GtkWidget* undo_item = add_menu_item(menu, get_undo_menu_label(app).c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
-			perform_undo(m->app);
+			AppState* ap = m->app;
+			g_idle_add(+[](gpointer ptr) -> gboolean { perform_undo(static_cast<AppState*>(ptr)); return G_SOURCE_REMOVE; }, ap);
 		})), act, "edit-undo-symbolic");
 		gtk_widget_set_sensitive(undo_item, !app->undo_stack.empty());
 
 		GtkWidget* redo_item = add_menu_item(menu, get_redo_menu_label(app).c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
-			perform_redo(m->app);
+			AppState* ap = m->app;
+			g_idle_add(+[](gpointer ptr) -> gboolean { perform_redo(static_cast<AppState*>(ptr)); return G_SOURCE_REMOVE; }, ap);
 		})), act, "edit-redo-symbolic");
 		gtk_widget_set_sensitive(redo_item, !app->redo_stack.empty());
 
