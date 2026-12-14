@@ -94,7 +94,8 @@ static std::string compute_bulk_new_name(BulkRenameCtx* ctx, const fs::path& p, 
 	else {
 		std::string combined = stem + ext;
 		do_rep(combined);
-		if (is_dir) { stem = combined; ext.clear(); }
+		bool comb_dot = (!is_dir && combined.size() > 1 && combined[0] == '.' && combined.find('.', 1) == std::string::npos);
+		if (is_dir || comb_dot) { stem = combined; ext.clear(); }
 		else {
 			fs::path np(combined);
 			stem = np.stem().string();

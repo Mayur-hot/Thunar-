@@ -1,4 +1,5 @@
 #include <atomic>
+#include <memory>
 #include <filesystem>
 #include <iomanip>
 #include <sstream>
@@ -213,33 +214,34 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 		GtkWidget* size_lbl = nullptr;
 		GtkWidget* contents_lbl = nullptr;
 		guint poll_id = 0;
-	} dir_scan;
-	std::thread dir_worker;
+	};
+	auto dir_scan = std::make_shared<SingleDirScan>();
 
 	if (is_dir) {
-		dir_scan.size_lbl = add_prop_row("Size:", "Calculating...");
-		dir_scan.contents_lbl = add_prop_row("Contents:", "Scanning...");
-		dir_worker = std::thread([&dir_scan, filepath]() {
+		dir_scan->size_lbl = add_prop_row("Size:", "Calculating...");
+		dir_scan->contents_lbl = add_prop_row("Contents:", "Scanning...");
+		std::thread([dir_scan, filepath]() {
 			std::error_code wec;
 			auto it = fs::recursive_directory_iterator(filepath, fs::directory_options::skip_permission_denied, wec);
 			if (!wec) {
 				for (; it != fs::recursive_directory_iterator(); it.increment(wec)) {
-					if (dir_scan.cancel.load()) break;
+					if (dir_scan->cancel.load()) break;
 					if (wec) { wec.clear(); continue; }
-					dir_scan.items.fetch_add(1);
+					dir_scan->items.fetch_add(1);
 					bool is_reg = it->is_regular_file(wec);
 					if (wec) { wec.clear(); continue; }
 					if (is_reg) {
 						uintmax_t sz = it->file_size(wec);
-						if (!wec) dir_scan.bytes.fetch_add(sz);
+						if (!wec) dir_scan->bytes.fetch_add(sz);
 						else wec.clear();
 					}
 				}
 			}
-			dir_scan.done.store(true);
-		});
-		dir_scan.poll_id = g_timeout_add(100, +[](gpointer d) -> gboolean {
+			dir_scan->done.store(true);
+		}).detach();
+		dir_scan->poll_id = g_timeout_add(100, +[](gpointer d) -> gboolean {
 			auto* st = static_cast<SingleDirScan*>(d);
+			if (st->cancel.load()) return G_SOURCE_REMOVE;
 			bool fin = st->done.load();
 			std::string sz_t = format_bytes_human(st->bytes.load()) + (fin ? "" : " (calculating...)");
 			std::string ct_t = std::to_string(st->items.load()) + " item(s)" + (fin ? "" : "...");
@@ -247,7 +249,7 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 			gtk_label_set_text(GTK_LABEL(st->contents_lbl), ct_t.c_str());
 			if (fin) st->poll_id = 0;
 			return fin ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
-		}, &dir_scan);
+		}, dir_scan.get());
 	} else {
 		uintmax_t fsz = 0;
 		if (fs::is_regular_file(p, ec)) {
@@ -354,9 +356,8 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 
 	gtk_widget_show_all(dialog);
 	gtk_dialog_run(GTK_DIALOG(dialog));
-	dir_scan.cancel.store(true);
-	if (dir_scan.poll_id != 0) { g_source_remove(dir_scan.poll_id); dir_scan.poll_id = 0; }
-	if (dir_worker.joinable()) dir_worker.join();
+	dir_scan->cancel.store(true);
+	if (dir_scan->poll_id != 0) { g_source_remove(dir_scan->poll_id); dir_scan->poll_id = 0; }
 	gtk_widget_destroy(dialog);
 	delete pctx;
 }
@@ -454,41 +455,41 @@ void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const st
 		GtkWidget* size_lbl = nullptr;
 		guint poll_id = 0;
 	};
-	MultiPropState mp_state;
-	mp_state.bytes.store(init_bytes);
-	mp_state.size_lbl = size_lbl;
-	std::thread worker;
+	auto mp_state = std::make_shared<MultiPropState>();
+	mp_state->bytes.store(init_bytes);
+	mp_state->size_lbl = size_lbl;
 
 	if (!dirs_to_scan.empty()) {
-		worker = std::thread([&mp_state, dirs_to_scan]() {
+		std::thread([mp_state, dirs_to_scan]() {
 			std::error_code wec;
 			for (const auto& d : dirs_to_scan) {
-				if (mp_state.cancel.load()) break;
+				if (mp_state->cancel.load()) break;
 				wec.clear();
 				auto it = fs::recursive_directory_iterator(d, fs::directory_options::skip_permission_denied, wec);
 				if (wec) continue;
 				for (; it != fs::recursive_directory_iterator(); it.increment(wec)) {
-					if (mp_state.cancel.load()) break;
+					if (mp_state->cancel.load()) break;
 					if (wec) { wec.clear(); continue; }
 					bool is_reg = it->is_regular_file(wec);
 					if (wec) { wec.clear(); continue; }
 					if (is_reg) {
 						uintmax_t sz = it->file_size(wec);
-						if (!wec) mp_state.bytes.fetch_add(sz);
+						if (!wec) mp_state->bytes.fetch_add(sz);
 						else wec.clear();
 					}
 				}
 			}
-			mp_state.done.store(true);
-		});
-		mp_state.poll_id = g_timeout_add(100, +[](gpointer d) -> gboolean {
+			mp_state->done.store(true);
+		}).detach();
+		mp_state->poll_id = g_timeout_add(100, +[](gpointer d) -> gboolean {
 			auto* st = static_cast<MultiPropState*>(d);
+			if (st->cancel.load()) return G_SOURCE_REMOVE;
 			bool finished = st->done.load();
 			std::string txt = format_bytes_human(st->bytes.load()) + (finished ? "" : " (calculating...)");
 			gtk_label_set_text(GTK_LABEL(st->size_lbl), txt.c_str());
 			if (finished) st->poll_id = 0;
 			return finished ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
-		}, &mp_state);
+		}, mp_state.get());
 	}
 
 	GtkWidget* m_notebook = gtk_notebook_new();
@@ -498,8 +499,7 @@ void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const st
 	gtk_box_pack_start(GTK_BOX(content), m_notebook, TRUE, TRUE, 0);
 	gtk_widget_show_all(dialog);
 	gtk_dialog_run(GTK_DIALOG(dialog));
-	mp_state.cancel.store(true);
-	if (mp_state.poll_id != 0) { g_source_remove(mp_state.poll_id); mp_state.poll_id = 0; }
-	if (worker.joinable()) worker.join();
+	mp_state->cancel.store(true);
+	if (mp_state->poll_id != 0) { g_source_remove(mp_state->poll_id); mp_state->poll_id = 0; }
 	gtk_widget_destroy(dialog);
 }

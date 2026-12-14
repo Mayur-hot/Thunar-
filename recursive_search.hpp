@@ -12,6 +12,7 @@
 #include <memory>
 #include <unordered_set>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <fcntl.h>
 #include <ctime>
 
@@ -106,10 +107,12 @@ public:
 						continue;
 					}
 
-					struct stat est{};
-					if (stat(full_s.c_str(), &est) != 0) continue;
-					bool is_d = S_ISDIR(est.st_mode);
-					if (is_d && !visited_dirs.insert({est.st_dev, est.st_ino}).second) {
+					struct statx stx{};
+					unsigned int req_mask = STATX_BASIC_STATS | (date_mode == 2 ? STATX_BTIME : 0);
+					if (statx(AT_FDCWD, full_s.c_str(), 0, req_mask, &stx) != 0) continue;
+					bool is_d = S_ISDIR(stx.stx_mode);
+					dev_t fdev = makedev(stx.stx_dev_major, stx.stx_dev_minor);
+					if (is_d && !visited_dirs.insert({fdev, static_cast<ino_t>(stx.stx_ino)}).second) {
 						it.disable_recursion_pending();
 						continue;
 					}
@@ -127,14 +130,9 @@ public:
 							: (fname_low.find(q_low) != std::string::npos);
 					}
 					if (matched && date_mode != 0) {
-						time_t ts = static_cast<time_t>(est.st_mtim.tv_sec);
-						if (date_mode == 2) {
-							struct statx stx{};
-							if (statx(AT_FDCWD, full_s.c_str(), 0, STATX_BTIME, &stx) == 0 && (stx.stx_mask & STATX_BTIME))
-								ts = static_cast<time_t>(stx.stx_btime.tv_sec);
-							else
-								ts = 0;
-						}
+						time_t ts = (date_mode == 2)
+							? ((stx.stx_mask & STATX_BTIME) ? static_cast<time_t>(stx.stx_btime.tv_sec) : 0)
+							: static_cast<time_t>(stx.stx_mtime.tv_sec);
 						if (ts <= 0) matched = false;
 						else if (date_cmp == 0) matched = (ts >= day_start);
 						else if (date_cmp == 1) matched = (ts < day_end);
@@ -142,10 +140,10 @@ public:
 					}
 
 					if (matched) {
-						uintmax_t sz = (!is_d && S_ISREG(est.st_mode)) ? static_cast<uintmax_t>(est.st_size) : 0;
-						auto sys_tp = std::chrono::system_clock::from_time_t(est.st_mtim.tv_sec) +
+						uintmax_t sz = (!is_d && S_ISREG(stx.stx_mode)) ? static_cast<uintmax_t>(stx.stx_size) : 0;
+						auto sys_tp = std::chrono::system_clock::from_time_t(stx.stx_mtime.tv_sec) +
 						              std::chrono::duration_cast<std::chrono::system_clock::duration>(
-						                  std::chrono::nanoseconds(est.st_mtim.tv_nsec));
+						                  std::chrono::nanoseconds(stx.stx_mtime.tv_nsec));
 						auto mt = fs::file_time_type::clock::now() +
 						          std::chrono::duration_cast<fs::file_time_type::duration>(
 						              sys_tp - std::chrono::system_clock::now());

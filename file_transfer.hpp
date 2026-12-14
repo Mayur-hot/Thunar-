@@ -45,7 +45,6 @@ enum class ConflictAction {
 };
 
 struct ConflictPromptReq {
-	GtkWindow* parent = nullptr;
 	fs::path src;
 	fs::path dst;
 	ConflictAction choice = ConflictAction::SKIP;
@@ -148,6 +147,10 @@ public:
 
 	~FileTransferManager() {
 		*alive_ = false;
+		if (pending_parent_) {
+			g_object_remove_weak_pointer(G_OBJECT(pending_parent_), reinterpret_cast<gpointer*>(&pending_parent_));
+			pending_parent_ = nullptr;
+		}
 		if (show_delay_timer_ != 0) { g_source_remove(show_delay_timer_); show_delay_timer_ = 0; }
 		if (ui_timer_ != 0) { g_source_remove(ui_timer_); ui_timer_ = 0; }
 		if (dialog_) { gtk_widget_destroy(dialog_); dialog_ = nullptr; }
@@ -276,8 +279,19 @@ private:
 	GtkWindow* pending_parent_ = nullptr;
 	guint show_delay_timer_ = 0;
 
-	void schedule_dialog_show(GtkWindow* parent) {
+	void set_pending_parent(GtkWindow* parent) {
+		if (pending_parent_ == parent) return;
+		if (pending_parent_) {
+			g_object_remove_weak_pointer(G_OBJECT(pending_parent_), reinterpret_cast<gpointer*>(&pending_parent_));
+		}
 		pending_parent_ = parent;
+		if (pending_parent_) {
+			g_object_add_weak_pointer(G_OBJECT(pending_parent_), reinterpret_cast<gpointer*>(&pending_parent_));
+		}
+	}
+
+	void schedule_dialog_show(GtkWindow* parent) {
+		set_pending_parent(parent);
 		if (dialog_) {
 			ensure_dialog(parent);
 			return;
@@ -370,8 +384,12 @@ private:
 
 		g_signal_connect(pause_btn_, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
 			auto* self = static_cast<FileTransferManager*>(d);
-			bool next_p = !self->paused_.load();
-			self->paused_ = next_p;
+			bool next_p = false;
+			{
+				std::lock_guard<std::mutex> lk(self->mtx_);
+				next_p = !self->paused_.load();
+				self->paused_.store(next_p);
+			}
 			gtk_button_set_label(GTK_BUTTON(self->pause_btn_), next_p ? "Resume" : "Pause");
 			self->cv_.notify_all();
 		}), this);
@@ -752,9 +770,7 @@ private:
 				if (job.is_move) {
 					fs::rename(item.src, active_dst, ec);
 					if (!ec) {
-						if (job.is_move || !item.existed_at_start) {
-							if (job_roots.count(item.src.string())) done_pairs.emplace_back(item.src.string(), active_dst.string());
-						}
+						if (job_roots.count(item.src.string())) done_pairs.emplace_back(item.src.string(), active_dst.string());
 						transferred_in_job += item.size;
 						std::lock_guard<std::mutex> lk(mtx_);
 						snap_.done_bytes = transferred_in_job;
@@ -806,13 +822,15 @@ private:
 
 				bool file_aborted = false;
 				while (in) {
-					if (paused_ && !cancelled_ && !shutdown_) {
-						auto pause_t0 = std::chrono::steady_clock::now();
+					{
 						std::unique_lock<std::mutex> ulk(mtx_);
-						snap_.paused = true;
-						cv_.wait(ulk, [this] { return !paused_ || cancelled_ || shutdown_; });
-						snap_.paused = false;
-						start_tp += (std::chrono::steady_clock::now() - pause_t0);
+						if (paused_.load() && !cancelled_.load() && !shutdown_.load()) {
+							auto pause_t0 = std::chrono::steady_clock::now();
+							snap_.paused = true;
+							cv_.wait(ulk, [this] { return !paused_.load() || cancelled_.load() || shutdown_.load(); });
+							snap_.paused = false;
+							start_tp += (std::chrono::steady_clock::now() - pause_t0);
+						}
 					}
 					if (cancelled_ || shutdown_) {
 						file_aborted = true;

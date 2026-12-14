@@ -173,7 +173,10 @@ public:
 		std::stringstream ss(patterns_str);
 		std::string token;
 		while (std::getline(ss, token, ';')) {
-			if (token.empty()) continue;
+			size_t b = token.find_first_not_of(" \t");
+			if (b == std::string::npos) continue;
+			size_t e = token.find_last_not_of(" \t");
+			token = token.substr(b, e - b + 1);
 			if (fnmatch(token.c_str(), filename.c_str(), FNM_CASEFOLD) == 0) return true;
 		}
 		return false;
@@ -670,7 +673,7 @@ static void set_xfce_default_desktop(bool use_cpp) {
 		}
 
 		std::string live_cmd = "xfdesktop --quit >/dev/null 2>&1 || pkill -x xfdesktop >/dev/null 2>&1; "
-		                       "pgrep -f " + bre_pat + " >/dev/null 2>&1 || (" + exec_cmd + " -d >/dev/null 2>&1 &)";
+		                       "sleep 0.2; nohup " + exec_cmd + " -d >/dev/null 2>&1 &";
 		gchar* sh_argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(live_cmd.c_str()), nullptr };
 		g_spawn_async(nullptr, sh_argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
 	} else {

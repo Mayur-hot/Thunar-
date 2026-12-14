@@ -1,3 +1,7 @@
 *.o
 thunar_cpp
 thunar_cpp_*
+*.o
+*.d
+*.gch
+thunar_cpp_*

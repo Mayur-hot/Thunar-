@@ -73,7 +73,12 @@ struct AppState {
 	GdkPixbuf* desktop_wp_raw = nullptr;
 	GdkPixbuf* desktop_wp_scaled = nullptr;
 	GtkWidget* statusbar = nullptr;
+	GtkWidget* main_paned = nullptr;
+	GtkWidget* sidebar_stack = nullptr;
 	GtkWidget* sidebar_list = nullptr;
+	GtkWidget* dir_tree_view = nullptr;
+	GtkTreeStore* dir_tree_store = nullptr;
+	bool syncing_dir_tree = false;
 	GtkWidget* trash_icon_widget = nullptr;
 	GtkWidget* path_stack = nullptr;
 	GtkWidget* breadcrumb_box = nullptr;

@@ -27,6 +27,25 @@ struct CppThunarxModule {
 
 class ThunarxHost {
 public:
+	~ThunarxHost() {
+		std::unordered_set<GObject*> freed;
+		for (auto* p : menu_providers) {
+			if (p && freed.insert(G_OBJECT(p)).second) g_object_unref(p);
+		}
+		for (auto* p : property_page_providers) {
+			if (p && freed.insert(G_OBJECT(p)).second) g_object_unref(p);
+		}
+		for (auto* r : renamers) {
+			if (r && freed.insert(G_OBJECT(r)).second) g_object_unref(r);
+		}
+		menu_providers.clear();
+		property_page_providers.clear();
+		renamers.clear();
+		for (auto* m : loaded_modules) {
+			if (m) g_type_module_unuse(m);
+		}
+		loaded_modules.clear();
+	}
 	std::vector<ThunarxMenuProvider*> menu_providers;
 	std::vector<std::string> menu_provider_files;
 	std::vector<ThunarxPropertyPageProvider*> property_page_providers;
@@ -37,10 +56,6 @@ public:
 	std::unordered_set<std::string> loaded_so_files;
 	std::unordered_set<std::string> disabled_set;
 	std::string last_dir;
-
-	static std::string detect_extensions_dir() {
-		return detect_thunarx_extensions_dir();
-	}
 
 	bool is_so_enabled(const std::string& so_name) const {
 		return disabled_set.count(so_name) == 0;
@@ -54,7 +69,7 @@ public:
 	}
 
 	void load_directory(const std::unordered_set<std::string>& disabled = {}) {
-		load_directory(detect_extensions_dir(), disabled);
+		load_directory(detect_thunarx_extensions_dir(), disabled);
 	}
 
 	void load_directory(const std::string& dir_path, const std::unordered_set<std::string>& disabled = {}) {

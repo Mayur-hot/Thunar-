@@ -42,6 +42,7 @@ struct ThunarConfig {
 	bool show_delete_in_context_menu = false;
 	int icon_size = 48;
 	std::string view_mode = "icon";
+	std::string side_pane_mode = "places"; // "places", "tree", or "hidden"
 	int window_width = 1024;
 	int window_height = 650;
 	bool window_maximized = false;
@@ -150,8 +151,43 @@ struct ThunarConfig {
 		spawn_xfconf_set("thunar", prop, "string", val);
 	}
 
+	static std::unordered_map<std::string, std::string> read_xfconf_map() {
+		std::unordered_map<std::string, std::string> out;
+		if (!has_xfconf_query()) return out;
+		gchar* raw = nullptr;
+		gchar* argv[] = {
+			const_cast<gchar*>("xfconf-query"),
+			const_cast<gchar*>("-c"), const_cast<gchar*>("thunar"),
+			const_cast<gchar*>("-l"), const_cast<gchar*>("-v"), nullptr
+		};
+		if (g_spawn_sync(nullptr, argv, nullptr,
+		                 static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL),
+		                 nullptr, nullptr, &raw, nullptr, nullptr, nullptr) && raw) {
+			std::string s(raw);
+			size_t pos = 0;
+			while (pos < s.size()) {
+				size_t nl = s.find('\n', pos);
+				std::string line = (nl == std::string::npos) ? s.substr(pos) : s.substr(pos, nl - pos);
+				pos = (nl == std::string::npos) ? s.size() : (nl + 1);
+				size_t sp = line.find_first_of(" \t");
+				if (sp == std::string::npos) continue;
+				std::string key = line.substr(0, sp);
+				size_t vs = line.find_first_not_of(" \t", sp);
+				if (vs == std::string::npos) continue;
+				std::string val = line.substr(vs);
+				while (!val.empty() && (val.back() == '\r' || val.back() == '\n')) val.pop_back();
+				out[key] = std::move(val);
+			}
+		}
+		g_free(raw);
+		return out;
+	}
+
 	void load() {
-		std::unordered_map<std::string, std::string> props = read_ini_map();
+		std::unordered_map<std::string, std::string> props = read_xfconf_map();
+		for (const auto& kv : read_ini_map()) {
+			if (!props.count(kv.first)) props[kv.first] = kv.second;
+		}
 
 		const char* home = std::getenv("HOME");
 		if (home) {
@@ -199,6 +235,11 @@ struct ThunarConfig {
 				else if (v == "ThunarCompactView") view_mode = "compact";
 				else view_mode = "icon";
 			}
+			if (auto v = get_p("/last-side-pane"); !v.empty()) {
+				if (v == "ThunarTreeView" || v == "tree") side_pane_mode = "tree";
+				else if (v == "void" || v == "hidden" || v == "none") side_pane_mode = "hidden";
+				else side_pane_mode = "places";
+			}
 		}
 	}
 
@@ -210,6 +251,13 @@ struct ThunarConfig {
 		set_xfconf_bool("/last-window-maximized", window_maximized);
 		set_xfconf_int("/last-separator-position", separator_position);
 		set_xfconf_string("/last-view", thunar_v);
+		save_side_pane();
+	}
+
+	void save_side_pane() const {
+		std::string sp = (side_pane_mode == "tree") ? "ThunarTreeView"
+			: ((side_pane_mode == "hidden") ? "void" : "ThunarShortcutsView");
+		set_xfconf_string("/last-side-pane", sp);
 	}
 
 	void save() const {
