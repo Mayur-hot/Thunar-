@@ -120,15 +120,17 @@ inline void show_open_with_dialog(GtkWindow* parent, const std::vector<std::stri
 			gboolean ok = FALSE;
 			if (g_app_info_supports_files(app_info) || !g_app_info_supports_uris(app_info)) {
 				GList* file_list = nullptr;
-				for (const auto& p : paths) file_list = g_list_append(file_list, g_file_new_for_path(p.c_str()));
+				for (const auto& p : paths) file_list = g_list_prepend(file_list, g_file_new_for_path(p.c_str()));
+				file_list = g_list_reverse(file_list);
 				ok = g_app_info_launch(app_info, file_list, nullptr, &err);
 				g_list_free_full(file_list, g_object_unref);
 			} else {
 				GList* uri_list = nullptr;
 				for (const auto& p : paths) {
 					gchar* u = g_filename_to_uri(p.c_str(), nullptr, nullptr);
-					if (u) uri_list = g_list_append(uri_list, u);
+					if (u) uri_list = g_list_prepend(uri_list, u);
 				}
+				uri_list = g_list_reverse(uri_list);
 				ok = g_app_info_launch_uris(app_info, uri_list, nullptr, &err);
 				g_list_free_full(uri_list, g_free);
 			}

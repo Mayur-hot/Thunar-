@@ -3,13 +3,13 @@
 ### ✨ What's New in `v1.09`
 * **Windows 7-Style Interactive Desktop Grid (`desktop_grid.hpp`):**
   * Wired `Win7DesktopGrid` into Desktop mode (`-d` / `--desktop`) with persistent per-icon `(col, row)` grid coordinates (`desktop_grid.ini`), free cell repositioning, rubber-band multi-select over icons, and live `~/Desktop` + volume auto-refresh.
-  * **Visual Drag-and-Drop Grid Snap Guide & Desktop Sort:** Dragging icons over the desktop reveals a faint full-screen grid snap overlay with a highlighted drop slot (or green drop badge over folders, drives, and Trash); right-clicking the desktop -> **Sort By** (Name, Size, Date Modified, Ascending/Descending) cleanly sorts and packs icons onto the grid.
-  * **Desktop Keyboard Shortcuts & Live OSD Toast:** Added full support for `F2` Rename / Bulk Rename, `Ctrl+Shift+N` New Folder, `Ctrl+A` Select All, `Ctrl+S` Select by Pattern, `Ctrl+C`/`Ctrl+X`/`Ctrl+V` Copy/Cut/Paste, `Ctrl+Z`/`Ctrl+Y` Undo/Redo, `Ctrl+H` Hidden Files, `Ctrl++`/`-`/`0` Icon Zoom, `F5` Refresh, and `Delete`/`Shift+Delete` directly on the desktop grid with a semi-transparent Cairo OSD notification pill.
+  * **Visual Drag-and-Drop Grid Snap Guide & Desktop Sort:** Dragging icons over the desktop reveals a faint full-screen grid snap overlay with a highlighted drop slot (or green drop badge over folders, drives, and Trash); right-clicking the desktop -> **Refresh (`F5`)** or **Sort By** (automatically clearing the active sort checkmark when icons are dragged manually) (Name, Size, Date Modified, Ascending/Descending) cleanly sorts and packs icons onto the grid.
+  * **Desktop Keyboard Navigation & Live OSD Toast:** Added full support for `Arrow` keys (`Shift+Arrow` multi-select), `Enter` to open, `F2` / slow double-click inline Rename, Bulk Rename, `Ctrl+Shift+N` New Folder, `Ctrl+A` Select All, `Ctrl+S` Select by Pattern, `Ctrl+C`/`Ctrl+X`/`Ctrl+V` Copy/Cut/Paste, `Ctrl+H` Hidden Files, `Ctrl++`/`-`/`0` Icon Zoom, `F5` Refresh, and `Delete`/`Shift+Delete` directly on the desktop grid with a semi-transparent Cairo OSD notification pill.
 * **POSIX Sequential I/O (`POSIX_FADV_SEQUENTIAL`) & Zero-Allocation Hot Paths:**
   * Upgraded `FileTransferManager` (`file_transfer.hpp`) and Properties **Checksums** (`properties.cpp`) to raw POSIX `open()` + `posix_fadvise(POSIX_FADV_SEQUENTIAL)` for faster kernel read-ahead and lower CPU overhead.
   * Replaced locale-bound `::tolower` and `std::istringstream` shebang parsing in `main.cpp` with vectorizable ASCII case folding and zero-allocation `std::string_view` parsing, and skipped redundant thumbnail MD5 lookups beyond the initial viewport budget.
 * **LeakSanitizer & Hardening Fixes:**
-  * Fixed `GtkListStore` reference counting in recursive search results, upgraded Trash view/restore/empty and Trash Undo to non-blocking local `Trash/files` + `.trashinfo` operations with preserved desktop icon coordinates, added natural filename collation sorting + 120 ms search debouncing, made Copy Redo asynchronous via `FileTransferManager`, and eliminated widget teardown warnings.
+  * Fixed `GtkListStore` reference counting in recursive search results, upgraded Trash view/restore/empty to non-blocking local `Trash/files` + `.trashinfo` operations with preserved desktop icon coordinates, added natural filename collation sorting + 120 ms search debouncing, and eliminated widget teardown warnings.
 
 ---
 
@@ -18,16 +18,16 @@
 * **Desktop Mode (`-d` / `--desktop`):**
   * Turns `~/Desktop` into a Windows 7-style interactive desktop icon grid (`GDK_WINDOW_TYPE_HINT_DESKTOP`) with persistent icon positions, live drag-and-drop grid snap guides, and cached wallpaper rendering (`Center`, `Stretch`, `Fit`).
   * **Interactive Desktop Volumes & DnD:** Double-click unmounted drives on the Desktop to mount and open them; right-click to **Mount**, **Unmount**, or **Eject**; drag-and-drop files onto `Trash`, mounted drives, and folders, or right-click -> **Sort By** to arrange icons.
-  * **Desktop Properties Dialog:** *Backgrounds* (incremental async scanner up to 500 wallpapers + `Center`/`Stretch`/`Fit`), *Display* (`xrandr` resolution with 10-second auto-revert + DPI), and *General Settings* (desktop icon toggles + **Windows 7 Aero Light**, **Windows 7 Aero Dark**, or **System Default** themes).
+  * **Desktop Properties Dialog:** *Backgrounds* (viewport-lazy threaded 4K wallpaper thumbnail decoder + `Center`/`Stretch`/`Fit`), *Display* (`xrandr` resolution with 10-second auto-revert + DPI), and *General Settings* (desktop icon toggles + **Windows 7 Aero Light**, **Windows 7 Aero Dark**, or **System Default** themes).
 * **Views, Side Panel, Tabs & Split View:**
-  * **Icon View (`Ctrl+1`)**, **Details View (`Ctrl+2`)**, and **Compact List View (`Ctrl+3`)** with viewport-lazy thumbnail decoding and unified zoom (`Ctrl++`, `Ctrl+-`, `Ctrl+0`, `Ctrl+Scroll`).
+  * **Icon View (`Ctrl+1`)**, **Details View (`Ctrl+2`)**, and **Compact List View (`Ctrl+3`)** with per-folder View/Sort memory (`folder_prefs.ini`), scroll-dynamic `tumblerd` queuing and viewport-lazy thumbnail decoding and unified zoom (`Ctrl++`, `Ctrl+-`, `Ctrl+0`, `Ctrl+Scroll`).
   * **Places, Directory Tree & Preview Side Panels** (`Ctrl+E` to switch Places/Tree, `Ctrl+B` to show/hide left pane, `Ctrl+P` to toggle right Preview pane), multi-tab browsing with **Tab Pinning**, **Keyboard Tab Switching** (`Ctrl+Tab` / `Alt+1..9`), middle-click/right-click **Open in New Tab**, optional **Session Restore**, dual-pane split view (`F4`, `F5` Copy, `F6` Move), and overflow breadcrumbs with `Tab` auto-completion (`Ctrl+L`).
 * **Search & Pattern Selection:**
   * Centered search bar (`Ctrl+F` / `F3`) with glob/substring matching, `Files`/`Folders`/`Recursive` toggles, and `Modified`/`Created` date filters (`After`, `Before`, `Exact`).
   * Select by Pattern (`Ctrl+S`), Filter by Pattern, and endpoint span selection (`<=>` / `Ctrl+Shift+Space`).
 * **File Operations, Custom Actions & XFCE4 Integration:**
-  * Asynchronous 128 KB POSIX sequential chunked copy/move/delete/trash with conflict resolution, pause/resume/cancel, debug speed throttling, and **10-level Undo & Redo** (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`).
-  * **Create New** submenu (`Folder...`, `Blank File...`, `~/Templates`), atomic two-phase Bulk Rename (`F2`), archive extract/compress (`7z`, `unzip`, `tar`, `unrar`), `~/.config/Thunar/uca.xml` editor, `Send To` targets, native `thunarx-3` `.so` plugins, and one-click XFCE4 default file manager/desktop integration.
+  * Asynchronous 128 KB POSIX sequential chunked copy/move/delete/trash with conflict resolution, pause/resume/cancel, debug speed throttling.
+  * **Create New** submenu (`Folder...`, `Blank File...`, `~/Templates`), inline popover Rename (`F2` or slow double-click) and atomic two-phase Bulk Rename, archive extract/compress (`7z`, `unzip`, `tar`, `unrar`), `~/.config/Thunar/uca.xml` editor, `Send To` targets, native `thunarx-3` `.so` plugins, and one-click XFCE4 default file manager/desktop integration.
 
 ---
 
@@ -87,13 +87,12 @@
 | `Ctrl+T` / `Ctrl+W` | New tab / Close current tab (Right-click tab to Pin) |
 | `Ctrl+Tab` / `Alt+1..9` | Cycle tabs forward/backward or jump directly to tab 1–9 |
 | `F4` | Toggle dual-pane split view (`F5` Copy / `F6` Move across panes) |
-| `F2` | Rename file (or open Bulk Rename when multiple items are selected) |
+| `F2` (or slow double-click) | Inline rename file/folder (or open Bulk Rename when multiple items are selected) |
 | `Ctrl+S` | Select by pattern |
 | `Ctrl+Shift+Space` | Toggle selection span (`<=>`) between first and last selected items |
 | `Ctrl+M` | Create symbolic link |
 | `Ctrl+D` | Add current folder to GTK3 bookmarks |
 | `Ctrl+H` | Toggle hidden files |
-| `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) | Undo / Redo Copy, Move, Trash, Single Rename, or Bulk Rename (10-level stack) |
 | `Delete` / `Shift+Delete` | Move to Trash / Permanently delete |
 
 ---
@@ -125,10 +124,10 @@ Thunar++ reads existing XFCE4 / GTK3 settings automatically and stores its own l
 
 | Path | Purpose |
 | :--- | :--- |
-| `~/.config/xfce4/xfconf/xfce-perchannel-xml/thunar.xml` | Primary XFCE4 Thunar settings (shared when available) |
-| `~/.config/thunar-cpp/settings.ini` | Fallback & Thunar++ preferences (window size, LRU cache limit, columns, toolbar order) |
+| `~/.config/thunar-cpp/settings.ini` | Thunar++ preferences (window size, LRU cache limit, columns, toolbar order) |
 | `~/.config/thunar-cpp/desktop.ini` | Desktop Mode wallpaper, scaling mode (`fit`/`stretch`/`center`), icon alignment, and Aero theme |
 | `~/.config/thunar-cpp/desktop_grid.ini` | Persistent `(col, row)` grid coordinates for every desktop icon |
+| `~/.config/thunar-cpp/folder_prefs.ini` | Per-folder View mode and Sort order overrides |
 | `~/.config/thunar-cpp/session.ini` | Open and pinned tabs restored on startup (when enabled in Settings) |
 | `~/.config/thunar-cpp/sendto.conf` | Custom **Send To** menu targets (`desktop_link`, `bluetooth`, `mail`, `folder`, `command`) |
 | `~/.config/thunar-cpp/disabled_plugins.txt` | List of disabled `thunarx-3` `.so` extensions |

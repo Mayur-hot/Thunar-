@@ -8,6 +8,10 @@
 #include <cstdlib>
 #include <algorithm>
 #include <functional>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <atomic>
 #include "app_state.hpp"
 #include "win7_theme.hpp"
 
@@ -63,17 +67,6 @@ inline std::vector<XrandrOutputInfo> query_xrandr_outputs() {
 }
 
 inline int query_current_dpi() {
-	FILE* fp = popen("xfconf-query -c xsettings -p /Xft/DPI 2>/dev/null", "r");
-	if (fp) {
-		char buf[64] = {0};
-		if (fgets(buf, sizeof(buf), fp)) {
-			int v = std::atoi(buf);
-			pclose(fp);
-			if (v > 0) return v;
-		} else {
-			pclose(fp);
-		}
-	}
 	GdkScreen* scr = gdk_screen_get_default();
 	if (scr) {
 		double r = gdk_screen_get_resolution(scr);
@@ -105,9 +98,6 @@ inline void apply_display_res_and_dpi(const std::string& output_name, const std:
 		             static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
 		             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
 
-		if (ThunarConfig::has_xfconf_query()) {
-			ThunarConfig::spawn_xfconf_set("xsettings", "/Xft/DPI", "int", dpi_s);
-		}
 	}
 }
 
@@ -265,44 +255,145 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_box_pack_start(GTK_BOX(gen_vbox), thm_hbox, FALSE, FALSE, 0);
 
 
-	// Tab 2: Backgrounds (/usr/share/backgrounds + Center / Stretch / Fit)
+	// Tab 2: Backgrounds (/usr/share/backgrounds + Center / Stretch / Fit) — Viewport-Lazy Thumbnails
 	GtkWidget* bg_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	gtk_container_set_border_width(GTK_CONTAINER(bg_vbox), 12);
 
-	GtkListStore* bg_store = gtk_list_store_new(3, GDK_TYPE_PIXBUF, G_TYPE_STRING, G_TYPE_STRING);
+	GtkListStore* bg_store = gtk_list_store_new(4, GDK_TYPE_PIXBUF, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_BOOLEAN);
 	GtkWidget* bg_icon_view = gtk_icon_view_new_with_model(GTK_TREE_MODEL(bg_store));
 	gtk_icon_view_set_pixbuf_column(GTK_ICON_VIEW(bg_icon_view), 0);
 	gtk_icon_view_set_text_column(GTK_ICON_VIEW(bg_icon_view), 1);
 	gtk_icon_view_set_item_width(GTK_ICON_VIEW(bg_icon_view), 130);
 	gtk_icon_view_set_selection_mode(GTK_ICON_VIEW(bg_icon_view), GTK_SELECTION_SINGLE);
 
+	GdkPixbuf* placeholder_pb = gtk_icon_theme_load_icon(
+		gtk_icon_theme_get_default(), "image-x-generic", 48, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
+
 	struct BgLoaderCtx {
-		GtkListStore* store;
-		GtkIconView* iv;
+		GtkListStore* store = nullptr;
+		GtkIconView* iv = nullptr;
+		GdkPixbuf* placeholder = nullptr;
 		std::string current_wp;
-		std::vector<fs::path> scan_dirs;
+		std::vector<fs::path> scan_dirs{"/usr/share/backgrounds", "/usr/share/xfce4/backdrops"};
 		size_t dir_idx = 0;
 		fs::recursive_directory_iterator dir_it;
 		bool scanning_dir = false;
-		size_t loaded_count = 0;
-		bool alive = true;
+		size_t listed_count = 0;
+		std::atomic<bool> alive{true};
 		guint idle_id = 0;
+		guint scroll_timer_id = 0;
+		std::mutex mtx;
+		std::condition_variable cv;
+		std::vector<std::pair<int, std::string>> pending_jobs;
+		uint64_t batch_gen = 0;
+		std::thread worker;
 	};
-	auto* bg_ctx = new BgLoaderCtx{
-		bg_store, GTK_ICON_VIEW(bg_icon_view), app->desktop_wallpaper,
-		{"/usr/share/backgrounds", "/usr/share/xfce4/backdrops"},
-		0, fs::recursive_directory_iterator(), false, 0, true, 0
+	auto bg_ctx = std::make_shared<BgLoaderCtx>();
+	bg_ctx->store = bg_store;
+	bg_ctx->iv = GTK_ICON_VIEW(bg_icon_view);
+	bg_ctx->placeholder = placeholder_pb;
+	bg_ctx->current_wp = app->desktop_wallpaper;
+
+	bg_ctx->worker = std::thread([bg_ctx]() {
+		while (bg_ctx->alive.load()) {
+			std::vector<std::pair<int, std::string>> batch;
+			uint64_t gen = 0;
+			{
+				std::unique_lock<std::mutex> lk(bg_ctx->mtx);
+				bg_ctx->cv.wait(lk, [&]() { return !bg_ctx->alive.load() || !bg_ctx->pending_jobs.empty(); });
+				if (!bg_ctx->alive.load()) break;
+				batch.swap(bg_ctx->pending_jobs);
+				gen = bg_ctx->batch_gen;
+			}
+			for (auto& job : batch) {
+				if (!bg_ctx->alive.load()) break;
+				{ std::lock_guard<std::mutex> lk(bg_ctx->mtx); if (bg_ctx->batch_gen != gen) break; }
+				GdkPixbuf* thumb = gdk_pixbuf_new_from_file_at_scale(job.second.c_str(), 112, 68, TRUE, nullptr);
+				struct DecWp { std::shared_ptr<BgLoaderCtx> ctx; int row; std::string fpath; GdkPixbuf* pb; };
+				auto* res = new DecWp{bg_ctx, job.first, job.second, thumb};
+				g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
+					std::unique_ptr<DecWp> h(static_cast<DecWp*>(d));
+					if (h->ctx->alive.load() && h->ctx->store) {
+						GtkTreeIter it;
+						if (gtk_tree_model_iter_nth_child(GTK_TREE_MODEL(h->ctx->store), &it, nullptr, h->row)) {
+							gchar* rp = nullptr;
+							gtk_tree_model_get(GTK_TREE_MODEL(h->ctx->store), &it, 2, &rp, -1);
+							bool same = (rp && h->fpath == rp);
+							g_free(rp);
+							if (same) {
+								if (h->pb) gtk_list_store_set(h->ctx->store, &it, 0, h->pb, 3, TRUE, -1);
+								else gtk_list_store_set(h->ctx->store, &it, 3, TRUE, -1);
+							}
+						}
+					}
+					if (h->pb) g_object_unref(h->pb);
+					return G_SOURCE_REMOVE;
+				}, res);
+			}
+		}
+	});
+
+	auto queue_visible_wallpapers = [](const std::shared_ptr<BgLoaderCtx>& c) {
+		if (!c || !c->alive.load() || !c->store || !c->iv) return;
+		GtkTreeModel* mdl = GTK_TREE_MODEL(c->store);
+		int total = gtk_tree_model_iter_n_children(mdl, nullptr);
+		if (total <= 0) return;
+		int start_idx = 0, end_idx = std::min(total - 1, 20);
+		GtkTreePath *p_start = nullptr, *p_end = nullptr;
+		if (gtk_icon_view_get_visible_range(c->iv, &p_start, &p_end)) {
+			start_idx = std::max(0, gtk_tree_path_get_indices(p_start)[0] - 4);
+			end_idx = std::min(total - 1, gtk_tree_path_get_indices(p_end)[0] + 12);
+			gtk_tree_path_free(p_start); gtk_tree_path_free(p_end);
+		}
+		std::vector<std::pair<int, std::string>> jobs;
+		GtkTreeIter iter;
+		if (!gtk_tree_model_iter_nth_child(mdl, &iter, nullptr, start_idx)) return;
+		for (int idx = start_idx; idx <= end_idx; ++idx) {
+			gchar* fpath = nullptr; gboolean has_thumb = FALSE;
+			gtk_tree_model_get(mdl, &iter, 2, &fpath, 3, &has_thumb, -1);
+			if (fpath && !has_thumb) jobs.emplace_back(idx, fpath);
+			g_free(fpath);
+			if (!gtk_tree_model_iter_next(mdl, &iter)) break;
+		}
+		if (!jobs.empty()) {
+			std::lock_guard<std::mutex> lk(c->mtx);
+			c->batch_gen++; c->pending_jobs = std::move(jobs); c->cv.notify_one();
+		}
 	};
 
-	bg_ctx->idle_id = g_idle_add(+[](gpointer d) -> gboolean {
-		auto* c = static_cast<BgLoaderCtx*>(d);
-		if (!c->alive || c->loaded_count >= 500) { c->idle_id = 0; return G_SOURCE_REMOVE; }
+	auto schedule_wp_decode = [queue_visible_wallpapers](const std::shared_ptr<BgLoaderCtx>& c) {
+		if (!c || !c->alive.load() || c->scroll_timer_id != 0) return;
+		struct TimerWrap { std::shared_ptr<BgLoaderCtx> ctx; decltype(queue_visible_wallpapers) fn; };
+		auto* tw = new TimerWrap{c, queue_visible_wallpapers};
+		c->scroll_timer_id = g_timeout_add_full(G_PRIORITY_DEFAULT_IDLE, 40, +[](gpointer d) -> gboolean {
+			auto* w = static_cast<TimerWrap*>(d); w->ctx->scroll_timer_id = 0; w->fn(w->ctx); return G_SOURCE_REMOVE;
+		}, tw, [](gpointer d) { delete static_cast<TimerWrap*>(d); });
+	};
+
+	struct IdleWrap {
+		std::shared_ptr<BgLoaderCtx> ctx;
+		decltype(schedule_wp_decode) sched;
+	};
+	auto* bg_idle_holder = new IdleWrap{bg_ctx, schedule_wp_decode};
+	bg_ctx->idle_id = g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, +[](gpointer d) -> gboolean {
+		auto* w = static_cast<IdleWrap*>(d);
+		auto& c = w->ctx;
+		if (!c->alive.load() || c->listed_count >= 1000) {
+			c->idle_id = 0;
+			w->sched(c);
+			return G_SOURCE_REMOVE;
+		}
 
 		std::error_code ec;
 		int steps = 0;
-		while (steps++ < 24 && c->loaded_count < 500) {
+		bool added_any = false;
+		while (steps++ < 48 && c->listed_count < 1000) {
 			if (!c->scanning_dir) {
-				if (c->dir_idx >= c->scan_dirs.size()) { c->idle_id = 0; return G_SOURCE_REMOVE; }
+				if (c->dir_idx >= c->scan_dirs.size()) {
+					c->idle_id = 0;
+					w->sched(c);
+					return G_SOURCE_REMOVE;
+				}
 				const fs::path& dir = c->scan_dirs[c->dir_idx++];
 				if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) { ec.clear(); continue; }
 				c->dir_it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
@@ -327,24 +418,21 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".bmp" && ext != ".svg") continue;
 
 			std::string fpath = fp.string();
-			GdkPixbuf* thumb = gdk_pixbuf_new_from_file_at_scale(fpath.c_str(), 112, 68, TRUE, nullptr);
-			if (thumb) {
-				GtkTreeIter iter;
-				gtk_list_store_append(c->store, &iter);
-				gtk_list_store_set(c->store, &iter, 0, thumb, 1, fp.filename().c_str(), 2, fpath.c_str(), -1);
-				g_object_unref(thumb);
-				c->loaded_count++;
-				if (fpath == c->current_wp) {
-					GtkTreePath* tp = gtk_tree_model_get_path(GTK_TREE_MODEL(c->store), &iter);
-					gtk_icon_view_select_path(c->iv, tp);
-					gtk_icon_view_scroll_to_path(c->iv, tp, FALSE, 0.0f, 0.0f);
-					gtk_tree_path_free(tp);
-				}
-				break; // Decode at most 1 thumbnail per idle tick to keep UI 60fps smooth
+			GtkTreeIter iter;
+			gtk_list_store_append(c->store, &iter);
+			gtk_list_store_set(c->store, &iter, 0, c->placeholder, 1, fp.filename().c_str(), 2, fpath.c_str(), 3, FALSE, -1);
+			c->listed_count++;
+			added_any = true;
+			if (fpath == c->current_wp) {
+				GtkTreePath* tp = gtk_tree_model_get_path(GTK_TREE_MODEL(c->store), &iter);
+				gtk_icon_view_select_path(c->iv, tp);
+				gtk_icon_view_scroll_to_path(c->iv, tp, FALSE, 0.0f, 0.0f);
+				gtk_tree_path_free(tp);
 			}
 		}
+		if (added_any && c->listed_count <= 24) w->sched(c);
 		return G_SOURCE_CONTINUE;
-	}, bg_ctx);
+	}, bg_idle_holder, [](gpointer d) { delete static_cast<IdleWrap*>(d); });
 
 	g_signal_connect(bg_icon_view, "selection-changed", G_CALLBACK(+[](GtkIconView* iv, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
@@ -366,6 +454,23 @@ inline void show_desktop_properties_dialog(AppState* app) {
 
 	GtkWidget* bg_scroll = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_container_add(GTK_CONTAINER(bg_scroll), bg_icon_view);
+
+	struct ScrollWrap {
+		std::shared_ptr<BgLoaderCtx> ctx;
+		decltype(schedule_wp_decode) sched;
+	};
+	auto* swrap = new ScrollWrap{bg_ctx, schedule_wp_decode};
+	g_object_set_data_full(G_OBJECT(bg_scroll), "wp_scroll_wrap", swrap, [](gpointer d) { delete static_cast<ScrollWrap*>(d); });
+	if (GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(bg_scroll))) {
+		g_signal_connect(vadj, "value-changed", G_CALLBACK(+[](GtkAdjustment*, gpointer d) {
+			auto* w = static_cast<ScrollWrap*>(d);
+			w->sched(w->ctx);
+		}), swrap);
+	}
+	g_signal_connect(bg_scroll, "size-allocate", G_CALLBACK(+[](GtkWidget*, GdkRectangle*, gpointer d) {
+		auto* w = static_cast<ScrollWrap*>(d);
+		w->sched(w->ctx);
+	}), swrap);
 	gtk_box_pack_start(GTK_BOX(bg_vbox), bg_scroll, TRUE, TRUE, 0);
 
 	GtkWidget* bg_ctrl_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -517,17 +622,21 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_box_pack_start(GTK_BOX(outer), btn_box, FALSE, FALSE, 0);
 
 	struct WinCleanupCtx {
-		BgLoaderCtx* bg;
+		std::shared_ptr<BgLoaderCtx> bg;
 		DispCtx* disp;
 	};
 	auto* wclean = new WinCleanupCtx{bg_ctx, dctx};
 	g_signal_connect_data(win, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer d) {
 		auto* wc = static_cast<WinCleanupCtx*>(d);
 		active_win = nullptr;
-		wc->bg->alive = false;
+		wc->bg->alive.store(false);
+		wc->bg->cv.notify_all();
+		if (wc->bg->worker.joinable()) wc->bg->worker.join();
 		if (wc->bg->idle_id != 0) { g_source_remove(wc->bg->idle_id); wc->bg->idle_id = 0; }
+		if (wc->bg->scroll_timer_id != 0) { g_source_remove(wc->bg->scroll_timer_id); wc->bg->scroll_timer_id = 0; }
+		if (wc->bg->placeholder) { g_object_unref(wc->bg->placeholder); wc->bg->placeholder = nullptr; }
 		g_object_unref(wc->bg->store);
-		delete wc->bg;
+		wc->bg->store = nullptr;
 		delete wc->disp;
 	}), wclean, [](gpointer d, GClosure*) { delete static_cast<WinCleanupCtx*>(d); }, static_cast<GConnectFlags>(0));
 

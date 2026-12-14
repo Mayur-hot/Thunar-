@@ -26,10 +26,6 @@ void create_folder_and_rename(AppState* app);
 void create_blank_file_and_rename(AppState* app);
 void create_from_template_and_rename(AppState* app, const std::string& template_path);
 void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, bool permanent);
-std::string get_undo_menu_label(AppState* app);
-std::string get_redo_menu_label(AppState* app);
-void perform_undo(AppState* app);
-void perform_redo(AppState* app);
 void show_select_by_pattern_dialog(AppState* app);
 void show_filter_by_pattern_dialog(AppState* app);
 void clear_pattern_filter(AppState* app);
@@ -51,6 +47,7 @@ namespace fs = std::filesystem;
 
 std::string to_lower(std::string s);
 void app_refresh_active_dir(AppState* app);
+void show_desktop_osd(AppState* app, const std::string& msg);
 
 static bool has_cli_tool(const char* name) {
 	gchar* found = g_find_program_in_path(name);
@@ -146,7 +143,7 @@ static void spawn_archive_cmd(GtkStatusbar* statusbar, guint status_ctx, const s
 			GError* err = nullptr;
 			bool ok = g_spawn_check_wait_status(wait_status, &err);
 			if (err) g_error_free(err);
-			if (ok && g_archive_refresh_app) app_refresh_active_dir(g_archive_refresh_app);
+			if (ok && g_archive_refresh_app && g_archive_refresh_app->window) app_refresh_active_dir(g_archive_refresh_app);
 			gtk_statusbar_pop(c->statusbar, c->status_ctx);
 			gtk_statusbar_push(c->statusbar, c->status_ctx, (ok ? c->done_msg : c->fail_msg).c_str());
 			g_object_unref(c->statusbar);
@@ -537,7 +534,6 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		if (!multi && is_supported_image(ext)) {
 			add_menu_item(menu, "Set as Wallpaper", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
-				set_xfce_wallpaper(m->paths[0]);
 				set_desktop_wallpaper_live(m->app, m->paths[0]);
 			})), act, "preferences-desktop-wallpaper-symbolic");
 		}
@@ -615,19 +611,6 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		})), act, "edit-paste-symbolic");
 		gtk_widget_set_sensitive(paste_item, !app->clipboard_paths.empty());
 
-		GtkWidget* undo_item = add_menu_item(menu, get_undo_menu_label(app).c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
-			auto* m = static_cast<MenuActionData*>(d);
-			AppState* ap = m->app;
-			g_idle_add(+[](gpointer ptr) -> gboolean { perform_undo(static_cast<AppState*>(ptr)); return G_SOURCE_REMOVE; }, ap);
-		})), act, "edit-undo-symbolic");
-		gtk_widget_set_sensitive(undo_item, !app->undo_stack.empty());
-
-		GtkWidget* redo_item = add_menu_item(menu, get_redo_menu_label(app).c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
-			auto* m = static_cast<MenuActionData*>(d);
-			AppState* ap = m->app;
-			g_idle_add(+[](gpointer ptr) -> gboolean { perform_redo(static_cast<AppState*>(ptr)); return G_SOURCE_REMOVE; }, ap);
-		})), act, "edit-redo-symbolic");
-		gtk_widget_set_sensitive(redo_item, !app->redo_stack.empty());
 
 		add_menu_item(menu, "Select by Pattern... (Ctrl+S)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
@@ -681,17 +664,27 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		GtkWidget* sort_root = gtk_menu_item_new_with_label("Sort By");
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(sort_root), sort_sub);
 
+		bool is_manual_desk = (app->desktop_mode && app->desktop_manual_sort);
 		GSList* sort_grp = nullptr;
+		if (is_manual_desk) {
+			GtkWidget* hidden_none = gtk_radio_menu_item_new_with_label(sort_grp, "");
+			sort_grp = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(hidden_none));
+			gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(hidden_none), TRUE);
+			g_object_set_data_full(G_OBJECT(sort_sub), "hidden_none", g_object_ref_sink(hidden_none), g_object_unref);
+		}
 		auto add_ctx_sort = [&](const char* lbl, SortField fld) {
 			GtkWidget* sitem = gtk_radio_menu_item_new_with_label(sort_grp, lbl);
 			sort_grp = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(sitem));
-			if (app->sort_field == fld) gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(sitem), TRUE);
+			if (!is_manual_desk && app->sort_field == fld) gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(sitem), TRUE);
 			gtk_menu_shell_append(GTK_MENU_SHELL(sort_sub), sitem);
 			auto* sd = new std::pair<AppState*, SortField>(app, fld);
 			g_signal_connect_data(sitem, "toggled", G_CALLBACK((+[](GtkCheckMenuItem* ci, gpointer d) {
 				if (!gtk_check_menu_item_get_active(ci)) return;
 				auto* p = static_cast<std::pair<AppState*, SortField>*>(d);
-				if (p->first->sort_field != p->second) set_sort_mode(p->first, p->second, false);
+				if (p->first->sort_field != p->second || (p->first->desktop_mode && p->first->desktop_manual_sort)) {
+					p->first->sort_field = p->second;
+					set_sort_mode(p->first, p->second, false);
+				}
 			})), sd, [](gpointer d, GClosure*) { delete static_cast<std::pair<AppState*, SortField>*>(d); }, static_cast<GConnectFlags>(0));
 		};
 		add_ctx_sort("Name", SortField::NAME);
@@ -711,6 +704,11 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), sort_root);
 		if (app->desktop_mode) {
+			add_menu_item(menu, "Refresh (F5)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				auto* m = static_cast<MenuActionData*>(d);
+				app_refresh_active_dir(m->app);
+				show_desktop_osd(m->app, "Desktop Refreshed");
+			})), act, "view-refresh-symbolic");
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 			GtkWidget* d_sub = gtk_menu_new();
 			GtkWidget* d_root = gtk_menu_item_new_with_label("Desktop Icons");

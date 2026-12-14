@@ -568,36 +568,6 @@ static bool install_desktop_launcher() {
 	return true;
 }
 
-static std::string find_xfdesktop_session_prop() {
-	if (!ThunarConfig::has_xfconf_query()) return "/sessions/Failsafe/Client4_Command";
-	gchar* out = nullptr;
-	gchar* argv[] = {
-		const_cast<gchar*>("xfconf-query"),
-		const_cast<gchar*>("-c"), const_cast<gchar*>("xfce4-session"),
-		const_cast<gchar*>("-l"), const_cast<gchar*>("-v"), nullptr
-	};
-	if (g_spawn_sync(nullptr, argv, nullptr,
-	                 static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL),
-	                 nullptr, nullptr, &out, nullptr, nullptr, nullptr) && out) {
-		std::istringstream iss(out);
-		std::string line;
-		while (std::getline(iss, line)) {
-			if (line.find("/sessions/Failsafe/Client") == 0 &&
-			    line.find("_Command") != std::string::npos &&
-			    (line.find("xfdesktop") != std::string::npos || line.find("thunar_cpp") != std::string::npos)) {
-				size_t sp = line.find_first_of(" \t");
-				if (sp != std::string::npos) {
-					std::string prop = line.substr(0, sp);
-					g_free(out);
-					return prop;
-				}
-			}
-		}
-	}
-	g_free(out);
-	return "/sessions/Failsafe/Client4_Command";
-}
-
 static std::string escape_bre_pattern(const std::string& s) {
 	std::string out;
 	out.reserve(s.size() * 2);
@@ -617,7 +587,6 @@ static void set_xfce_default_desktop(bool use_cpp) {
 	std::string exe = get_self_exe_path();
 	std::string exec_cmd = (exe.find(' ') != std::string::npos) ? ("\"" + exe + "\"") : exe;
 	std::string bre_pat = shell_quote_arg(escape_bre_pattern(exe) + " -d");
-	std::string sess_prop = find_xfdesktop_session_prop();
 
 	fs::path autostart_dir = fs::path(home) / ".config/autostart";
 	std::error_code ec;
@@ -650,21 +619,6 @@ static void set_xfce_default_desktop(bool use_cpp) {
 			out << "X-XFCE-Autostart-Override=true\n";
 		}
 
-		if (ThunarConfig::has_xfconf_query()) {
-			gchar* cmd_argv[] = {
-				const_cast<gchar*>("xfconf-query"),
-				const_cast<gchar*>("-c"), const_cast<gchar*>("xfce4-session"),
-				const_cast<gchar*>("-p"), const_cast<gchar*>(sess_prop.c_str()),
-				const_cast<gchar*>("-n"), const_cast<gchar*>("-a"),
-				const_cast<gchar*>("-t"), const_cast<gchar*>("string"), const_cast<gchar*>("-s"), const_cast<gchar*>(exe.c_str()),
-				const_cast<gchar*>("-t"), const_cast<gchar*>("string"), const_cast<gchar*>("-s"), const_cast<gchar*>("-d"),
-				nullptr
-			};
-			g_spawn_sync(nullptr, cmd_argv, nullptr,
-			             static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
-			             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
-		}
-
 		std::string live_cmd = "xfdesktop --quit >/dev/null 2>&1 || pkill -x xfdesktop >/dev/null 2>&1; "
 		                       "sleep 0.2; nohup " + exec_cmd + " -d >/dev/null 2>&1 &";
 		gchar* sh_argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(live_cmd.c_str()), nullptr };
@@ -672,19 +626,6 @@ static void set_xfce_default_desktop(bool use_cpp) {
 	} else {
 		fs::remove(tpp_desk_auto, ec);
 		fs::remove(xfd_mask_auto, ec);
-
-		if (ThunarConfig::has_xfconf_query()) {
-			gchar* rst_argv[] = {
-				const_cast<gchar*>("xfconf-query"),
-				const_cast<gchar*>("-c"), const_cast<gchar*>("xfce4-session"),
-				const_cast<gchar*>("-p"), const_cast<gchar*>(sess_prop.c_str()),
-				const_cast<gchar*>("-r"),
-				nullptr
-			};
-			g_spawn_sync(nullptr, rst_argv, nullptr,
-			             static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
-			             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
-		}
 
 		std::string rev_cmd = "pkill -f " + bre_pat + " >/dev/null 2>&1; "
 		                      "pgrep -x xfdesktop >/dev/null 2>&1 || (xfdesktop >/dev/null 2>&1 &)";
@@ -1076,7 +1017,7 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		g_signal_connect_data(unm_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 			auto* p = static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d);
 			p->first->show_unmounted_volumes = gtk_toggle_button_get_active(b);
-			ThunarConfig::set_xfconf_bool("/misc-show-unmounted-volumes", p->first->show_unmounted_volumes);
+			ThunarConfig::set_ini_bool("/misc-show-unmounted-volumes", p->first->show_unmounted_volumes);
 			if (p->second) p->second();
 		})), cb_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
 		gtk_box_pack_start(GTK_BOX(desk_vbox), unm_chk, FALSE, FALSE, 0);
@@ -1087,7 +1028,7 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		g_signal_connect_data(sess_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 			auto* p = static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d);
 			p->first->restore_session_tabs = gtk_toggle_button_get_active(b);
-			ThunarConfig::set_xfconf_bool("/misc-restore-session-tabs", p->first->restore_session_tabs);
+			ThunarConfig::set_ini_bool("/misc-restore-session-tabs", p->first->restore_session_tabs);
 			if (p->second) p->second();
 		})), sess_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
 		gtk_box_pack_start(GTK_BOX(desk_vbox), sess_chk, FALSE, FALSE, 0);
@@ -1098,7 +1039,7 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		g_signal_connect_data(last_tab_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 			auto* p = static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d);
 			p->first->close_window_on_last_tab = gtk_toggle_button_get_active(b);
-			ThunarConfig::set_xfconf_bool("/misc-close-window-on-last-tab", p->first->close_window_on_last_tab);
+			ThunarConfig::set_ini_bool("/misc-close-window-on-last-tab", p->first->close_window_on_last_tab);
 			if (p->second) p->second();
 		})), lt_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
 		gtk_box_pack_start(GTK_BOX(desk_vbox), last_tab_chk, FALSE, FALSE, 0);
@@ -1108,7 +1049,7 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		g_signal_connect_data(del_ctx_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 			auto* p = static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d);
 			p->first->show_delete_in_context_menu = gtk_toggle_button_get_active(b);
-			ThunarConfig::set_xfconf_bool("/misc-show-delete-in-context-menu", p->first->show_delete_in_context_menu);
+			ThunarConfig::set_ini_bool("/misc-show-delete-in-context-menu", p->first->show_delete_in_context_menu);
 			if (p->second) p->second();
 		})), dc_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
 		gtk_box_pack_start(GTK_BOX(desk_vbox), del_ctx_chk, FALSE, FALSE, 0);
@@ -1122,7 +1063,7 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		g_signal_connect_data(cache_spin, "value-changed", G_CALLBACK((+[](GtkSpinButton* sb, gpointer d) {
 			auto* p = static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d);
 			p->first->dir_cache_max = gtk_spin_button_get_value_as_int(sb);
-			ThunarConfig::set_xfconf_int("/misc-dir-cache-max", p->first->dir_cache_max);
+			ThunarConfig::set_ini_int("/misc-dir-cache-max", p->first->dir_cache_max);
 			if (p->second) p->second();
 		})), cache_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
 		gtk_box_pack_start(GTK_BOX(cache_hbox), cache_lbl, TRUE, TRUE, 0);
@@ -1156,7 +1097,7 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 			auto* c = static_cast<DbgSyncCtx*>(d);
 			c->cfg->debug_copy_throttle = gtk_toggle_button_get_active(b);
 			gtk_widget_set_sensitive(c->row, c->cfg->debug_copy_throttle);
-			ThunarConfig::set_xfconf_bool("/misc-debug-copy-throttle", c->cfg->debug_copy_throttle);
+			ThunarConfig::set_ini_bool("/misc-debug-copy-throttle", c->cfg->debug_copy_throttle);
 			if (c->cb) c->cb();
 		})), dctx1, [](gpointer d, GClosure*) { delete static_cast<DbgSyncCtx*>(d); }, static_cast<GConnectFlags>(0));
 
@@ -1164,7 +1105,7 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		g_signal_connect_data(spd_spin, "value-changed", G_CALLBACK((+[](GtkSpinButton* sb, gpointer d) {
 			auto* c = static_cast<DbgSyncCtx*>(d);
 			c->cfg->debug_copy_kbps = gtk_spin_button_get_value_as_int(sb);
-			ThunarConfig::set_xfconf_int("/misc-debug-copy-kbps", c->cfg->debug_copy_kbps);
+			ThunarConfig::set_ini_int("/misc-debug-copy-kbps", c->cfg->debug_copy_kbps);
 			if (c->cb) c->cb();
 		})), dctx2, [](gpointer d, GClosure*) { delete static_cast<DbgSyncCtx*>(d); }, static_cast<GConnectFlags>(0));
 

@@ -4,7 +4,6 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
-#include <utility>
 #include <vector>
 #include <gtk/gtk.h>
 #include <gio/gio.h>
@@ -46,6 +45,15 @@ struct AppState {
 	std::unordered_map<uint64_t, TabContext*> tabs_by_id;
 	SortField sort_field = SortField::NAME;
 	bool sort_ascending = true;
+	std::string default_view_mode = "icon";
+	SortField default_sort_field = SortField::NAME;
+	bool default_sort_ascending = true;
+	struct FolderPref {
+		std::string view_mode;
+		SortField sort_field = SortField::NAME;
+		bool sort_ascending = true;
+	};
+	std::unordered_map<std::string, FolderPref> folder_prefs;
 	bool show_thumbnails = true;
 	GtkWidget* window = nullptr;
 	GtkWidget* notebook = nullptr;
@@ -59,6 +67,7 @@ struct AppState {
 	GtkWidget* view_radio_compact = nullptr;
 	bool syncing_view_ui = false;
 	bool desktop_mode = false;
+	bool desktop_manual_sort = false;
 	std::string desktop_wallpaper;
 	std::string desktop_wp_mode = "fit"; // "center", "stretch", "fit"
 	std::string desktop_align = "left";
@@ -135,6 +144,8 @@ struct AppState {
 	guint typeahead_timer = 0;
 	guint search_debounce_timer = 0;
 	guint sel_span_status_timer = 0;
+	guint slow_rename_timer = 0;
+	std::string slow_rename_path;
 	GtkWidget* filter_banner = nullptr;
 	GtkWidget* filter_banner_lbl = nullptr;
 	std::unordered_set<std::string> queued_thumbs;
@@ -151,14 +162,6 @@ struct AppState {
 	};
 	std::list<DirCacheEntry> dir_cache;
 
-	enum class UndoType { COPY, MOVE, TRASH, RENAME };
-	struct UndoAction {
-		UndoType type;
-		std::vector<std::pair<std::string, std::string>> pairs; // (orig_src, current_dst_or_trash_path)
-	};
-	std::vector<UndoAction> undo_stack;
-	std::vector<UndoAction> redo_stack;
-	bool performing_undo = false;
 };
 
 struct RubberBandState {

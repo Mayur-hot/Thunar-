@@ -19,6 +19,7 @@ void open_new_window_for_path(const std::string& target_dir);
 void launch_local_file_uri(const std::string& path);
 bool mount_unmounted_desktop_uri(AppState* app, const std::string& uri, bool open_after);
 void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, bool permanent);
+void show_rename_dialog(AppState* app, const std::string& filepath);
 
 struct Win7DesktopItem {
 	std::string path;
@@ -36,6 +37,7 @@ struct Win7DesktopGrid {
 	GtkWidget* fixed = nullptr;
 	std::vector<Win7DesktopItem> items;
 	std::unordered_set<std::string> selected;
+	std::string last_focused_path;
 
 	int cell_w = 104;
 	int cell_h = 118;
@@ -267,6 +269,74 @@ struct Win7DesktopGrid {
 		if (fixed) gtk_widget_queue_draw(fixed);
 	}
 
+	void navigate_arrow(int dx, int dy, bool extend_sel) {
+		if (items.empty()) return;
+		if (app && app->desktop_align == "right") dx = -dx;
+
+		int cur_idx = -1;
+		if (!last_focused_path.empty()) {
+			for (size_t i = 0; i < items.size(); ++i) {
+				if (items[i].path == last_focused_path) { cur_idx = static_cast<int>(i); break; }
+			}
+		}
+		if (cur_idx < 0 && !selected.empty()) {
+			for (size_t i = 0; i < items.size(); ++i) {
+				if (selected.count(items[i].path)) { cur_idx = static_cast<int>(i); break; }
+			}
+		}
+		if (cur_idx < 0) {
+			selected.clear();
+			selected.insert(items[0].path);
+			last_focused_path = items[0].path;
+			update_selection_styles();
+			return;
+		}
+
+		auto [cx, cy] = cell_to_pixel(items[cur_idx].col, items[cur_idx].row);
+		int best_idx = -1;
+		int best_score = 1 << 30;
+		for (size_t i = 0; i < items.size(); ++i) {
+			if (static_cast<int>(i) == cur_idx) continue;
+			auto [px, py] = cell_to_pixel(items[i].col, items[i].row);
+			int vx = px - cx;
+			int vy = py - cy;
+			if (dx < 0 && vx >= -10) continue;
+			if (dx > 0 && vx <= 10) continue;
+			if (dy < 0 && vy >= -10) continue;
+			if (dy > 0 && vy <= 10) continue;
+			int primary = (dx != 0) ? std::abs(vx) : std::abs(vy);
+			int cross = (dx != 0) ? std::abs(vy) : std::abs(vx);
+			int score = primary + cross * 3;
+			if (score < best_score) {
+				best_score = score;
+				best_idx = static_cast<int>(i);
+			}
+		}
+		if (best_idx >= 0) {
+			if (!extend_sel) selected.clear();
+			selected.insert(items[best_idx].path);
+			last_focused_path = items[best_idx].path;
+			update_selection_styles();
+		}
+	}
+
+	void activate_selected() {
+		if (selected.empty()) return;
+		std::vector<std::string> to_open;
+		for (const auto& it : items) {
+			if (selected.count(it.path)) to_open.push_back(it.path);
+		}
+		for (const auto& path : to_open) {
+			if (path.rfind("unmounted://", 0) == 0) {
+				mount_unmounted_desktop_uri(app, path, true);
+			} else {
+				std::error_code ec;
+				if (path == "trash:///" || fs::is_directory(path, ec)) open_new_window_for_path(path);
+				else launch_local_file_uri(path);
+			}
+		}
+	}
+
 	void reload();
 };
 
@@ -413,6 +483,7 @@ inline void Win7DesktopGrid::reload() {
 	}
 
 	auto saved = load_saved_coords();
+	if (!saved.empty() && app) app->desktop_manual_sort = true;
 	auto cell_key = [](int c, int r) -> uint64_t {
 		return (static_cast<uint64_t>(static_cast<uint32_t>(c)) << 32) | static_cast<uint32_t>(r);
 	};
@@ -482,7 +553,15 @@ inline void Win7DesktopGrid::reload() {
 			if (!p) return FALSE;
 			std::string path(p);
 
+			auto cancel_desk_slow_ren = [&]() {
+				if (grid->app && grid->app->slow_rename_timer != 0) {
+					g_source_remove(grid->app->slow_rename_timer);
+					grid->app->slow_rename_timer = 0;
+					grid->app->slow_rename_path.clear();
+				}
+			};
 			if (ev->type == GDK_2BUTTON_PRESS && ev->button == 1) {
+				cancel_desk_slow_ren();
 				if (path.rfind("unmounted://", 0) == 0) {
 					mount_unmounted_desktop_uri(grid->app, path, true);
 				} else {
@@ -495,7 +574,22 @@ inline void Win7DesktopGrid::reload() {
 			if (ev->type == GDK_BUTTON_PRESS) {
 				bool ctrl = (ev->state & GDK_CONTROL_MASK) != 0;
 				if (ev->button == 1) {
+					bool was_sole_sel = (!ctrl && grid->selected.size() == 1 && grid->selected.count(path) == 1);
+					cancel_desk_slow_ren();
 					g_object_set_data(G_OBJECT(w), "pending_single_sel", GINT_TO_POINTER((!ctrl && grid->selected.count(path) && grid->selected.size() > 1) ? 1 : 0));
+					if (was_sole_sel && grid->app && fs::path(path).parent_path().string() == grid->app->desktop_dir) {
+						grid->app->slow_rename_path = path;
+						grid->app->slow_rename_timer = g_timeout_add(550, +[](gpointer ad) -> gboolean {
+							auto* a = static_cast<AppState*>(ad);
+							a->slow_rename_timer = 0;
+							std::string target = std::move(a->slow_rename_path);
+							a->slow_rename_path.clear();
+							if (a->window && !target.empty() && g_win7_desk && g_win7_desk->selected.size() == 1 && g_win7_desk->selected.count(target)) {
+								show_rename_dialog(a, target);
+							}
+							return G_SOURCE_REMOVE;
+						}, grid->app);
+					}
 					if (ctrl) {
 						if (grid->selected.count(path)) grid->selected.erase(path);
 						else grid->selected.insert(path);
@@ -503,6 +597,7 @@ inline void Win7DesktopGrid::reload() {
 						grid->selected.clear();
 						grid->selected.insert(path);
 					}
+					grid->last_focused_path = path;
 					grid->update_selection_styles();
 					return FALSE;
 				}
@@ -876,6 +971,7 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 					occ.insert(cell_key(cur_c, cur_r));
 				}
 			}
+			if (g->app) g->app->desktop_manual_sort = true;
 			g->save_coords();
 			g->reposition_all_widgets();
 			gtk_drag_finish(ctx, TRUE, FALSE, time);
