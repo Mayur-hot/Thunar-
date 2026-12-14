@@ -138,6 +138,7 @@ struct AppState {
 		std::vector<std::pair<std::string, std::string>> pairs; // (orig_src, current_dst_or_trash_path)
 	};
 	std::vector<UndoAction> undo_stack;
+	std::vector<UndoAction> redo_stack;
 	bool performing_undo = false;
 };
 
@@ -172,6 +173,7 @@ struct TabContext {
 	std::vector<std::string> forward_history;
 	std::unordered_map<std::string, std::vector<std::string>> last_selection_by_path;
 	uint64_t id = 0;
+	bool pinned = false;
 	std::vector<std::string> span_saved_paths;
 	std::vector<std::string> span_filled_paths;
 	RubberBandState rb;

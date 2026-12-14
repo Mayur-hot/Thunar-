@@ -28,7 +28,9 @@ void create_blank_file_and_rename(AppState* app);
 void create_from_template_and_rename(AppState* app, const std::string& template_path);
 void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, bool permanent);
 std::string get_undo_menu_label(AppState* app);
+std::string get_redo_menu_label(AppState* app);
 void perform_undo(AppState* app);
+void perform_redo(AppState* app);
 void show_select_by_pattern_dialog(AppState* app);
 void show_filter_by_pattern_dialog(AppState* app);
 void clear_pattern_filter(AppState* app);
@@ -602,6 +604,12 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			perform_undo(m->app);
 		})), act, "edit-undo-symbolic");
 		gtk_widget_set_sensitive(undo_item, !app->undo_stack.empty());
+
+		GtkWidget* redo_item = add_menu_item(menu, get_redo_menu_label(app).c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			auto* m = static_cast<MenuActionData*>(d);
+			perform_redo(m->app);
+		})), act, "edit-redo-symbolic");
+		gtk_widget_set_sensitive(redo_item, !app->redo_stack.empty());
 
 		add_menu_item(menu, "Select by Pattern... (Ctrl+S)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);

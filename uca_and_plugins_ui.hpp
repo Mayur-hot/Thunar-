@@ -1085,6 +1085,17 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		})), cb_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
 		gtk_box_pack_start(GTK_BOX(desk_vbox), unm_chk, FALSE, FALSE, 0);
 
+		GtkWidget* sess_chk = gtk_check_button_new_with_label("Restore previous open tabs on startup");
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sess_chk), tcfg->restore_session_tabs);
+		auto* sess_pair = new std::pair<ThunarConfig*, std::function<void()>>(tcfg, on_cfg_changed);
+		g_signal_connect_data(sess_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+			auto* p = static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d);
+			p->first->restore_session_tabs = gtk_toggle_button_get_active(b);
+			ThunarConfig::set_xfconf_bool("/misc-restore-session-tabs", p->first->restore_session_tabs);
+			if (p->second) p->second();
+		})), sess_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
+		gtk_box_pack_start(GTK_BOX(desk_vbox), sess_chk, FALSE, FALSE, 0);
+
 		GtkWidget* last_tab_chk = gtk_check_button_new_with_label("Close Thunar++ when closing the last tab (Ctrl+W)");
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(last_tab_chk), tcfg->close_window_on_last_tab);
 		auto* lt_pair = new std::pair<ThunarConfig*, std::function<void()>>(tcfg, on_cfg_changed);

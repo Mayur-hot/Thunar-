@@ -1,4 +1,4 @@
-# Thunar++ (`thunar-cpp` v1.06) — Project Context & Architecture
+# Thunar++ (`thunar-cpp` v1.07) — Project Context & Architecture
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and desktop icon/wallpaper manager built as a modern replacement and companion for XFCE4 Thunar and `xfdesktop`. It preserves full compatibility with native `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, GTK3 bookmarks, and `xfconf` settings while adding dual-pane split view, LRU directory caching, viewport-lazy thumbnail decoding, threaded file operations, and instant type-ahead navigation.
 
@@ -9,13 +9,13 @@
 Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 26.04 LTS packages (`build-essential`, `pkg-config`, `libgtk-3-dev`, `libglib2.0-dev`, `libthunarx-3-dev`; the `thunar` app package itself is optional, and `gvfs` enables `trash:///` and sidebar/desktop volume mounts outside Xfce).
 
 ```bash
-make -j"\$(nproc)" && ./thunar_cpp_1.06
+make -j"\$(nproc)" && ./thunar_cpp_1.07
 ```
 
 * **`Makefile` Targets:**
-  * `all` (default): Compiles each `*.cpp` with `-std=c++17 -O2 -flto=auto -MMD -MP` (exact per-file header dependency tracking via `*.d`), links `thunar_cpp_1.06` with `gtk+-3.0`, `gio-2.0`, `gmodule-2.0`, `thunarx-3`, and `-pthread`, and strips unneeded symbols.
+  * `all` (default): Compiles each `*.cpp` with `-std=c++17 -O2 -flto=auto -MMD -MP` (exact per-file header dependency tracking via `*.d`), links `thunar_cpp_1.07` with `gtk+-3.0`, `gio-2.0`, `gmodule-2.0`, `thunarx-3`, and `-pthread`, and strips unneeded symbols.
   * `debug`: Builds an unstripped `-O1 -g -fsanitize=address,undefined` binary (`thunar_cpp_debug`) for runtime memory and UB testing.
-  * `install` / `uninstall`: Installs `$(BINDIR)/thunar-cpp` (plus `$(BINDIR)/thunar_cpp_1.06` symlink) and `$(APPDIR)/thunar-cpp.desktop` (`PREFIX ?= /usr/local`).
+  * `install` / `uninstall`: Installs `$(BINDIR)/thunar-cpp` (plus `$(BINDIR)/thunar_cpp_1.07` symlink) and `$(APPDIR)/thunar-cpp.desktop` (`PREFIX ?= /usr/local`).
 
 ---
 
@@ -25,7 +25,7 @@ make -j"\$(nproc)" && ./thunar_cpp_1.06
     *   List-store column enum (`COL_*` including `COL_HAS_THUMB`), `SortField`, `AppState`, `RubberBandState`, `TabContext`, `MenuActionData`, `CrumbData`, and `TabHeaderData`.
 
 *   **`main.cpp` (Core UI, Views, Desktop Layer & Lifecycle):**
-    *   **CLI & Single-Instance Tabs:** Supports `-h`/`--help`, `-V`/`--version` (`Thunar++ 1.06`), `-n`/`--new-window`, `-d`/`--desktop`, `-w`/`--wallpaper`, and `--`. Reuses an open session as tabs by default via `GApplication`; passing a file path opens its parent folder and selects the file.
+    *   **CLI & Single-Instance Tabs:** Supports `-h`/`--help`, `-V`/`--version` (`Thunar++ 1.07`), `-n`/`--new-window`, `-d`/`--desktop`, `-w`/`--wallpaper`, and `--`. Reuses an open session as tabs by default via `GApplication`; passing a file path opens its parent folder and selects the file.
     *   **Desktop Mode (`-d` / `--desktop`):** Renders `~/Desktop` inside a `GDK_WINDOW_TYPE_HINT_DESKTOP` window with cached wallpaper scaling (`center`, `stretch`, `fit`), virtual icons (`Computer`, `Home`, `Trash`, mounted volumes, and `unmounted://<id>` volumes that mount and open on double-click), and live `GVolumeMonitor` auto-refresh.
     *   **Multi-Tab & Dual-Pane Split View:** Detachable/reorderable tabs (`Ctrl+T`, `Ctrl+W`), split-pane mode (`F4`), and cross-pane Copy (`F5`) / Move (`F6`).
     *   **Customizable Toolbar Layout:** Right-click **Settings** to reorder toolbar items (`Move Up`, `Move Down`, `Default`), persisted in `xfconf` (`/misc-toolbar-layout` on channel `thunar`; default `back,fwd,up,new_tab,new_win,split,path,search,arrange,view,settings,sel_span,hidden`).
