@@ -95,3 +95,53 @@
 | `Ctrl+H` | Toggle hidden files |
 | `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) | Undo / Redo Copy, Move, Trash, Single Rename, or Bulk Rename (10-level stack) |
 | `Delete` / `Shift+Delete` | Move to Trash / Permanently delete |
+
+---
+
+## Usage Examples
+
+```bash
+# Open the current directory in a new tab of an existing Thunar++ window
+./thunar_cpp_1.09 .
+
+# Open a specific folder in a brand-new window
+./thunar_cpp_1.09 -n ~/Downloads
+
+# Open a file's parent folder and highlight/select that file
+./thunar_cpp_1.09 ~/Pictures/wallpaper.png
+
+# Open the Trash view directly
+./thunar_cpp_1.09 trash:///
+
+# Launch Desktop Mode with a custom wallpaper (fit/stretch/center configurable in Desktop Properties)
+./thunar_cpp_1.09 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+```
+
+---
+
+## Configuration & State Files
+
+Thunar++ reads existing XFCE4 / GTK3 settings automatically and stores its own lightweight state under `~/.config/thunar-cpp/`:
+
+| Path | Purpose |
+| :--- | :--- |
+| `~/.config/xfce4/xfconf/xfce-perchannel-xml/thunar.xml` | Primary XFCE4 Thunar settings (shared when available) |
+| `~/.config/thunar-cpp/settings.ini` | Fallback & Thunar++ preferences (window size, LRU cache limit, columns, toolbar order) |
+| `~/.config/thunar-cpp/desktop.ini` | Desktop Mode wallpaper, scaling mode (`fit`/`stretch`/`center`), icon alignment, and Aero theme |
+| `~/.config/thunar-cpp/desktop_grid.ini` | Persistent `(col, row)` grid coordinates for every desktop icon |
+| `~/.config/thunar-cpp/session.ini` | Open and pinned tabs restored on startup (when enabled in Settings) |
+| `~/.config/thunar-cpp/sendto.conf` | Custom **Send To** menu targets (`desktop_link`, `bluetooth`, `mail`, `folder`, `command`) |
+| `~/.config/thunar-cpp/disabled_plugins.txt` | List of disabled `thunarx-3` `.so` extensions |
+| `~/.config/Thunar/uca.xml` | Standard Thunar User Custom Actions XML (fully compatible with XFCE Thunar) |
+| `~/.config/gtk-3.0/bookmarks` | Standard GTK3 sidebar bookmarks |
+
+---
+
+## Replacing Default XFCE4 File Manager & Desktop
+
+You can switch between standard XFCE4 (`Thunar` / `xfdesktop`) and **Thunar++** at any time without uninstalling XFCE packages:
+
+1. Open **Settings** (gear icon on the toolbar) -> **XFCE4 Integration**.
+2. Toggle **Install Application Menu Launcher (`.desktop`)** to add Thunar++ to your application menu.
+3. Toggle **Use Thunar++ as Default XFCE4 File Manager** to register `thunar-cpp.desktop` for `inode/directory` and `xfce4/helpers.rc`.
+4. Toggle **Use Thunar++ as Default XFCE4 Desktop** to replace `xfdesktop` immediately and across XFCE4 logins (unchecking restores `xfdesktop`).
