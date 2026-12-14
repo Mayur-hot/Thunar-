@@ -223,7 +223,11 @@ static void populate_trash_directory(AppState* app, TabContext* tab) {
 			std::string name = disp_name ? disp_name : (raw_name ? raw_name : "Item");
 			bool is_dir = (g_file_info_get_file_type(info) == G_FILE_TYPE_DIRECTORY);
 			goffset sz = g_file_info_get_size(info);
-			std::string trash_uri = "trash:///" + std::string(raw_name ? raw_name : "");
+			GFile* child_gf = g_file_enumerator_get_child(enumerator, info);
+			char* exact_uri = child_gf ? g_file_get_uri(child_gf) : nullptr;
+			std::string trash_uri = exact_uri ? exact_uri : ("trash:///" + std::string(raw_name ? raw_name : ""));
+			g_free(exact_uri);
+			if (child_gf) g_object_unref(child_gf);
 
 			GIcon* gicon = g_file_info_get_icon(info);
 			GdkPixbuf* pix = nullptr;
@@ -271,25 +275,40 @@ static void populate_trash_directory(AppState* app, TabContext* tab) {
 	}
 }
 
+static void invalidate_dir_cache_for_path(AppState* app, const std::string& path);
+void app_refresh_active_dir(AppState* app);
+
 void restore_trash_items(AppState* app, const std::vector<std::string>& uris) {
+	std::error_code ec;
 	for (const auto& uri : uris) {
 		if (uri.rfind("trash:///", 0) != 0) continue;
 		GFile* gf = g_file_new_for_uri(uri.c_str());
 		GFileInfo* info = g_file_query_info(gf, "trash::orig-path", G_FILE_QUERY_INFO_NONE, nullptr, nullptr);
 		if (info) {
 			const char* orig = g_file_info_get_attribute_byte_string(info, "trash::orig-path");
-			if (orig) {
-				GFile* dest = g_file_new_for_path(orig);
-				g_file_move(gf, dest, G_FILE_COPY_OVERWRITE, nullptr, nullptr, nullptr, nullptr);
+			if (orig && *orig) {
+				gchar* unesc = g_uri_unescape_string(orig, nullptr);
+				std::string orig_str = unesc ? unesc : orig;
+				g_free(unesc);
+				if (!orig_str.empty() && orig_str[0] != '/') {
+					if (const char* hm = std::getenv("HOME")) orig_str = std::string(hm) + "/" + orig_str;
+				}
+				fs::path dst_p(orig_str);
+				fs::create_directories(dst_p.parent_path(), ec);
+				if (fs::symlink_status(dst_p, ec).type() != fs::file_type::not_found) {
+					dst_p = make_unique_renamed_path(dst_p);
+				}
+				GFile* dest = g_file_new_for_path(dst_p.c_str());
+				g_file_move(gf, dest, G_FILE_COPY_NONE, nullptr, nullptr, nullptr, nullptr);
 				g_object_unref(dest);
+				invalidate_dir_cache_for_path(app, dst_p.parent_path().string());
 			}
 			g_object_unref(info);
 		}
 		g_object_unref(gf);
 	}
 	update_trash_sidebar_icon(app);
-	TabContext* tab = get_active_tab(app);
-	if (tab) populate_directory(app, tab, tab->current_path);
+	app_refresh_active_dir(app);
 }
 
 void empty_trash_bin(AppState* app) {
@@ -1936,11 +1955,7 @@ void app_refresh_active_dir(AppState* app) {
 		g_win7_desk->reload();
 		return;
 	}
-	TabContext* tab = get_active_tab(app);
-	if (tab) {
-		invalidate_dir_cache_for_path(app, tab->current_path);
-		populate_directory(app, tab, tab->current_path);
-	}
+	app_refresh_active_dir(app);
 }
 
 
@@ -4164,7 +4179,7 @@ static void execute_history_step(AppState* app, bool is_redo) {
 		if (is_redo) {
 			desc = "Redid Move to Trash";
 			for (const auto& pr : act.pairs) {
-				fs::path orig_p(pr.second);
+				fs::path orig_p(pr.second.empty() ? pr.first : pr.second);
 				if (orig_p.empty() || fs::symlink_status(orig_p, ec).type() == fs::file_type::not_found) continue;
 				GFile* gf = g_file_new_for_path(orig_p.c_str());
 				if (g_file_trash(gf, nullptr, nullptr)) restored++;
@@ -4199,7 +4214,7 @@ static void execute_history_step(AppState* app, bool is_redo) {
 						gchar* unesc = op ? g_uri_unescape_string(op, nullptr) : nullptr;
 						std::string op_abs = unesc ? unesc : (op ? op : "");
 						g_free(unesc);
-						if (!op_abs.empty() && op_abs[0] != '/') {
+if (!op_abs.empty() && op_abs[0] != '/') {
 							const char* hm = std::getenv("HOME");
 							if (hm) op_abs = std::string(hm) + "/" + op_abs;
 						}
