@@ -4341,6 +4341,8 @@ static void execute_history_step(AppState* app, bool is_redo) {
 			if (!item_ok && fs::exists(ti_dir, ec) && fs::is_directory(ti_dir, ec)) {
 				std::string want_p = pr.first;
 				while (want_p.size() > 1 && want_p.back() == '/') want_p.pop_back();
+				fs::path best_ti;
+				fs::file_time_type best_mt = fs::file_time_type::min();
 				for (const auto& de : fs::directory_iterator(ti_dir, fs::directory_options::skip_permission_denied, ec)) {
 					if (de.path().extension() != ".trashinfo") continue;
 					std::ifstream tin(de.path()); std::string ln, raw_p;
@@ -4351,13 +4353,17 @@ static void execute_history_step(AppState* app, bool is_redo) {
 					while (ap.size() > 1 && ap.back() == '/') ap.pop_back();
 					if (!ap.empty() && ap[0] != '/' && hm) ap = std::string(hm) + "/" + ap;
 					if (ap == want_p) {
-						fs::path sf = tf_dir / de.path().stem();
-						if (fs::symlink_status(sf, ec).type() != fs::file_type::not_found) {
-							ec.clear(); fs::rename(sf, target, ec);
-							if (ec) { ec.clear(); fs::copy(sf, target, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec); if (!ec) fs::remove_all(sf, ec); }
-							if (!ec) { fs::remove(de.path(), ec); item_ok = true; }
-						}
-						break;
+						auto mt = fs::last_write_time(de.path(), ec);
+						if (!ec && mt >= best_mt) { best_mt = mt; best_ti = de.path(); }
+						ec.clear();
+					}
+				}
+				if (!best_ti.empty()) {
+					fs::path sf = tf_dir / best_ti.stem();
+					if (fs::symlink_status(sf, ec).type() != fs::file_type::not_found) {
+						ec.clear(); fs::rename(sf, target, ec);
+						if (ec) { ec.clear(); fs::copy(sf, target, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec); if (!ec) fs::remove_all(sf, ec); }
+						if (!ec) { fs::remove(best_ti, ec); item_ok = true; }
 					}
 				}
 			}
@@ -6585,7 +6591,7 @@ int main(int argc, char* argv[]) {
 		g_object_unref(app.session_bus);
 		app.session_bus = nullptr;
 	}
-	if (desk_mon) { g_file_monitor_cancel(desk_mon); g_object_unref(desk_mon); }
+	if (desk_mon) { g_signal_handlers_disconnect_by_data(desk_mon, nullptr); g_file_monitor_cancel(desk_mon); g_object_unref(desk_mon); }
 	if (tmon) { g_file_monitor_cancel(tmon); g_object_unref(tmon); }
 	if (monitor) { g_signal_handlers_disconnect_by_data(monitor, &app); g_object_unref(monitor); }
 	app.config.dir_cache_max = 0;
