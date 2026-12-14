@@ -35,6 +35,7 @@ struct TransferJob {
 	std::vector<std::string> sources;
 	std::string dest_dir;
 	bool is_move = false;
+	bool record_undo = true;
 };
 
 enum class ConflictAction {
@@ -112,7 +113,7 @@ public:
 	std::function<void(bool is_move, std::vector<std::pair<std::string, std::string>> pairs)> on_items_transferred;
 	std::atomic<int> debug_throttle_kbps{0}; // 0 = disabled (full speed), 1..1024 = KB/s cap
 
-	void enqueue(GtkWindow* parent, const std::vector<std::string>& sources, const std::string& dest_dir, bool is_move) {
+	void enqueue(GtkWindow* parent, const std::vector<std::string>& sources, const std::string& dest_dir, bool is_move, bool record_undo = true) {
 		if (sources.empty() || dest_dir.empty()) return;
 
 		std::vector<std::string> valid_sources;
@@ -130,7 +131,7 @@ public:
 		bool need_spawn = false;
 		{
 			std::lock_guard<std::mutex> lk(mtx_);
-			queue_.push_back(TransferJob{next_job_id_++, std::move(valid_sources), dest_dir, is_move});
+			queue_.push_back(TransferJob{next_job_id_++, std::move(valid_sources), dest_dir, is_move, record_undo});
 			snap_.active = true;
 			sync_queue_snapshot_locked();
 			if (!worker_running_.load()) {
@@ -942,7 +943,7 @@ private:
 				}
 			}
 
-			if (!done_pairs.empty() && !shutdown_) {
+			if (job.record_undo && !done_pairs.empty() && !shutdown_) {
 				struct UndoNotify {
 					FileTransferManager* self;
 					std::shared_ptr<std::atomic<bool>> alive;

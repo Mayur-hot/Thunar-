@@ -43,6 +43,9 @@ struct Win7DesktopGrid {
 	int pad_y = 12;
 	int max_rows = 6;
 	int last_alloc_h = 0;
+	guint resize_idle_id = 0;
+	std::string osd_text;
+	guint osd_timer_id = 0;
 
 	bool drop_active = false;
 	bool drop_into_folder = false;
@@ -50,6 +53,7 @@ struct Win7DesktopGrid {
 	int drop_row = -1;
 
 	bool rb_active = false;
+	bool reloading = false;
 	double rb_x0 = 0, rb_y0 = 0, rb_x1 = 0, rb_y1 = 0;
 
 	static fs::path grid_ini_path() {
@@ -75,14 +79,18 @@ struct Win7DesktopGrid {
 	}
 
 	void save_coords() const {
+		auto merged = load_saved_coords();
+		for (const auto& it : items) {
+			if (it.col >= 0 && it.row >= 0) {
+				merged[it.path] = {it.col, it.row};
+			}
+		}
 		fs::path p = grid_ini_path();
 		std::error_code ec;
 		fs::create_directories(p.parent_path(), ec);
 		std::ofstream out(p);
-		for (const auto& it : items) {
-			if (it.col >= 0 && it.row >= 0) {
-				out << it.col << "\t" << it.row << "\t" << it.path << "\n";
-			}
+		for (const auto& kv : merged) {
+			out << kv.second.first << "\t" << kv.second.second << "\t" << kv.first << "\n";
 		}
 	}
 
@@ -234,6 +242,19 @@ struct Win7DesktopGrid {
 		reposition_all_widgets();
 	}
 
+	void show_osd(const std::string& msg) {
+		osd_text = msg;
+		if (osd_timer_id != 0) g_source_remove(osd_timer_id);
+		osd_timer_id = g_timeout_add(1800, +[](gpointer ptr) -> gboolean {
+			auto* g = static_cast<Win7DesktopGrid*>(ptr);
+			g->osd_timer_id = 0;
+			g->osd_text.clear();
+			if (g->fixed) gtk_widget_queue_draw(g->fixed);
+			return G_SOURCE_REMOVE;
+		}, this);
+		if (fixed) gtk_widget_queue_draw(fixed);
+	}
+
 	void reload();
 };
 
@@ -261,7 +282,8 @@ inline void win7_desk_trash_with_confirm(AppState* app, const std::vector<std::s
 }
 
 inline void Win7DesktopGrid::reload() {
-	if (!app || !fixed) return;
+	if (!app || !fixed || reloading) return;
+	reloading = true;
 	clear_items();
 	compute_grid_metrics();
 
@@ -547,6 +569,7 @@ inline void Win7DesktopGrid::reload() {
 	update_selection_styles();
 	gtk_widget_set_size_request(fixed, pad_x * 2 + (max_col_used + 1) * cell_w, pad_y * 2 + max_rows * cell_h);
 	gtk_widget_show_all(fixed);
+	reloading = false;
 }
 
 inline GtkWidget* create_win7_desktop_widget(AppState* app) {
@@ -559,6 +582,7 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 
 	grid->fixed = gtk_fixed_new();
 	gtk_widget_set_has_window(grid->fixed, TRUE);
+	gtk_widget_set_can_focus(grid->fixed, TRUE);
 	gtk_widget_set_app_paintable(grid->fixed, TRUE);
 	gtk_widget_add_events(grid->fixed, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
 	gtk_container_add(GTK_CONTAINER(grid->scroll), grid->fixed);
@@ -642,6 +666,29 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 				cairo_stroke(cr);
 			}
 		}
+		if (!g->osd_text.empty()) {
+			PangoLayout* pl = gtk_widget_create_pango_layout(w, g->osd_text.c_str());
+			int tw = 0, th = 0;
+			pango_layout_get_pixel_size(pl, &tw, &th);
+			double bw = tw + 28.0, bh = th + 14.0;
+			double bx = (width - bw) * 0.5, by = height - bh - 28.0;
+			double r = bh * 0.5;
+			cairo_new_sub_path(cr);
+			cairo_arc(cr, bx + bw - r, by + r, r, -1.5708, 0.0);
+			cairo_arc(cr, bx + bw - r, by + bh - r, r, 0.0, 1.5708);
+			cairo_arc(cr, bx + r, by + bh - r, r, 1.5708, 3.1416);
+			cairo_arc(cr, bx + r, by + r, r, 3.1416, 4.7124);
+			cairo_close_path(cr);
+			cairo_set_source_rgba(cr, 0.08, 0.11, 0.16, 0.84);
+			cairo_fill_preserve(cr);
+			cairo_set_source_rgba(cr, 0.45, 0.72, 1.0, 0.55);
+			cairo_set_line_width(cr, 1.2);
+			cairo_stroke(cr);
+			cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.96);
+			cairo_move_to(cr, bx + 14.0, by + 7.0);
+			pango_cairo_show_layout(cr, pl);
+			g_object_unref(pl);
+		}
 		cairo_restore(cr);
 		return FALSE;
 	})), grid);
@@ -650,6 +697,7 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 		if (gtk_get_event_widget(reinterpret_cast<GdkEvent*>(ev)) != w) return FALSE;
 		auto* g = static_cast<Win7DesktopGrid*>(d);
 		if (ev->type == GDK_BUTTON_PRESS && ev->button == 1) {
+			gtk_widget_grab_focus(w);
 			g->selected.clear();
 			g->update_selection_styles();
 			g->rb_active = true;
@@ -720,7 +768,8 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 			g->drop_into_folder = into_folder;
 			gtk_widget_queue_draw(w);
 		}
-		gdk_drag_status(ctx, GDK_ACTION_MOVE, time);
+		GdkDragAction sug = gdk_drag_context_get_suggested_action(ctx);
+		gdk_drag_status(ctx, (sug == GDK_ACTION_COPY) ? GDK_ACTION_COPY : GDK_ACTION_MOVE, time);
 		return TRUE;
 	})), grid);
 
@@ -830,15 +879,21 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 		auto* g = static_cast<Win7DesktopGrid*>(d);
 		if (!alloc || alloc->height <= 100 || alloc->height == g->last_alloc_h) return;
 		g->last_alloc_h = alloc->height;
-		g_idle_add(+[](gpointer ptr) -> gboolean {
-			auto* gr = static_cast<Win7DesktopGrid*>(ptr);
-			gr->reposition_all_widgets();
-			return G_SOURCE_REMOVE;
-		}, g);
+		if (g->resize_idle_id == 0) {
+			g->resize_idle_id = g_idle_add(+[](gpointer ptr) -> gboolean {
+				auto* gr = static_cast<Win7DesktopGrid*>(ptr);
+				gr->resize_idle_id = 0;
+				gr->reposition_all_widgets();
+				return G_SOURCE_REMOVE;
+			}, g);
+		}
 	})), grid);
 
 	g_signal_connect(grid->scroll, "destroy", G_CALLBACK((+[](GtkWidget*, gpointer d) {
 		auto* g = static_cast<Win7DesktopGrid*>(d);
+		if (g->resize_idle_id != 0) { g_source_remove(g->resize_idle_id); g->resize_idle_id = 0; }
+		if (g->osd_timer_id != 0) { g_source_remove(g->osd_timer_id); g->osd_timer_id = 0; }
+		for (auto& it : g->items) { if (it.pixbuf) { g_object_unref(it.pixbuf); it.pixbuf = nullptr; } }
 		if (g_win7_desk == g) g_win7_desk = nullptr;
 		delete g;
 	})), grid);

@@ -229,7 +229,7 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 					if (dir_scan->cancel.load()) break;
 					if (wec) { wec.clear(); continue; }
 					dir_scan->items.fetch_add(1);
-					bool is_reg = it->is_regular_file(wec);
+					auto st_ent = it->symlink_status(wec); bool is_reg = (!wec && st_ent.type() == fs::file_type::regular);
 					if (wec) { wec.clear(); continue; }
 					if (is_reg) {
 						uintmax_t sz = it->file_size(wec);
@@ -582,7 +582,7 @@ void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const st
 				for (; it != fs::recursive_directory_iterator(); it.increment(wec)) {
 					if (mp_state->cancel.load()) break;
 					if (wec) { wec.clear(); continue; }
-					bool is_reg = it->is_regular_file(wec);
+					auto st_ent = it->symlink_status(wec); bool is_reg = (!wec && st_ent.type() == fs::file_type::regular);
 					if (wec) { wec.clear(); continue; }
 					if (is_reg) {
 						uintmax_t sz = it->file_size(wec);

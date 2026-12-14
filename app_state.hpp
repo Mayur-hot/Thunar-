@@ -133,6 +133,7 @@ struct AppState {
 	std::string pattern_filter;
 	std::string typeahead_query;
 	guint typeahead_timer = 0;
+	guint search_debounce_timer = 0;
 	guint sel_span_status_timer = 0;
 	GtkWidget* filter_banner = nullptr;
 	GtkWidget* filter_banner_lbl = nullptr;

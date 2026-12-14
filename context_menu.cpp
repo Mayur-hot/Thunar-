@@ -355,7 +355,13 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		if (!is_background) {
 			add_menu_item(menu, "Restore from Trash", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
-				restore_trash_items(m->app, m->paths);
+				struct RestoreReq { AppState* app; std::vector<std::string> paths; };
+				auto* req = new RestoreReq{m->app, m->paths};
+				g_idle_add(+[](gpointer ptr) -> gboolean {
+					std::unique_ptr<RestoreReq> h(static_cast<RestoreReq*>(ptr));
+					restore_trash_items(h->app, h->paths);
+					return G_SOURCE_REMOVE;
+				}, req);
 			})), act, "edit-undo-symbolic");
 		}
 		add_menu_item(menu, "Empty Trash", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
@@ -590,14 +596,16 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			}
 		}
 
-		add_menu_item(menu, "Add Folder to Bookmarks (Ctrl+D)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
-			auto* m = static_cast<MenuActionData*>(d);
-			TabContext* tab = get_active_tab(m->app);
-			if (tab && m->app->bookmark_mgr.add_bookmark(tab->current_path)) {
-				refresh_sidebar(m->app);
-				sync_sidebar_selection(m->app, tab->current_path);
-			}
-		})), act, "bookmark-new-symbolic");
+		if (!app->desktop_mode) {
+			add_menu_item(menu, "Add Folder to Bookmarks (Ctrl+D)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				auto* m = static_cast<MenuActionData*>(d);
+				TabContext* tab = get_active_tab(m->app);
+				if (tab && m->app->bookmark_mgr.add_bookmark(tab->current_path)) {
+					refresh_sidebar(m->app);
+					sync_sidebar_selection(m->app, tab->current_path);
+				}
+			})), act, "bookmark-new-symbolic");
+		}
 
 		GtkWidget* paste_item = add_menu_item(menu, "Paste", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
@@ -622,46 +630,48 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			show_select_by_pattern_dialog(m->app);
 		})), act, "edit-select-all-symbolic");
 
-		add_menu_item(menu, "Filter by Pattern...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
-			auto* m = static_cast<MenuActionData*>(d);
-			show_filter_by_pattern_dialog(m->app);
-		})), act, "edit-find-symbolic");
+		if (!app->desktop_mode) {
+			add_menu_item(menu, "Filter by Pattern...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				auto* m = static_cast<MenuActionData*>(d);
+				show_filter_by_pattern_dialog(m->app);
+			})), act, "edit-find-symbolic");
 
-		GtkWidget* clr_item = add_menu_item(menu, "Clear Filter", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
-			auto* m = static_cast<MenuActionData*>(d);
-			clear_pattern_filter(m->app);
-		})), act, "edit-clear-symbolic");
-		gtk_widget_set_sensitive(clr_item, !app->pattern_filter.empty());
+			GtkWidget* clr_item = add_menu_item(menu, "Clear Filter", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				auto* m = static_cast<MenuActionData*>(d);
+				clear_pattern_filter(m->app);
+			})), act, "edit-clear-symbolic");
+			gtk_widget_set_sensitive(clr_item, !app->pattern_filter.empty());
 
-		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+			gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
-		GtkWidget* view_sub = gtk_menu_new();
-		GtkWidget* view_root = gtk_menu_item_new_with_label("View Settings");
-		gtk_menu_item_set_submenu(GTK_MENU_ITEM(view_root), view_sub);
+			GtkWidget* view_sub = gtk_menu_new();
+			GtkWidget* view_root = gtk_menu_item_new_with_label("View Settings");
+			gtk_menu_item_set_submenu(GTK_MENU_ITEM(view_root), view_sub);
 
-		std::string cur_vmode = app->config.view_mode;
-		if (TabContext* atab = get_active_tab(app)) {
-			const char* vis = gtk_stack_get_visible_child_name(GTK_STACK(atab->stack));
-			if (vis) cur_vmode = vis;
+			std::string cur_vmode = app->config.view_mode;
+			if (TabContext* atab = get_active_tab(app)) {
+				const char* vis = gtk_stack_get_visible_child_name(GTK_STACK(atab->stack));
+				if (vis) cur_vmode = vis;
+			}
+			GSList* ctx_vgrp = nullptr;
+			auto add_ctx_view_radio = [&](const char* label, const char* mode) {
+				GtkWidget* vitem = gtk_radio_menu_item_new_with_label(ctx_vgrp, label);
+				ctx_vgrp = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(vitem));
+				if (cur_vmode == mode) gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(vitem), TRUE);
+				gtk_menu_shell_append(GTK_MENU_SHELL(view_sub), vitem);
+				auto* vd = new std::pair<AppState*, std::string>(app, mode);
+				g_signal_connect_data(vitem, "toggled", G_CALLBACK((+[](GtkCheckMenuItem* ci, gpointer d) {
+					if (!gtk_check_menu_item_get_active(ci)) return;
+					auto* p = static_cast<std::pair<AppState*, std::string>*>(d);
+					set_active_view_mode(p->first, p->second);
+				})), vd, [](gpointer d, GClosure*) { delete static_cast<std::pair<AppState*, std::string>*>(d); }, static_cast<GConnectFlags>(0));
+			};
+			add_ctx_view_radio("Icon View", "icon");
+			add_ctx_view_radio("Details View", "details");
+			add_ctx_view_radio("Compact List View", "compact");
+
+			gtk_menu_shell_append(GTK_MENU_SHELL(menu), view_root);
 		}
-		GSList* ctx_vgrp = nullptr;
-		auto add_ctx_view_radio = [&](const char* label, const char* mode) {
-			GtkWidget* vitem = gtk_radio_menu_item_new_with_label(ctx_vgrp, label);
-			ctx_vgrp = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(vitem));
-			if (cur_vmode == mode) gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(vitem), TRUE);
-			gtk_menu_shell_append(GTK_MENU_SHELL(view_sub), vitem);
-			auto* vd = new std::pair<AppState*, std::string>(app, mode);
-			g_signal_connect_data(vitem, "toggled", G_CALLBACK((+[](GtkCheckMenuItem* ci, gpointer d) {
-				if (!gtk_check_menu_item_get_active(ci)) return;
-				auto* p = static_cast<std::pair<AppState*, std::string>*>(d);
-				set_active_view_mode(p->first, p->second);
-			})), vd, [](gpointer d, GClosure*) { delete static_cast<std::pair<AppState*, std::string>*>(d); }, static_cast<GConnectFlags>(0));
-		};
-		add_ctx_view_radio("Icon View", "icon");
-		add_ctx_view_radio("Details View", "details");
-		add_ctx_view_radio("Compact List View", "compact");
-
-		gtk_menu_shell_append(GTK_MENU_SHELL(menu), view_root);
 
 		GtkWidget* sort_sub = gtk_menu_new();
 		GtkWidget* sort_root = gtk_menu_item_new_with_label("Sort By");
