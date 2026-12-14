@@ -238,6 +238,9 @@ public:
 		std::string first_d = shell_quote(fs::is_directory(paths[0], ec) ? paths[0] : fs::path(paths[0]).parent_path().string());
 
 		std::string all_F, all_N, all_D;
+		all_F.reserve(paths.size() * 64);
+		all_N.reserve(paths.size() * 24);
+		all_D.reserve(paths.size() * 48);
 		for (size_t i = 0; i < paths.size(); ++i) {
 			if (i > 0) { all_F += " "; all_N += " "; all_D += " "; }
 			all_F += shell_quote(paths[i]);
@@ -332,9 +335,18 @@ static void refresh_uca_store(SettingsDialogCtx* ctx) {
 	}
 }
 
-static void on_add_uca_clicked(GtkButton*, gpointer d) {
-	auto* ctx = static_cast<SettingsDialogCtx*>(d);
-	GtkWidget* dlg = gtk_dialog_new_with_buttons("Add Custom Action (uca.xml)", ctx->parent_win,
+static void show_uca_edit_dialog(SettingsDialogCtx* ctx, int edit_idx) {
+	bool is_edit = (edit_idx >= 0 && edit_idx < static_cast<int>(ctx->uca->actions.size()));
+	UcaAction cur = is_edit ? ctx->uca->actions[edit_idx] : UcaAction{};
+	if (!is_edit) {
+		cur.icon = "utilities-terminal";
+		cur.patterns = "*";
+		cur.directories = true;
+	}
+
+	GtkWidget* dlg = gtk_dialog_new_with_buttons(
+		is_edit ? "Edit Custom Action (uca.xml)" : "Add Custom Action (uca.xml)",
+		ctx->parent_win,
 		GTK_DIALOG_MODAL, "_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_ACCEPT, nullptr);
 	GtkWidget* content = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
 
@@ -344,48 +356,65 @@ static void on_add_uca_clicked(GtkButton*, gpointer d) {
 	gtk_container_set_border_width(GTK_CONTAINER(grid), 12);
 
 	GtkWidget* e_name = gtk_entry_new();
+	gtk_entry_set_text(GTK_ENTRY(e_name), cur.name.c_str());
+	gtk_widget_set_size_request(e_name, 300, -1);
+
+	GtkWidget* e_desc = gtk_entry_new();
+	gtk_entry_set_text(GTK_ENTRY(e_desc), cur.description.c_str());
+
 	GtkWidget* e_icon = gtk_entry_new();
-	gtk_entry_set_text(GTK_ENTRY(e_icon), "utilities-terminal");
+	gtk_entry_set_text(GTK_ENTRY(e_icon), cur.icon.c_str());
+
 	GtkWidget* e_cmd = gtk_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(e_cmd), "e.g. xfce4-terminal --working-directory=%f");
+	gtk_entry_set_text(GTK_ENTRY(e_cmd), cur.command.c_str());
+
 	GtkWidget* e_pat = gtk_entry_new();
-	gtk_entry_set_text(GTK_ENTRY(e_pat), "*");
+	gtk_entry_set_text(GTK_ENTRY(e_pat), cur.patterns.empty() ? "*" : cur.patterns.c_str());
 
 	GtkWidget* chk_dir = gtk_check_button_new_with_label("Directories");
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk_dir), TRUE);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk_dir), cur.directories);
 	GtkWidget* chk_txt = gtk_check_button_new_with_label("Text Files");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk_txt), cur.text_files);
 	GtkWidget* chk_img = gtk_check_button_new_with_label("Image Files");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk_img), cur.image_files);
 	GtkWidget* chk_aud = gtk_check_button_new_with_label("Audio Files");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk_aud), cur.audio_files);
 	GtkWidget* chk_vid = gtk_check_button_new_with_label("Video Files");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk_vid), cur.video_files);
 	GtkWidget* chk_oth = gtk_check_button_new_with_label("Other Files");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk_oth), cur.other_files);
 
 	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Name:"), 0, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), e_name, 1, 0, 2, 1);
-	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Icon:"), 0, 1, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), e_icon, 1, 1, 2, 1);
-	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Command:"), 0, 2, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), e_cmd, 1, 2, 2, 1);
-	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("File Pattern:"), 0, 3, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), e_pat, 1, 3, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Description:"), 0, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), e_desc, 1, 1, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Icon:"), 0, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), e_icon, 1, 2, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Command:"), 0, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), e_cmd, 1, 3, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("File Pattern:"), 0, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), e_pat, 1, 4, 2, 1);
 
-	gtk_grid_attach(GTK_GRID(grid), chk_dir, 0, 4, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), chk_txt, 1, 4, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), chk_img, 2, 4, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), chk_aud, 0, 5, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), chk_vid, 1, 5, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), chk_oth, 2, 5, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), chk_dir, 0, 5, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), chk_txt, 1, 5, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), chk_img, 2, 5, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), chk_aud, 0, 6, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), chk_vid, 1, 6, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), chk_oth, 2, 6, 1, 1);
 
 	gtk_box_pack_start(GTK_BOX(content), grid, TRUE, TRUE, 0);
 	gtk_widget_show_all(dlg);
 
 	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
-		UcaAction a;
+		UcaAction a = cur;
 		a.name = gtk_entry_get_text(GTK_ENTRY(e_name));
+		a.description = gtk_entry_get_text(GTK_ENTRY(e_desc));
 		a.icon = gtk_entry_get_text(GTK_ENTRY(e_icon));
 		a.command = gtk_entry_get_text(GTK_ENTRY(e_cmd));
 		a.patterns = gtk_entry_get_text(GTK_ENTRY(e_pat));
 		if (a.patterns.empty()) a.patterns = "*";
-		a.unique_id = std::to_string(g_get_real_time());
+		if (a.unique_id.empty()) a.unique_id = std::to_string(g_get_real_time());
 		a.directories = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(chk_dir));
 		a.text_files = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(chk_txt));
 		a.image_files = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(chk_img));
@@ -394,12 +423,29 @@ static void on_add_uca_clicked(GtkButton*, gpointer d) {
 		a.other_files = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(chk_oth));
 
 		if (!a.name.empty() && !a.command.empty()) {
-			ctx->uca->actions.push_back(a);
+			if (is_edit) ctx->uca->actions[edit_idx] = std::move(a);
+			else ctx->uca->actions.push_back(std::move(a));
 			ctx->uca->save();
 			refresh_uca_store(ctx);
 		}
 	}
 	gtk_widget_destroy(dlg);
+}
+
+static void on_add_uca_clicked(GtkButton*, gpointer d) {
+	show_uca_edit_dialog(static_cast<SettingsDialogCtx*>(d), -1);
+}
+
+static void on_edit_uca_clicked(GtkButton*, gpointer d) {
+	auto* ctx = static_cast<SettingsDialogCtx*>(d);
+	GtkTreeSelection* sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(ctx->uca_tree));
+	GtkTreeIter iter;
+	GtkTreeModel* model = nullptr;
+	if (gtk_tree_selection_get_selected(sel, &model, &iter)) {
+		int idx = -1;
+		gtk_tree_model_get(model, &iter, 3, &idx, -1);
+		show_uca_edit_dialog(ctx, idx);
+	}
 }
 
 static void on_del_uca_clicked(GtkButton*, gpointer d) {
@@ -428,11 +474,56 @@ static std::string get_self_exe_path() {
 	return "thunar_cpp";
 }
 
+static bool is_desktop_launcher_installed() {
+	const char* home = std::getenv("HOME");
+	if (!home) return false;
+	std::error_code ec;
+	return fs::exists(fs::path(home) / ".local/share/applications/thunar-cpp.desktop", ec);
+}
+
+static bool is_xfce_default_file_manager() {
+	const char* home = std::getenv("HOME");
+	if (!home) return false;
+	std::error_code ec;
+	fs::path helpers = fs::path(home) / ".config/xfce4/helpers.rc";
+	if (fs::exists(helpers, ec)) {
+		std::ifstream in(helpers);
+		std::string line;
+		while (std::getline(in, line)) {
+			while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+			if (line == "FileManager=thunar-cpp") return true;
+		}
+	}
+	return false;
+}
+
+static bool is_xfce_default_desktop() {
+	const char* home = std::getenv("HOME");
+	if (!home) return false;
+	std::error_code ec;
+	return fs::exists(fs::path(home) / ".config/autostart/thunar-cpp-desktop.desktop", ec);
+}
+
+static void uninstall_desktop_launcher() {
+	const char* home = std::getenv("HOME");
+	if (!home) return;
+	std::error_code ec;
+	fs::path apps_dir = fs::path(home) / ".local/share/applications";
+	fs::remove(apps_dir / "thunar-cpp.desktop", ec);
+	fs::remove(fs::path(home) / ".local/share/xfce4/helpers/thunar-cpp.desktop", ec);
+	std::string apps_str = apps_dir.string();
+	gchar* upd_argv[] = { const_cast<gchar*>("update-desktop-database"), const_cast<gchar*>(apps_str.c_str()), nullptr };
+	g_spawn_sync(nullptr, upd_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+}
+
 static bool install_desktop_launcher() {
 	const char* home = std::getenv("HOME");
 	if (!home) return false;
 
 	std::string exe = get_self_exe_path();
+	std::string exec_cmd = (exe.find(' ') != std::string::npos) ? ("\"" + exe + "\"") : exe;
+	std::string bin_name = fs::path(exe).filename().string();
+
 	fs::path apps_dir = fs::path(home) / ".local/share/applications";
 	std::error_code ec;
 	fs::create_directories(apps_dir, ec);
@@ -445,8 +536,10 @@ static bool install_desktop_launcher() {
 	out << "Version=1.0\n";
 	out << "Type=Application\n";
 	out << "Name=Thunar++\n";
+	out << "GenericName=File Manager\n";
 	out << "Comment=Fast C++17 / GTK3 File Manager for XFCE4\n";
-	out << "Exec=\"" << exe << "\" %U\n";
+	out << "TryExec=" << exe << "\n";
+	out << "Exec=" << exec_cmd << " %U\n";
 	out << "Icon=system-file-manager\n";
 	out << "Terminal=false\n";
 	out << "StartupNotify=true\n";
@@ -454,23 +547,170 @@ static bool install_desktop_launcher() {
 	out << "MimeType=inode/directory;\n";
 	out.close();
 
+	// Also install an XFCE4 Preferred Applications helper (.desktop) so XFCE lists Thunar++
+	fs::path helpers_dir = fs::path(home) / ".local/share/xfce4/helpers";
+	fs::create_directories(helpers_dir, ec);
+	fs::path helper_file = helpers_dir / "thunar-cpp.desktop";
+	std::ofstream hout(helper_file);
+	if (hout) {
+		hout << "[Desktop Entry]\n";
+		hout << "Version=1.0\n";
+		hout << "Icon=system-file-manager\n";
+		hout << "Type=X-XFCE-Helper\n";
+		hout << "Name=Thunar++\n";
+		hout << "StartupNotify=true\n";
+		hout << "X-XFCE-Binaries=" << bin_name << ";\n";
+		hout << "X-XFCE-Category=FileManager\n";
+		hout << "X-XFCE-Commands=" << exec_cmd << ";\n";
+		hout << "X-XFCE-CommandsWithParameter=" << exec_cmd << " \"%s\";\n";
+		hout.close();
+	}
+
 	std::string apps_str = apps_dir.string();
 	gchar* upd_argv[] = { const_cast<gchar*>("update-desktop-database"), const_cast<gchar*>(apps_str.c_str()), nullptr };
 	g_spawn_sync(nullptr, upd_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
 	return true;
 }
 
+static std::string find_xfdesktop_session_prop() {
+	if (!ThunarConfig::has_xfconf_query()) return "/sessions/Failsafe/Client4_Command";
+	gchar* out = nullptr;
+	gchar* argv[] = {
+		const_cast<gchar*>("xfconf-query"),
+		const_cast<gchar*>("-c"), const_cast<gchar*>("xfce4-session"),
+		const_cast<gchar*>("-l"), const_cast<gchar*>("-v"), nullptr
+	};
+	if (g_spawn_sync(nullptr, argv, nullptr,
+	                 static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL),
+	                 nullptr, nullptr, &out, nullptr, nullptr, nullptr) && out) {
+		std::istringstream iss(out);
+		std::string line;
+		while (std::getline(iss, line)) {
+			if (line.find("/sessions/Failsafe/Client") == 0 &&
+			    line.find("_Command") != std::string::npos &&
+			    (line.find("xfdesktop") != std::string::npos || line.find("thunar_cpp") != std::string::npos)) {
+				size_t sp = line.find_first_of(" \t");
+				if (sp != std::string::npos) {
+					std::string prop = line.substr(0, sp);
+					g_free(out);
+					return prop;
+				}
+			}
+		}
+	}
+	g_free(out);
+	return "/sessions/Failsafe/Client4_Command";
+}
+
+static std::string escape_bre_pattern(const std::string& s) {
+	std::string out;
+	out.reserve(s.size() * 2);
+	for (char c : s) {
+		if (c == '.' || c == '[' || c == ']' || c == '*' || c == '^' || c == '$' || c == '\\') {
+			out += '\\';
+		}
+		out += c;
+	}
+	return out;
+}
+
+static void set_xfce_default_desktop(bool use_cpp) {
+	const char* home = std::getenv("HOME");
+	if (!home) return;
+
+	std::string exe = get_self_exe_path();
+	std::string exec_cmd = (exe.find(' ') != std::string::npos) ? ("\"" + exe + "\"") : exe;
+	std::string bre_pat = UcaManager::shell_quote(escape_bre_pattern(exe) + " -d");
+	std::string sess_prop = find_xfdesktop_session_prop();
+
+	fs::path autostart_dir = fs::path(home) / ".config/autostart";
+	std::error_code ec;
+	fs::create_directories(autostart_dir, ec);
+
+	fs::path tpp_desk_auto = autostart_dir / "thunar-cpp-desktop.desktop";
+	fs::path xfd_mask_auto = autostart_dir / "xfdesktop.desktop";
+
+	if (use_cpp) {
+		std::ofstream mask_out(xfd_mask_auto);
+		if (mask_out) {
+			mask_out << "[Desktop Entry]\n";
+			mask_out << "Type=Application\n";
+			mask_out << "Name=Desktop\n";
+			mask_out << "Hidden=true\n";
+		}
+
+		std::ofstream out(tpp_desk_auto);
+		if (out) {
+			out << "[Desktop Entry]\n";
+			out << "Version=1.0\n";
+			out << "Type=Application\n";
+			out << "Name=Thunar++ Desktop\n";
+			out << "Comment=Desktop Icons & Wallpaper Manager\n";
+			out << "TryExec=" << exe << "\n";
+			out << "Exec=" << exec_cmd << " -d\n";
+			out << "Icon=preferences-desktop-wallpaper\n";
+			out << "Terminal=false\n";
+			out << "OnlyShowIn=XFCE;\n";
+			out << "X-XFCE-Autostart-Override=true\n";
+		}
+
+		if (ThunarConfig::has_xfconf_query()) {
+			gchar* cmd_argv[] = {
+				const_cast<gchar*>("xfconf-query"),
+				const_cast<gchar*>("-c"), const_cast<gchar*>("xfce4-session"),
+				const_cast<gchar*>("-p"), const_cast<gchar*>(sess_prop.c_str()),
+				const_cast<gchar*>("-n"), const_cast<gchar*>("-a"),
+				const_cast<gchar*>("-t"), const_cast<gchar*>("string"), const_cast<gchar*>("-s"), const_cast<gchar*>(exe.c_str()),
+				const_cast<gchar*>("-t"), const_cast<gchar*>("string"), const_cast<gchar*>("-s"), const_cast<gchar*>("-d"),
+				nullptr
+			};
+			g_spawn_sync(nullptr, cmd_argv, nullptr,
+			             static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
+			             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+		}
+
+		std::string live_cmd = "xfdesktop --quit >/dev/null 2>&1 || pkill -x xfdesktop >/dev/null 2>&1; "
+		                       "pgrep -f " + bre_pat + " >/dev/null 2>&1 || (" + exec_cmd + " -d >/dev/null 2>&1 &)";
+		gchar* sh_argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(live_cmd.c_str()), nullptr };
+		g_spawn_async(nullptr, sh_argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+	} else {
+		fs::remove(tpp_desk_auto, ec);
+		fs::remove(xfd_mask_auto, ec);
+
+		if (ThunarConfig::has_xfconf_query()) {
+			gchar* rst_argv[] = {
+				const_cast<gchar*>("xfconf-query"),
+				const_cast<gchar*>("-c"), const_cast<gchar*>("xfce4-session"),
+				const_cast<gchar*>("-p"), const_cast<gchar*>(sess_prop.c_str()),
+				const_cast<gchar*>("-r"),
+				nullptr
+			};
+			g_spawn_sync(nullptr, rst_argv, nullptr,
+			             static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
+			             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+		}
+
+		std::string rev_cmd = "pkill -f " + bre_pat + " >/dev/null 2>&1; "
+		                      "pgrep -x xfdesktop >/dev/null 2>&1 || (xfdesktop >/dev/null 2>&1 &)";
+		gchar* sh_argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(rev_cmd.c_str()), nullptr };
+		g_spawn_async(nullptr, sh_argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+	}
+}
+
 static void set_xfce_default_file_manager(bool use_cpp) {
 	const char* home = std::getenv("HOME");
 	if (!home) return;
 
+	std::error_code ec;
 	if (use_cpp) {
 		install_desktop_launcher();
 		gchar* xm_argv[] = { const_cast<gchar*>("xdg-mime"), const_cast<gchar*>("default"), const_cast<gchar*>("thunar-cpp.desktop"), const_cast<gchar*>("inode/directory"), nullptr };
 		g_spawn_sync(nullptr, xm_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
 
+		gchar* gio_argv[] = { const_cast<gchar*>("gio"), const_cast<gchar*>("mime"), const_cast<gchar*>("inode/directory"), const_cast<gchar*>("thunar-cpp.desktop"), nullptr };
+		g_spawn_sync(nullptr, gio_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+
 		fs::path xfce_cfg = fs::path(home) / ".config/xfce4";
-		std::error_code ec;
 		fs::create_directories(xfce_cfg, ec);
 		fs::path helpers = xfce_cfg / "helpers.rc";
 
@@ -494,8 +734,11 @@ static void set_xfce_default_file_manager(bool use_cpp) {
 	} else {
 		gchar* xm_argv[] = { const_cast<gchar*>("xdg-mime"), const_cast<gchar*>("default"), const_cast<gchar*>("thunar.desktop"), const_cast<gchar*>("inode/directory"), nullptr };
 		g_spawn_sync(nullptr, xm_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+
+		gchar* gio_argv[] = { const_cast<gchar*>("gio"), const_cast<gchar*>("mime"), const_cast<gchar*>("inode/directory"), const_cast<gchar*>("thunar.desktop"), nullptr };
+		g_spawn_sync(nullptr, gio_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+
 		fs::path helpers = fs::path(home) / ".config/xfce4/helpers.rc";
-		std::error_code ec;
 		if (fs::exists(helpers, ec)) {
 			std::vector<std::string> lines;
 			std::ifstream in(helpers);
@@ -664,12 +907,26 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 	gtk_container_add(GTK_CONTAINER(uca_scroll), sctx->uca_tree);
 	gtk_box_pack_start(GTK_BOX(uca_vbox), uca_scroll, TRUE, TRUE, 0);
 
+	g_signal_connect(sctx->uca_tree, "row-activated", G_CALLBACK(+[](GtkTreeView* tv, GtkTreePath* tp, GtkTreeViewColumn*, gpointer d) {
+		auto* ctx = static_cast<SettingsDialogCtx*>(d);
+		GtkTreeModel* mdl = gtk_tree_view_get_model(tv);
+		GtkTreeIter iter;
+		if (gtk_tree_model_get_iter(mdl, &iter, tp)) {
+			int idx = -1;
+			gtk_tree_model_get(mdl, &iter, 3, &idx, -1);
+			show_uca_edit_dialog(ctx, idx);
+		}
+	}), sctx);
+
 	GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	GtkWidget* add_btn = gtk_button_new_with_label("Add Custom Action...");
+	GtkWidget* edit_btn = gtk_button_new_with_label("Edit Selected...");
 	GtkWidget* del_btn = gtk_button_new_with_label("Delete Selected");
 	g_signal_connect(add_btn, "clicked", G_CALLBACK(on_add_uca_clicked), sctx);
+	g_signal_connect(edit_btn, "clicked", G_CALLBACK(on_edit_uca_clicked), sctx);
 	g_signal_connect(del_btn, "clicked", G_CALLBACK(on_del_uca_clicked), sctx);
 	gtk_box_pack_start(GTK_BOX(btn_box), add_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(btn_box), edit_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(btn_box), del_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(uca_vbox), btn_box, FALSE, FALSE, 0);
 
@@ -740,32 +997,80 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 	gtk_widget_set_halign(status_lbl, GTK_ALIGN_START);
 	gtk_label_set_selectable(GTK_LABEL(status_lbl), TRUE);
 
-	GtkWidget* inst_btn = gtk_button_new_with_label("Install Application Menu Launcher (.desktop)");
-	GtkWidget* def_btn = gtk_button_new_with_label("Set Thunar++ as Default XFCE4 File Manager");
-	GtkWidget* rst_btn = gtk_button_new_with_label("Restore Official Thunar as Default");
+	GtkWidget* inst_chk = gtk_check_button_new_with_label("Install Application Menu Launcher (.desktop)");
+	GtkWidget* def_fm_chk = gtk_check_button_new_with_label("Use Thunar++ as Default XFCE4 File Manager");
+	GtkWidget* def_desk_chk = gtk_check_button_new_with_label("Use Thunar++ as Default XFCE4 Desktop (Replace xfdesktop)");
 
-	g_signal_connect(inst_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
-		auto* lbl = static_cast<GtkLabel*>(d);
-		if (install_desktop_launcher()) gtk_label_set_text(lbl, "Installed ~/.local/share/applications/thunar-cpp.desktop!");
-	})), status_lbl);
+	struct XfceToggleSync {
+		GtkWidget* inst;
+		GtkWidget* fm;
+		GtkWidget* desk;
+		GtkLabel* status;
+		bool syncing = false;
+	};
+	auto* xsync = new XfceToggleSync{inst_chk, def_fm_chk, def_desk_chk, GTK_LABEL(status_lbl), true};
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(inst_chk), is_desktop_launcher_installed());
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(def_fm_chk), is_xfce_default_file_manager());
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(def_desk_chk), is_xfce_default_desktop());
+	xsync->syncing = false;
+	g_object_set_data_full(G_OBJECT(desk_vbox), "xfce_toggle_sync", xsync, [](gpointer d) {
+		delete static_cast<XfceToggleSync*>(d);
+	});
 
-	g_signal_connect(def_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
-		auto* lbl = static_cast<GtkLabel*>(d);
-		set_xfce_default_file_manager(true);
-		gtk_label_set_text(lbl, "Thunar++ is now your default XFCE4 file manager!");
-	})), status_lbl);
+	g_signal_connect(inst_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* s = static_cast<XfceToggleSync*>(d);
+		if (s->syncing) return;
+		s->syncing = true;
+		bool on = gtk_toggle_button_get_active(b);
+		if (on) {
+			if (install_desktop_launcher()) {
+				gtk_label_set_text(s->status, "Installed ~/.local/share/applications/thunar-cpp.desktop");
+			}
+		} else {
+			if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->fm))) {
+				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(s->fm), FALSE);
+				set_xfce_default_file_manager(false);
+			}
+			uninstall_desktop_launcher();
+			gtk_label_set_text(s->status, "Removed ~/.local/share/applications/thunar-cpp.desktop");
+		}
+		s->syncing = false;
+	})), xsync);
 
-	g_signal_connect(rst_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
-		auto* lbl = static_cast<GtkLabel*>(d);
-		set_xfce_default_file_manager(false);
-		gtk_label_set_text(lbl, "Restored official Thunar as default file manager.");
-	})), status_lbl);
+	g_signal_connect(def_fm_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* s = static_cast<XfceToggleSync*>(d);
+		if (s->syncing) return;
+		s->syncing = true;
+		bool on = gtk_toggle_button_get_active(b);
+		set_xfce_default_file_manager(on);
+		if (on) {
+			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(s->inst), TRUE);
+			gtk_label_set_text(s->status, "Thunar++ is now your default XFCE4 file manager!");
+		} else {
+			gtk_label_set_text(s->status, "Restored official Thunar as default file manager.");
+		}
+		s->syncing = false;
+	})), xsync);
+
+	g_signal_connect(def_desk_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* s = static_cast<XfceToggleSync*>(d);
+		if (s->syncing) return;
+		s->syncing = true;
+		bool on = gtk_toggle_button_get_active(b);
+		set_xfce_default_desktop(on);
+		if (on) {
+			gtk_label_set_text(s->status, "Thunar++ Desktop is active and set as default for XFCE4 login!");
+		} else {
+			gtk_label_set_text(s->status, "Restored official xfdesktop as default XFCE4 desktop.");
+		}
+		s->syncing = false;
+	})), xsync);
 
 	gtk_box_pack_start(GTK_BOX(desk_vbox), desk_lbl, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(desk_vbox), inst_btn, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(desk_vbox), def_btn, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(desk_vbox), rst_btn, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(desk_vbox), status_lbl, FALSE, FALSE, 6);
+	gtk_box_pack_start(GTK_BOX(desk_vbox), inst_chk, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(desk_vbox), def_fm_chk, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(desk_vbox), def_desk_chk, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(desk_vbox), status_lbl, FALSE, FALSE, 4);
 
 	if (tcfg) {
 		gtk_box_pack_start(GTK_BOX(desk_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 6);

@@ -36,6 +36,9 @@ void set_active_view_mode(AppState* app, const std::string& mode);
 void set_sort_mode(AppState* app, SortField field, bool toggle_order);
 void show_multi_properties_dialog(AppState* app, const std::vector<std::string>& paths);
 void open_new_window_for_path(const std::string& target_dir);
+bool mount_unmounted_desktop_uri(AppState* app, const std::string& uri, bool open_after);
+bool is_mounted_volume_root(const std::string& path, bool* out_can_eject = nullptr);
+void eject_or_unmount_path_volume(AppState* app, const std::string& mount_path, bool eject);
 void persist_desktop_prefs_and_refresh(AppState* app);
 void set_desktop_wallpaper_live(AppState* app, const std::string& img_path);
 void apply_desktop_icon_alignment(AppState* app, const std::string& align);
@@ -283,8 +286,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 	TabContext* cur_tab = get_active_tab(app);
 	bool in_trash = (cur_tab && cur_tab->current_path == "trash:///");
 
-	if (in_trash) {
-		if (!is_background && !multi && app->desktop_mode && filepaths[0] == "trash:///") {
+	if (!is_background && !multi && app->desktop_mode && filepaths[0] == "trash:///") {
 		add_menu_item(menu, "Open Trash", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
 			open_new_window_for_path("trash:///");
 		})), nullptr, "document-open-symbolic");
@@ -301,26 +303,56 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			open_new_window_for_path("/");
 		})), nullptr, "computer-symbolic");
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-	if (is_background && app->desktop_mode) {
-		add_menu_item(menu, "Desktop Properties...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
-			auto* m = static_cast<MenuActionData*>(d);
-			AppState* ap = m->app;
-			g_idle_add(+[](gpointer ptr) -> gboolean {
-				show_desktop_properties_dialog(nullptr, static_cast<AppState*>(ptr));
-				return G_SOURCE_REMOVE;
-			}, ap);
-		})), act, "preferences-desktop-wallpaper-symbolic");
-	} else {
 		add_menu_item(menu, "Properties...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			show_multi_properties_dialog(m->app, m->paths);
 		})), act, "document-properties-symbolic");
-	}gtk_widget_show_all(menu);
+		gtk_widget_show_all(menu);
+		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
+		return;
+	}
+	if (!is_background && !multi && app->desktop_mode && filepaths[0].rfind("unmounted://", 0) == 0) {
+		add_menu_item(menu, "Mount Volume", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			auto* m = static_cast<MenuActionData*>(d);
+			mount_unmounted_desktop_uri(m->app, m->paths[0], false);
+		})), act, "media-mount-symbolic");
+		add_menu_item(menu, "Mount and Open", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			auto* m = static_cast<MenuActionData*>(d);
+			mount_unmounted_desktop_uri(m->app, m->paths[0], true);
+		})), act, "document-open-symbolic");
+		gtk_widget_show_all(menu);
+		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
+		return;
+	}
+	bool can_eject_vol = false;
+	if (!is_background && !multi && app->desktop_mode && is_mounted_volume_root(filepaths[0], &can_eject_vol)) {
+		add_menu_item(menu, "Open", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			auto* m = static_cast<MenuActionData*>(d);
+			open_new_window_for_path(m->paths[0]);
+		})), act, "document-open-symbolic");
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+		add_menu_item(menu, "Unmount Volume", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			auto* m = static_cast<MenuActionData*>(d);
+			eject_or_unmount_path_volume(m->app, m->paths[0], false);
+		})), act, "media-eject-symbolic");
+		if (can_eject_vol) {
+			add_menu_item(menu, "Eject Volume", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				auto* m = static_cast<MenuActionData*>(d);
+				eject_or_unmount_path_volume(m->app, m->paths[0], true);
+			})), act, "media-eject-symbolic");
+		}
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+		add_menu_item(menu, "Properties...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			auto* m = static_cast<MenuActionData*>(d);
+			show_multi_properties_dialog(m->app, m->paths);
+		})), act, "document-properties-symbolic");
+		gtk_widget_show_all(menu);
 		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
 		return;
 	}
 
-	if (!is_background) {
+	if (in_trash) {
+		if (!is_background) {
 			add_menu_item(menu, "Restore from Trash", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
 				restore_trash_items(m->app, m->paths);

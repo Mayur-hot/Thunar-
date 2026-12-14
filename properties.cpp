@@ -249,7 +249,11 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 			return fin ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
 		}, &dir_scan);
 	} else {
-		uintmax_t fsz = fs::file_size(p, ec);
+		uintmax_t fsz = 0;
+		if (fs::is_regular_file(p, ec)) {
+			fsz = fs::file_size(p, ec);
+			if (ec) { fsz = 0; ec.clear(); }
+		}
 		std::string size_disp = format_bytes_human(fsz);
 		std::string ext = p.extension().string();
 		if (is_supported_image(ext)) {

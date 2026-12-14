@@ -281,49 +281,70 @@ inline void show_desktop_properties_dialog(GtkWindow* parent, AppState* app) {
 		GtkListStore* store;
 		GtkIconView* iv;
 		std::string current_wp;
-		std::vector<fs::path> files;
-		size_t idx = 0;
+		std::vector<fs::path> scan_dirs;
+		size_t dir_idx = 0;
+		fs::recursive_directory_iterator dir_it;
+		bool scanning_dir = false;
+		size_t loaded_count = 0;
 		bool alive = true;
 		guint idle_id = 0;
 	};
-	auto* bg_ctx = new BgLoaderCtx{bg_store, GTK_ICON_VIEW(bg_icon_view), app->desktop_wallpaper, {}, 0, true, 0};
-
-	std::error_code ec;
-	std::vector<fs::path> scan_dirs = {"/usr/share/backgrounds", "/usr/share/xfce4/backdrops"};
-	for (const auto& dir : scan_dirs) {
-		if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) continue;
-		for (const auto& entry : fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
-			if (ec) { ec.clear(); continue; }
-			if (!entry.is_regular_file(ec)) continue;
-			std::string ext = entry.path().extension().string();
-			std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-			if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".svg") {
-				bg_ctx->files.push_back(entry.path());
-			}
-		}
-	}
+	auto* bg_ctx = new BgLoaderCtx{
+		bg_store, GTK_ICON_VIEW(bg_icon_view), app->desktop_wallpaper,
+		{"/usr/share/backgrounds", "/usr/share/xfce4/backdrops"},
+		0, fs::recursive_directory_iterator(), false, 0, true, 0
+	};
 
 	bg_ctx->idle_id = g_idle_add(+[](gpointer d) -> gboolean {
 		auto* c = static_cast<BgLoaderCtx*>(d);
-		if (!c->alive || c->idx >= c->files.size()) { c->idle_id = 0; return G_SOURCE_REMOVE; }
-		const fs::path& fp = c->files[c->idx++];
-		std::string fpath = fp.string();
-		GdkPixbuf* thumb = gdk_pixbuf_new_from_file_at_scale(fpath.c_str(), 112, 68, TRUE, nullptr);
-		if (thumb) {
-			GtkTreeIter iter;
-			gtk_list_store_append(c->store, &iter);
-			gtk_list_store_set(c->store, &iter, 0, thumb, 1, fp.filename().c_str(), 2, fpath.c_str(), -1);
-			g_object_unref(thumb);
-			if (fpath == c->current_wp) {
-				GtkTreePath* tp = gtk_tree_model_get_path(GTK_TREE_MODEL(c->store), &iter);
-				gtk_icon_view_select_path(c->iv, tp);
-				gtk_icon_view_scroll_to_path(c->iv, tp, FALSE, 0.0f, 0.0f);
-				gtk_tree_path_free(tp);
+		if (!c->alive || c->loaded_count >= 500) { c->idle_id = 0; return G_SOURCE_REMOVE; }
+
+		std::error_code ec;
+		int steps = 0;
+		while (steps++ < 24 && c->loaded_count < 500) {
+			if (!c->scanning_dir) {
+				if (c->dir_idx >= c->scan_dirs.size()) { c->idle_id = 0; return G_SOURCE_REMOVE; }
+				const fs::path& dir = c->scan_dirs[c->dir_idx++];
+				if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) { ec.clear(); continue; }
+				c->dir_it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
+				if (ec) { ec.clear(); continue; }
+				c->scanning_dir = true;
+			}
+
+			if (c->dir_it == fs::recursive_directory_iterator()) {
+				c->scanning_dir = false;
+				continue;
+			}
+
+			fs::path fp = c->dir_it->path();
+			bool is_reg = c->dir_it->is_regular_file(ec);
+			ec.clear();
+			c->dir_it.increment(ec);
+			if (ec) { ec.clear(); c->scanning_dir = false; }
+
+			if (!is_reg) continue;
+			std::string ext = fp.extension().string();
+			std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+			if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".bmp" && ext != ".svg") continue;
+
+			std::string fpath = fp.string();
+			GdkPixbuf* thumb = gdk_pixbuf_new_from_file_at_scale(fpath.c_str(), 112, 68, TRUE, nullptr);
+			if (thumb) {
+				GtkTreeIter iter;
+				gtk_list_store_append(c->store, &iter);
+				gtk_list_store_set(c->store, &iter, 0, thumb, 1, fp.filename().c_str(), 2, fpath.c_str(), -1);
+				g_object_unref(thumb);
+				c->loaded_count++;
+				if (fpath == c->current_wp) {
+					GtkTreePath* tp = gtk_tree_model_get_path(GTK_TREE_MODEL(c->store), &iter);
+					gtk_icon_view_select_path(c->iv, tp);
+					gtk_icon_view_scroll_to_path(c->iv, tp, FALSE, 0.0f, 0.0f);
+					gtk_tree_path_free(tp);
+				}
+				break; // Decode at most 1 thumbnail per idle tick to keep UI 60fps smooth
 			}
 		}
-		if (c->idx < c->files.size()) return G_SOURCE_CONTINUE;
-		c->idle_id = 0;
-		return G_SOURCE_REMOVE;
+		return G_SOURCE_CONTINUE;
 	}, bg_ctx);
 
 	g_signal_connect(bg_icon_view, "selection-changed", G_CALLBACK(+[](GtkIconView* iv, gpointer d) {

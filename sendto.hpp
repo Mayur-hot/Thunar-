@@ -187,6 +187,7 @@ public:
 			std::string cmd = item.target;
 			std::string first_f = shell_quote(paths[0]);
 			std::string all_F;
+			all_F.reserve(paths.size() * 64);
 			for (size_t i = 0; i < paths.size(); ++i) {
 				if (i > 0) all_F += " ";
 				all_F += shell_quote(paths[i]);

@@ -72,8 +72,9 @@ static std::string compute_bulk_new_name(BulkRenameCtx* ctx, const fs::path& p, 
 	std::string full_name = p.filename().string();
 	std::error_code ec;
 	bool is_dir = fs::is_directory(p, ec);
-	std::string stem = is_dir ? full_name : p.stem().string();
-	std::string ext = is_dir ? "" : p.extension().string();
+	bool is_dotfile = (!is_dir && full_name.size() > 1 && full_name[0] == '.' && full_name.find('.', 1) == std::string::npos);
+	std::string stem = (is_dir || is_dotfile) ? full_name : p.stem().string();
+	std::string ext = (is_dir || is_dotfile) ? "" : p.extension().string();
 
 	std::string find_s = gtk_entry_get_text(GTK_ENTRY(ctx->search_entry));
 	std::string repl_s = gtk_entry_get_text(GTK_ENTRY(ctx->replace_entry));

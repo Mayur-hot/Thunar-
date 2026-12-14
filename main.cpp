@@ -41,7 +41,7 @@ static GtkListStore* create_file_list_store() {
 		GDK_TYPE_PIXBUF, GDK_TYPE_PIXBUF,
 		G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING,
 		G_TYPE_BOOLEAN, G_TYPE_UINT64,
-		G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
+		G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_BOOLEAN);
 }
 
 static int get_small_icon_size(int icon_size) {
@@ -769,34 +769,66 @@ static std::string get_freedesktop_thumb_path(const std::string& filepath, bool 
 	return out;
 }
 
-static void refresh_thumbnails_in_place(AppState* app, TabContext* tab) {
-	if (!app || !tab || !tab->store || !app->show_thumbnails || app->queued_thumbs.empty()) return;
-	bool large = (app->config.icon_size > 128);
+static void decode_visible_thumbnails(AppState* app, TabContext* tab, int max_decode = 24) {
+	if (!app || !tab || !tab->store || !app->show_thumbnails) return;
 	GtkTreeModel* mdl = GTK_TREE_MODEL(tab->store);
-	GtkTreeIter iter;
-	gboolean valid = gtk_tree_model_get_iter_first(mdl, &iter);
+	int total = gtk_tree_model_iter_n_children(mdl, nullptr);
+	if (total <= 0) return;
 
-	while (valid && !app->queued_thumbs.empty()) {
+	int start_idx = 0;
+	int end_idx = std::min(total - 1, 60);
+	const char* vis = gtk_stack_get_visible_child_name(GTK_STACK(tab->stack));
+	std::string vname = vis ? vis : "icon";
+
+	GtkTreePath* p_start = nullptr;
+	GtkTreePath* p_end = nullptr;
+	if (vname == "details" && tab->tree_view && gtk_tree_view_get_visible_range(GTK_TREE_VIEW(tab->tree_view), &p_start, &p_end)) {
+		start_idx = std::max(0, gtk_tree_path_get_indices(p_start)[0] - 8);
+		end_idx = std::min(total - 1, gtk_tree_path_get_indices(p_end)[0] + 16);
+		gtk_tree_path_free(p_start);
+		gtk_tree_path_free(p_end);
+	} else {
+		GtkWidget* iv = (vname == "compact") ? tab->compact_view : tab->icon_view;
+		if (iv && gtk_icon_view_get_visible_range(GTK_ICON_VIEW(iv), &p_start, &p_end)) {
+			start_idx = std::max(0, gtk_tree_path_get_indices(p_start)[0] - 8);
+			end_idx = std::min(total - 1, gtk_tree_path_get_indices(p_end)[0] + 24);
+			gtk_tree_path_free(p_start);
+			gtk_tree_path_free(p_end);
+		}
+	}
+
+	bool large = (app->config.icon_size > 128);
+	int decoded = 0;
+	GtkTreeIter iter;
+	if (!gtk_tree_model_iter_nth_child(mdl, &iter, nullptr, start_idx)) return;
+
+	for (int idx = start_idx; idx <= end_idx && decoded < max_decode; ++idx) {
 		gchar* fp = nullptr;
 		gboolean is_dir = FALSE;
-		gtk_tree_model_get(mdl, &iter, COL_PATH, &fp, COL_IS_DIR, &is_dir, -1);
-		if (fp && !is_dir && app->queued_thumbs.count(fp)) {
+		gboolean has_thumb = FALSE;
+		gtk_tree_model_get(mdl, &iter, COL_PATH, &fp, COL_IS_DIR, &is_dir, COL_HAS_THUMB, &has_thumb, -1);
+		if (fp && !is_dir && !has_thumb) {
 			std::string cached = get_freedesktop_thumb_path(fp, large);
 			if (!cached.empty()) {
 				GdkPixbuf* pix = gdk_pixbuf_new_from_file_at_scale(cached.c_str(), app->config.icon_size, app->config.icon_size, TRUE, nullptr);
 				if (pix) {
 					int sm_sz = get_small_icon_size(app->config.icon_size);
 					GdkPixbuf* small_pix = gdk_pixbuf_scale_simple(pix, sm_sz, sm_sz, GDK_INTERP_BILINEAR);
-					gtk_list_store_set(tab->store, &iter, COL_PIXBUF, pix, COL_SMALL_PIXBUF, small_pix, -1);
+					gtk_list_store_set(tab->store, &iter, COL_PIXBUF, pix, COL_SMALL_PIXBUF, small_pix, COL_HAS_THUMB, TRUE, -1);
 					g_object_unref(pix);
 					if (small_pix) g_object_unref(small_pix);
 					app->queued_thumbs.erase(fp);
+					++decoded;
 				}
 			}
 		}
 		g_free(fp);
-		valid = gtk_tree_model_iter_next(mdl, &iter);
+		if (!gtk_tree_model_iter_next(mdl, &iter)) break;
 	}
+}
+
+static void refresh_thumbnails_in_place(AppState* app, TabContext* tab) {
+	decode_visible_thumbnails(app, tab, 32);
 }
 
 static bool is_thumbnailable_mime(const std::string& mime) {
@@ -1048,7 +1080,9 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		g_object_unref(tab->store);
 		gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
 		gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, "Searching subfolders...");
-		app->search_engine.start_search(path, app->search_query, app->config.show_hidden, app->search_files, app->search_dirs, [app, tid](uint64_t, std::vector<SearchResultItem> res) {
+		auto alive_gen = app->search_engine.generation;
+		app->search_engine.start_search(path, app->search_query, app->config.show_hidden, app->search_files, app->search_dirs, [app, tid, alive_gen](uint64_t gen, std::vector<SearchResultItem> res) {
+			if (alive_gen->load() != gen || !app->window) return;
 			auto it = app->tabs_by_id.find(tid);
 			if (it != app->tabs_by_id.end() && get_active_tab(app) == it->second) populate_search_results(app, it->second, res);
 		}, app->search_date_mode, bounds.first, bounds.second, app->search_date_cmp);
@@ -1125,6 +1159,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	bool has_filter = !filter_lower.empty();
 	bool filter_is_glob = has_filter && (filter_lower.find_first_of("*?[") != std::string::npos);
 
+	int dir_fd = open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	std::error_code iter_ec;
 	for (const auto& entry : fs::directory_iterator(path, fs::directory_options::skip_permission_denied, iter_ec)) {
 		std::string name = entry.path().filename().string();
@@ -1140,7 +1175,9 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		}
 		std::string full_s = entry.path().string();
 		struct statx stx{};
-		bool has_st = (statx(AT_FDCWD, full_s.c_str(), AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS | STATX_BTIME, &stx) == 0);
+		bool has_st = (dir_fd >= 0)
+			? (statx(dir_fd, name.c_str(), AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS | STATX_BTIME, &stx) == 0)
+			: (statx(AT_FDCWD, full_s.c_str(), AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS | STATX_BTIME, &stx) == 0);
 		bool is_d = false;
 		if (has_st && (stx.stx_mask & STATX_TYPE)) {
 			if (S_ISLNK(stx.stx_mode)) {
@@ -1173,6 +1210,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		mode_t md = (has_st && (stx.stx_mask & (STATX_TYPE | STATX_MODE))) ? stx.stx_mode : 0;
 		entries.push_back({std::move(full_s), std::move(name), std::move(nlow), is_d, sz_ok, sz, mt_sec, bt, md, stx.stx_uid, stx.stx_gid, has_st});
 	}
+	if (dir_fd >= 0) close(dir_fd);
 
 	std::sort(entries.begin(), entries.end(), [app](const DirItemMeta& a, const DirItemMeta& b) {
 		if (a.is_dir != b.is_dir) return a.is_dir > b.is_dir;
@@ -1199,7 +1237,8 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	std::vector<std::pair<std::string, std::string>> thumb_batch;
 	const char* home_env = std::getenv("HOME");
 	std::string thumb_base = home_env ? (std::string(home_env) + (app->config.icon_size > 128 ? "/.cache/thumbnails/large/" : "/.cache/thumbnails/normal/")) : "";
-	bool has_thumb_dir = (!thumb_base.empty() && fs::exists(thumb_base));
+	std::error_code thumb_ec;
+	bool has_thumb_dir = (!thumb_base.empty() && fs::exists(thumb_base, thumb_ec));
 
 	auto get_cached_icons = [&](const std::string& ctype) -> std::pair<GdkPixbuf*, GdkPixbuf*> {
 		auto it = icon_cache.find(ctype);
@@ -1276,8 +1315,12 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 					if (mp) { add_vicon(vn ? vn : "Volume", mp, "drive-removable-media", vi); g_free(mp); }
 					g_object_unref(rt);
 				} else if (!mnt && app->desktop_show_unmounted && g_volume_can_mount(vol)) {
+					char* vid = g_volume_get_identifier(vol, G_VOLUME_IDENTIFIER_KIND_UUID);
+					if (!vid) vid = g_volume_get_identifier(vol, G_VOLUME_IDENTIFIER_KIND_UNIX_DEVICE);
+					std::string key = (vid && *vid) ? vid : (vn ? vn : "Volume");
+					g_free(vid);
 					std::string ulbl = std::string(vn ? vn : "Volume") + " (Unmounted)";
-					add_vicon(ulbl, "", "drive-harddisk", vi);
+					add_vicon(ulbl, "unmounted://" + key, "drive-harddisk", vi);
 				}
 				if (mnt) g_object_unref(mnt);
 				if (vi) g_object_unref(vi);
@@ -1330,7 +1373,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 							--thumb_decode_budget;
 						}
 					}
-				} else if (has_thumb_dir) {
+				} else if (has_thumb_dir && app->session_bus && app->queued_thumbs.size() < 128) {
 					std::string cached = get_freedesktop_thumb_path(full_p, app->config.icon_size > 128);
 					std::error_code tec;
 					if (!cached.empty() && fs::exists(cached, tec)) {
@@ -1411,6 +1454,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 			COL_CREATED_STR, created_str.c_str(),
 			COL_PERMS_STR, perms_str.c_str(),
 			COL_OWNER_STR, owner_str.c_str(),
+			COL_HAS_THUMB, own_pix,
 			-1);
 		if (own_pix) {
 			if (pix) g_object_unref(pix);
@@ -2269,6 +2313,38 @@ static void on_icon_selection_changed(GtkIconView*, gpointer data) {
 }
 
 void open_new_window_for_path(const std::string& target_dir);
+static void mount_volume_and_open(AppState* app, GVolume* vol, bool open_new_tab_flag);
+
+bool mount_unmounted_desktop_uri(AppState* app, const std::string& uri, bool open_after) {
+	if (!app || uri.rfind("unmounted://", 0) != 0) return false;
+	std::string target_key = uri.substr(12);
+	GVolumeMonitor* vmon = g_volume_monitor_get();
+	GList* vols = g_volume_monitor_get_volumes(vmon);
+	GVolume* matched = nullptr;
+	for (GList* vl = vols; vl != nullptr; vl = vl->next) {
+		GVolume* vol = G_VOLUME(vl->data);
+		GMount* mnt = g_volume_get_mount(vol);
+		if (mnt) { g_object_unref(mnt); continue; }
+		if (!g_volume_can_mount(vol)) continue;
+		char* vid = g_volume_get_identifier(vol, G_VOLUME_IDENTIFIER_KIND_UUID);
+		if (!vid) vid = g_volume_get_identifier(vol, G_VOLUME_IDENTIFIER_KIND_UNIX_DEVICE);
+		char* vn = g_volume_get_name(vol);
+		std::string key = (vid && *vid) ? vid : (vn ? vn : "Volume");
+		g_free(vid);
+		g_free(vn);
+		if (key == target_key) {
+			matched = G_VOLUME(g_object_ref(vol));
+			break;
+		}
+	}
+	g_list_free_full(vols, g_object_unref);
+	g_object_unref(vmon);
+	if (!matched) return false;
+	mount_volume_and_open(app, matched, open_after);
+	g_object_unref(matched);
+	return true;
+}
+
 static void on_icon_item_activated(GtkIconView*, GtkTreePath* tp, gpointer data) {
 	auto* p = static_cast<std::pair<AppState*, TabContext*>*>(data);
 	GtkTreeIter iter;
@@ -2276,11 +2352,16 @@ static void on_icon_item_activated(GtkIconView*, GtkTreePath* tp, gpointer data)
 	gchar* filepath;
 	gboolean is_dir;
 	gtk_tree_model_get(GTK_TREE_MODEL(p->second->store), &iter, COL_PATH, &filepath, COL_IS_DIR, &is_dir, -1);
-	if (is_dir) {
-		if (p->first->desktop_mode) open_new_window_for_path(filepath);
-		else navigate_to(p->first, p->second, filepath);
-	} else {
-		launch_local_file_uri(filepath);
+	if (filepath && filepath[0] != '\0') {
+		std::string fp_str(filepath);
+		if (fp_str.rfind("unmounted://", 0) == 0) {
+			mount_unmounted_desktop_uri(p->first, fp_str, true);
+		} else if (is_dir) {
+			if (p->first->desktop_mode) open_new_window_for_path(fp_str);
+			else navigate_to(p->first, p->second, fp_str);
+		} else {
+			launch_local_file_uri(fp_str);
+		}
 	}
 	g_free(filepath);
 }
@@ -2356,11 +2437,16 @@ static void on_tree_row_activated(GtkTreeView*, GtkTreePath* tp, GtkTreeViewColu
 	gchar* filepath;
 	gboolean is_dir;
 	gtk_tree_model_get(GTK_TREE_MODEL(p->second->store), &iter, COL_PATH, &filepath, COL_IS_DIR, &is_dir, -1);
-	if (is_dir) {
-		if (p->first->desktop_mode) open_new_window_for_path(filepath);
-		else navigate_to(p->first, p->second, filepath);
-	} else {
-		launch_local_file_uri(filepath);
+	if (filepath && filepath[0] != '\0') {
+		std::string fp_str(filepath);
+		if (fp_str.rfind("unmounted://", 0) == 0) {
+			mount_unmounted_desktop_uri(p->first, fp_str, true);
+		} else if (is_dir) {
+			if (p->first->desktop_mode) open_new_window_for_path(fp_str);
+			else navigate_to(p->first, p->second, fp_str);
+		} else {
+			launch_local_file_uri(fp_str);
+		}
 	}
 	g_free(filepath);
 }
@@ -2991,6 +3077,25 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 	g_signal_connect(tab->icon_scroll, "scroll-event", G_CALLBACK(on_scroll_zoom), app);
 	g_signal_connect(tab->list_scroll, "scroll-event", G_CALLBACK(on_scroll_zoom), app);
 	g_signal_connect(tab->compact_scroll, "scroll-event", G_CALLBACK(on_scroll_zoom), app);
+
+	auto connect_lazy_scroll = [&](GtkWidget* sc) {
+		GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sc));
+		if (!vadj) return;
+		g_signal_connect(vadj, "value-changed", G_CALLBACK(+[](GtkAdjustment*, gpointer d) {
+			auto* a = static_cast<AppState*>(d);
+			if (a->thumb_refresh_timer == 0) {
+				a->thumb_refresh_timer = g_timeout_add(45, +[](gpointer td) -> gboolean {
+					auto* ap = static_cast<AppState*>(td);
+					ap->thumb_refresh_timer = 0;
+					if (TabContext* t = get_active_tab(ap)) decode_visible_thumbnails(ap, t, 24);
+					return G_SOURCE_REMOVE;
+				}, a);
+			}
+		}), app);
+	};
+	connect_lazy_scroll(tab->icon_scroll);
+	connect_lazy_scroll(tab->list_scroll);
+	connect_lazy_scroll(tab->compact_scroll);
 
 	gtk_stack_add_named(GTK_STACK(tab->stack), tab->icon_scroll, "icon");
 	gtk_stack_add_named(GTK_STACK(tab->stack), tab->list_scroll, "details");
@@ -3940,13 +4045,17 @@ static void mount_volume_and_open(AppState* app, GVolume* vol, bool open_new_tab
 			}
 		} else {
 			refresh_sidebar(c->app);
+			if (c->app->desktop_mode) app_refresh_active_dir(c->app);
 			GMount* mnt = g_volume_get_mount(v);
 			if (mnt) {
 				GFile* root = g_mount_get_root(mnt);
 				char* mpath = g_file_get_path(root);
 				if (mpath) {
-					if (c->new_tab) create_new_tab(c->app, mpath);
-					else {
+					if (c->app->desktop_mode) {
+						if (c->new_tab) open_new_window_for_path(mpath);
+					} else if (c->new_tab) {
+						create_new_tab(c->app, mpath);
+					} else {
 						TabContext* tab = get_active_tab(c->app);
 						if (tab) navigate_to(c->app, tab, mpath);
 						else create_new_tab(c->app, mpath);
@@ -3991,6 +4100,87 @@ static void unmount_path_volume(AppState* app, const std::string& mount_path) {
 			}
 		} else {
 			refresh_sidebar(a);
+			if (a->desktop_mode) app_refresh_active_dir(a);
+			const char* home = std::getenv("HOME");
+			TabContext* tab = get_active_tab(a);
+			if (tab && !fs::exists(tab->current_path)) {
+				navigate_to(a, tab, home ? home : "/");
+			}
+		}
+	}, app);
+	g_object_unref(op);
+	g_object_unref(mnt);
+}
+
+bool is_mounted_volume_root(const std::string& path, bool* out_can_eject = nullptr) {
+	if (out_can_eject) *out_can_eject = false;
+	if (path.empty() || path == "/" || path == "trash:///" || path.rfind("unmounted://", 0) == 0) return false;
+	std::string norm = path;
+	while (norm.size() > 1 && norm.back() == '/') norm.pop_back();
+
+	bool matched = false;
+	GVolumeMonitor* vmon = g_volume_monitor_get();
+	GList* vols = g_volume_monitor_get_volumes(vmon);
+	for (GList* vl = vols; vl != nullptr; vl = vl->next) {
+		GVolume* vol = G_VOLUME(vl->data);
+		GMount* mnt = g_volume_get_mount(vol);
+		if (!mnt) continue;
+		GFile* rt = g_mount_get_root(mnt);
+		char* mp = g_file_get_path(rt);
+		if (mp) {
+			std::string mnorm(mp);
+			while (mnorm.size() > 1 && mnorm.back() == '/') mnorm.pop_back();
+			if (mnorm == norm) {
+				matched = true;
+				if (out_can_eject) {
+					GDrive* drv = g_volume_get_drive(vol);
+					*out_can_eject = g_mount_can_eject(mnt) || g_volume_can_eject(vol) || (drv && g_drive_can_eject(drv));
+					if (drv) g_object_unref(drv);
+				}
+			}
+			g_free(mp);
+		}
+		g_object_unref(rt);
+		g_object_unref(mnt);
+		if (matched) break;
+	}
+	g_list_free_full(vols, g_object_unref);
+	g_object_unref(vmon);
+	return matched;
+}
+
+void eject_or_unmount_path_volume(AppState* app, const std::string& mount_path, bool eject) {
+	if (!app || mount_path.empty()) return;
+	if (!eject) {
+		unmount_path_volume(app, mount_path);
+		return;
+	}
+	GFile* gf = g_file_new_for_path(mount_path.c_str());
+	GError* err = nullptr;
+	GMount* mnt = g_file_find_enclosing_mount(gf, nullptr, &err);
+	g_object_unref(gf);
+	if (!mnt) {
+		if (err) g_error_free(err);
+		return;
+	}
+	GMountOperation* op = gtk_mount_operation_new(GTK_WINDOW(app->window));
+	g_mount_eject_with_operation(mnt, G_MOUNT_UNMOUNT_NONE, op, nullptr, +[](GObject* src, GAsyncResult* res, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		GError* eerr = nullptr;
+		if (!g_mount_eject_with_operation_finish(G_MOUNT(src), res, &eerr)) {
+			if (eerr) {
+				if (!g_error_matches(eerr, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+					GtkWidget* md = gtk_message_dialog_new(
+						GTK_WINDOW(a->window), GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK,
+						"Failed to eject volume: %s", eerr->message);
+					gtk_dialog_run(GTK_DIALOG(md));
+					gtk_widget_destroy(md);
+				}
+				g_error_free(eerr);
+			}
+		} else {
+			refresh_sidebar(a);
+			if (a->desktop_mode) app_refresh_active_dir(a);
 			const char* home = std::getenv("HOME");
 			TabContext* tab = get_active_tab(a);
 			if (tab && !fs::exists(tab->current_path)) {
@@ -4042,6 +4232,11 @@ void set_active_view_mode(AppState* app, const std::string& mode) {
 		gtk_stack_set_visible_child_name(GTK_STACK(tab->stack), mode.c_str());
 		sync_active_view_model(tab);
 		if (!sel.empty()) restore_selected_paths(app, tab, sel);
+		g_idle_add(+[](gpointer d) -> gboolean {
+			auto* a = static_cast<AppState*>(d);
+			if (TabContext* t = get_active_tab(a)) decode_visible_thumbnails(a, t, 24);
+			return G_SOURCE_REMOVE;
+		}, app);
 	}
 
 	if (app->view_menu_btn) {
@@ -4290,7 +4485,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.05"
+#define THUNAR_CPP_VERSION "1.06"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -4406,7 +4601,10 @@ int main(int argc, char* argv[]) {
 		return FALSE;
 	})), &app);
 
-	g_signal_connect(app.window, "destroy", G_CALLBACK(gtk_main_quit), nullptr);
+	g_signal_connect(app.window, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+		static_cast<AppState*>(d)->window = nullptr;
+		gtk_main_quit();
+	}), &app);
 	g_signal_connect(app.window, "button-press-event", G_CALLBACK(on_window_button_press), &app);
 	g_signal_connect(app.window, "key-press-event", G_CALLBACK(on_window_key_press), &app);
 
@@ -4699,10 +4897,15 @@ int main(int argc, char* argv[]) {
 	gtk_paned_add1(GTK_PANED(paned), sb_scroll);
 
 	GVolumeMonitor* monitor = g_volume_monitor_get();
-	g_signal_connect_swapped(monitor, "mount-added", G_CALLBACK(refresh_sidebar), &app);
-	g_signal_connect_swapped(monitor, "mount-removed", G_CALLBACK(refresh_sidebar), &app);
-	g_signal_connect_swapped(monitor, "volume-added", G_CALLBACK(refresh_sidebar), &app);
-	g_signal_connect_swapped(monitor, "volume-removed", G_CALLBACK(refresh_sidebar), &app);
+	auto on_vol_changed = +[](GVolumeMonitor*, GObject*, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		refresh_sidebar(a);
+		if (a->desktop_mode) app_refresh_active_dir(a);
+	};
+	g_signal_connect(monitor, "mount-added", G_CALLBACK(on_vol_changed), &app);
+	g_signal_connect(monitor, "mount-removed", G_CALLBACK(on_vol_changed), &app);
+	g_signal_connect(monitor, "volume-added", G_CALLBACK(on_vol_changed), &app);
+	g_signal_connect(monitor, "volume-removed", G_CALLBACK(on_vol_changed), &app);
 
 	GFileMonitor* tmon = nullptr;
 	if (const char* h_env = std::getenv("HOME")) {
