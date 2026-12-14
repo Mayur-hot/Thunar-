@@ -29,7 +29,7 @@ BASE_CXXFLAGS := -Wall -Wextra -std=c++17 -pipe -pthread -MMD -MP \
 	$(if $(THUNARX_EXTDIR),-DTHUNARX_EXTENSIONS_DIR=\"$(THUNARX_EXTDIR)\",) \
 	$(PKG_CFLAGS)
 
-CXXFLAGS ?= -O2
+CXXFLAGS ?= -O1
 override CXXFLAGS += $(BASE_CXXFLAGS) -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables
 override LDFLAGS += $(FAST_LD) -pthread -Wl,--gc-sections $(PKG_LIBS)
 
@@ -39,7 +39,7 @@ all: $(TARGET)
 
 release:
 	$(MAKE) clean
-	$(MAKE) CXXFLAGS="-O2 -flto=auto" LDFLAGS="-flto=auto" $(TARGET)
+	$(MAKE) CXXFLAGS="-O2 -flto=auto -ffunction-sections -fdata-sections" LDFLAGS="-flto=auto" $(TARGET)
 
 $(PCH_OUT): $(PCH_HDR)
 	$(CXX) $(CXXFLAGS) -x c++-header $< -o $@

@@ -151,44 +151,10 @@ struct ThunarConfig {
 		spawn_xfconf_set("thunar", prop, "string", val);
 	}
 
-	static std::unordered_map<std::string, std::string> read_xfconf_map() {
-		std::unordered_map<std::string, std::string> out;
-		if (!has_xfconf_query()) return out;
-		gchar* raw = nullptr;
-		gchar* argv[] = {
-			const_cast<gchar*>("xfconf-query"),
-			const_cast<gchar*>("-c"), const_cast<gchar*>("thunar"),
-			const_cast<gchar*>("-l"), const_cast<gchar*>("-v"), nullptr
-		};
-		if (g_spawn_sync(nullptr, argv, nullptr,
-		                 static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL),
-		                 nullptr, nullptr, &raw, nullptr, nullptr, nullptr) && raw) {
-			std::string s(raw);
-			size_t pos = 0;
-			while (pos < s.size()) {
-				size_t nl = s.find('\n', pos);
-				std::string line = (nl == std::string::npos) ? s.substr(pos) : s.substr(pos, nl - pos);
-				pos = (nl == std::string::npos) ? s.size() : (nl + 1);
-				size_t sp = line.find_first_of(" \t");
-				if (sp == std::string::npos) continue;
-				std::string key = line.substr(0, sp);
-				size_t vs = line.find_first_not_of(" \t", sp);
-				if (vs == std::string::npos) continue;
-				std::string val = line.substr(vs);
-				while (!val.empty() && (val.back() == '\r' || val.back() == '\n')) val.pop_back();
-				out[key] = std::move(val);
-			}
-		}
-		g_free(raw);
-		return out;
-	}
-
 	void load() {
-		std::unordered_map<std::string, std::string> props = read_xfconf_map();
-		for (const auto& kv : read_ini_map()) {
-			if (!props.count(kv.first)) props[kv.first] = kv.second;
-		}
+		std::unordered_map<std::string, std::string> props;
 
+		// 1. Read xfconf XML first (zero subprocess spawns)
 		const char* home = std::getenv("HOME");
 		if (home) {
 			fs::path cfg = fs::path(home) / ".config/xfce4/xfconf/xfce-perchannel-xml/thunar.xml";
@@ -205,8 +171,13 @@ struct ThunarConfig {
 				if (ne == std::string::npos || ve == std::string::npos) continue;
 				std::string key = line.substr(np, ne - np);
 				if (!key.empty() && key[0] != '/') key = "/" + key;
-				if (!props.count(key)) props[key] = line.substr(vp, ve - vp);
+				props[key] = line.substr(vp, ve - vp);
 			}
+		}
+
+		// 2. Fallback to ~/.config/thunar-cpp/settings.ini for any missing keys
+		for (const auto& kv : read_ini_map()) {
+			if (!props.count(kv.first)) props[kv.first] = kv.second;
 		}
 
 		if (!props.empty()) {

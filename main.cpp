@@ -3487,21 +3487,6 @@ static GdkPixbuf* load_tree_folder_icon(const char* icon_name) {
 	return pix;
 }
 
-static bool dir_has_subdirs(const std::string& dir_path, bool show_hidden) {
-	std::error_code ec;
-	auto it = fs::directory_iterator(dir_path, fs::directory_options::skip_permission_denied, ec);
-	if (ec) return false;
-	for (; it != fs::directory_iterator(); it.increment(ec)) {
-		if (ec) { ec.clear(); continue; }
-		std::string fn = it->path().filename().string();
-		if (!show_hidden && !fn.empty() && fn[0] == '.') continue;
-		bool is_d = it->is_directory(ec);
-		if (ec) { ec.clear(); continue; }
-		if (is_d) return true;
-	}
-	return false;
-}
-
 static void populate_tree_children(AppState* app, GtkTreeIter* parent_iter, const std::string& dir_path) {
 	if (!app || !app->dir_tree_store || dir_path.empty()) return;
 	GtkTreeModel* mdl = GTK_TREE_MODEL(app->dir_tree_store);
@@ -3539,15 +3524,13 @@ static void populate_tree_children(AppState* app, GtkTreeIter* parent_iter, cons
 			TREE_COL_PATH, s.full.c_str(),
 			TREE_COL_LOADED, FALSE,
 			-1);
-		if (dir_has_subdirs(s.full, app->config.show_hidden)) {
-			GtkTreeIter dummy;
-			gtk_tree_store_append(app->dir_tree_store, &dummy, &iter);
-			gtk_tree_store_set(app->dir_tree_store, &dummy,
-				TREE_COL_NAME, "Loading...",
-				TREE_COL_PATH, "",
-				TREE_COL_LOADED, TRUE,
-				-1);
-		}
+		GtkTreeIter dummy;
+		gtk_tree_store_append(app->dir_tree_store, &dummy, &iter);
+		gtk_tree_store_set(app->dir_tree_store, &dummy,
+			TREE_COL_NAME, "Loading...",
+			TREE_COL_PATH, "",
+			TREE_COL_LOADED, TRUE,
+			-1);
 	}
 	if (folder_pix) g_object_unref(folder_pix);
 }
@@ -3569,15 +3552,13 @@ static void rebuild_dir_tree(AppState* app) {
 			TREE_COL_LOADED, FALSE,
 			-1);
 		if (pix) g_object_unref(pix);
-		if (dir_has_subdirs(path, app->config.show_hidden)) {
-			GtkTreeIter dummy;
-			gtk_tree_store_append(app->dir_tree_store, &dummy, &root_it);
-			gtk_tree_store_set(app->dir_tree_store, &dummy,
-				TREE_COL_NAME, "Loading...",
-				TREE_COL_PATH, "",
-				TREE_COL_LOADED, TRUE,
-				-1);
-		}
+		GtkTreeIter dummy;
+		gtk_tree_store_append(app->dir_tree_store, &dummy, &root_it);
+		gtk_tree_store_set(app->dir_tree_store, &dummy,
+			TREE_COL_NAME, "Loading...",
+			TREE_COL_PATH, "",
+			TREE_COL_LOADED, TRUE,
+			-1);
 	};
 
 	const char* home = std::getenv("HOME");
