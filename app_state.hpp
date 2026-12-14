@@ -132,7 +132,7 @@ struct AppState {
 	};
 	std::list<DirCacheEntry> dir_cache;
 
-	enum class UndoType { COPY, MOVE, TRASH };
+	enum class UndoType { COPY, MOVE, TRASH, RENAME };
 	struct UndoAction {
 		UndoType type;
 		std::vector<std::pair<std::string, std::string>> pairs; // (orig_src, current_dst_or_trash_path)

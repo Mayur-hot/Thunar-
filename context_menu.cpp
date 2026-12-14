@@ -24,6 +24,8 @@ void empty_trash_bin(AppState* app);
 void do_paste(AppState* app);
 void show_rename_dialog(AppState* app, const std::string& filepath);
 void create_folder_and_rename(AppState* app);
+void create_blank_file_and_rename(AppState* app);
+void create_from_template_and_rename(AppState* app, const std::string& template_path);
 void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, bool permanent);
 std::string get_undo_menu_label(AppState* app);
 void perform_undo(AppState* app);
@@ -524,10 +526,61 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			})), act, "preferences-desktop-wallpaper-symbolic");
 		}
 	} else {
-		add_menu_item(menu, "Create Folder... (Ctrl+Shift+N)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+		GtkWidget* create_sub = gtk_menu_new();
+		GtkWidget* create_root = add_menu_item(menu, "Create New", nullptr, nullptr, "document-new-symbolic");
+		gtk_menu_item_set_submenu(GTK_MENU_ITEM(create_root), create_sub);
+
+		add_menu_item(create_sub, "Folder... (Ctrl+Shift+N)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			create_folder_and_rename(m->app);
 		})), act, "folder-new-symbolic");
+
+		add_menu_item(create_sub, "Blank File...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			auto* m = static_cast<MenuActionData*>(d);
+			create_blank_file_and_rename(m->app);
+		})), act, "document-new-symbolic");
+
+		const char* xdg_tpl = g_get_user_special_dir(G_USER_DIRECTORY_TEMPLATES);
+		const char* home_env = std::getenv("HOME");
+		std::string home_norm = home_env ? home_env : "";
+		while (home_norm.size() > 1 && home_norm.back() == '/') home_norm.pop_back();
+
+		fs::path tpl_dir;
+		if (xdg_tpl && *xdg_tpl) {
+			std::string xnorm(xdg_tpl);
+			while (xnorm.size() > 1 && xnorm.back() == '/') xnorm.pop_back();
+			if (xnorm != "/" && xnorm != home_norm) tpl_dir = xnorm;
+		}
+		if (tpl_dir.empty() && !home_norm.empty()) {
+			tpl_dir = fs::path(home_norm) / "Templates";
+		}
+		std::error_code tec;
+		if (!tpl_dir.empty() && fs::exists(tpl_dir, tec) && fs::is_directory(tpl_dir, tec)) {
+			std::vector<fs::path> tpl_files;
+			for (const auto& entry : fs::directory_iterator(tpl_dir, fs::directory_options::skip_permission_denied, tec)) {
+				std::string fn = entry.path().filename().string();
+				if (fn.empty() || fn[0] == '.') continue;
+				std::error_code fe;
+				if (entry.is_regular_file(fe)) tpl_files.push_back(entry.path());
+			}
+			std::sort(tpl_files.begin(), tpl_files.end(), [](const fs::path& a, const fs::path& b) {
+				return to_lower(a.filename().string()) < to_lower(b.filename().string());
+			});
+			if (!tpl_files.empty()) {
+				gtk_menu_shell_append(GTK_MENU_SHELL(create_sub), gtk_separator_menu_item_new());
+				struct TemplateClickData { AppState* app; std::string tpl_path; };
+				for (const auto& tp : tpl_files) {
+					std::string stem_lbl = tp.stem().string();
+					if (stem_lbl.empty()) stem_lbl = tp.filename().string();
+					GtkWidget* titem = add_menu_item(create_sub, stem_lbl.c_str(), nullptr, nullptr, "text-x-generic-symbolic");
+					auto* tdata = new TemplateClickData{app, tp.string()};
+					g_signal_connect_data(titem, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+						auto* td = static_cast<TemplateClickData*>(d);
+						create_from_template_and_rename(td->app, td->tpl_path);
+					})), tdata, [](gpointer d, GClosure*) { delete static_cast<TemplateClickData*>(d); }, static_cast<GConnectFlags>(0));
+				}
+			}
+		}
 
 		add_menu_item(menu, "Add Folder to Bookmarks (Ctrl+D)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);

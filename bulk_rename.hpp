@@ -137,8 +137,10 @@ static void refresh_bulk_preview(BulkRenameCtx* ctx) {
 	}
 }
 
-static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::string>& paths, ThunarxHost* host) {
+static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::string>& paths, ThunarxHost* host,
+                                    std::vector<std::pair<std::string, std::string>>* out_renamed_pairs = nullptr) {
 	if (paths.empty()) return false;
+	if (out_renamed_pairs) out_renamed_pairs->clear();
 
 	GtkWidget* dialog = gtk_dialog_new_with_buttons(
 		("Bulk Rename (" + std::to_string(paths.size()) + " items)").c_str(),
@@ -318,7 +320,12 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 			if (dst_st.type() == fs::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) {
 				ec.clear();
 				fs::rename(item.tmp, item.final_dst, ec);
-				if (!ec) did_rename = true;
+				if (!ec) {
+					did_rename = true;
+					if (out_renamed_pairs) {
+						out_renamed_pairs->emplace_back(item.orig.string(), item.final_dst.string());
+					}
+				}
 				else { ec.clear(); fs::rename(item.tmp, item.orig, ec); }
 			} else {
 				ec.clear();

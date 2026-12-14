@@ -1507,6 +1507,8 @@ void do_paste(AppState* app) {
 	app->transfer_mgr.enqueue(GTK_WINDOW(app->window), sources, tab->current_path, is_move);
 }
 
+static void push_undo_action(AppState* app, AppState::UndoType type, std::vector<std::pair<std::string, std::string>> pairs);
+
 void show_rename_dialog(AppState* app, const std::string& filepath) {
 	fs::path p(filepath);
 	GtkWidget* dialog = gtk_dialog_new_with_buttons("Rename", GTK_WINDOW(app->window),
@@ -1548,7 +1550,11 @@ void show_rename_dialog(AppState* app, const std::string& filepath) {
 	if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
 		std::string new_name = gtk_entry_get_text(GTK_ENTRY(entry));
 		if (!new_name.empty() && new_name != fname) {
-			fs::rename(p, p.parent_path() / new_name, ec);
+			fs::path dst_p = p.parent_path() / new_name;
+			fs::rename(p, dst_p, ec);
+			if (!ec) {
+				push_undo_action(app, AppState::UndoType::RENAME, {{p.string(), dst_p.string()}});
+			}
 			TabContext* tab = get_active_tab(app);
 			if (tab) { invalidate_dir_cache_for_path(app, tab->current_path); populate_directory(app, tab, tab->current_path); }
 		}
@@ -1569,6 +1575,40 @@ void create_folder_and_rename(AppState* app) {
 	}
 
 	if (fs::create_directory(target, ec)) {
+		invalidate_dir_cache_for_path(app, tab->current_path);
+		populate_directory(app, tab, tab->current_path);
+		show_rename_dialog(app, target.string());
+	}
+}
+
+void create_blank_file_and_rename(AppState* app) {
+	TabContext* tab = get_active_tab(app);
+	if (!tab || tab->current_path.empty() || tab->current_path == "trash:///") return;
+
+	std::error_code ec;
+	fs::path base(tab->current_path);
+	fs::path target = make_unique_renamed_path(base / "New File");
+	std::ofstream out(target, std::ios::binary);
+	if (out) {
+		out.close();
+		invalidate_dir_cache_for_path(app, tab->current_path);
+		populate_directory(app, tab, tab->current_path);
+		show_rename_dialog(app, target.string());
+	}
+}
+
+void create_from_template_and_rename(AppState* app, const std::string& template_path) {
+	TabContext* tab = get_active_tab(app);
+	if (!tab || tab->current_path.empty() || tab->current_path == "trash:///") return;
+
+	std::error_code ec;
+	fs::path src(template_path);
+	if (!fs::exists(src, ec)) return;
+
+	fs::path base(tab->current_path);
+	fs::path target = make_unique_renamed_path(base / src.filename());
+	fs::copy_file(src, target, fs::copy_options::none, ec);
+	if (!ec) {
 		invalidate_dir_cache_for_path(app, tab->current_path);
 		populate_directory(app, tab, tab->current_path);
 		show_rename_dialog(app, target.string());
@@ -2004,7 +2044,11 @@ void select_between_endpoints(AppState* app, TabContext* tab) {
 }
 
 void app_open_bulk_rename(AppState* app, const std::vector<std::string>& paths) {
-	if (show_bulk_rename_dialog(GTK_WINDOW(app->window), paths, &app->thunarx_host)) {
+	std::vector<std::pair<std::string, std::string>> renamed_pairs;
+	if (show_bulk_rename_dialog(GTK_WINDOW(app->window), paths, &app->thunarx_host, &renamed_pairs)) {
+		if (!renamed_pairs.empty()) {
+			push_undo_action(app, AppState::UndoType::RENAME, std::move(renamed_pairs));
+		}
 		app_refresh_active_dir(app);
 	}
 }
@@ -3454,6 +3498,7 @@ std::string get_undo_menu_label(AppState* app) {
 	std::string noun = (n == 1) ? fs::path(top.pairs[0].first).filename().string() : (std::to_string(n) + " items");
 	if (top.type == AppState::UndoType::COPY) return "Undo Copy of " + noun + " (Ctrl+Z)";
 	if (top.type == AppState::UndoType::MOVE) return "Undo Move of " + noun + " (Ctrl+Z)";
+	if (top.type == AppState::UndoType::RENAME) return (n == 1 ? "Undo Rename of " : "Undo Bulk Rename of ") + noun + " (Ctrl+Z)";
 	return "Undo Delete of " + noun + " (Ctrl+Z)";
 }
 
@@ -3548,6 +3593,45 @@ void perform_undo(AppState* app) {
 			invalidate_dir_cache_for_path(app, orig_p.parent_path().string());
 		}
 		update_trash_sidebar_icon(app);
+	} else if (act.type == AppState::UndoType::RENAME) {
+		desc = "Undid Rename";
+		struct PendingUndoRen { fs::path cur; fs::path tmp; fs::path orig; };
+		std::vector<PendingUndoRen> plan;
+		for (size_t i = 0; i < act.pairs.size(); ++i) {
+			fs::path orig_p(act.pairs[i].first);
+			fs::path cur_p(act.pairs[i].second);
+			ec.clear();
+			if (fs::symlink_status(cur_p, ec).type() == fs::file_type::not_found) continue;
+			fs::path tmp_p;
+			for (unsigned nonce = 0; nonce < 10000; ++nonce) {
+				fs::path cand = cur_p.parent_path() / (".tpp_uren_" + std::to_string(getpid()) + "_" + std::to_string(i) + "_" + std::to_string(nonce));
+				ec.clear();
+				auto st = fs::symlink_status(cand, ec);
+				if (st.type() == fs::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) {
+					tmp_p = std::move(cand);
+					break;
+				}
+			}
+			if (!tmp_p.empty()) plan.push_back({std::move(cur_p), std::move(tmp_p), std::move(orig_p)});
+		}
+		for (auto& item : plan) {
+			ec.clear();
+			fs::rename(item.cur, item.tmp, ec);
+			if (ec) item.tmp.clear();
+		}
+		for (auto& item : plan) {
+			if (item.tmp.empty()) continue;
+			fs::path target = item.orig;
+			ec.clear();
+			if (fs::symlink_status(target, ec).type() != fs::file_type::not_found) {
+				target = make_unique_renamed_path(target);
+			}
+			ec.clear();
+			fs::rename(item.tmp, target, ec);
+			if (!ec) restored++;
+			else { ec.clear(); fs::rename(item.tmp, item.cur, ec); }
+			invalidate_dir_cache_for_path(app, target.parent_path().string());
+		}
 	}
 
 	app->performing_undo = false;
@@ -3848,7 +3932,11 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 				show_rename_dialog(app, paths[0]);
 				return TRUE;
 			} else if (paths.size() > 1) {
-				if (show_bulk_rename_dialog(GTK_WINDOW(app->window), paths, &app->thunarx_host)) {
+				std::vector<std::pair<std::string, std::string>> renamed_pairs;
+				if (show_bulk_rename_dialog(GTK_WINDOW(app->window), paths, &app->thunarx_host, &renamed_pairs)) {
+					if (!renamed_pairs.empty()) {
+						push_undo_action(app, AppState::UndoType::RENAME, std::move(renamed_pairs));
+					}
 					invalidate_dir_cache_for_path(app, tab->current_path);
 					populate_directory(app, tab, tab->current_path);
 				}
