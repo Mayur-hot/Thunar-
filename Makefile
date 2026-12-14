@@ -19,13 +19,10 @@ THUNARX_EXTDIR := $(shell pkg-config --variable=extensionsdir thunarx-3 2>/dev/n
 
 TARGET := thunar_cpp_1.08
 DEBUG_TARGET := thunar_cpp_debug
-PCH_HDR := pch.hpp
-PCH_OUT := pch.hpp.gch
 SRC := $(wildcard *.cpp)
 OBJ := $(SRC:.cpp=.o)
-DEP := $(OBJ:.o=.d) pch.hpp.d
 
-BASE_CXXFLAGS := -Wall -Wextra -std=c++17 -pipe -pthread -MMD -MP \
+BASE_CXXFLAGS := -Wall -Wextra -std=c++17 -pipe -pthread \
 	$(if $(THUNARX_EXTDIR),-DTHUNARX_EXTENSIONS_DIR=\"$(THUNARX_EXTDIR)\",) \
 	$(PKG_CFLAGS)
 
@@ -39,20 +36,17 @@ all: $(TARGET)
 
 release:
 	$(MAKE) clean
-	$(MAKE) CXXFLAGS="-O2 -flto=auto -ffunction-sections -fdata-sections" LDFLAGS="-flto=auto" $(TARGET)
-
-$(PCH_OUT): $(PCH_HDR)
-	$(CXX) $(CXXFLAGS) -x c++-header $< -o $@
+	$(MAKE) CXXFLAGS="-O2 -flto=auto" LDFLAGS="-flto=auto" $(TARGET)
 
 $(TARGET): $(OBJ)
 	$(CXX) $(OBJ) -o $@ $(LDFLAGS)
 	$(STRIP) --strip-unneeded $@
 
-%.o: %.cpp $(PCH_OUT)
-	$(CXX) $(CXXFLAGS) -include $(PCH_HDR) -c $< -o $@
+%.o: %.cpp
+	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 debug:
-	$(CXX) -O1 -g -pipe -fno-omit-frame-pointer $(filter-out -MMD -MP,$(BASE_CXXFLAGS)) \
+	$(CXX) -O1 -g -pipe -fno-omit-frame-pointer $(BASE_CXXFLAGS) \
 		-fsanitize=address,undefined -fno-sanitize-recover=all \
 		$(SRC) -fsanitize=address,undefined $(FAST_LD) -pthread $(PKG_LIBS) -o $(DEBUG_TARGET)
 
@@ -66,6 +60,4 @@ uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/thunar-cpp $(DESTDIR)$(BINDIR)/$(TARGET) $(DESTDIR)$(APPDIR)/thunar-cpp.desktop
 
 clean:
-	rm -f $(TARGET) $(DEBUG_TARGET) $(OBJ) $(DEP) $(PCH_OUT)
-
--include $(DEP)
+	rm -f $(TARGET) $(DEBUG_TARGET) $(OBJ)
