@@ -17,7 +17,7 @@ PKG_CFLAGS := $(shell pkg-config --cflags $(PKGS))
 PKG_LIBS := $(shell pkg-config --libs $(PKGS))
 THUNARX_EXTDIR := $(shell pkg-config --variable=extensionsdir thunarx-3 2>/dev/null)
 
-TARGET := thunar_cpp_1.09
+TARGET := thunar_cpp_1.0.10
 DEBUG_TARGET := thunar_cpp_debug
 SRC := $(wildcard *.cpp)
 OBJ := $(SRC:.cpp=.o)

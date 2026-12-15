@@ -46,8 +46,6 @@ struct AppState {
 	SortField sort_field = SortField::NAME;
 	bool sort_ascending = true;
 	std::string default_view_mode = "icon";
-	SortField default_sort_field = SortField::NAME;
-	bool default_sort_ascending = true;
 	struct FolderPref {
 		std::string view_mode;
 		SortField sort_field = SortField::NAME;
@@ -194,6 +192,7 @@ struct TabContext {
 	std::vector<std::string> back_history;
 	std::vector<std::string> forward_history;
 	std::unordered_map<std::string, std::vector<std::string>> last_selection_by_path;
+	std::unordered_map<std::string, double> last_scroll_by_path;
 	uint64_t id = 0;
 	bool pinned = false;
 	std::vector<std::string> span_saved_paths;

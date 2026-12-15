@@ -27,7 +27,6 @@ struct TransferItem {
 	uintmax_t size = 0;
 	bool is_dir = false;
 	bool prompt_checked = false;
-	bool existed_at_start = false;
 };
 
 struct TransferJob {
@@ -679,8 +678,9 @@ private:
 				}
 
 				bool existed_before = (!ec && dst_st.type() != fs::file_type::not_found);
+				bool merge_overwrite_children = (root_resolved && existed_before);
 				if (st.type() == fs::file_type::directory) {
-					items.push_back({src, root_dst, 0, true, root_resolved, existed_before});
+					items.push_back({src, root_dst, 0, true, root_resolved});
 					auto opts = fs::directory_options::skip_permission_denied;
 					for (auto it = fs::recursive_directory_iterator(src, opts, ec);
 					     it != fs::recursive_directory_iterator(); ++it) {
@@ -693,13 +693,13 @@ private:
 						bool is_reg = (!ec && sub_st.type() == fs::file_type::regular);
 						uintmax_t fsz = is_reg ? it->file_size(ec) : 0;
 						if (ec) { fsz = 0; ec.clear(); }
-						items.push_back({it->path(), dst_p, fsz, is_d, false, false});
+						items.push_back({it->path(), dst_p, fsz, is_d, merge_overwrite_children});
 						total_b += fsz;
 					}
 				} else {
 					uintmax_t fsz = (st.type() == fs::file_type::regular) ? fs::file_size(src, ec) : 0;
 					if (ec) { fsz = 0; ec.clear(); }
-					items.push_back({src, root_dst, fsz, false, root_resolved, existed_before});
+					items.push_back({src, root_dst, fsz, false, root_resolved});
 					total_b += fsz;
 				}
 			}

@@ -159,3 +159,4 @@ inline void apply_win7_or_system_theme(const std::string& theme_id, bool is_desk
 	gtk_css_provider_load_from_data(theme_provider, css.c_str(), -1, nullptr);
 	gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(theme_provider), GTK_STYLE_PROVIDER_PRIORITY_USER);
 }
+

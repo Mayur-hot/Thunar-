@@ -1,6 +1,16 @@
-## Thunar++ `v1.09`
+## Thunar++ `v1.0.10`
 
-### ✨ What's New in `v1.09`
+### ✨ What's New in `v1.0.10`
+* **Smart External/NTFS/USB Partition Delete Handling (`can_trash_path`):**
+  * Automatically detects drives and partitions that do not support Freedesktop Trash (e.g., NTFS, FAT32, exFAT, and removable USB mounts) with `st_dev` caching and canonical parent-symlink resolution, prompting for **Permanent Delete** instead of silently copying across partitions, and updating the right-click menu to **Delete Permanently**.
+* **Per-Folder & Per-View Scroll Position Memory:**
+  * Preserves exact vertical scroll positions per directory and per view mode (`Icon`, `Details`, `Compact`) across Back/Forward navigation, LRU cache hits, and view switching (`Ctrl+1`/`2`/`3`) without cursor auto-scroll jumps.
+* **Drag-Tab-Outside-to-New-Window & Split-Pane Polish:**
+  * Dragging any tab outside the window (`create-window`) detaches it into a new Thunar++ window with weak-pointer lifecycle safety; clicking either split-pane tab bar immediately focuses that pane; and **Date Modified** stays populated across all view modes.
+* **Directory Merge/Overwrite, Desktop Rename & Performance Optimizations:**
+  * Propagates folder **Merge** choices to child files in `FileTransferManager`, preserves `(col, row)` coordinates in `desktop_grid.ini` on inline desktop rename, defers UTF-8 collation key generation until needed, and caches `uca.xml` selection `stat()`/MIME metadata across multi-item selections.
+
+### ✨ Earlier in `v1.09`
 * **Windows 7-Style Interactive Desktop Grid (`desktop_grid.hpp`):**
   * Wired `Win7DesktopGrid` into Desktop mode (`-d` / `--desktop`) with persistent per-icon `(col, row)` grid coordinates (`desktop_grid.ini`), free cell repositioning, rubber-band multi-select over icons, and live `~/Desktop` + volume auto-refresh.
   * **Visual Drag-and-Drop Grid Snap Guide & Desktop Sort:** Dragging icons over the desktop reveals a faint full-screen grid snap overlay with a highlighted drop slot (or green drop badge over folders, drives, and Trash); right-clicking the desktop -> **Refresh (`F5`)** or **Sort By** (automatically clearing the active sort checkmark when icons are dragged manually) (Name, Size, Date Modified, Ascending/Descending) cleanly sorts and packs icons onto the grid.
@@ -42,7 +52,7 @@
 
 ## Build, Install & Run
 
-    # Fast parallel build (produces thunar_cpp_1.09)
+    # Fast parallel build (produces thunar_cpp_1.0.10)
     make
 
     # Size-optimized LTO release build (~415 KB stripped)
@@ -55,8 +65,8 @@
     sudo make install
 
     # Run File Manager or Desktop Mode
-    ./thunar_cpp_1.09
-    ./thunar_cpp_1.09 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+    ./thunar_cpp_1.0.10
+    ./thunar_cpp_1.0.10 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 
 ---
 
@@ -67,7 +77,7 @@
 | `-d`, `--desktop` | Launch in Desktop mode (`~/Desktop` icon & wallpaper manager) |
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.09` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.0.10` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---
@@ -101,19 +111,19 @@
 
 ```bash
 # Open the current directory in a new tab of an existing Thunar++ window
-./thunar_cpp_1.09 .
+./thunar_cpp_1.0.10 .
 
 # Open a specific folder in a brand-new window
-./thunar_cpp_1.09 -n ~/Downloads
+./thunar_cpp_1.0.10 -n ~/Downloads
 
 # Open a file's parent folder and highlight/select that file
-./thunar_cpp_1.09 ~/Pictures/wallpaper.png
+./thunar_cpp_1.0.10 ~/Pictures/wallpaper.png
 
 # Open the Trash view directly
-./thunar_cpp_1.09 trash:///
+./thunar_cpp_1.0.10 trash:///
 
 # Launch Desktop Mode with a custom wallpaper (fit/stretch/center configurable in Desktop Properties)
-./thunar_cpp_1.09 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+./thunar_cpp_1.0.10 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 ```
 
 ---

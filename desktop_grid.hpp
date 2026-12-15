@@ -92,6 +92,27 @@ struct Win7DesktopGrid {
 		for (const auto& kv : merged) out << kv.second.first << "\t" << kv.second.second << "\t" << kv.first << "\n";
 	}
 
+	void move_coord(const std::string& old_path, const std::string& new_path) {
+		auto merged = load_saved_coords();
+		auto it = merged.find(old_path);
+		if (it == merged.end()) return;
+		auto pos = it->second;
+		merged.erase(it);
+		merged[new_path] = pos;
+		for (auto& item : items) {
+			if (item.path == old_path) {
+				item.path = new_path;
+				item.col = pos.first;
+				item.row = pos.second;
+			}
+		}
+		fs::path p = grid_ini_path();
+		std::error_code ec;
+		fs::create_directories(p.parent_path(), ec);
+		std::ofstream out(p);
+		for (const auto& kv : merged) out << kv.second.first << "\t" << kv.second.second << "\t" << kv.first << "\n";
+	}
+
 	void save_coords() const {
 		auto merged = load_saved_coords();
 		for (const auto& it : items) {

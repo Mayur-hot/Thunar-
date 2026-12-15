@@ -26,6 +26,7 @@ void create_folder_and_rename(AppState* app);
 void create_blank_file_and_rename(AppState* app);
 void create_from_template_and_rename(AppState* app, const std::string& template_path);
 void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, bool permanent);
+bool can_trash_path(const std::string& path);
 void show_select_by_pattern_dialog(AppState* app);
 void show_filter_by_pattern_dialog(AppState* app);
 void clear_pattern_filter(AppState* app);
@@ -515,13 +516,19 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			}
 		})), act, "document-edit-symbolic");
 
-		std::string trash_lbl = multi ? ("Move " + std::to_string(filepaths.size()) + " Items to Trash") : "Move to Trash";
-		add_menu_item(menu, trash_lbl.c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
-			auto* m = static_cast<MenuActionData*>(d);
-			perform_delete_paths(m->app, m->paths, false);
-		})), act, "user-trash-symbolic");
+		bool all_can_trash = true;
+		for (const auto& fp : filepaths) {
+			if (!can_trash_path(fp)) { all_can_trash = false; break; }
+		}
+		if (all_can_trash) {
+			std::string trash_lbl = multi ? ("Move " + std::to_string(filepaths.size()) + " Items to Trash") : "Move to Trash";
+			add_menu_item(menu, trash_lbl.c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				auto* m = static_cast<MenuActionData*>(d);
+				perform_delete_paths(m->app, m->paths, false);
+			})), act, "user-trash-symbolic");
+		}
 
-		if (app->config.show_delete_in_context_menu) {
+		if (!all_can_trash || app->config.show_delete_in_context_menu) {
 			add_menu_item(menu, "Delete Permanently (Shift+Del)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
 				perform_delete_paths(m->app, m->paths, true);
@@ -756,9 +763,10 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 
 	bool show_mi = should_show_menu_icons();
 	bool added_uca_sep = false;
+	auto uca_sel = app->uca_mgr.actions.empty() ? std::vector<UcaManager::SelectionEntry>{} : UcaManager::analyze_selection(filepaths);
 	for (size_t i = 0; i < app->uca_mgr.actions.size(); ++i) {
 		const auto& uact = app->uca_mgr.actions[i];
-		if (!app->uca_mgr.matches_selection(uact, filepaths, is_background)) continue;
+		if (!app->uca_mgr.matches_analyzed(uact, uca_sel, is_background)) continue;
 		if (!added_uca_sep) {
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 			added_uca_sep = true;

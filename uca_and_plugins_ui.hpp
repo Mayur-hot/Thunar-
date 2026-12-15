@@ -185,29 +185,31 @@ public:
 		return false;
 	}
 
-	bool matches_selection(const UcaAction& act, const std::vector<std::string>& paths, bool is_background) const {
-		if (paths.empty()) return false;
-		if (is_background) return act.directories;
-		if (act.range_min > 0 && paths.size() < act.range_min) return false;
-		if (act.range_max > 0 && paths.size() > act.range_max) return false;
+	struct SelectionEntry {
+		std::string filename;
+		std::string mime;
+		bool is_dir = false;
+	};
 
+	static std::vector<SelectionEntry> analyze_selection(const std::vector<std::string>& paths) {
+		std::vector<SelectionEntry> out;
+		out.reserve(paths.size());
 		std::error_code ec;
 		std::unordered_map<std::string, std::string> ext_mime_cache;
 		for (const auto& fp : paths) {
 			fs::path p(fp);
-			if (!match_patterns(p.filename().string(), act.patterns)) return false;
-			if (fs::is_directory(p, ec)) {
-				if (!act.directories) return false;
-			} else {
+			std::string fn = p.filename().string();
+			bool is_d = fs::is_directory(p, ec);
+			std::string mime;
+			if (!is_d) {
 				std::string ext_key = p.extension().string();
-				if (ext_key.empty()) ext_key = p.filename().string();
-				std::string mime;
+				if (ext_key.empty()) ext_key = fn;
 				auto mit = ext_mime_cache.find(ext_key);
 				if (mit != ext_mime_cache.end()) {
 					mime = mit->second;
 				} else {
 					gboolean uncertain = FALSE;
-					gchar* ctype = g_content_type_guess(p.filename().c_str(), nullptr, 0, &uncertain);
+					gchar* ctype = g_content_type_guess(fn.c_str(), nullptr, 0, &uncertain);
 					if (ctype) {
 						gchar* m = g_content_type_get_mime_type(ctype);
 						if (m) { mime = m; g_free(m); }
@@ -215,6 +217,24 @@ public:
 					}
 					ext_mime_cache.emplace(std::move(ext_key), mime);
 				}
+			}
+			out.push_back({std::move(fn), std::move(mime), is_d});
+		}
+		return out;
+	}
+
+	bool matches_analyzed(const UcaAction& act, const std::vector<SelectionEntry>& entries, bool is_background) const {
+		if (entries.empty()) return false;
+		if (is_background) return act.directories;
+		if (act.range_min > 0 && entries.size() < act.range_min) return false;
+		if (act.range_max > 0 && entries.size() > act.range_max) return false;
+
+		for (const auto& item : entries) {
+			if (!match_patterns(item.filename, act.patterns)) return false;
+			if (item.is_dir) {
+				if (!act.directories) return false;
+			} else {
+				const std::string& mime = item.mime;
 				bool ok = false;
 				if (mime.rfind("image/", 0) == 0 && act.image_files) ok = true;
 				else if (mime.rfind("audio/", 0) == 0 && act.audio_files) ok = true;
@@ -225,6 +245,10 @@ public:
 			}
 		}
 		return true;
+	}
+
+	bool matches_selection(const UcaAction& act, const std::vector<std::string>& paths, bool is_background) const {
+		return matches_analyzed(act, analyze_selection(paths), is_background);
 	}
 
 	static void execute_action(const UcaAction& act, const std::vector<std::string>& paths) {
@@ -1069,6 +1093,8 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		gtk_box_pack_start(GTK_BOX(cache_hbox), cache_lbl, TRUE, TRUE, 0);
 		gtk_box_pack_start(GTK_BOX(cache_hbox), cache_spin, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(desk_vbox), cache_hbox, FALSE, FALSE, 0);
+
+
 	}
 
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), desk_vbox, gtk_label_new("XFCE4 Integration"));
