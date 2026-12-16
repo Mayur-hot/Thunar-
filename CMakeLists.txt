@@ -20,6 +20,7 @@ elseif(LLD_LINKER)
     add_link_options("-fuse-ld=lld")
 endif()
 
+find_package(ZLIB REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(DEPS REQUIRED IMPORTED_TARGET thunarx-3 gtk+-3.0 gio-2.0 gmodule-2.0)
 pkg_get_variable(THUNARX_EXTDIR thunarx-3 extensionsdir)
@@ -39,7 +40,7 @@ if(THUNARX_EXTDIR)
     target_compile_definitions(${TARGET_NAME} PRIVATE THUNARX_EXTENSIONS_DIR="${THUNARX_EXTDIR}")
 endif()
 
-target_link_libraries(${TARGET_NAME} PRIVATE PkgConfig::DEPS pthread)
+target_link_libraries(${TARGET_NAME} PRIVATE PkgConfig::DEPS ZLIB::ZLIB pthread)
 target_link_options(${TARGET_NAME} PRIVATE
     -pthread -Wl,--gc-sections,--as-needed,-O1
     $<$<CONFIG:MinSizeRel>:-flto=auto>

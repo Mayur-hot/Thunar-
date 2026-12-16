@@ -471,25 +471,26 @@ inline void Win7DesktopGrid::reload() {
 
 	std::error_code ec;
 	if (!app->desktop_dir.empty() && fs::exists(app->desktop_dir, ec) && fs::is_directory(app->desktop_dir, ec)) {
-		std::vector<fs::directory_entry> dentries;
+		struct DeskRawEntry { fs::path path; std::string fn; bool is_dir; };
+		std::vector<DeskRawEntry> dentries;
 		for (const auto& de : fs::directory_iterator(app->desktop_dir, fs::directory_options::skip_permission_denied, ec)) {
 			std::string fn = de.path().filename().string();
 			if (!app->config.show_hidden && !fn.empty() && fn[0] == '.') continue;
-			dentries.push_back(de);
+			bool is_d = de.is_directory(ec);
+			ec.clear();
+			dentries.push_back({de.path(), std::move(fn), is_d});
 		}
-		std::sort(dentries.begin(), dentries.end(), [](const fs::directory_entry& a, const fs::directory_entry& b) {
-			std::error_code e1, e2;
-			bool da = a.is_directory(e1), db = b.is_directory(e2);
-			if (da != db) return da > db;
-			return a.path().filename().string() < b.path().filename().string();
+		std::sort(dentries.begin(), dentries.end(), [](const DeskRawEntry& a, const DeskRawEntry& b) {
+			if (a.is_dir != b.is_dir) return a.is_dir > b.is_dir;
+			return a.fn < b.fn;
 		});
 		for (const auto& de : dentries) {
-			std::string fp = de.path().string();
-			std::string fn = de.path().filename().string();
-			bool is_d = de.is_directory(ec);
+			std::string fp = de.path.string();
+			const std::string& fn = de.fn;
+			bool is_d = de.is_dir;
 			GdkPixbuf* pb = nullptr;
 			if (!is_d && app->show_thumbnails) {
-				std::string ext = de.path().extension().string();
+				std::string ext = de.path.extension().string();
 				std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
 				if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".svg" || ext == ".gif" || ext == ".webp") {
 					pb = gdk_pixbuf_new_from_file_at_scale(fp.c_str(), ico_sz, ico_sz, TRUE, nullptr);

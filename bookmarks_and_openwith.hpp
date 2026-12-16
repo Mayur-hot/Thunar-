@@ -84,7 +84,7 @@ public:
 		std::string path = normalize_path(raw_path);
 		if (path.empty() || path == "trash:///" || path == "computer:///") return false;
 		std::error_code ec;
-		if (!fs::exists(path, ec) || !fs::is_directory(path, ec)) return false;
+		if (!fs::is_directory(path, ec)) return false;
 		for (const auto& b : bookmarks) if (b.path == path) return false;
 
 		std::string lbl = fs::path(path).filename().string();

@@ -30,13 +30,20 @@ struct XrandrOutputInfo {
 
 inline std::vector<XrandrOutputInfo> query_xrandr_outputs() {
 	std::vector<XrandrOutputInfo> out_list;
-	FILE* fp = popen("xrandr --query 2>/dev/null", "r");
-	if (!fp) return out_list;
+	gchar* stdout_buf = nullptr;
+	gchar* argv[] = { const_cast<gchar*>("xrandr"), const_cast<gchar*>("--query"), nullptr };
+	if (!g_spawn_sync(nullptr, argv, nullptr,
+	                  static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL),
+	                  nullptr, nullptr, &stdout_buf, nullptr, nullptr, nullptr) || !stdout_buf) {
+		g_free(stdout_buf);
+		return out_list;
+	}
 
-	char buf[512];
+	std::istringstream all_lines(stdout_buf);
+	g_free(stdout_buf);
+	std::string line;
 	XrandrOutputInfo* cur = nullptr;
-	while (fgets(buf, sizeof(buf), fp)) {
-		std::string line(buf);
+	while (std::getline(all_lines, line)) {
 		while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
 		if (line.empty()) continue;
 
@@ -62,7 +69,6 @@ inline std::vector<XrandrOutputInfo> query_xrandr_outputs() {
 			}
 		}
 	}
-	pclose(fp);
 	return out_list;
 }
 

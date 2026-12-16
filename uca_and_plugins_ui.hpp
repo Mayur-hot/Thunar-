@@ -87,11 +87,9 @@ public:
 
 	void load() {
 		actions.clear();
-		fs::path path = get_user_uca_path();
-		if (!fs::exists(path)) path = "/etc/xdg/Thunar/uca.xml";
-		if (!fs::exists(path)) return;
-
-		std::ifstream f(path);
+		std::ifstream f(get_user_uca_path());
+		if (!f) f.open("/etc/xdg/Thunar/uca.xml");
+		if (!f) return;
 		std::stringstream buf;
 		buf << f.rdbuf();
 		std::string xml = buf.str();

@@ -603,6 +603,11 @@ void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const st
 				for (; it != fs::recursive_directory_iterator(); it.increment(wec)) {
 					if (mp_state->cancel.load()) break;
 					if (wec) { wec.clear(); continue; }
+					std::string cur_s = it->path().string();
+					if (cur_s == "/proc" || cur_s == "/sys" || cur_s == "/dev" || cur_s == "/run") {
+						it.disable_recursion_pending();
+						continue;
+					}
 					auto st_ent = it->symlink_status(wec); bool is_reg = (!wec && st_ent.type() == fs::file_type::regular);
 					if (wec) { wec.clear(); continue; }
 					if (is_reg) {

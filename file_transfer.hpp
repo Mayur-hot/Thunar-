@@ -327,8 +327,11 @@ private:
 			}
 			return;
 		}
-		paused_ = false;
-		cancelled_ = false;
+		{
+			std::lock_guard<std::mutex> lk(mtx_);
+			paused_ = false;
+			cancelled_ = false;
+		}
 
 		dialog_ = gtk_dialog_new();
 		gtk_window_set_title(GTK_WINDOW(dialog_), "File Operations");
@@ -880,7 +883,8 @@ private:
 
 				if (file_aborted || !write_ok) {
 					fs::remove(stage_dst, ec);
-					break;
+					if (cancelled_ || shutdown_) break;
+					continue;
 				}
 
 				ec.clear();
