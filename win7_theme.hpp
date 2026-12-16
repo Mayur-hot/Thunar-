@@ -100,7 +100,7 @@ inline std::string build_win7_css(const Win7Palette& p) {
 	return css;
 }
 
-inline void apply_win7_or_system_theme(const std::string& theme_id, bool is_desktop_mode = false) {
+inline void apply_win7_or_system_theme(const std::string& theme_id, bool = false) {
 	static GtkCssProvider* theme_provider = nullptr;
 	static gchar* orig_theme_name = nullptr;
 	static gboolean orig_dark_pref = FALSE;
@@ -171,11 +171,6 @@ inline void apply_win7_or_system_theme(const std::string& theme_id, bool is_desk
 		"gtk-theme-name", "Adwaita",
 		"gtk-application-prefer-dark-theme", want_dark ? TRUE : FALSE,
 		nullptr);
-
-	if (is_desktop_mode) {
-		css += "scrolledwindow, viewport, stack { background-color: transparent; }"
-		       "iconview.view, treeview.view { background-color: transparent; color: #ffffff; text-shadow: 0 1px 2px rgba(0,0,0,0.95); }";
-	}
 
 	theme_provider = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(theme_provider, css.c_str(), -1, nullptr);

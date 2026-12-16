@@ -61,7 +61,7 @@ struct PermDialogCtx {
 static void apply_permissions_from_ui(PermDialogCtx* ctx) {
 	if (ctx->updating) return;
 	struct stat st;
-	if (stat(ctx->filepath.c_str(), &st) != 0) return;
+	if (lstat(ctx->filepath.c_str(), &st) != 0 || S_ISLNK(st.st_mode)) return;
 
 	int o_rw = gtk_combo_box_get_active(GTK_COMBO_BOX(ctx->owner_combo));
 	int g_rw = gtk_combo_box_get_active(GTK_COMBO_BOX(ctx->group_combo));
@@ -375,6 +375,7 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 		apply_permissions_from_ui(static_cast<PermDialogCtx*>(d));
 	}), pctx);
 
+	if (is_sym) gtk_widget_set_sensitive(perm_grid, FALSE);
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), perm_grid, gtk_label_new("Permissions"));
 
 	struct HashCalcState {

@@ -810,21 +810,24 @@ inline GtkWidget* build_help_tab_widget() {
 		{"Ctrl+P", "Toggle Right-Side File Preview Pane"},
 		{"Ctrl+H", "Toggle Hidden Files"},
 		{"Ctrl+F / F3", "Toggle Centered Search & Date Filter Bar"},
-		{"Ctrl+L", "Toggle Editable Location Bar / Overflow Breadcrumbs"},
+		{"Ctrl+L", "Toggle Editable Location Bar / Overflow Breadcrumbs (Tab completion)"},
 		{"Ctrl+T / Ctrl+W", "New Tab / Close Current Tab (Right-click tab to Pin)"},
-		{"Ctrl+Tab / Alt+1..9", "Cycle Tabs Forward/Backward or Jump Directly to Tab 1–9"},
+		{"Ctrl+Tab / Alt+1..9", "Cycle Tabs Forward/Backward (Ctrl+Shift+Tab) or Jump Directly to Tab 1–9"},
 		{"Ctrl+N", "Open New Window"},
 		{"F4 / Alt+S", "Toggle Dual-Pane Split View / Switch Active Split Pane"},
-		{"F5 / F6", "Copy / Move Selected Items to Opposite Split Pane"},
+		{"F5 / F6", "Copy / Move Selected Items to Opposite Split Pane (or Refresh)"},
+		{"Ctrl+Shift+N", "Create New Folder"},
 		{"F2", "Rename File (or Bulk Rename when multiple items are selected)"},
 		{"Ctrl+S", "Select Items by Wildcard Pattern (e.g. *.jpg, *.zip)"},
 		{"Ctrl+Shift+Space", "Toggle Selection Span (<=>) between first and last selected items"},
 		{"Ctrl+A", "Select All Items in Active View"},
 		{"Ctrl+X / Ctrl+C / Ctrl+V", "Cut / Copy / Paste Items"},
+		{"Ctrl+Shift+C", "Copy Selected Full File Path(s) to System Clipboard"},
 		{"Ctrl+M", "Create Symbolic Link"},
 		{"Ctrl+D", "Add Current Folder to GTK3 Bookmarks"},
 		{"Alt+Left / Alt+Right / Alt+Up", "Back / Forward / Parent Directory (also BackSpace & Mouse 8/9)"},
 		{"Delete / Shift+Delete", "Move to Trash / Permanently Delete"},
+		{"Arrow Keys (Desktop Mode)", "Navigate Desktop Grid Icons (Shift extends selection, Enter opens)"},
 		{"Type Any Characters", "Type-Ahead Jump-to-File (Esc or 1.2s timeout resets)"}
 	};
 	for (const auto& kv : keys) {
@@ -852,8 +855,12 @@ inline GtkWidget* build_help_tab_widget() {
 		"Thunar++ (thunar-cpp v1.0.12) — Fast C++17 / GTK3 / GIO File & Desktop Manager\n\n"
 		"• Views & Viewport-Lazy Thumbnails:\n"
 		"  Icon View, Details View (with toggleable Type, Date Created, Permissions & Owner columns), and Compact List View with unified zoom and D-Bus tumblerd thumbnail batching.\n\n"
+		"• Windows 7 Drive & NTFS Partition View (-driveview / computer:///):\n"
+		"  Displays Linux / alongside Windows-style (C:), (D:) NTFS partitions with used-space progress bars (red at >= 90%), Mount/Unmount actions, and a Cairo used/free pie chart in the Preview Pane.\n\n"
+		"• In-Place Archive Browsing (archive://):\n"
+		"  Browse .zip, .tar, .tar.gz, .tgz, .tar.xz, .tar.bz2, .7z, .rar, .iso, and .squashfs/.sb archives directly inside tabs with breadcrumb navigation, text/image previewing, Copy-to-Extract, and one-click Extract All.\n\n"
 		"• Opera/Chromium Titlebar Tabs, Pinning & Dual-Pane Split View:\n"
-		"  Titlebar-mixed tabs with horizontal scrolling, drag-to-reorder, middle-click close, file drop with hover-switch, right-click Tab Pinning with startup session restore, and Split View (F4) with F5 Copy / F6 Move.\n\n"
+		"  Titlebar-mixed tabs with horizontal scrolling, drag-to-reorder, middle-click close, file drop with hover-switch, right-click Tab Pinning with startup session restore, and Split View (F4 / Alt+S) with F5 Copy / F6 Move.\n\n"
 		"• Side Panel (Places & Lazy Directory Tree):\n"
 		"  Switch between Places/Bookmarks/Devices and an expandable Folder Tree (Ctrl+E), toggle visibility (Ctrl+B), or inspect files in the right-side Preview Pane (Ctrl+P).\n\n"
 		"• Fast Loading, Search & Pattern Selection:\n"

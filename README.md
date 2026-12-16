@@ -3,6 +3,8 @@
 ### ✨ What's New in `v1.0.12`
 * **Windows 7 Drive & NTFS Partition View (`-driveview` / `computer:///`):**
   * Displays **`Linux /`** alongside Windows-style **`(C:)`, `(D:)`, `(E:)`...** NTFS partitions with used-space progress bars (turning red at ≥ 90%), right-click Mount/Unmount/Properties, and a Cairo used/free pie chart in the Preview Pane (`Ctrl+P`).
+* **In-Place Read-Only Archive VFS (`archive://`):**
+  * Browse `.zip`, `.tar`, `.tar.gz`, `.tgz`, `.rar`, and `.squashfs` / `.sb` archives directly inside tabs with breadcrumb navigation, text/image previewing, single-item extraction on open, and a one-click **Extract All...** banner.
 * **Dual-Pane Split View (`F4`) & `Alt+S` Pane Switcher:**
   * Preserves the active pane's tabs and any pinned tabs when closing Split View, keeps titlebar tab names and window titles synced, and adds `Alt+S` to jump focus between Pane 1 and Pane 2.
 * **Stability, OverlayFS & Performance Hardening:**
@@ -10,7 +12,7 @@
 
 ### ✨ Previously in `v1.0.11`
 * **Opera/Chromium-Style Titlebar-Mixed Tabs (`GtkHeaderBar`):**
-  * Integrated browser-style tabs directly into the window titlebar with horizontal wheel scrolling, drag-to-reorder, middle-click close, right-click pin/close menu, file drag-and-drop onto tabs with 450ms hover-to-switch, and automatic dual tab-bar switching in Split View (`F4`).
+  * Integrated browser-style tabs directly into the window titlebar with horizontal wheel scrolling, drag-to-reorder, middle-click close, right-click pin/close menu, file drag-and-drop onto tabs with 450ms hover-to-switch, and automatic dual-pane active tab syncing in Split View (`F4`).
 * **Smart External/NTFS/USB Partition Delete Handling (`can_trash_path`):**
   * Automatically detects drives and partitions that do not support Freedesktop Trash (NTFS, FAT32, exFAT, USB mounts) with `st_dev` caching, prompting for **Permanent Delete** instead of copying across partitions.
 * **Per-Folder & Per-View Scroll Position Memory & Split-Pane Session Restore:**
@@ -21,15 +23,15 @@
 ## Features
 
 * **Desktop Mode (`-d` / `--desktop`):** Windows 7-style interactive desktop icon grid (`~/Desktop`) with persistent `(col, row)` coordinates (`desktop_grid.ini`), live drag-and-drop grid snap guides, cached wallpapers (`Center`, `Stretch`, `Fit`), volume mount/eject, and **Desktop Properties** (*Backgrounds*, *Display* `xrandr` + 10s auto-revert, *General Settings* + Aero themes).
-* **Views, Titlebar Tabs, Side Panel & Split View:** Icon (`Ctrl+1`), Details (`Ctrl+2`), and Compact (`Ctrl+3`) views with per-folder View/Sort memory (`folder_prefs.ini`), viewport-lazy `tumblerd` thumbnails, titlebar-mixed tabs (`Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`, `Alt+1..9`), Places/Directory Tree (`Ctrl+E`/`Ctrl+B`), File Preview (`Ctrl+P`), and Dual-Pane Split View (`F4`, `F5` Copy, `F6` Move).
-* **Search, File Operations & XFCE4 Integration:** Centered search bar (`Ctrl+F`/`F3`) with date filters, Select/Filter by Pattern, 128 KB POSIX sequential I/O (`POSIX_FADV_SEQUENTIAL`) Copy/Move engine, inline & atomic two-phase Bulk Rename, `~/.config/Thunar/uca.xml` editor, `Send To` targets, `thunarx-3` `.so` plugins, and one-click XFCE4 replacement.
+* **Views, Titlebar Tabs, Side Panel & Split View:** Icon (`Ctrl+1`), Details (`Ctrl+2`), and Compact (`Ctrl+3`) views with per-folder View/Sort memory (`folder_prefs.ini`), viewport-lazy `tumblerd` thumbnails, titlebar-mixed tabs (`Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`, `Alt+1..9`), Places/Directory Tree (`Ctrl+E`/`Ctrl+B`), File Preview (`Ctrl+P`), and Dual-Pane Split View (`F4`, `Alt+S`, `F5` Copy, `F6` Move).
+* **Archive Browsing & Search:** Built-in `archive://` virtual filesystem for `.zip`, `.tar`, `.tar.gz`, `.tgz`, `.rar`, and `.squashfs`/`.sb` files, centered search bar (`Ctrl+F`/`F3`) with date filters, Select/Filter by Pattern, 128 KB POSIX sequential I/O (`POSIX_FADV_SEQUENTIAL`) Copy/Move engine, inline & atomic two-phase Bulk Rename, `~/.config/Thunar/uca.xml` editor, `Send To` targets, `thunarx-3` `.so` plugins, and one-click XFCE4 replacement.
 
 ---
 
 ## Dependencies (Ubuntu / Debian)
 
     sudo apt update
-    sudo apt install -y cmake build-essential pkg-config libgtk-3-dev libglib2.0-dev libthunarx-3-dev
+    sudo apt install -y cmake build-essential pkg-config zlib1g-dev libgtk-3-dev libglib2.0-dev libthunarx-3-dev
 
 ---
 
@@ -53,8 +55,9 @@
     cpack --config build-deb/CPackConfig.cmake -B build-deb
     sudo apt install ./build-deb/thunar-cpp_*.deb
 
-    # Run File Manager or Desktop Mode
+    # Run File Manager, Drive View, or Desktop Mode
     ./build/thunar_cpp_1.0.12
+    ./build/thunar_cpp_1.0.12 -driveview
     ./build/thunar_cpp_1.0.12 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 
 ---
@@ -64,6 +67,7 @@
 | Flag | Description |
 | :--- | :--- |
 | `-d`, `--desktop` | Launch in Desktop mode (`~/Desktop` icon & wallpaper manager) |
+| `-driveview`, `--driveview` | Open directly in Windows 7 Drive & NTFS Partition View (`computer:///`) |
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
 | `-V`, `--version` | Print `Thunar++ 1.0.12` and exit |
@@ -77,14 +81,20 @@
 | :--- | :--- |
 | `F1` | Open **Help**, **Keyboard Shortcuts**, **Features** & **About** dialog |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Switch to **Icon** / **Details** / **Compact** view |
-| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / Zoom out / Reset zoom (scales Icon, Details & Compact views) |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / Zoom out / Reset zoom (or `Ctrl` + Mouse Wheel) |
 | `Ctrl+E` / `Ctrl+B` / `Ctrl+P` | Switch Places/Tree side panel / Show-hide side panel / Toggle File Preview pane |
 | `Ctrl+F` / `F3` / `Ctrl+L` | Toggle search & date filter bar / Toggle editable location bar (`Tab` completion) |
-| `Ctrl+T` / `Ctrl+W` / `Ctrl+Tab` | New tab / Close tab / Cycle tabs (`Alt+1..9` jumps directly to tab 1–9) |
-| `F4` / `F5` / `F6` | Toggle dual-pane split view / Copy across panes (or Refresh) / Move across panes |
-| `F2` / `Ctrl+S` / `Ctrl+Shift+Space` | Inline or Bulk Rename / Select by pattern / Toggle selection span (`<=>`) |
+| `Ctrl+T` / `Ctrl+W` / `Ctrl+N` | New tab / Close tab / Open new window |
+| `Ctrl+Tab` / `Alt+1..9` | Cycle tabs forward/backward (`Ctrl+Shift+Tab`) or jump directly to tab 1–9 |
+| `F4` / `Alt+S` | Toggle dual-pane split view / Switch focus between Pane 1 and Pane 2 |
+| `F5` / `F6` | Copy across split panes (or Refresh) / Move across split panes |
+| `Ctrl+Shift+N` / `F2` | Create new folder / Inline or Bulk Rename |
+| `Ctrl+A` / `Ctrl+S` / `Ctrl+Shift+Space` | Select all / Select by wildcard pattern / Toggle selection span (`<=>`) |
+| `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | Cut / Copy / Paste items |
 | `Ctrl+M` / `Ctrl+D` / `Ctrl+H` | Create symbolic link / Add bookmark / Toggle hidden files |
+| `Alt+Left` / `Alt+Right` / `Alt+Up` | Back / Forward / Parent directory (also `BackSpace` & Mouse Buttons 8/9) |
 | `Delete` / `Shift+Delete` | Move to Trash / Permanently delete |
+| `Type Any Characters` | Instant type-ahead jump-to-file (`Esc` or 1.2s timeout resets) |
 
 ---
 
@@ -94,7 +104,7 @@ Thunar++ reads existing XFCE4 / GTK3 settings automatically and stores its state
 
 | Path | Purpose |
 | :--- | :--- |
-| `~/.config/thunar-cpp/settings.ini` | Window size, LRU cache limit, columns, and toolbar layout |
+| `~/.config/thunar-cpp/settings.ini` | Window size, LRU cache limit, columns, debug throttle, and toolbar layout |
 | `~/.config/thunar-cpp/desktop.ini` | Desktop Mode wallpaper, scaling mode (`fit`/`stretch`/`center`), icon alignment, and Aero theme |
 | `~/.config/thunar-cpp/desktop_grid.ini` | Persistent `(col, row)` grid coordinates for every desktop icon |
 | `~/.config/thunar-cpp/folder_prefs.ini` | Per-folder View mode and Sort order overrides |

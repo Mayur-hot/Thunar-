@@ -68,6 +68,7 @@ struct AppState {
 	bool syncing_view_ui = false;
 	bool desktop_mode = false;
 	bool desktop_manual_sort = false;
+	GVolumeMonitor* volume_monitor = nullptr;
 	std::string desktop_wallpaper;
 	std::string desktop_wp_mode = "fit"; // "center", "stretch", "fit"
 	std::string desktop_align = "left";
@@ -107,6 +108,10 @@ struct AppState {
 	std::string current_addressbar_path;
 	int last_crumb_width = 0;
 	GtkWidget* path_entry = nullptr;
+	GtkWidget* back_btn = nullptr;
+	GtkWidget* back_drop_btn = nullptr;
+	GtkWidget* fwd_btn = nullptr;
+	GtkWidget* fwd_drop_btn = nullptr;
 	GtkWidget* hidden_btn = nullptr;
 	GtkWidget* search_bar = nullptr;
 	GtkWidget* search_entry = nullptr;
@@ -150,9 +155,12 @@ struct AppState {
 	GtkWidget* filter_banner_lbl = nullptr;
 	std::unordered_set<std::string> queued_thumbs;
 	guint thumb_refresh_timer = 0;
+	uint64_t thumb_gen = 0;
 	GDBusConnection* session_bus = nullptr;
 	std::unordered_map<uint32_t, std::string> uid_cache;
 	std::unordered_map<uint32_t, std::string> gid_cache;
+	int icon_cache_size = 0;
+	std::unordered_map<std::string, std::pair<GdkPixbuf*, GdkPixbuf*>> icon_cache;
 	std::string last_crumb_path;
 
 	struct DirCacheEntry {

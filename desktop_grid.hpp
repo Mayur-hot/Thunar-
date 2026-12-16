@@ -20,6 +20,7 @@ void launch_local_file_uri(const std::string& path);
 bool mount_unmounted_desktop_uri(AppState* app, const std::string& uri, bool open_after);
 void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, bool permanent);
 void show_rename_dialog(AppState* app, const std::string& filepath);
+void paste_archive_uris_async(AppState* app, std::vector<std::string> arc_uris, const std::string& dest_dir);
 
 struct Win7DesktopItem {
 	std::string path;
@@ -213,8 +214,9 @@ struct Win7DesktopGrid {
 		};
 		std::unordered_set<uint64_t> occ;
 		int max_col_used = 0;
+		bool is_top = (app && app->desktop_align == "top");
 		for (auto& it : items) {
-			if (it.row >= max_rows || occ.count(cell_key(it.col, it.row))) {
+			if ((!is_top && it.row >= max_rows) || occ.count(cell_key(it.col, it.row))) {
 				auto [fc, fr] = next_free_cell(occ);
 				it.col = fc;
 				it.row = fr;
@@ -437,7 +439,7 @@ inline void Win7DesktopGrid::reload() {
 		add_entry("trash:///", "Trash", true, load_ico(g_themed_icon_new_with_default_fallbacks(tico)));
 	}
 	if (app->desktop_show_mounted || app->desktop_show_unmounted) {
-		GVolumeMonitor* vmon = g_volume_monitor_get();
+		GVolumeMonitor* vmon = (app && app->volume_monitor) ? app->volume_monitor : g_volume_monitor_get();
 		GList* vols = g_volume_monitor_get_volumes(vmon);
 		for (GList* vl = vols; vl != nullptr; vl = vl->next) {
 			GVolume* vol = G_VOLUME(vl->data);
@@ -466,7 +468,7 @@ inline void Win7DesktopGrid::reload() {
 			g_free(vn);
 		}
 		g_list_free_full(vols, g_object_unref);
-		g_object_unref(vmon);
+		if (!app || vmon != app->volume_monitor) g_object_unref(vmon);
 	}
 
 	std::error_code ec;
@@ -924,11 +926,12 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 		std::unordered_set<std::string> desk_set;
 		for (const auto& it : g->items) desk_set.insert(it.path);
 
-		std::vector<std::string> paths;
+		std::vector<std::string> paths, arc_uris;
 		bool all_on_desktop = true;
 		bool all_real_files = true;
 		for (int i = 0; uris[i] != nullptr; ++i) {
 			std::string u(uris[i]);
+			if (u.rfind("archive://", 0) == 0) { arc_uris.push_back(std::move(u)); continue; }
 			std::string p;
 			if (u.rfind("trash://", 0) == 0 || u.rfind("unmounted://", 0) == 0) p = u;
 			else if (gchar* lp = g_filename_from_uri(uris[i], nullptr, nullptr)) { p = lp; g_free(lp); }
@@ -938,6 +941,16 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 			paths.push_back(std::move(p));
 		}
 		g_strfreev(uris);
+		if (!arc_uris.empty() && g->app && !g->app->desktop_dir.empty()) {
+			std::string arc_dest = g->app->desktop_dir;
+			if (hit_idx >= 0) {
+				const auto& tgt = g->items[hit_idx];
+				if (tgt.is_dir && tgt.path != "/" && tgt.path != "trash:///" && tgt.path != "computer:///" && tgt.path.rfind("unmounted://", 0) != 0)
+					arc_dest = tgt.path;
+			}
+			paste_archive_uris_async(g->app, std::move(arc_uris), arc_dest);
+			if (paths.empty()) { gtk_drag_finish(ctx, TRUE, FALSE, time); return; }
+		}
 		if (paths.empty()) { gtk_drag_finish(ctx, FALSE, FALSE, time); return; }
 
 		if (hit_idx >= 0) {

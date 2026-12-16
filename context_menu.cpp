@@ -45,6 +45,7 @@ void set_desktop_wallpaper_live(AppState* app, const std::string& img_path);
 void apply_desktop_icon_alignment(AppState* app, const std::string& align);
 void app_open_bulk_rename(AppState* app, const std::vector<std::string>& paths);
 void open_archive_entry_external(AppState* app, TabContext* tab, const std::string& uri);
+void paste_archive_uris_async(AppState* app, std::vector<std::string> arc_uris, const std::string& dest_dir);
 
 namespace fs = std::filesystem;
 
@@ -53,10 +54,14 @@ void app_refresh_active_dir(AppState* app);
 void show_desktop_osd(AppState* app, const std::string& msg);
 
 static bool has_cli_tool(const char* name) {
+	static std::unordered_map<std::string, bool> cache;
+	auto it = cache.find(name);
+	if (it != cache.end()) return it->second;
 	gchar* found = g_find_program_in_path(name);
-	if (!found) return false;
+	bool ok = (found != nullptr);
 	g_free(found);
-	return true;
+	cache.emplace(name, ok);
+	return ok;
 }
 
 static bool ends_with_ci(const std::string& low, const char* ext) {
@@ -119,16 +124,16 @@ void create_symlinks_for_paths(AppState* app, const std::vector<std::string>& pa
 	app_refresh_active_dir(app);
 }
 
-static AppState* g_archive_refresh_app = nullptr;
-
 struct ArchiveWatchCtx {
+	AppState* app;
+	GtkWidget* win;
 	GtkStatusbar* statusbar;
 	guint status_ctx;
 	std::string done_msg;
 	std::string fail_msg;
 };
 
-static void spawn_archive_cmd(GtkStatusbar* statusbar, guint status_ctx, const std::string& workdir,
+static void spawn_archive_cmd(AppState* app, GtkStatusbar* statusbar, guint status_ctx, const std::string& workdir,
                               const std::string& cmd, const std::string& start_msg,
                               const std::string& done_msg, const std::string& fail_msg) {
 	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
@@ -139,14 +144,19 @@ static void spawn_archive_cmd(GtkStatusbar* statusbar, guint status_ctx, const s
 		gtk_statusbar_pop(statusbar, status_ctx);
 		gtk_statusbar_push(statusbar, status_ctx, start_msg.c_str());
 		g_object_ref(statusbar);
-		auto* ctx = new ArchiveWatchCtx{statusbar, status_ctx, done_msg, fail_msg};
+		GtkWidget* win = app ? app->window : nullptr;
+		auto* ctx = new ArchiveWatchCtx{app, win, statusbar, status_ctx, done_msg, fail_msg};
+		if (ctx->win) g_object_add_weak_pointer(G_OBJECT(ctx->win), reinterpret_cast<gpointer*>(&ctx->win));
 		g_child_watch_add(pid, +[](GPid child_pid, gint wait_status, gpointer d) {
 			auto* c = static_cast<ArchiveWatchCtx*>(d);
 			g_spawn_close_pid(child_pid);
 			GError* err = nullptr;
 			bool ok = g_spawn_check_wait_status(wait_status, &err);
 			if (err) g_error_free(err);
-			if (ok && g_archive_refresh_app && g_archive_refresh_app->window) app_refresh_active_dir(g_archive_refresh_app);
+			if (c->win) {
+				g_object_remove_weak_pointer(G_OBJECT(c->win), reinterpret_cast<gpointer*>(&c->win));
+				if (ok && c->app && c->app->window == c->win) app_refresh_active_dir(c->app);
+			}
 			gtk_statusbar_pop(c->statusbar, c->status_ctx);
 			gtk_statusbar_push(c->statusbar, c->status_ctx, (ok ? c->done_msg : c->fail_msg).c_str());
 			g_object_unref(c->statusbar);
@@ -191,7 +201,7 @@ void extract_archive_win(GtkStatusbar* statusbar, guint status_ctx, const std::s
 	if (cmd.empty()) return;
 
 	std::string fname = fs::path(archive_path).filename().string();
-	spawn_archive_cmd(statusbar, status_ctx, target_dir, cmd,
+	spawn_archive_cmd(nullptr, statusbar, status_ctx, target_dir, cmd,
 	                  "Extracting " + fname + "...",
 	                  "Extracted " + fname,
 	                  "Failed to extract " + fname);
@@ -267,7 +277,7 @@ void show_compress_dialog_win(GtkWindow* parent, GtkStatusbar* statusbar, guint 
 			else if (ext == ".rar") cmd = (same_parent ? "rar a -r " : "rar a -r -ep1 ") + q_out + items_arg;
 			else cmd = "7z a " + q_out + items_arg;
 
-			spawn_archive_cmd(statusbar, status_ctx, parent_dir.string(), cmd,
+			spawn_archive_cmd(nullptr, statusbar, status_ctx, parent_dir.string(), cmd,
 			                  "Compressing to " + stem + ext + "...",
 			                  "Created " + stem + ext,
 			                  "Failed to create " + stem + ext);
@@ -279,6 +289,11 @@ void show_compress_dialog_win(GtkWindow* parent, GtkStatusbar* statusbar, guint 
 
 void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<std::string>& filepaths, bool is_background) {
 	if (filepaths.empty()) return;
+	if (app && app->slow_rename_timer != 0) {
+		g_source_remove(app->slow_rename_timer);
+		app->slow_rename_timer = 0;
+		app->slow_rename_path.clear();
+	}
 	GtkWidget* menu = gtk_menu_new();
 	if (app && app->window) gtk_menu_attach_to_widget(GTK_MENU(menu), app->window, nullptr);
 	g_object_ref_sink(menu);
@@ -361,32 +376,60 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 	}
 
 	if (cur_tab && cur_tab->current_path.rfind("archive://", 0) == 0) {
-		if (!is_background && !multi) {
-			add_menu_item(menu, "Open", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
+		if (!is_background) {
+			if (!multi) {
+				add_menu_item(menu, "Open", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
+					auto* m = static_cast<MenuActionData*>(d);
+					TabContext* t = get_active_tab(m->app);
+					if (!t) return;
+					GtkTreeIter it;
+					for (gboolean v = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(t->store), &it); v; v = gtk_tree_model_iter_next(GTK_TREE_MODEL(t->store), &it)) {
+						gchar* mp = nullptr; gboolean is_d = FALSE;
+						gtk_tree_model_get(GTK_TREE_MODEL(t->store), &it, COL_PATH, &mp, COL_IS_DIR, &is_d, -1);
+						bool match = (mp && m->paths[0] == mp); g_free(mp);
+						if (match) {
+							if (is_d) navigate_to(m->app, t, m->paths[0]);
+							else open_archive_entry_external(m->app, t, m->paths[0]);
+							return;
+						}
+					}
+				}), act, "document-open-symbolic");
+			}
+			add_menu_item(menu, "Copy (Extract on Paste)", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
-				TabContext* t = get_active_tab(m->app);
-				if (!t) return;
-				GtkTreeIter it;
-				for (gboolean v = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(t->store), &it); v; v = gtk_tree_model_iter_next(GTK_TREE_MODEL(t->store), &it)) {
-					gchar* mp = nullptr; gboolean is_d = FALSE;
-					gtk_tree_model_get(GTK_TREE_MODEL(t->store), &it, COL_PATH, &mp, COL_IS_DIR, &is_d, -1);
-					bool match = (mp && m->paths[0] == mp); g_free(mp);
-					if (match) {
-						if (is_d) navigate_to(m->app, t, m->paths[0]);
-						else open_archive_entry_external(m->app, t, m->paths[0]);
-						return;
+				m->app->clipboard_paths = m->paths;
+				m->app->clipboard_is_cut = false;
+				if (m->app->statusbar) {
+					gtk_statusbar_pop(GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx);
+					std::string msg = "Copied " + std::to_string(m->paths.size()) + " archive item(s) — Paste in any folder to extract";
+					gtk_statusbar_push(GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx, msg.c_str());
+				}
+			}), act, "edit-copy-symbolic");
+			add_menu_item(menu, "Extract Selected To...", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
+				auto* m = static_cast<MenuActionData*>(d);
+				GtkWidget* dlg = gtk_file_chooser_dialog_new("Extract Selected Items To", GTK_WINDOW(m->app->window),
+					GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "_Cancel", GTK_RESPONSE_CANCEL, "_Extract", GTK_RESPONSE_ACCEPT, nullptr);
+				std::string arc_f = archive_vfs::split_archive_uri(m->paths[0]).first;
+				gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dlg), fs::path(arc_f).parent_path().c_str());
+				if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+					if (gchar* dir = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg))) {
+						paste_archive_uris_async(m->app, m->paths, dir);
+						g_free(dir);
 					}
 				}
-			}), act, "document-open-symbolic");
+				gtk_widget_destroy(dlg);
+			}), act, "folder-open-symbolic");
+			gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 		}
 		std::string rest = cur_tab->current_path.substr(10);
 		size_t hpos = rest.find('#');
 		std::string arc_f = (hpos == std::string::npos) ? rest : rest.substr(0, hpos);
-		act->paths = {arc_f};
+		auto* arc_act = new MenuActionData{app, {arc_f}};
+		g_object_set_data_full(G_OBJECT(menu), "arc_act", arc_act, [](gpointer d) { delete static_cast<MenuActionData*>(d); });
 		add_menu_item(menu, "Extract All...", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			show_extract_to_dialog_win(GTK_WINDOW(m->app->window), GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx, m->paths[0]);
-		}), act, "package-x-generic-symbolic");
+		}), arc_act, "package-x-generic-symbolic");
 		gtk_widget_show_all(menu);
 		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
 		return;
@@ -443,6 +486,13 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 					}
 				}
 			})), act, "document-open-symbolic");
+			if (!multi && !is_single_dir && !app->desktop_mode && archive_vfs::is_browsable_archive(filepaths[0])) {
+				add_menu_item(menu, "Browse Archive", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+					auto* m = static_cast<MenuActionData*>(d);
+					if (TabContext* tab = get_active_tab(m->app))
+						navigate_to(m->app, tab, archive_vfs::make_archive_uri(m->paths[0]));
+				})), act, "folder-open-symbolic");
+			}
 			if (is_single_dir && !app->desktop_mode) {
 				add_menu_item(menu, "Open in New Tab", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 					auto* m = static_cast<MenuActionData*>(d);
@@ -491,6 +541,21 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			m->app->clipboard_is_cut = false;
 		})), act, "edit-copy-symbolic");
 
+		add_menu_item(menu, "Copy Path (Ctrl+Shift+C)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			auto* m = static_cast<MenuActionData*>(d);
+			std::string joined;
+			for (size_t i = 0; i < m->paths.size(); ++i) {
+				if (i > 0) joined += "\n";
+				joined += m->paths[i];
+			}
+			gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), joined.c_str(), -1);
+			if (m->app && m->app->statusbar) {
+				gtk_statusbar_pop(GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx);
+				std::string msg = "Copied " + std::to_string(m->paths.size()) + " path(s) to clipboard";
+				gtk_statusbar_push(GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx, msg.c_str());
+			}
+		})), act, "edit-copy-symbolic");
+
 		if (multi && cur_tab && can_select_between_endpoints(cur_tab)) {
 			add_menu_item(menu, "Select Between (⇄) (Ctrl+Shift+Space)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
@@ -531,7 +596,6 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			}
 		}
 
-		g_archive_refresh_app = app;
 		if (!app->thunarx_host.has_archive_plugin()) {
 			if (!multi && is_archive_file(filepaths[0]) && can_extract_archive(filepaths[0])) {
 				add_menu_item(menu, "Extract Here", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
