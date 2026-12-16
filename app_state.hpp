@@ -54,6 +54,8 @@ struct AppState {
 	std::unordered_map<std::string, FolderPref> folder_prefs;
 	bool show_thumbnails = true;
 	GtkWidget* window = nullptr;
+	GtkWidget* header_bar = nullptr;
+	GtkWidget* title_tab_box = nullptr;
 	GtkWidget* notebook = nullptr;
 	GtkWidget* secondary_notebook = nullptr;
 	GtkWidget* active_notebook = nullptr;
@@ -171,6 +173,9 @@ struct RubberBandState {
 };
 
 struct TabContext {
+	GtkWidget* overlay = nullptr;
+	GtkWidget* empty_box = nullptr;
+	GtkWidget* empty_lbl = nullptr;
 	GtkWidget* stack = nullptr;
 	GFileMonitor* dir_monitor = nullptr;
 	guint monitor_timer = 0;
@@ -195,8 +200,7 @@ struct TabContext {
 	std::unordered_map<std::string, double> last_scroll_by_path;
 	uint64_t id = 0;
 	bool pinned = false;
-	std::vector<std::string> span_saved_paths;
-	std::vector<std::string> span_filled_paths;
+	std::vector<std::pair<std::vector<std::string>, std::vector<std::string>>> span_history;
 	RubberBandState rb;
 };
 

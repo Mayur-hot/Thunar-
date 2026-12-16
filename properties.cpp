@@ -138,6 +138,7 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 	gtk_label_set_markup(GTK_LABEL(name_lbl), markup);
 	gtk_widget_set_halign(name_lbl, GTK_ALIGN_START);
 	gtk_label_set_line_wrap(GTK_LABEL(name_lbl), TRUE);
+	gtk_label_set_selectable(GTK_LABEL(name_lbl), TRUE);
 	g_free(escaped_name);
 	g_free(markup);
 

@@ -34,6 +34,18 @@ inline std::string build_win7_css(const Win7Palette& p) {
 		"frame button { background-image: none; background-color: transparent; border: 1px solid transparent; border-radius: 3px; padding: 2px 6px; box-shadow: none; }"
 		"frame button:hover { border-color: @8; background-image: @7; }"
 		"frame button:checked, frame button:active, frame button.suggested-action { border-color: @C; background-image: @9; color: @B; }"
+		"headerbar { background-color: @D; background-image: none; border-bottom: 1px solid @4; padding: 0 6px; min-height: 36px; }"
+		"window.maximized headerbar { border-radius: 0; }"
+		".chrome-tab { background-image: @E; color: @3; border: 1px solid @4; border-bottom: none; border-radius: 6px 6px 0 0; padding: 2px 8px; margin-top: 4px; }"
+		".chrome-tab:checked { background-image: @F; color: @3; font-weight: bold; }"
+		".chrome-tab-close { padding: 0; margin: 0; min-width: 16px; min-height: 16px; border-radius: 999px; border: none; background-image: none; background-color: transparent; }"
+		".chrome-tab-close:hover { background-color: rgba(220, 60, 60, 0.25); }"
+		".chrome-tab:drop(active) { border-color: @C; background-image: @9; }"
+		".chrome-new-tab { padding: 0; margin: 4px 2px 0 2px; min-width: 24px; min-height: 24px; border-radius: 999px; border: 1px solid transparent; background-image: none; background-color: transparent; color: @3; }"
+		".chrome-new-tab:hover { border-color: @8; background-image: @7; color: @3; }"
+		"headerbar button.titlebutton { padding: 2px; min-width: 24px; min-height: 24px; border-radius: 999px; border: 1px solid transparent; background-image: none; background-color: transparent; color: @3; }"
+		"headerbar button.titlebutton:hover { border-color: @8; background-image: @7; }"
+		"headerbar button.titlebutton.close:hover { border-color: #c94a4a; background-image: none; background-color: rgba(220, 60, 60, 0.85); color: #ffffff; }"
 		"notebook, notebook > stack { background-color: @2; color: @3; }"
 		"notebook > header, notebook > header.top, notebook > header > tabs { background-color: @D; background-image: none; border-bottom: 1px solid @4; }"
 		"notebook > header > tabs > tab { background-image: @E; color: @3; border: 1px solid @4; border-bottom: none; border-radius: 3px 3px 0 0; padding: 3px 9px; margin-right: 2px; }"
@@ -51,7 +63,7 @@ inline std::string build_win7_css(const Win7Palette& p) {
 		"entry, spinbutton, combobox button { background-color: @2; color: @3; border: 1px solid @4; border-radius: 3px; }"
 		"treeview.view, iconview.view { background-color: @2; color: @3; }"
 		"treeview.view > header > button { background-image: @5; color: @3; border: 1px solid @4; }"
-		"treeview.view:selected, iconview.view:selected { background-image: @9; color: @B; border: 1px solid @C; border-radius: 3px; }"
+		"treeview.view:selected, iconview.view:selected { background-image: @9; color: @B; border: 1px solid @C; border-radius: 10px; }"
 		"window.popup, window.popup > decoration, menu, .menu, .context-menu, popover, popover.background { background-color: @2; background-image: none; color: @3; border: 1px solid @4; }"
 		"menu > menuitem, .menu > menuitem, menuitem { background-color: transparent; color: @3; }"
 		"menu > menuitem label, .menu > menuitem label, menuitem label { color: @3; }"
@@ -142,6 +154,10 @@ inline void apply_win7_or_system_theme(const std::string& theme_id, bool is_desk
 			"gtk-theme-name", orig_theme_name ? orig_theme_name : "Adwaita",
 			"gtk-application-prefer-dark-theme", orig_dark_pref,
 			nullptr);
+		css = "iconview.view:selected, treeview.view:selected { border-radius: 10px; }";
+		theme_provider = gtk_css_provider_new();
+		gtk_css_provider_load_from_data(theme_provider, css.c_str(), -1, nullptr);
+		gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(theme_provider), GTK_STYLE_PROVIDER_PRIORITY_USER);
 		return;
 	}
 

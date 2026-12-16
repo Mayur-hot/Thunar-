@@ -803,7 +803,92 @@ static void show_sendto_edit_dialog(SettingsDialogCtx* ctx, int edit_idx) {
 	gtk_widget_destroy(dlg);
 }
 
-inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, PluginConfigManager* pcfg, UcaManager* uca, SendToManager* sendto, ThunarConfig* tcfg = nullptr, std::function<void()> on_cfg_changed = nullptr) {
+inline GtkWidget* build_help_tab_widget() {
+	GtkWidget* nb = gtk_notebook_new();
+	gtk_container_set_border_width(GTK_CONTAINER(nb), 8);
+	GtkListStore* sc = gtk_list_store_new(2, G_TYPE_STRING, G_TYPE_STRING);
+	const std::pair<const char*, const char*> keys[] = {
+		{"F1", "Open Settings -> Help, Keyboard Shortcuts & About"},
+		{"Ctrl+1 / Ctrl+2 / Ctrl+3", "Switch to Icon / Details / Compact List View"},
+		{"Ctrl++ / Ctrl+- / Ctrl+0", "Zoom In / Zoom Out / Reset Zoom (or Ctrl + Mouse Wheel)"},
+		{"Ctrl+E", "Switch Side Panel between Places and Directory Tree"},
+		{"Ctrl+B", "Show or Hide Side Panel"},
+		{"Ctrl+P", "Toggle Right-Side File Preview Pane"},
+		{"Ctrl+H", "Toggle Hidden Files"},
+		{"Ctrl+F / F3", "Toggle Centered Search & Date Filter Bar"},
+		{"Ctrl+L", "Toggle Editable Location Bar / Overflow Breadcrumbs"},
+		{"Ctrl+T / Ctrl+W", "New Tab / Close Current Tab (Right-click tab to Pin)"},
+		{"Ctrl+Tab / Alt+1..9", "Cycle Tabs Forward/Backward or Jump Directly to Tab 1–9"},
+		{"Ctrl+N", "Open New Window"},
+		{"F4", "Toggle Dual-Pane Split View"},
+		{"F5 / F6", "Copy / Move Selected Items to Opposite Split Pane"},
+		{"F2", "Rename File (or Bulk Rename when multiple items are selected)"},
+		{"Ctrl+S", "Select Items by Wildcard Pattern (e.g. *.jpg, *.zip)"},
+		{"Ctrl+Shift+Space", "Toggle Selection Span (<=>) between first and last selected items"},
+		{"Ctrl+A", "Select All Items in Active View"},
+		{"Ctrl+X / Ctrl+C / Ctrl+V", "Cut / Copy / Paste Items"},
+		{"Ctrl+M", "Create Symbolic Link"},
+		{"Ctrl+D", "Add Current Folder to GTK3 Bookmarks"},
+		{"Alt+Left / Alt+Right / Alt+Up", "Back / Forward / Parent Directory (also BackSpace & Mouse 8/9)"},
+		{"Delete / Shift+Delete", "Move to Trash / Permanently Delete"},
+		{"Type Any Characters", "Type-Ahead Jump-to-File (Esc or 1.2s timeout resets)"}
+	};
+	for (const auto& kv : keys) {
+		GtkTreeIter it; gtk_list_store_append(sc, &it);
+		gtk_list_store_set(sc, &it, 0, kv.first, 1, kv.second, -1);
+	}
+	GtkWidget* tv = gtk_tree_view_new_with_model(GTK_TREE_MODEL(sc));
+	g_object_unref(sc);
+	GtkCellRenderer* rk = gtk_cell_renderer_text_new();
+	g_object_set(rk, "weight", PANGO_WEIGHT_BOLD, nullptr);
+	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(tv), -1, "Shortcut", rk, "text", 0, nullptr);
+	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(tv), -1, "Action", gtk_cell_renderer_text_new(), "text", 1, nullptr);
+	GtkWidget* sc_w = gtk_scrolled_window_new(nullptr, nullptr);
+	gtk_container_add(GTK_CONTAINER(sc_w), tv);
+	gtk_notebook_append_page(GTK_NOTEBOOK(nb), sc_w, gtk_label_new("Keyboard Shortcuts"));
+	GtkWidget* ft = gtk_text_view_new();
+	gtk_text_view_set_editable(GTK_TEXT_VIEW(ft), FALSE);
+	gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(ft), FALSE);
+	gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(ft), GTK_WRAP_WORD);
+	gtk_text_view_set_left_margin(GTK_TEXT_VIEW(ft), 12);
+	gtk_text_view_set_right_margin(GTK_TEXT_VIEW(ft), 12);
+	gtk_text_view_set_top_margin(GTK_TEXT_VIEW(ft), 10);
+	gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(ft), 10);
+	gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(ft)),
+		"Thunar++ (thunar-cpp v1.0.10) — Fast C++17 / GTK3 / GIO File & Desktop Manager\n\n"
+		"• Views & Viewport-Lazy Thumbnails:\n"
+		"  Icon View, Details View (with toggleable Type, Date Created, Permissions & Owner columns), and Compact List View with unified zoom and D-Bus tumblerd thumbnail batching.\n\n"
+		"• Opera/Chromium Titlebar Tabs, Pinning & Dual-Pane Split View:\n"
+		"  Titlebar-mixed tabs with horizontal scrolling, drag-to-reorder, middle-click close, file drop with hover-switch, right-click Tab Pinning with startup session restore, and Split View (F4) with F5 Copy / F6 Move.\n\n"
+		"• Side Panel (Places & Lazy Directory Tree):\n"
+		"  Switch between Places/Bookmarks/Devices and an expandable Folder Tree (Ctrl+E), toggle visibility (Ctrl+B), or inspect files in the right-side Preview Pane (Ctrl+P).\n\n"
+		"• Fast Loading, Search & Pattern Selection:\n"
+		"  dir_fd-relative statx + openat MIME sniffing, LRU folder cache (0–50 folders), async recursive search with Modified/Created date filters, Select/Filter by Pattern, and <=> endpoint span selection.\n\n"
+		"• Threaded File Operations, Custom Actions & Plugins:\n"
+		"  128 KB POSIX sequential Copy/Move engine with conflict resolution, Pause/Resume/Cancel, atomic two-phase Bulk Rename, ~/.config/Thunar/uca.xml custom actions, Send To targets, native thunarx-3 .so plugins, Windows 7 Aero themes, and Desktop Mode (-d).", -1);
+	GtkWidget* ft_w = gtk_scrolled_window_new(nullptr, nullptr);
+	gtk_container_add(GTK_CONTAINER(ft_w), ft);
+	gtk_notebook_append_page(GTK_NOTEBOOK(nb), ft_w, gtk_label_new("Features"));
+	GtkWidget* ab = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+	gtk_container_set_border_width(GTK_CONTAINER(ab), 24);
+	GtkWidget* tl = gtk_label_new(nullptr);
+	gtk_label_set_markup(GTK_LABEL(tl), "<span size='xx-large' weight='bold'>Thunar++ (v1.0.10)</span>");
+	GtkWidget* sub = gtk_label_new("Lightweight C++17 / GTK3 / GIO File Manager & Desktop Icon Manager for XFCE4");
+	gtk_label_set_line_wrap(GTK_LABEL(sub), TRUE);
+	GtkWidget* au = gtk_label_new(nullptr);
+	gtk_label_set_markup(GTK_LABEL(au), "<b>Author:</b> Mayur-hot");
+	GtkWidget* lnk = gtk_link_button_new_with_label("https://github.com", "GitHub Repository: https://github.com");
+	gtk_box_pack_start(GTK_BOX(ab), gtk_image_new_from_icon_name("system-file-manager", GTK_ICON_SIZE_DIALOG), FALSE, FALSE, 4);
+	gtk_box_pack_start(GTK_BOX(ab), tl, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(ab), sub, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(ab), au, FALSE, FALSE, 6);
+	gtk_box_pack_start(GTK_BOX(ab), lnk, FALSE, FALSE, 0);
+	gtk_notebook_append_page(GTK_NOTEBOOK(nb), ab, gtk_label_new("About & Author"));
+	return nb;
+}
+
+
+inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, PluginConfigManager* pcfg, UcaManager* uca, SendToManager* sendto, ThunarConfig* tcfg = nullptr, std::function<void()> on_cfg_changed = nullptr, bool open_help_tab = false) {
 	GtkWidget* dialog = gtk_dialog_new_with_buttons("Thunar Plugins & Custom Actions (uca.xml)", parent,
 		GTK_DIALOG_MODAL, "_Close", GTK_RESPONSE_CLOSE, nullptr);
 	gtk_window_set_default_size(GTK_WINDOW(dialog), 560, 420);
@@ -1144,7 +1229,9 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		gtk_notebook_append_page(GTK_NOTEBOOK(notebook), dbg_vbox, gtk_label_new("Debug"));
 	}
 
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_help_tab_widget(), gtk_label_new("Help"));
 	gtk_widget_show_all(dialog);
+	if (open_help_tab) gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook), gtk_notebook_get_n_pages(GTK_NOTEBOOK(notebook)) - 1);
 	gtk_dialog_run(GTK_DIALOG(dialog));
 	gtk_widget_destroy(dialog);
 	delete sctx;

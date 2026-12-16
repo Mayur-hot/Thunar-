@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Thunar++
+GenericName=File Manager
+Comment=Fast C++17 / GTK3 File Manager for XFCE4
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/thunar-cpp %U
+Icon=system-file-manager
+Terminal=false
+StartupNotify=true
+Categories=XFCE;GTK;System;Core;FileTools;FileManager;
+MimeType=inode/directory;

@@ -5,3 +5,4 @@ thunar_cpp_debug
 thunar_cpp_*
 *.o
 lsan.supp
+build*
