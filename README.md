@@ -1,10 +1,20 @@
-## Thunar++ `v1.0.12`
+## Thunar++ `v1.0.13`
 
-### ✨ What's New in `v1.0.12`
+### ✨ What's New in `v1.0.13`
+* **Built-In `.deb` Package Installer (`deb_installer.hpp`) & In-Place `.deb` Browsing:**
+  * Double-click any `.deb` package to browse **`DEBIAN/`** control metadata alongside the installed filesystem payload (`usr/`, `etc/`, etc.), and click **Install Package...** (in the archive banner or right-click menu) to install via a native GTK3 `apt-get` dialog with live progress bar and auto-scrolling log.
+* **Async Archive Loading, 4-Archive LRU Cache & `.tar.xz`/`.tar.zst` Support:**
+  * Large `.tar.xz`, `.tar.bz2`, `.tar.zst`, `.deb`, `.7z`, and `.squashfs` archives now index asynchronously off the UI thread with a 4-slot LRU cache and `O(1)` `.zip` entry previews.
+* **Linux Shortcut Emblems, 4-Line Labels & Dynamic Chrome-Style `+` Tab Button:**
+  * Overlays standard **`emblem-symbolic-link`** arrows on file/folder symlinks (including Desktop Mode), wraps long filenames cleanly across **4 lines** with `...` ellipsis, and positions the `+` new tab button dynamically right after the last tab.
+* **Fast POSIX Directory Size Scanner & Smart Multi-Properties Icons:**
+  * Uses single-syscall `fdopendir`/`fstatat` with `(dev, ino)` hardlink deduplication for faster folder size calculation and displays folder, file, or composite folder+file icons in multi-item Properties.
+
+### ✨ Previously in `v1.0.12`
 * **Windows 7 Drive & NTFS Partition View (`-driveview` / `computer:///`):**
   * Displays **`Linux /`** alongside Windows-style **`(C:)`, `(D:)`, `(E:)`...** NTFS partitions with used-space progress bars (turning red at ≥ 90%), right-click Mount/Unmount/Properties, and a Cairo used/free pie chart in the Preview Pane (`Ctrl+P`).
-* **In-Place Read-Only Archive VFS (`archive://`):**
-  * Browse `.zip`, `.tar`, `.tar.gz`, `.tgz`, `.rar`, and `.squashfs` / `.sb` archives directly inside tabs with breadcrumb navigation, text/image previewing, single-item extraction on open, and a one-click **Extract All...** banner.
+* **In-Place Read-Only Archive VFS (`archive://`) & Built-In `.deb` Installer:**
+  * Browse `.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.xz`, `.tar.bz2`, `.tar.zst`, `.deb` (`DEBIAN/` metadata + installed filesystem tree), `.7z`, `.iso`, `.rar`, and `.squashfs` / `.sb` archives asynchronously inside tabs with a 4-archive LRU cache, breadcrumb navigation, text/image previewing, single-item extraction on open, one-click **Extract All...**, and a built-in GTK3 **Install Package...** dialog (`apt-get` progress bar & live log).
 * **Dual-Pane Split View (`F4`) & `Alt+S` Pane Switcher:**
   * Preserves the active pane's tabs and any pinned tabs when closing Split View, keeps titlebar tab names and window titles synced, and adds `Alt+S` to jump focus between Pane 1 and Pane 2.
 * **Stability, OverlayFS & Performance Hardening:**
@@ -24,7 +34,7 @@
 
 * **Desktop Mode (`-d` / `--desktop`):** Windows 7-style interactive desktop icon grid (`~/Desktop`) with persistent `(col, row)` coordinates (`desktop_grid.ini`), live drag-and-drop grid snap guides, cached wallpapers (`Center`, `Stretch`, `Fit`), volume mount/eject, and **Desktop Properties** (*Backgrounds*, *Display* `xrandr` + 10s auto-revert, *General Settings* + Aero themes).
 * **Views, Titlebar Tabs, Side Panel & Split View:** Icon (`Ctrl+1`), Details (`Ctrl+2`), and Compact (`Ctrl+3`) views with per-folder View/Sort memory (`folder_prefs.ini`), viewport-lazy `tumblerd` thumbnails, titlebar-mixed tabs (`Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`, `Alt+1..9`), Places/Directory Tree (`Ctrl+E`/`Ctrl+B`), File Preview (`Ctrl+P`), and Dual-Pane Split View (`F4`, `Alt+S`, `F5` Copy, `F6` Move).
-* **Archive Browsing & Search:** Built-in `archive://` virtual filesystem for `.zip`, `.tar`, `.tar.gz`, `.tgz`, `.rar`, and `.squashfs`/`.sb` files, centered search bar (`Ctrl+F`/`F3`) with date filters, Select/Filter by Pattern, 128 KB POSIX sequential I/O (`POSIX_FADV_SEQUENTIAL`) Copy/Move engine, inline & atomic two-phase Bulk Rename, `~/.config/Thunar/uca.xml` editor, `Send To` targets, `thunarx-3` `.so` plugins, and one-click XFCE4 replacement.
+* **Archive Browsing, `.deb` Installer & Search:** Async `archive://` virtual filesystem (`.zip`, `.tar*`, `.deb`, `.7z`, `.iso`, `.rar`, `.squashfs`/`.sb`), built-in `.deb` GUI package installer, Linux `emblem-symbolic-link` shortcut arrows, 4-line symbol-aware icon labels, centered search bar (`Ctrl+F`/`F3`) with date filters, Select/Filter by Pattern, 128 KB POSIX sequential I/O (`POSIX_FADV_SEQUENTIAL`) Copy/Move engine, inline & atomic two-phase Bulk Rename, `~/.config/Thunar/uca.xml` editor, `Send To` targets, `thunarx-3` `.so` plugins, and one-click XFCE4 replacement.
 
 ---
 
@@ -37,7 +47,7 @@
 
 ## Build, Install & Run (CMake)
 
-    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.12)
+    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.13)
     cmake -B build && cmake --build build -j
 
     # Size-optimized LTO release build (-Os -flto=auto)
@@ -56,9 +66,9 @@
     sudo apt install ./build-deb/thunar-cpp_*.deb
 
     # Run File Manager, Drive View, or Desktop Mode
-    ./build/thunar_cpp_1.0.12
-    ./build/thunar_cpp_1.0.12 -driveview
-    ./build/thunar_cpp_1.0.12 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+    ./build/thunar_cpp_1.0.13
+    ./build/thunar_cpp_1.0.13 -driveview
+    ./build/thunar_cpp_1.0.13 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 
 ---
 
@@ -70,7 +80,7 @@
 | `-driveview`, `--driveview` | Open directly in Windows 7 Drive & NTFS Partition View (`computer:///`) |
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.0.12` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.0.13` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---

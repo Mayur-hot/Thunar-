@@ -37,7 +37,7 @@ inline std::string get_image_resolution(const std::string& path) {
 	std::ifstream f(path, std::ios::binary);
 	if (!f) return "";
 
-	if (path.size() >= 4 && (path.substr(path.size() - 4) == ".svg" || path.substr(path.size() - 4) == ".SVG")) {
+	if (path.size() >= 4 && (std::tolower((unsigned char)path[path.size()-3]) == 's' && std::tolower((unsigned char)path[path.size()-2]) == 'v' && std::tolower((unsigned char)path[path.size()-1]) == 'g' && path[path.size()-4] == '.')) {
 		char xml_buf[1024] = {0};
 		f.read(xml_buf, sizeof(xml_buf) - 1);
 		std::string head(xml_buf);
@@ -138,8 +138,9 @@ inline std::string get_audio_duration(const std::string& path) {
 		}
 	}
 
-	bool is_mp3 = path.size() >= 4 &&
-		(path.substr(path.size() - 4) == ".mp3" || path.substr(path.size() - 4) == ".MP3");
+	bool is_mp3 = path.size() >= 4 && path[path.size() - 4] == '.' &&
+		std::tolower((unsigned char)path[path.size() - 3]) == 'm' &&
+		std::tolower((unsigned char)path[path.size() - 2]) == 'p' && path[path.size() - 1] == '3';
 	if (!is_mp3) return "";
 
 	std::streamoff mp3_offset = 0;

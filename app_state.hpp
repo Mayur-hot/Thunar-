@@ -156,6 +156,7 @@ struct AppState {
 	std::unordered_set<std::string> queued_thumbs;
 	guint thumb_refresh_timer = 0;
 	uint64_t thumb_gen = 0;
+	uint64_t archive_load_gen = 0;
 	GDBusConnection* session_bus = nullptr;
 	std::unordered_map<uint32_t, std::string> uid_cache;
 	std::unordered_map<uint32_t, std::string> gid_cache;

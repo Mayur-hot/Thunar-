@@ -5,6 +5,7 @@
 #include <gtk/gtk.h>
 #include "desktop_props.hpp"
 #include "archive_vfs.hpp"
+#include "deb_installer.hpp"
 
 GtkWidget* add_menu_item(GtkWidget* menu, const char* label, GCallback cb, gpointer data, const char* icon_name = nullptr);
 bool should_show_menu_icons();
@@ -71,7 +72,7 @@ static bool ends_with_ci(const std::string& low, const char* ext) {
 
 bool is_archive_file(const std::string& path) {
 	std::string low = to_lower(fs::path(path).filename().string());
-	const char* exts[] = {".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".gz", ".bz2", ".7z", ".rar"};
+	const char* exts[] = {".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst", ".tzst", ".gz", ".bz2", ".7z", ".rar"};
 	for (const char* ext : exts) {
 		if (ends_with_ci(low, ext)) return true;
 	}
@@ -82,6 +83,9 @@ static bool can_extract_archive(const std::string& path) {
 	std::string low = to_lower(fs::path(path).filename().string());
 	if (ends_with_ci(low, ".tar.xz") || ends_with_ci(low, ".txz")) {
 		return has_cli_tool("tar") && has_cli_tool("xz");
+	}
+	if (ends_with_ci(low, ".tar.zst") || ends_with_ci(low, ".tzst")) {
+		return has_cli_tool("tar") && has_cli_tool("zstd");
 	}
 	if (ends_with_ci(low, ".tar.gz") || ends_with_ci(low, ".tgz")) {
 		return has_cli_tool("tar") && (has_cli_tool("gzip") || has_cli_tool("gunzip"));
@@ -174,6 +178,7 @@ void extract_archive_win(GtkStatusbar* statusbar, guint status_ctx, const std::s
 	if (ends_with_ci(low, ".tar.gz") || ends_with_ci(low, ".tgz") ||
 	    ends_with_ci(low, ".tar.xz") || ends_with_ci(low, ".txz") ||
 	    ends_with_ci(low, ".tar.bz2") || ends_with_ci(low, ".tbz2") ||
+	    ends_with_ci(low, ".tar.zst") || ends_with_ci(low, ".tzst") ||
 	    ends_with_ci(low, ".tar")) {
 		cmd = "tar -xf " + q_arc + " -C " + q_dir;
 	} else if (ends_with_ci(low, ".gz")) {
@@ -486,6 +491,12 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 					}
 				}
 			})), act, "document-open-symbolic");
+			if (!multi && !is_single_dir && to_lower(fs::path(filepaths[0]).extension().string()) == ".deb") {
+				add_menu_item(menu, "Install Package...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+					auto* m = static_cast<MenuActionData*>(d);
+					show_deb_install_dialog(GTK_WINDOW(m->app->window), m->paths[0]);
+				})), act, "system-software-install-symbolic");
+			}
 			if (!multi && !is_single_dir && !app->desktop_mode && archive_vfs::is_browsable_archive(filepaths[0])) {
 				add_menu_item(menu, "Browse Archive", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 					auto* m = static_cast<MenuActionData*>(d);

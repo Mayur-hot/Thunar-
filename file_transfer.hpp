@@ -584,17 +584,19 @@ private:
 			gtk_widget_show_all(dlg);
 			if (holder->alive->load()) holder->self->active_conflict_dlg_ = dlg;
 
+			auto alive_guard = holder->alive;
 			gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
-			if (holder->alive->load() && holder->self->active_conflict_dlg_ == dlg) {
+			bool is_alive = alive_guard->load();
+			if (is_alive && holder->self->active_conflict_dlg_ == dlg) {
 				holder->self->active_conflict_dlg_ = nullptr;
 			}
-			r->apply_to_all = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(apply_chk));
-			if (resp == 3) r->choice = ConflictAction::OVERWRITE;
+			r->apply_to_all = is_alive ? gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(apply_chk)) : false;
+			if (!is_alive || resp == GTK_RESPONSE_CANCEL || resp == GTK_RESPONSE_DELETE_EVENT) r->choice = ConflictAction::CANCEL;
+			else if (resp == 3) r->choice = ConflictAction::OVERWRITE;
 			else if (resp == 2) r->choice = ConflictAction::RENAME;
-			else if (resp == 1) r->choice = ConflictAction::SKIP;
-			else r->choice = ConflictAction::CANCEL;
+			else r->choice = ConflictAction::SKIP;
 
-			gtk_widget_destroy(dlg);
+			if (GTK_IS_WIDGET(dlg)) gtk_widget_destroy(dlg);
 
 			{
 				std::lock_guard<std::mutex> lk(r->done_mtx);

@@ -104,6 +104,40 @@ static bool query_clean_statvfs(const std::string& path, struct statvfs& vfs) {
 	return (real_tot > 0 && real_tot < (64ULL << 40));
 }
 
+#include <dirent.h>
+#include <unistd.h>
+#include <unordered_set>
+
+static void fast_scan_dir_posix(const std::string& root, std::atomic<bool>& cancel,
+                                std::atomic<uintmax_t>& bytes, std::atomic<uintmax_t>* items) {
+	std::unordered_set<uint64_t> seen;
+	std::vector<std::string> stack{root};
+	while (!stack.empty() && !cancel.load()) {
+		std::string cur = std::move(stack.back());
+		stack.pop_back();
+		if (cur == "/proc" || cur == "/sys" || cur == "/dev" || cur == "/run") continue;
+		int dfd = open(cur.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+		if (dfd < 0) continue;
+		DIR* dp = fdopendir(dfd);
+		if (!dp) { close(dfd); continue; }
+		struct dirent* de = nullptr;
+		while ((de = readdir(dp)) != nullptr && !cancel.load()) {
+			const char* nm = de->d_name;
+			if (nm[0] == '.' && (nm[1] == '\0' || (nm[1] == '.' && nm[2] == '\0'))) continue;
+			struct stat st{};
+			if (fstatat(dfd, nm, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
+			if (items) items->fetch_add(1);
+			if (S_ISDIR(st.st_mode)) {
+				stack.push_back(cur == "/" ? (std::string("/") + nm) : (cur + "/" + nm));
+			} else if (S_ISREG(st.st_mode)) {
+				uint64_t key = (static_cast<uint64_t>(st.st_dev) << 32) ^ static_cast<uint64_t>(st.st_ino);
+				if (st.st_nlink <= 1 || seen.insert(key).second) bytes.fetch_add(static_cast<uintmax_t>(st.st_size));
+			}
+		}
+		closedir(dp);
+	}
+}
+
 void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::string& filepath) {
 	fs::path p(filepath);
 	std::error_code ec;
@@ -239,27 +273,7 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 		dir_scan->size_lbl = add_prop_row("Size:", "Calculating...");
 		dir_scan->contents_lbl = add_prop_row("Contents:", "Scanning...");
 		std::thread([dir_scan, filepath]() {
-			std::error_code wec;
-			auto it = fs::recursive_directory_iterator(filepath, fs::directory_options::skip_permission_denied, wec);
-			if (!wec) {
-				for (; it != fs::recursive_directory_iterator(); it.increment(wec)) {
-					if (dir_scan->cancel.load()) break;
-					if (wec) { wec.clear(); continue; }
-					std::string cur_s = it->path().string();
-					if (cur_s == "/proc" || cur_s == "/sys" || cur_s == "/dev" || cur_s == "/run") {
-						it.disable_recursion_pending();
-						continue;
-					}
-					dir_scan->items.fetch_add(1);
-					auto st_ent = it->symlink_status(wec); bool is_reg = (!wec && st_ent.type() == fs::file_type::regular);
-					if (wec) { wec.clear(); continue; }
-					if (is_reg) {
-						uintmax_t sz = it->file_size(wec);
-						if (!wec) dir_scan->bytes.fetch_add(sz);
-						else wec.clear();
-					}
-				}
-			}
+			fast_scan_dir_posix(filepath, dir_scan->cancel, dir_scan->bytes, &dir_scan->items);
 			dir_scan->done.store(true);
 		}).detach();
 		auto* poll_holder = new std::shared_ptr<SingleDirScan>(dir_scan);
@@ -538,7 +552,25 @@ void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const st
 	gtk_container_set_border_width(GTK_CONTAINER(grid), 16);
 
 	int row = 0;
-	GtkWidget* icon_w = gtk_image_new_from_icon_name("document-multiple-symbolic", GTK_ICON_SIZE_DIALOG);
+	GtkWidget* icon_w = nullptr;
+	if (dir_cnt > 0 && file_cnt == 0) {
+		icon_w = gtk_image_new_from_icon_name("folder", GTK_ICON_SIZE_DIALOG);
+	} else if (dir_cnt > 0 && file_cnt > 0) {
+		GtkIconTheme* thm = gtk_icon_theme_get_default();
+		GdkPixbuf* base = gtk_icon_theme_load_icon(thm, "folder", 48, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
+		GdkPixbuf* over = gtk_icon_theme_load_icon(thm, "text-x-generic", 32, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
+		if (base && over) {
+			GdkPixbuf* mix = gdk_pixbuf_copy(base);
+			gdk_pixbuf_composite(over, mix, 16, 16, 32, 32, 16.0, 16.0, 1.0, 1.0, GDK_INTERP_BILINEAR, 255);
+			icon_w = gtk_image_new_from_pixbuf(mix);
+			g_object_unref(mix);
+		}
+		if (base) g_object_unref(base);
+		if (over) g_object_unref(over);
+	}
+	if (!icon_w) {
+		icon_w = gtk_image_new_from_icon_name("document-multiple-symbolic", GTK_ICON_SIZE_DIALOG);
+	}
 	GtkWidget* title_w = gtk_label_new(nullptr);
 	gchar* mk = g_strdup_printf("<span size='large' weight='bold'>%zu Items Selected</span>", paths.size());
 	gtk_label_set_markup(GTK_LABEL(title_w), mk);
@@ -595,28 +627,9 @@ void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const st
 
 	if (!dirs_to_scan.empty()) {
 		std::thread([mp_state, dirs_to_scan]() {
-			std::error_code wec;
 			for (const auto& d : dirs_to_scan) {
 				if (mp_state->cancel.load()) break;
-				wec.clear();
-				auto it = fs::recursive_directory_iterator(d, fs::directory_options::skip_permission_denied, wec);
-				if (wec) continue;
-				for (; it != fs::recursive_directory_iterator(); it.increment(wec)) {
-					if (mp_state->cancel.load()) break;
-					if (wec) { wec.clear(); continue; }
-					std::string cur_s = it->path().string();
-					if (cur_s == "/proc" || cur_s == "/sys" || cur_s == "/dev" || cur_s == "/run") {
-						it.disable_recursion_pending();
-						continue;
-					}
-					auto st_ent = it->symlink_status(wec); bool is_reg = (!wec && st_ent.type() == fs::file_type::regular);
-					if (wec) { wec.clear(); continue; }
-					if (is_reg) {
-						uintmax_t sz = it->file_size(wec);
-						if (!wec) mp_state->bytes.fetch_add(sz);
-						else wec.clear();
-					}
-				}
+				fast_scan_dir_posix(d, mp_state->cancel, mp_state->bytes, nullptr);
 			}
 			mp_state->done.store(true);
 		}).detach();

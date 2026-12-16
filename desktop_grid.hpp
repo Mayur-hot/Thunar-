@@ -14,6 +14,7 @@
 namespace fs = std::filesystem;
 
 GIcon* create_file_gicon(const std::string& full_path, const std::string& filename);
+std::string make_icon_label(const std::string& name, int wrap_px = 92);
 void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<std::string>& filepaths, bool is_background);
 void open_new_window_for_path(const std::string& target_dir);
 void launch_local_file_uri(const std::string& path);
@@ -133,7 +134,7 @@ struct Win7DesktopGrid {
 	void compute_grid_metrics() {
 		int ico = app ? app->config.icon_size : 48;
 		cell_w = std::max(88, ico + 54);
-		cell_h = std::max(96, ico + 68);
+		cell_h = std::max(114, ico + 84);
 		int h = (scroll ? gtk_widget_get_allocated_height(scroll) : 0);
 		if (h <= 100 && app && app->window) h = gtk_widget_get_allocated_height(app->window);
 		if (h <= 100) {
@@ -502,6 +503,16 @@ inline void Win7DesktopGrid::reload() {
 				GIcon* gi = is_d ? g_themed_icon_new("folder") : create_file_gicon(fp, fn);
 				pb = load_ico(gi);
 			}
+			if (pb && fs::is_symlink(de.path, ec)) {
+				int emb_sz = std::clamp(ico_sz * 45 / 100, 12, 32);
+				if (GdkPixbuf* emb = gtk_icon_theme_load_icon(theme, "emblem-symbolic-link", emb_sz, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr)) {
+					GdkPixbuf* copy = gdk_pixbuf_copy(pb);
+					int ew = gdk_pixbuf_get_width(emb), eh = gdk_pixbuf_get_height(emb);
+					int ox = std::max(0, gdk_pixbuf_get_width(copy) - ew), oy = std::max(0, gdk_pixbuf_get_height(copy) - eh);
+					gdk_pixbuf_composite(emb, copy, ox, oy, ew, eh, ox, oy, 1.0, 1.0, GDK_INTERP_BILINEAR, 255);
+					g_object_unref(emb); g_object_unref(pb); pb = copy;
+				}
+			}
 			add_entry(fp, fn, is_d, pb);
 		}
 	}
@@ -548,12 +559,7 @@ inline void Win7DesktopGrid::reload() {
 		GtkWidget* img = it.pixbuf ? gtk_image_new_from_pixbuf(it.pixbuf) : gtk_image_new_from_icon_name("text-x-generic", GTK_ICON_SIZE_DIALOG);
 		gtk_widget_set_size_request(img, ico_sz, ico_sz);
 
-		glong ulen = g_utf8_strlen(it.label.c_str(), -1);
-		std::string disp_lbl = it.label;
-		if (ulen > 56) {
-			const gchar* cut = g_utf8_offset_to_pointer(it.label.c_str(), 54);
-			disp_lbl = std::string(it.label.c_str(), cut - it.label.c_str()) + "...";
-		}
+		std::string disp_lbl = make_icon_label(it.label, cell_w - 10);
 		GtkWidget* lbl = gtk_label_new(disp_lbl.c_str());
 		gtk_label_set_line_wrap(GTK_LABEL(lbl), TRUE);
 		gtk_label_set_line_wrap_mode(GTK_LABEL(lbl), PANGO_WRAP_WORD_CHAR);
