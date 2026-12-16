@@ -779,15 +779,19 @@ void update_addressbar(AppState* app, const std::string& path) {
 
 	std::string clean_path = path;
 	while (clean_path.size() > 1 && clean_path.back() == '/') clean_path.pop_back();
-	fs::path p(clean_path);
 	std::vector<std::pair<std::string, std::string>> segments;
-	fs::path accum;
-	for (const auto& part : p) {
-		std::string label = part.string();
-		if (label.empty()) continue;
-		accum /= part;
-		if (label == "/") label = "File System";
-		segments.push_back({label, accum.string()});
+	if (clean_path == "Computer" || clean_path == "computer:///") {
+		segments.push_back({"Computer", "computer:///"});
+	} else {
+		fs::path p(clean_path);
+		fs::path accum;
+		for (const auto& part : p) {
+			std::string label = part.string();
+			if (label.empty()) continue;
+			accum /= part;
+			if (label == "/") label = "File System";
+			segments.push_back({label, accum.string()});
+		}
 	}
 
 	auto make_crumb_btn = [&](size_t idx) -> GtkWidget* {
@@ -1497,14 +1501,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 					snprintf(sbuf, sizeof(sbuf), "%d items  (instant cache hit: %.2f ms)", n_items, ms);
 				gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, sbuf);
 			}
-			std::string tab_title = fs::path(path).filename().string();
-			if (tab_title.empty()) tab_title = "/";
-			GtkWidget* tab_hdr = gtk_notebook_get_tab_label(GTK_NOTEBOOK(gtk_widget_get_parent(tab->overlay ? tab->overlay : tab->stack) ? gtk_widget_get_parent(tab->overlay ? tab->overlay : tab->stack) : app->notebook), tab->overlay ? tab->overlay : tab->stack);
-			if (tab_hdr && GTK_IS_EVENT_BOX(tab_hdr)) {
-				GtkWidget* hbox = gtk_bin_get_child(GTK_BIN(tab_hdr));
-				GList* children = gtk_container_get_children(GTK_CONTAINER(hbox));
-				if (children) { gtk_label_set_text(GTK_LABEL(children->data), tab_title.c_str()); g_list_free(children); }
-			}
+			rebuild_titlebar_tabs(app);
 			return;
 		}
 	}
@@ -3511,7 +3508,7 @@ static void rebuild_titlebar_tabs(AppState* app) {
 	for (int i = 0, n = gtk_notebook_get_n_pages(nb); i < n; ++i) {
 		GtkWidget* pg = gtk_notebook_get_nth_page(nb, i);
 		auto* tc = static_cast<TabContext*>(g_object_get_data(G_OBJECT(pg), "tab_ctx"));
-		std::string title = (tc && !tc->current_path.empty()) ? (tc->current_path == "trash:///" ? "Trash" : fs::path(tc->current_path).filename().string()) : "Tab";
+		std::string title = (tc && !tc->current_path.empty()) ? (tc->current_path == "trash:///" ? "Trash" : tc->current_path == "computer:///" ? "Computer" : (tc->current_path == "computer:///" ? "Computer" : fs::path(tc->current_path).filename().string())) : "Tab";
 		if (title.empty()) title = "/";
 		GtkWidget* pill = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
 		gtk_style_context_add_class(gtk_widget_get_style_context(pill), "chrome-tab");
@@ -4128,7 +4125,7 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 		}), ctx_pair);
 	}
 
-	std::string init_title = fs::path(path).filename().string();
+	std::string init_title = (path == "trash:///") ? "Trash" : ((path == "computer:///") ? "Computer" : fs::path(path).filename().string());
 	if (init_title.empty()) init_title = "/";
 	GtkWidget* header_box = create_tab_header(init_title);
 	auto focus_pane_cb = +[](GtkWidget*, GdkEventButton*, gpointer d) -> gboolean {
@@ -4916,8 +4913,10 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 				return TRUE;
 			}
 			if (event->keyval == GDK_KEY_Up || event->keyval == GDK_KEY_KP_Up) {
-				fs::path parent = fs::path(nav_tab->current_path).parent_path();
-				if (!parent.empty()) navigate_to(app, nav_tab, parent.string());
+				if (nav_tab->current_path != "computer:///" && nav_tab->current_path != "trash:///") {
+					fs::path parent = fs::path(nav_tab->current_path).parent_path();
+					if (!parent.empty()) navigate_to(app, nav_tab, parent.string());
+				}
 				return TRUE;
 			}
 		}
@@ -5259,7 +5258,7 @@ static gboolean on_window_button_press(GtkWidget* w, GdkEventButton* event, gpoi
 static void on_up_clicked(GtkButton*, gpointer data) {
 	auto* a = static_cast<AppState*>(data);
 	TabContext* tab = get_active_tab(a);
-	if (tab) {
+	if (tab && tab->current_path != "computer:///" && tab->current_path != "trash:///") {
 		fs::path parent = fs::path(tab->current_path).parent_path();
 		if (!parent.empty()) navigate_to(a, tab, parent.string());
 	}

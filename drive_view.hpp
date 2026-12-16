@@ -224,10 +224,10 @@ inline GdkPixbuf* render_drive_pie_pixbuf(uintmax_t used_b, uintmax_t free_b, ui
 	return pb;
 }
 
-inline void defer_navigate_drive(AppState* app, TabContext* tab, const std::string& mpath) {
-	if (!app || !tab || mpath.empty()) return;
+inline void defer_navigate_drive(AppState* app, uint64_t tid, const std::string& mpath) {
+	if (!app || tid == 0 || mpath.empty()) return;
 	struct NavReq { AppState* app; uint64_t tid; std::string path; };
-	auto* req = new NavReq{app, tab->id, mpath};
+	auto* req = new NavReq{app, tid, mpath};
 	g_idle_add(+[](gpointer d) -> gboolean {
 		std::unique_ptr<NavReq> h(static_cast<NavReq*>(d));
 		if (h->app && h->app->window) {
@@ -292,7 +292,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 
 	struct TileClickCtx {
 		AppState* app;
-		TabContext* tab;
+		uint64_t tab_id;
 		std::string mpath;
 		GVolume* vol;
 		bool is_root;
@@ -385,7 +385,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		gtk_box_pack_start(GTK_BOX(hbox), vbox, TRUE, TRUE, 0);
 		gtk_container_add(GTK_CONTAINER(ebox), hbox);
 
-		auto* tctx = new TileClickCtx{app, tab, d.mount_path, d.volume, d.is_linux_root, d.display_name, d.device_path, d.fs_type, d.total_bytes, d.free_bytes};
+		auto* tctx = new TileClickCtx{app, tab ? tab->id : 0, d.mount_path, d.volume, d.is_linux_root, d.display_name, d.device_path, d.fs_type, d.total_bytes, d.free_bytes};
 		g_object_set_data_full(G_OBJECT(ebox), "tctx", tctx, [](gpointer p) {
 			auto* c = static_cast<TileClickCtx*>(p);
 			if (c->vol) g_object_unref(c->vol);
@@ -399,8 +399,8 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 					gtk_flow_box_select_child(GTK_FLOW_BOX(fb), GTK_FLOW_BOX_CHILD(par));
 			}
 			if (ev->type == GDK_2BUTTON_PRESS && ev->button == 1) {
-				if (!c->mpath.empty()) defer_navigate_drive(c->app, c->tab, c->mpath);
-				else if (c->vol) mount_and_open_drive_tile(c->app, c->tab ? c->tab->id : 0, c->vol);
+				if (!c->mpath.empty()) defer_navigate_drive(c->app, c->tab_id, c->mpath);
+				else if (c->vol) mount_and_open_drive_tile(c->app, c->tab_id, c->vol);
 				return TRUE;
 			}
 			if (ev->type == GDK_BUTTON_PRESS && ev->button == 3) {
@@ -411,7 +411,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 				}), nullptr);
 				if (!c->mpath.empty()) {
 					add_menu_item(menu, "Open", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
-						auto* x = static_cast<TileClickCtx*>(d); defer_navigate_drive(x->app, x->tab, x->mpath);
+						auto* x = static_cast<TileClickCtx*>(d); defer_navigate_drive(x->app, x->tab_id, x->mpath);
 					}), c, "document-open-symbolic");
 					add_menu_item(menu, "Open in New Tab", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 						auto* x = static_cast<TileClickCtx*>(d); create_new_tab(x->app, x->mpath);
@@ -431,7 +431,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 						auto* x = static_cast<TileClickCtx*>(d); mount_and_open_drive_tile(x->app, 0, x->vol);
 					}), c, "media-mount-symbolic");
 					add_menu_item(menu, "Mount and Open", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
-						auto* x = static_cast<TileClickCtx*>(d); mount_and_open_drive_tile(x->app, x->tab ? x->tab->id : 0, x->vol);
+						auto* x = static_cast<TileClickCtx*>(d); mount_and_open_drive_tile(x->app, x->tab_id, x->vol);
 					}), c, "document-open-symbolic");
 				}
 				gtk_widget_show_all(menu);
@@ -457,8 +457,8 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		GtkWidget* eb = gtk_bin_get_child(GTK_BIN(child));
 		auto* c = eb ? static_cast<TileClickCtx*>(g_object_get_data(G_OBJECT(eb), "tctx")) : nullptr;
 		if (!c) return;
-		if (!c->mpath.empty()) defer_navigate_drive(c->app, c->tab, c->mpath);
-		else if (c->vol) mount_and_open_drive_tile(c->app, c->tab ? c->tab->id : 0, c->vol);
+		if (!c->mpath.empty()) defer_navigate_drive(c->app, c->tab_id, c->mpath);
+		else if (c->vol) mount_and_open_drive_tile(c->app, c->tab_id, c->vol);
 	}), nullptr);
 	gtk_box_pack_start(GTK_BOX(outer), flow, FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(scroll), outer);

@@ -247,10 +247,6 @@ public:
 		return true;
 	}
 
-	bool matches_selection(const UcaAction& act, const std::vector<std::string>& paths, bool is_background) const {
-		return matches_analyzed(act, analyze_selection(paths), is_background);
-	}
-
 	static void execute_action(const UcaAction& act, const std::vector<std::string>& paths) {
 		if (paths.empty()) return;
 		std::error_code ec;
