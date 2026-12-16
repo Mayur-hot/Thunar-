@@ -1,6 +1,6 @@
-## Thunar++ `v1.0.10`
+## Thunar++ `v1.0.11`
 
-### ✨ What's New in `v1.0.10`
+### ✨ What's New in `v1.0.11`
 * **Opera/Chromium-Style Titlebar-Mixed Tabs (`GtkHeaderBar`):**
   * Integrated browser-style tabs directly into the window titlebar with horizontal wheel scrolling, drag-to-reorder, middle-click close, right-click pin/close menu, file drag-and-drop onto tabs with 450ms hover-to-switch, and automatic dual tab-bar switching in Split View (`F4`).
 * **Smart External/NTFS/USB Partition Delete Handling (`can_trash_path`):**
@@ -27,7 +27,7 @@
 
 ## Build, Install & Run (CMake)
 
-    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.10)
+    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.11)
     cmake -B build && cmake --build build -j
 
     # Size-optimized LTO release build (-Os -flto=auto)
@@ -46,8 +46,8 @@
     sudo apt install ./build-deb/thunar-cpp_*.deb
 
     # Run File Manager or Desktop Mode
-    ./build/thunar_cpp_1.0.10
-    ./build/thunar_cpp_1.0.10 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+    ./build/thunar_cpp_1.0.11
+    ./build/thunar_cpp_1.0.11 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 
 ---
 
@@ -58,7 +58,7 @@
 | `-d`, `--desktop` | Launch in Desktop mode (`~/Desktop` icon & wallpaper manager) |
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.0.10` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.0.11` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---
