@@ -1,4 +1,4 @@
-# Thunar++ (`thunar-cpp` v1.0.11) — Project Context & Architecture
+# Thunar++ (`thunar-cpp` v1.0.12) — Project Context & Architecture
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and desktop icon/wallpaper manager built as a modern replacement and companion for XFCE4 Thunar and `xfdesktop`. It preserves full compatibility with native `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding Opera/Chromium-style titlebar-mixed tabs, dual-pane split view, a lazy-loaded directory tree side pane, LRU directory caching, viewport-lazy thumbnail decoding, POSIX sequential I/O transfers, a Windows 7-style interactive desktop icon grid, and instant type-ahead navigation.
 
@@ -8,13 +8,13 @@
 
 Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22.04 / 26.04 LTS packages (`cmake`, `build-essential`, `pkg-config`, `libgtk-3-dev`, `libglib2.0-dev`, `libthunarx-3-dev`; `gvfs` enables `trash:///` and volume mounts outside Xfce).
 
-    cmake -B build && cmake --build build -j && ./build/thunar_cpp_1.0.11
+    cmake -B build && cmake --build build -j && ./build/thunar_cpp_1.0.12
 
 * **`CMakeLists.txt` Build Types & Optimizations:**
-  * `Release` (default): Compiles all `*.cpp` with `-std=c++17 -O2 -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables` (plus auto-detected `ccache` and `mold`/`lld` linkers), links `thunar_cpp_1.0.11` with `-Wl,--gc-sections,--as-needed,-O1`, and strips unneeded symbols.
+  * `Release` (default): Compiles all `*.cpp` with `-std=c++17 -O2 -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables` (plus auto-detected `ccache` and `mold`/`lld` linkers), links `thunar_cpp_1.0.12` with `-Wl,--gc-sections,--as-needed,-O1`, and strips unneeded symbols.
   * `MinSizeRel`: `-DCMAKE_BUILD_TYPE=MinSizeRel` builds with `-Os -flto=auto` whole-program size + link-time optimization.
   * `Debug`: `-DCMAKE_BUILD_TYPE=Debug` builds an unstripped `-O1 -g -fsanitize=address,undefined` binary for runtime memory and UB testing.
-  * `install`: `sudo cmake --install build` installs `$(BINDIR)/thunar-cpp`, symlink `$(BINDIR)/thunar_cpp_1.0.11`, and `$(DATADIR)/applications/thunar-cpp.desktop`.
+  * `install`: `sudo cmake --install build` installs `$(BINDIR)/thunar-cpp`, symlink `$(BINDIR)/thunar_cpp_1.0.12`, and `$(DATADIR)/applications/thunar-cpp.desktop`.
 
 ---
 

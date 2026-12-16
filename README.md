@@ -1,6 +1,14 @@
-## Thunar++ `v1.0.11`
+## Thunar++ `v1.0.12`
 
-### ✨ What's New in `v1.0.11`
+### ✨ What's New in `v1.0.12`
+* **Windows 7 Drive & NTFS Partition View (`-driveview` / `computer:///`):**
+  * Displays **`Linux /`** alongside Windows-style **`(C:)`, `(D:)`, `(E:)`...** NTFS partitions with used-space progress bars (turning red at ≥ 90%), right-click Mount/Unmount/Properties, and a Cairo used/free pie chart in the Preview Pane (`Ctrl+P`).
+* **Dual-Pane Split View (`F4`) & `Alt+S` Pane Switcher:**
+  * Preserves the active pane's tabs and any pinned tabs when closing Split View, keeps titlebar tab names and window titles synced, and adds `Alt+S` to jump focus between Pane 1 and Pane 2.
+* **Stability, OverlayFS & Performance Hardening:**
+  * Zero-fork `/run/udev/data` filesystem detection, O(1) `st_dev` mount-boundary and trash fast-paths, and real backing partition capacity detection on live/overlayfs boots.
+
+### ✨ Previously in `v1.0.11`
 * **Opera/Chromium-Style Titlebar-Mixed Tabs (`GtkHeaderBar`):**
   * Integrated browser-style tabs directly into the window titlebar with horizontal wheel scrolling, drag-to-reorder, middle-click close, right-click pin/close menu, file drag-and-drop onto tabs with 450ms hover-to-switch, and automatic dual tab-bar switching in Split View (`F4`).
 * **Smart External/NTFS/USB Partition Delete Handling (`can_trash_path`):**
@@ -27,7 +35,7 @@
 
 ## Build, Install & Run (CMake)
 
-    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.11)
+    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.12)
     cmake -B build && cmake --build build -j
 
     # Size-optimized LTO release build (-Os -flto=auto)
@@ -46,8 +54,8 @@
     sudo apt install ./build-deb/thunar-cpp_*.deb
 
     # Run File Manager or Desktop Mode
-    ./build/thunar_cpp_1.0.11
-    ./build/thunar_cpp_1.0.11 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+    ./build/thunar_cpp_1.0.12
+    ./build/thunar_cpp_1.0.12 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 
 ---
 
@@ -58,7 +66,7 @@
 | `-d`, `--desktop` | Launch in Desktop mode (`~/Desktop` icon & wallpaper manager) |
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.0.11` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.0.12` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---

@@ -245,7 +245,7 @@ struct Win7DesktopGrid {
 	void sort_and_arrange(SortField field, bool asc) {
 		compute_grid_metrics();
 		auto rank_of = [this](const Win7DesktopItem& it) -> int {
-			if (it.path == "/") return 0;
+			if (it.path == "computer:///" || it.path == "/") return 0;
 			if (it.path == "trash:///") return 2;
 			if (it.path.rfind("unmounted://", 0) == 0) return 3;
 			std::error_code ec;
@@ -260,7 +260,7 @@ struct Win7DesktopGrid {
 			if (field == SortField::SIZE && !a.is_dir && !b.is_dir) {
 				auto sa = fs::file_size(a.path, ec), sb = fs::file_size(b.path, ec);
 				cmp = (sa < sb) ? -1 : (sa > sb ? 1 : 0);
-			} else if (field == SortField::MODIFIED && a.path[0] == '/' && b.path[0] == '/') {
+			} else if (field == SortField::MODIFIED && !a.path.empty() && !b.path.empty() && a.path[0] == '/' && b.path[0] == '/') {
 				auto ta = fs::last_write_time(a.path, ec), tb = fs::last_write_time(b.path, ec);
 				cmp = (ta < tb) ? -1 : (ta > tb ? 1 : 0);
 			}
@@ -352,7 +352,7 @@ struct Win7DesktopGrid {
 				mount_unmounted_desktop_uri(app, path, true);
 			} else {
 				std::error_code ec;
-				if (path == "trash:///" || fs::is_directory(path, ec)) open_new_window_for_path(path);
+				if (path == "computer:///" || path == "trash:///" || fs::is_directory(path, ec)) open_new_window_for_path(path);
 				else launch_local_file_uri(path);
 			}
 		}
@@ -414,7 +414,7 @@ inline void Win7DesktopGrid::reload() {
 	};
 
 	if (app->desktop_show_computer) {
-		add_entry("/", "Computer", true, load_ico(g_themed_icon_new_with_default_fallbacks("computer")));
+		add_entry("computer:///", "Computer", true, load_ico(g_themed_icon_new_with_default_fallbacks("computer")));
 	}
 	if (app->desktop_show_user) {
 		const char* h = std::getenv("HOME");
@@ -587,7 +587,7 @@ inline void Win7DesktopGrid::reload() {
 					mount_unmounted_desktop_uri(grid->app, path, true);
 				} else {
 					std::error_code ec;
-					if (path == "trash:///" || fs::is_directory(path, ec)) open_new_window_for_path(path);
+					if (path == "computer:///" || path == "trash:///" || fs::is_directory(path, ec)) open_new_window_for_path(path);
 					else launch_local_file_uri(path);
 				}
 				return TRUE;

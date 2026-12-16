@@ -88,6 +88,22 @@ static void apply_permissions_from_ui(PermDialogCtx* ctx) {
 	gtk_label_set_text(GTK_LABEL(ctx->mode_label), mode_str);
 }
 
+static bool query_clean_statvfs(const std::string& path, struct statvfs& vfs) {
+	if (statvfs(path.c_str(), &vfs) != 0) return false;
+	uintmax_t tot = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
+	if (tot >= (64ULL << 40)) {
+		for (const char* cand : {"/run/initramfs/memory/data", "/lib/live/mount/medium", "/cdrom"}) {
+			struct statvfs cv{};
+			if (statvfs(cand, &cv) == 0 && cv.f_blocks > 0 && (static_cast<uintmax_t>(cv.f_blocks) * cv.f_frsize) < (64ULL << 40)) {
+				vfs = cv;
+				break;
+			}
+		}
+	}
+	uintmax_t real_tot = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
+	return (real_tot > 0 && real_tot < (64ULL << 40));
+}
+
 void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::string& filepath) {
 	fs::path p(filepath);
 	std::error_code ec;
@@ -229,6 +245,11 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 				for (; it != fs::recursive_directory_iterator(); it.increment(wec)) {
 					if (dir_scan->cancel.load()) break;
 					if (wec) { wec.clear(); continue; }
+					std::string cur_s = it->path().string();
+					if (cur_s == "/proc" || cur_s == "/sys" || cur_s == "/dev" || cur_s == "/run") {
+						it.disable_recursion_pending();
+						continue;
+					}
 					dir_scan->items.fetch_add(1);
 					auto st_ent = it->symlink_status(wec); bool is_reg = (!wec && st_ent.type() == fs::file_type::regular);
 					if (wec) { wec.clear(); continue; }
@@ -274,12 +295,11 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 		add_prop_row("Contents:", "1 file");
 	}
 
-	struct statvfs vfs;
-	if (statvfs(filepath.c_str(), &vfs) == 0) {
-		uintmax_t total_cap = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
+	struct statvfs vfs{};
+	if (query_clean_statvfs(filepath, vfs)) {
+		uintmax_t real_tot = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
 		uintmax_t free_cap = static_cast<uintmax_t>(vfs.f_bavail) * vfs.f_frsize;
-		std::string cap_str = format_bytes_human(free_cap) + " free of " + format_bytes_human(total_cap);
-		add_prop_row("Capacity:", cap_str);
+		add_prop_row("Capacity:", format_bytes_human(free_cap) + " free of " + format_bytes_human(real_tot));
 	}
 
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), gen_grid, gtk_label_new("General"));
@@ -554,8 +574,8 @@ void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const st
 	std::string init_size_txt = format_bytes_human(init_bytes) + (dirs_to_scan.empty() ? "" : " (calculating...)");
 	GtkWidget* size_lbl = add_r("Total Size:", init_size_txt);
 
-	struct statvfs vfs;
-	if (statvfs(paths[0].c_str(), &vfs) == 0) {
+	struct statvfs vfs{};
+	if (query_clean_statvfs(paths[0], vfs)) {
 		uintmax_t total_cap = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
 		uintmax_t free_cap = static_cast<uintmax_t>(vfs.f_bavail) * vfs.f_frsize;
 		add_r("Capacity:", format_bytes_human(free_cap) + " free of " + format_bytes_human(total_cap));

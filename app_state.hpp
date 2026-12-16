@@ -182,6 +182,7 @@ struct TabContext {
 	GtkWidget* icon_scroll = nullptr;
 	GtkWidget* list_scroll = nullptr;
 	GtkWidget* compact_scroll = nullptr;
+	GtkWidget* drive_scroll = nullptr;
 	GtkWidget* icon_view = nullptr;
 	GtkWidget* tree_view = nullptr;
 	GtkWidget* compact_view = nullptr;

@@ -18,6 +18,7 @@
 #include <ctime>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 namespace fs = std::filesystem;
 
@@ -70,11 +71,9 @@ static std::string format_conflict_meta(const fs::path& p) {
 		else oss << sz << " B";
 	}
 
-	auto ftime = fs::last_write_time(p, ec);
-	if (!ec) {
-		auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-			ftime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
-		std::time_t cftime = std::chrono::system_clock::to_time_t(sctp);
+	struct statx stx{};
+	if (statx(AT_FDCWD, p.c_str(), AT_SYMLINK_NOFOLLOW, STATX_MTIME, &stx) == 0 && (stx.stx_mask & STATX_MTIME)) {
+		std::time_t cftime = static_cast<std::time_t>(stx.stx_mtime.tv_sec);
 		char buf[64];
 		struct tm tm_buf{};
 		localtime_r(&cftime, &tm_buf);
@@ -158,6 +157,9 @@ public:
 			shutdown_ = true;
 			paused_ = false;
 			cancelled_ = true;
+			if (active_conflict_dlg_) {
+				gtk_dialog_response(GTK_DIALOG(active_conflict_dlg_), GTK_RESPONSE_CANCEL);
+			}
 			if (active_req_) {
 				std::lock_guard<std::mutex> rlk(active_req_->done_mtx);
 				active_req_->choice = ConflictAction::CANCEL;
@@ -183,6 +185,7 @@ private:
 	std::atomic<bool> shutdown_{false};
 	std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 	ConflictPromptReq* active_req_ = nullptr;
+	GtkWidget* active_conflict_dlg_ = nullptr;
 
 	GtkWidget* dialog_ = nullptr;
 	GtkWidget* title_lbl_ = nullptr;
@@ -576,8 +579,12 @@ private:
 			gtk_box_pack_start(GTK_BOX(vbox), apply_chk, FALSE, FALSE, 6);
 			gtk_container_add(GTK_CONTAINER(content), vbox);
 			gtk_widget_show_all(dlg);
+			if (holder->alive->load()) holder->self->active_conflict_dlg_ = dlg;
 
 			gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
+			if (holder->alive->load() && holder->self->active_conflict_dlg_ == dlg) {
+				holder->self->active_conflict_dlg_ = nullptr;
+			}
 			r->apply_to_all = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(apply_chk));
 			if (resp == 3) r->choice = ConflictAction::OVERWRITE;
 			else if (resp == 2) r->choice = ConflictAction::RENAME;

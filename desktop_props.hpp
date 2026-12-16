@@ -539,11 +539,13 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		GtkWidget* out_cb;
 		GtkWidget* res_cb;
 		GtkWidget* dpi_spin;
+		bool alive = true;
 	};
-	auto* dctx = new DispCtx{std::move(outputs), out_combo, res_combo, nullptr};
+	auto dctx = std::make_shared<DispCtx>(DispCtx{std::move(outputs), out_combo, res_combo, nullptr, true});
 
 	g_signal_connect(out_combo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
 		auto* c = static_cast<DispCtx*>(d);
+		if (!c->alive) return;
 		int idx = gtk_combo_box_get_active(cb);
 		gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(c->res_cb));
 		if (idx >= 0 && idx < static_cast<int>(c->outputs.size())) {
@@ -555,15 +557,17 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			}
 			if (!o.modes.empty()) gtk_combo_box_set_active(GTK_COMBO_BOX(c->res_cb), sel);
 		}
-	}), dctx);
+	}), dctx.get());
 
 	GtkWidget* dpi_spin = gtk_spin_button_new_with_range(48, 384, 6);
 	gtk_spin_button_set_value(GTK_SPIN_BUTTON(dpi_spin), query_current_dpi());
 	dctx->dpi_spin = dpi_spin;
 
 	GtkWidget* apply_disp_btn = gtk_button_new_with_label("Apply Resolution & DPI");
-	g_signal_connect(apply_disp_btn, "clicked", G_CALLBACK(+[](GtkButton* btn, gpointer d) {
-		auto* c = static_cast<DispCtx*>(d);
+	auto* dctx_apply = new std::shared_ptr<DispCtx>(dctx);
+	g_signal_connect_data(apply_disp_btn, "clicked", G_CALLBACK(+[](GtkButton* btn, gpointer d) {
+		auto c = *static_cast<std::shared_ptr<DispCtx>*>(d);
+		if (!c || !c->alive) return;
 		int out_idx = gtk_combo_box_get_active(GTK_COMBO_BOX(c->out_cb));
 		gchar* out_raw = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(c->out_cb));
 		gchar* res_raw = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(c->res_cb));
@@ -585,6 +589,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(btn));
 			GtkWindow* pwin = GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr;
 			confirm_resolution_change(pwin, out_name, prev_mode, new_mode, [c, out_idx, prev_mode, new_mode](bool kept) {
+				if (!c || !c->alive) return;
 				if (out_idx >= 0 && out_idx < static_cast<int>(c->outputs.size())) {
 					if (kept) {
 						c->outputs[out_idx].current_mode = new_mode;
@@ -600,7 +605,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 				}
 			});
 		}
-	}), dctx);
+	}), dctx_apply, [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<DispCtx>*>(d); }, static_cast<GConnectFlags>(0));
 
 	gtk_grid_attach(GTK_GRID(disp_grid), gtk_label_new("Display Output:"), 0, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(disp_grid), out_combo, 1, 0, 1, 1);
@@ -623,11 +628,12 @@ inline void show_desktop_properties_dialog(AppState* app) {
 
 	struct WinCleanupCtx {
 		std::shared_ptr<BgLoaderCtx> bg;
-		DispCtx* disp;
+		std::shared_ptr<DispCtx> disp;
 	};
 	auto* wclean = new WinCleanupCtx{bg_ctx, dctx};
 	g_signal_connect_data(win, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer d) {
 		auto* wc = static_cast<WinCleanupCtx*>(d);
+		if (wc->disp) wc->disp->alive = false;
 		active_win = nullptr;
 		wc->bg->alive.store(false);
 		wc->bg->cv.notify_all();
@@ -637,7 +643,6 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (wc->bg->placeholder) { g_object_unref(wc->bg->placeholder); wc->bg->placeholder = nullptr; }
 		g_object_unref(wc->bg->store);
 		wc->bg->store = nullptr;
-		delete wc->disp;
 	}), wclean, [](gpointer d, GClosure*) { delete static_cast<WinCleanupCtx*>(d); }, static_cast<GConnectFlags>(0));
 
 	gtk_widget_show_all(win);

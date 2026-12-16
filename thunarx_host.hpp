@@ -35,14 +35,15 @@ public:
 			if (p && freed.insert(G_OBJECT(p)).second) g_object_unref(p);
 		}
 		for (auto* r : renamers) {
-			if (r && freed.insert(G_OBJECT(r)).second) g_object_unref(r);
+			if (r && freed.insert(G_OBJECT(r)).second) {
+				if (GTK_IS_WIDGET(r)) gtk_widget_destroy(GTK_WIDGET(r));
+				g_object_unref(r);
+			}
 		}
 		menu_providers.clear();
 		property_page_providers.clear();
 		renamers.clear();
-		for (auto* m : loaded_modules) {
-			if (m) g_type_module_unuse(m);
-		}
+		// Dynamic GTypeModules remain resident until process exit per GLib rules
 		loaded_modules.clear();
 	}
 	std::vector<ThunarxMenuProvider*> menu_providers;

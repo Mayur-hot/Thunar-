@@ -177,7 +177,7 @@ void extract_archive_win(GtkStatusbar* statusbar, guint status_ctx, const std::s
 	} else if (ends_with_ci(low, ".zip")) {
 		cmd = "unzip -o " + q_arc + " -d " + q_dir;
 	} else if (ends_with_ci(low, ".7z")) {
-		cmd = "7z x -y -o" + q_dir + " " + q_arc;
+		cmd = "7z x -y " + shell_quote_arg("-o" + target_dir) + " " + q_arc;
 	} else if (ends_with_ci(low, ".rar")) {
 		cmd = has_cli_tool("unrar")
 			? ("unrar x -o+ " + q_arc + " " + q_dir + "/")
@@ -242,7 +242,7 @@ void show_compress_dialog_win(GtkWindow* parent, GtkStatusbar* statusbar, guint 
 		std::string ext = ext_raw ? ext_raw : ".zip";
 		if (ext_raw) g_free(ext_raw);
 
-		if (!stem.empty()) {
+		if (!stem.empty() && stem != "." && stem != ".." && stem.find('/') == std::string::npos) {
 			fs::path parent_dir = fs::path(paths[0]).parent_path();
 			std::string out_archive = (parent_dir / (stem + ext)).string();
 			std::string q_out = shell_quote_arg(out_archive);
@@ -297,14 +297,14 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
 		return;
 	}
-	if (!is_background && !multi && app->desktop_mode && filepaths[0] == "/") {
+	if (!is_background && !multi && app->desktop_mode && (filepaths[0] == "computer:///" || filepaths[0] == "/")) {
 		add_menu_item(menu, "Open Computer", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
-			open_new_window_for_path("/");
+			open_new_window_for_path("computer:///");
 		})), nullptr, "computer-symbolic");
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 		add_menu_item(menu, "Properties...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
-			show_multi_properties_dialog(m->app, m->paths);
+			show_multi_properties_dialog(m->app, {"/"});
 		})), act, "document-properties-symbolic");
 		gtk_widget_show_all(menu);
 		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
@@ -425,7 +425,8 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 
 		bool any_file = false;
 		for (const auto& fp : filepaths) {
-			if (!fs::is_directory(fp)) { any_file = true; break; }
+			std::error_code fec;
+			if (!fs::is_directory(fp, fec)) { any_file = true; break; }
 		}
 		if (any_file) {
 			add_menu_item(menu, "Open With...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {

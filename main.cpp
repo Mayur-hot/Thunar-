@@ -30,12 +30,12 @@ namespace fs = std::filesystem;
 #include "app_state.hpp"
 #include "win7_theme.hpp"
 #include "desktop_grid.hpp"
+#include "drive_view.hpp"
 
 GIcon* create_file_gicon(const std::string& full_path, const std::string& filename);
 
 static void sync_active_view_model(TabContext* tab);
 static void set_active_pane(AppState* app, GtkWidget* nb_widget);
-static void update_empty_folder_overlay(AppState* app, TabContext* tab);
 static void update_empty_folder_overlay(AppState* app, TabContext* tab);
 static void rebuild_titlebar_tabs(AppState* app);
 static std::vector<std::string> get_selected_paths(TabContext* tab);
@@ -328,12 +328,11 @@ static void populate_trash_directory(AppState* app, TabContext* tab) {
 
 	sync_active_view_model(tab);
 	update_empty_folder_overlay(app, tab);
-	GtkWidget* tab_hdr = gtk_notebook_get_tab_label(GTK_NOTEBOOK(gtk_widget_get_parent(tab->overlay ? tab->overlay : tab->stack) ? gtk_widget_get_parent(tab->overlay ? tab->overlay : tab->stack) : app->notebook), tab->overlay ? tab->overlay : tab->stack);
-	if (tab_hdr && GTK_IS_EVENT_BOX(tab_hdr)) {
-		GtkWidget* hbox = gtk_bin_get_child(GTK_BIN(tab_hdr));
-		GList* children = gtk_container_get_children(GTK_CONTAINER(hbox));
-		if (children) { gtk_label_set_text(GTK_LABEL(children->data), "Trash"); g_list_free(children); }
-	}
+	GtkWidget* pg_w = tab->overlay ? tab->overlay : tab->stack;
+	GtkWidget* p_nb = gtk_widget_get_parent(pg_w);
+	GtkWidget* tab_hdr = gtk_notebook_get_tab_label(GTK_NOTEBOOK((p_nb && GTK_IS_NOTEBOOK(p_nb)) ? p_nb : app->notebook), pg_w);
+	if (tab_hdr && GTK_IS_LABEL(tab_hdr)) gtk_label_set_text(GTK_LABEL(tab_hdr), "Trash");
+	rebuild_titlebar_tabs(app);
 }
 
 static void invalidate_dir_cache_for_path(AppState* app, const std::string& path);
@@ -710,7 +709,7 @@ static bool wildcard_match(const std::string& pat, const std::string& text) {
 
 void navigate_to(AppState* app, TabContext* tab, const std::string& path) {
 	std::error_code ec;
-	if (path != "trash:///" && (!fs::exists(path, ec) || !fs::is_directory(path, ec))) return;
+	if (path != "trash:///" && path != "computer:///" && (!fs::exists(path, ec) || !fs::is_directory(path, ec))) return;
 	app->typeahead_query.clear();
 	if (app->typeahead_timer != 0) { g_source_remove(app->typeahead_timer); app->typeahead_timer = 0; }
 	if (!tab->current_path.empty() && tab->current_path != path) {
@@ -762,7 +761,7 @@ void update_addressbar(AppState* app, const std::string& path) {
 		if (title_path == "/") title_name = "File System";
 		else if (!title_path.empty()) title_name = fs::path(title_path).filename().string();
 		std::string win_title = title_name.empty() ? "Thunar++" : (title_name + " - Thunar++");
-		if (!app->header_bar) gtk_window_set_title(GTK_WINDOW(app->window), win_title.c_str());
+		gtk_window_set_title(GTK_WINDOW(app->window), win_title.c_str());
 	}
 	if (g_strcmp0(gtk_entry_get_text(GTK_ENTRY(app->path_entry)), path.c_str()) != 0) {
 		gtk_entry_set_text(GTK_ENTRY(app->path_entry), path.c_str());
@@ -939,16 +938,12 @@ void update_statusbar(AppState* app, const std::string& filepath) {
 		else
 			status << "  |  Size: " << size << " B";
 
-		auto ftime = fs::last_write_time(p, ec);
-		if (!ec) {
-			auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-				ftime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
-			std::time_t cftime = std::chrono::system_clock::to_time_t(sctp);
+		struct statx stx{};
+		if (statx(AT_FDCWD, filepath.c_str(), 0, STATX_MTIME, &stx) == 0 && (stx.stx_mask & STATX_MTIME)) {
+			std::time_t cftime = static_cast<std::time_t>(stx.stx_mtime.tv_sec);
 			char time_buf[64];
 			struct tm tb{}; localtime_r(&cftime, &tb); std::strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M", &tb);
 			status << "  |  Modified: " << time_buf;
-		} else {
-			ec.clear();
 		}
 
 		std::string ext = p.extension().string();
@@ -1354,6 +1349,32 @@ static void update_filter_banner(AppState* app) {
 }
 
 void populate_directory(AppState* app, TabContext* tab, const std::string& path) {
+	if (path == "computer:///") {
+		tab->current_path = "computer:///";
+		if (tab->drive_scroll) {
+			gtk_container_remove(GTK_CONTAINER(tab->stack), tab->drive_scroll);
+			tab->drive_scroll = nullptr;
+		}
+		tab->drive_scroll = build_win7_drive_view(app, tab);
+		gtk_stack_add_named(GTK_STACK(tab->stack), tab->drive_scroll, "drives");
+		gtk_stack_set_visible_child_name(GTK_STACK(tab->stack), "drives");
+		gtk_widget_hide(tab->empty_box);
+		if (tab == get_active_tab(app)) {
+			update_addressbar(app, "Computer");
+			sync_sidebar_selection(app, "computer:///");
+		}
+		GtkWidget* pg_w = tab->overlay ? tab->overlay : tab->stack;
+		GtkWidget* p_nb = gtk_widget_get_parent(pg_w);
+		GtkWidget* tab_hdr = gtk_notebook_get_tab_label(GTK_NOTEBOOK((p_nb && GTK_IS_NOTEBOOK(p_nb)) ? p_nb : app->notebook), pg_w);
+		if (tab_hdr && GTK_IS_LABEL(tab_hdr)) gtk_label_set_text(GTK_LABEL(tab_hdr), "Computer");
+		rebuild_titlebar_tabs(app);
+		return;
+	}
+	if (tab->drive_scroll) {
+		gtk_container_remove(GTK_CONTAINER(tab->stack), tab->drive_scroll);
+		tab->drive_scroll = nullptr;
+		gtk_stack_set_visible_child_name(GTK_STACK(tab->stack), app->config.view_mode.c_str());
+	}
 	if (path == "trash:///") {
 		if (tab->current_path != path || !tab->dir_monitor) {
 			attach_directory_monitor(app, tab, path);
@@ -1416,7 +1437,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, "Searching subfolders...");
 		auto alive_gen = app->search_engine.generation;
 		app->search_engine.start_search(path, app->search_query, app->config.show_hidden, app->search_files, app->search_dirs, [app, tid, alive_gen](uint64_t gen, std::vector<SearchResultItem> res) {
-			if (alive_gen->load() != gen || !app->window) return;
+			if (!app || !app->window || alive_gen->load() != gen) return;
 			auto it = app->tabs_by_id.find(tid);
 			if (it != app->tabs_by_id.end() && get_active_tab(app) == it->second) populate_search_results(app, it->second, res);
 		}, app->search_date_mode, bounds.first, bounds.second, app->search_date_cmp);
@@ -1447,8 +1468,9 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 				auto* sr = new ScrollRestore{app, tab->id, sc_it->second, 0};
 				g_timeout_add_full(G_PRIORITY_HIGH_IDLE, 16, +[](gpointer d) -> gboolean {
 					auto* h = static_cast<ScrollRestore*>(d);
-					auto it = (h->app && h->app->window) ? h->app->tabs_by_id.find(h->tid) : h->app->tabs_by_id.end();
-					if (!h->app || !h->app->window || it == h->app->tabs_by_id.end()) return G_SOURCE_REMOVE;
+					if (!h->app || !h->app->window) return G_SOURCE_REMOVE;
+					auto it = h->app->tabs_by_id.find(h->tid);
+					if (it == h->app->tabs_by_id.end()) return G_SOURCE_REMOVE;
 					TabContext* t = it->second;
 					const char* v = gtk_stack_get_visible_child_name(GTK_STACK(t->stack));
 					std::string vn = v ? v : "icon";
@@ -1789,8 +1811,9 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		auto* sr = new ScrollRestore{app, tab->id, fresh_sc_it->second, 0};
 		g_timeout_add_full(G_PRIORITY_HIGH_IDLE, 16, +[](gpointer d) -> gboolean {
 			auto* h = static_cast<ScrollRestore*>(d);
-			auto it = (h->app && h->app->window) ? h->app->tabs_by_id.find(h->tid) : h->app->tabs_by_id.end();
-			if (!h->app || !h->app->window || it == h->app->tabs_by_id.end()) return G_SOURCE_REMOVE;
+			if (!h->app || !h->app->window) return G_SOURCE_REMOVE;
+			auto it = h->app->tabs_by_id.find(h->tid);
+			if (it == h->app->tabs_by_id.end()) return G_SOURCE_REMOVE;
 			TabContext* t = it->second;
 			const char* v = gtk_stack_get_visible_child_name(GTK_STACK(t->stack));
 			std::string vn = v ? v : "icon";
@@ -1820,21 +1843,16 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 
 	std::string tab_title = fs::path(path).filename().string();
 	if (tab_title.empty()) tab_title = "/";
-	GtkWidget* tab_hdr = gtk_notebook_get_tab_label(GTK_NOTEBOOK(gtk_widget_get_parent(tab->overlay ? tab->overlay : tab->stack) ? gtk_widget_get_parent(tab->overlay ? tab->overlay : tab->stack) : app->notebook), tab->overlay ? tab->overlay : tab->stack);
-	if (tab_hdr && GTK_IS_EVENT_BOX(tab_hdr)) {
-		GtkWidget* hbox = gtk_bin_get_child(GTK_BIN(tab_hdr));
-		GList* children = gtk_container_get_children(GTK_CONTAINER(hbox));
-		if (children) {
-			gtk_label_set_text(GTK_LABEL(children->data), tab_title.c_str());
-			g_list_free(children);
-		}
-		rebuild_titlebar_tabs(app);
-	}
+	GtkWidget* pg_w = tab->overlay ? tab->overlay : tab->stack;
+	GtkWidget* p_nb = gtk_widget_get_parent(pg_w);
+	GtkWidget* tab_hdr = gtk_notebook_get_tab_label(GTK_NOTEBOOK((p_nb && GTK_IS_NOTEBOOK(p_nb)) ? p_nb : app->notebook), pg_w);
+	if (tab_hdr && GTK_IS_LABEL(tab_hdr)) gtk_label_set_text(GTK_LABEL(tab_hdr), tab_title.c_str());
+	rebuild_titlebar_tabs(app);
 }
 
 void do_paste(AppState* app) {
 	TabContext* tab = get_active_tab(app);
-	if (!tab || app->clipboard_paths.empty() || tab->current_path == "trash:///") return;
+	if (!tab || app->clipboard_paths.empty() || tab->current_path == "trash:///" || tab->current_path == "computer:///") return;
 
 	auto sources = app->clipboard_paths;
 	bool is_move = app->clipboard_is_cut;
@@ -1988,7 +2006,7 @@ static void schedule_inline_rename(AppState* app, const std::string& path) {
 
 void create_folder_and_rename(AppState* app) {
 	std::string cur_dir = get_active_target_dir(app);
-	if (cur_dir.empty() || cur_dir == "trash:///") return;
+	if (cur_dir.empty() || cur_dir == "trash:///" || cur_dir == "computer:///") return;
 	std::error_code ec;
 	fs::path base(cur_dir);
 	fs::path target = base / "New Folder";
@@ -2002,7 +2020,7 @@ void create_folder_and_rename(AppState* app) {
 
 void create_blank_file_and_rename(AppState* app) {
 	std::string cur_dir = get_active_target_dir(app);
-	if (cur_dir.empty() || cur_dir == "trash:///") return;
+	if (cur_dir.empty() || cur_dir == "trash:///" || cur_dir == "computer:///") return;
 	std::error_code ec;
 	fs::path target = make_unique_renamed_path(fs::path(cur_dir) / "New File");
 	std::ofstream out(target, std::ios::binary);
@@ -2015,7 +2033,7 @@ void create_blank_file_and_rename(AppState* app) {
 
 void create_from_template_and_rename(AppState* app, const std::string& template_path) {
 	std::string cur_dir = get_active_target_dir(app);
-	if (cur_dir.empty() || cur_dir == "trash:///") return;
+	if (cur_dir.empty() || cur_dir == "trash:///" || cur_dir == "computer:///") return;
 	std::error_code ec;
 	fs::path src(template_path);
 	if (!fs::exists(src, ec)) return;
@@ -2170,7 +2188,7 @@ static void sync_search_datetime_now(AppState* app) {
 
 void toggle_search_bar(AppState* app, bool show) {
 	if (!app->search_bar) return;
-	if (show) { TabContext* t = get_active_tab(app); if (t && t->current_path == "trash:///") return; }
+	if (show) { TabContext* t = get_active_tab(app); if (t && (t->current_path == "trash:///" || t->current_path == "computer:///")) return; }
 	gtk_revealer_set_reveal_child(GTK_REVEALER(app->search_bar), show);
 	if (app->search_btn) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->search_btn), show);
 	if (show) {
@@ -3243,12 +3261,47 @@ static void toggle_split_view(AppState* app, bool enable) {
 		}, app);
 		set_active_pane(app, app->secondary_notebook);
 	} else {
-		while (gtk_notebook_get_n_pages(GTK_NOTEBOOK(app->secondary_notebook)) > 0) {
-			gtk_notebook_remove_page(GTK_NOTEBOOK(app->secondary_notebook), 0);
+		GtkNotebook* pri = GTK_NOTEBOOK(app->notebook);
+		GtkNotebook* sec = GTK_NOTEBOOK(app->secondary_notebook);
+		bool right_was_active = (app->active_notebook == app->secondary_notebook);
+		GtkWidget* keep_pg = nullptr;
+		if (right_was_active && gtk_notebook_get_n_pages(sec) > 0) {
+			keep_pg = gtk_notebook_get_nth_page(sec, gtk_notebook_get_current_page(sec));
+			int i = 0;
+			while (i < gtk_notebook_get_n_pages(pri)) {
+				GtkWidget* pg = gtk_notebook_get_nth_page(pri, i);
+				auto* tc = static_cast<TabContext*>(g_object_get_data(G_OBJECT(pg), "tab_ctx"));
+				if (tc && tc->pinned) ++i;
+				else gtk_notebook_remove_page(pri, i);
+			}
+		}
+		int i = 0;
+		while (i < gtk_notebook_get_n_pages(sec)) {
+			GtkWidget* pg = gtk_notebook_get_nth_page(sec, i);
+			auto* tc = static_cast<TabContext*>(g_object_get_data(G_OBJECT(pg), "tab_ctx"));
+			if (right_was_active || (tc && tc->pinned)) {
+				GtkWidget* lbl = gtk_notebook_get_tab_label(sec, pg);
+				g_object_ref(pg);
+				if (lbl) g_object_ref(lbl);
+				gtk_notebook_remove_page(sec, i);
+				int dst = (tc && tc->pinned) ? 0 : -1;
+				gtk_notebook_insert_page(pri, pg, lbl, dst);
+				gtk_notebook_set_tab_reorderable(pri, pg, TRUE);
+				gtk_notebook_set_tab_detachable(pri, pg, TRUE);
+				g_object_unref(pg);
+				if (lbl) g_object_unref(lbl);
+			} else {
+				gtk_notebook_remove_page(sec, i);
+			}
 		}
 		gtk_widget_set_no_show_all(app->secondary_notebook, TRUE);
 		gtk_widget_hide(app->secondary_notebook);
+		if (keep_pg) {
+			int idx = gtk_notebook_page_num(pri, keep_pg);
+			if (idx >= 0) gtk_notebook_set_current_page(pri, idx);
+		}
 		set_active_pane(app, app->notebook);
+		rebuild_titlebar_tabs(app);
 	}
 }
 
@@ -3372,11 +3425,14 @@ static void on_tab_close_all(GtkMenuItem*, gpointer d) {
 	AppState* app = td->app;
 	GtkWidget* nb = gtk_widget_get_parent(td->page_widget);
 	if (!nb || !GTK_IS_NOTEBOOK(nb)) nb = app->notebook;
-	while (gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb)) > 1) {
-		close_tab_widget(app, gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 0));
-	}
-	if (gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb)) == 1) {
-		close_tab_widget(app, gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 0));
+	int i = 0;
+	while (i < gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb))) {
+		GtkWidget* pg = gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), i);
+		auto* tc = static_cast<TabContext*>(g_object_get_data(G_OBJECT(pg), "tab_ctx"));
+		if (tc && tc->pinned) { ++i; continue; }
+		int before = gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb));
+		close_tab_widget(app, pg);
+		if (!app->window || gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb)) >= before) ++i;
 	}
 }
 
@@ -3389,8 +3445,11 @@ static void on_tab_close_others(GtkMenuItem*, gpointer d) {
 	int i = 0;
 	while (i < gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb))) {
 		GtkWidget* pg = gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), i);
-		if (pg != keep) close_tab_widget(app, pg);
-		else i++;
+		auto* tc = static_cast<TabContext*>(g_object_get_data(G_OBJECT(pg), "tab_ctx"));
+		if (pg == keep || (tc && tc->pinned)) { ++i; continue; }
+		int before = gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb));
+		close_tab_widget(app, pg);
+		if (!app->window || gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb)) >= before) ++i;
 	}
 }
 
@@ -3711,7 +3770,7 @@ static void on_tree_drag_data_received(GtkWidget* widget, GdkDragContext* ctx, g
 	gtk_drag_finish(ctx, TRUE, FALSE, time);
 }
 
-static GtkWidget* create_tab_header(AppState*, GtkWidget*, const std::string& title) {
+static GtkWidget* create_tab_header(const std::string& title) {
 	return gtk_label_new(title.c_str());
 }
 
@@ -4071,11 +4130,12 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 
 	std::string init_title = fs::path(path).filename().string();
 	if (init_title.empty()) init_title = "/";
-	GtkWidget* header_box = create_tab_header(app, tab->overlay, init_title);
+	GtkWidget* header_box = create_tab_header(init_title);
 	auto focus_pane_cb = +[](GtkWidget*, GdkEventButton*, gpointer d) -> gboolean {
 		auto* p = static_cast<std::pair<AppState*, TabContext*>*>(d);
-		GtkWidget* nb = gtk_widget_get_parent(p->second->stack);
-		if (nb && GTK_IS_NOTEBOOK(nb)) set_active_pane(p->first, nb);
+		GtkWidget* pg = p->second->overlay ? p->second->overlay : p->second->stack;
+		GtkWidget* nb = pg ? gtk_widget_get_parent(pg) : nullptr;
+		if (nb && GTK_IS_NOTEBOOK(nb) && p->first->active_notebook != nb) set_active_pane(p->first, nb);
 		return FALSE;
 	};
 	g_signal_connect(tab->icon_view, "button-press-event", G_CALLBACK(focus_pane_cb), ctx_pair);
@@ -4471,13 +4531,15 @@ void refresh_sidebar(AppState* app) {
 		{"Pictures", h + "/Pictures", "folder-pictures-symbolic"},
 		{"Music", h + "/Music", "folder-music-symbolic"},
 		{"Videos", h + "/Videos", "folder-videos-symbolic"},
+		{"Computer", "computer:///", "computer-symbolic"},
 		{"File System", "/", "drive-harddisk-symbolic"},
 		{"Trash", "trash:///", "user-trash-symbolic"}
 	};
 
 	app->trash_icon_widget = nullptr;
+	std::error_code pec;
 	for (const auto& item : places) {
-		if (item.path != "trash:///" && !fs::exists(item.path)) continue;
+		if (item.path != "trash:///" && item.path != "computer:///" && !fs::exists(item.path, pec)) { pec.clear(); continue; }
 		const char* ico = item.icon;
 		if (item.path == "trash:///") {
 			ico = get_trash_icon_name(is_trash_non_empty());
@@ -4576,6 +4638,11 @@ void open_new_window_for_path(const std::string& target_dir) {
 	ssize_t len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
 	if (len <= 0) return;
 	exe_path[len] = '\0';
+	if (target_dir == "computer:///") {
+		gchar* argv_dv[] = { exe_path, const_cast<gchar*>("-driveview"), nullptr };
+		g_spawn_async(nullptr, argv_dv, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr);
+		return;
+	}
 	gchar* argv_spawn[] = { exe_path, const_cast<gchar*>("-n"), const_cast<gchar*>(target_dir.c_str()), nullptr };
 	g_spawn_async(nullptr, argv_spawn, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr);
 }
@@ -4603,19 +4670,8 @@ bool can_trash_path(const std::string& path) {
 			home_dev_init = true;
 		}
 	}
-	std::error_code ec;
-	fs::path p(path);
-	fs::path real_parent = fs::weakly_canonical(p.parent_path(), ec);
-	fs::path check_path = (!ec && !real_parent.empty()) ? (real_parent / p.filename()) : p;
-
-	struct stat st_target{}, st_parent{};
-	if (home_dev_init && stat(p.parent_path().c_str(), &st_parent) == 0 && st_parent.st_dev == home_dev) {
-		return true;
-	}
-	if (check_path.string().rfind("/run/initramfs/memory/", 0) == 0) {
-		return true;
-	}
-	bool has_target = (lstat(check_path.c_str(), &st_target) == 0);
+	struct stat st_target{};
+	bool has_target = (lstat(path.c_str(), &st_target) == 0);
 	if (has_target) {
 		auto cit = dev_trash_cache.find(st_target.st_dev);
 		if (cit != dev_trash_cache.end()) return cit->second;
@@ -4623,6 +4679,14 @@ bool can_trash_path(const std::string& path) {
 			dev_trash_cache[st_target.st_dev] = true;
 			return true;
 		}
+	}
+	std::error_code ec;
+	fs::path p(path);
+	fs::path real_parent = fs::weakly_canonical(p.parent_path(), ec);
+	fs::path check_path = (!ec && !real_parent.empty()) ? (real_parent / p.filename()) : p;
+	if (check_path.string().rfind("/run/initramfs/memory/", 0) == 0) {
+		if (has_target) dev_trash_cache[st_target.st_dev] = true;
+		return true;
 	}
 	GFile* gf = g_file_new_for_path(check_path.c_str());
 	GFileInfo* info = g_file_query_info(gf, G_FILE_ATTRIBUTE_ACCESS_CAN_TRASH, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, nullptr, nullptr);
@@ -4861,6 +4925,19 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 	if (event->keyval == GDK_KEY_F4) {
 		bool vis = app->secondary_notebook && gtk_widget_get_visible(app->secondary_notebook);
 		toggle_split_view(app, !vis);
+		return TRUE;
+	}
+	if ((event->state & GDK_MOD1_MASK) && !ctrl && !shift && (event->keyval == GDK_KEY_s || event->keyval == GDK_KEY_S)) {
+		if (app->secondary_notebook && gtk_widget_get_visible(app->secondary_notebook)) {
+			GtkWidget* next_nb = (app->active_notebook == app->notebook) ? app->secondary_notebook : app->notebook;
+			set_active_pane(app, next_nb);
+			if (TabContext* nt = get_active_tab(app)) {
+				const char* v = gtk_stack_get_visible_child_name(GTK_STACK(nt->stack));
+				std::string vn = v ? v : "icon";
+				GtkWidget* vw = (vn == "details") ? nt->tree_view : ((vn == "compact") ? nt->compact_view : nt->icon_view);
+				if (vw) gtk_widget_grab_focus(vw);
+			}
+		}
 		return TRUE;
 	}
 	if (ctrl && shift && (event->keyval == GDK_KEY_n || event->keyval == GDK_KEY_N)) {
@@ -5336,7 +5413,8 @@ static void unmount_path_volume(AppState* app, const std::string& mount_path) {
 			if (a->desktop_mode) app_refresh_active_dir(a);
 			const char* home = std::getenv("HOME");
 			TabContext* tab = get_active_tab(a);
-			if (tab && !fs::exists(tab->current_path)) {
+			std::error_code eec;
+			if (tab && tab->current_path != "trash:///" && tab->current_path != "computer:///" && !fs::exists(tab->current_path, eec)) {
 				navigate_to(a, tab, home ? home : "/");
 			}
 		}
@@ -5347,9 +5425,12 @@ static void unmount_path_volume(AppState* app, const std::string& mount_path) {
 
 bool is_mounted_volume_root(const std::string& path, bool* out_can_eject = nullptr) {
 	if (out_can_eject) *out_can_eject = false;
-	if (path.empty() || path == "/" || path == "trash:///" || path.rfind("unmounted://", 0) == 0) return false;
+	if (path.empty() || path == "/" || path == "trash:///" || path == "computer:///" || path.rfind("unmounted://", 0) == 0) return false;
 	std::string norm = path;
 	while (norm.size() > 1 && norm.back() == '/') norm.pop_back();
+	struct stat st_p{}, st_par{};
+	fs::path parent_p = fs::path(norm).parent_path();
+	if (stat(norm.c_str(), &st_p) != 0 || stat(parent_p.c_str(), &st_par) != 0 || st_p.st_dev == st_par.st_dev) return false;
 
 	bool matched = false;
 	GVolumeMonitor* vmon = g_volume_monitor_get();
@@ -5429,7 +5510,11 @@ static void on_sidebar_row_activated(GtkListBox*, GtkListBoxRow* row, gpointer d
 	auto* a = static_cast<AppState*>(data);
 	GVolume* vol = static_cast<GVolume*>(g_object_get_data(G_OBJECT(row), "gvolume"));
 	if (vol) {
-		mount_volume_and_open(a, vol, false);
+		g_object_ref(vol);
+		TabContext* cur = get_active_tab(a);
+		bool in_trash = (cur && cur->current_path == "trash:///");
+		mount_volume_and_open(a, vol, in_trash);
+		g_object_unref(vol);
 		return;
 	}
 	const char* path = (const char*)g_object_get_data(G_OBJECT(row), "path");
@@ -5470,6 +5555,10 @@ void set_active_view_mode(AppState* app, const std::string& mode) {
 	app->config.save_window_state();
 
 	TabContext* tab = get_active_tab(app);
+	if (tab && tab->current_path == "computer:///") {
+		app->syncing_view_ui = false;
+		return;
+	}
 	if (tab) {
 		const char* old_v = gtk_stack_get_visible_child_name(GTK_STACK(tab->stack));
 		std::string old_vm = old_v ? old_v : "icon";
@@ -5493,8 +5582,9 @@ void set_active_view_mode(AppState* app, const std::string& mode) {
 			auto* vsr = new ViewScrollRestore{app, tab->id, mode, vm_sc_it->second, 0};
 			g_timeout_add_full(G_PRIORITY_HIGH_IDLE, 16, +[](gpointer d) -> gboolean {
 				auto* h = static_cast<ViewScrollRestore*>(d);
-				auto it = (h->app && h->app->window) ? h->app->tabs_by_id.find(h->tid) : h->app->tabs_by_id.end();
-				if (!h->app || !h->app->window || it == h->app->tabs_by_id.end()) return G_SOURCE_REMOVE;
+				if (!h->app || !h->app->window) return G_SOURCE_REMOVE;
+				auto it = h->app->tabs_by_id.find(h->tid);
+				if (it == h->app->tabs_by_id.end()) return G_SOURCE_REMOVE;
 				TabContext* t = it->second;
 				GtkWidget* sw = (h->vm == "details") ? t->list_scroll : ((h->vm == "compact") ? t->compact_scroll : t->icon_scroll);
 				if (sw) {
@@ -5789,7 +5879,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.11"
+#define THUNAR_CPP_VERSION "1.0.12"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -5802,11 +5892,17 @@ int main(int argc, char* argv[]) {
 	std::vector<std::string> cli_paths;
 	bool new_window = false;
 	bool desktop_mode = false;
+	bool drive_view_mode = false;
 	std::string cli_wallpaper;
 	bool parse_opts = true;
 	for (int i = 1; i < argc; ++i) {
 		std::string a = argv[i];
 		if (parse_opts && a == "--") { parse_opts = false; continue; }
+		if (parse_opts && (a == "-driveview" || a == "--driveview")) {
+			drive_view_mode = true;
+			new_window = true;
+			continue;
+		}
 		if (parse_opts && (a == "--version" || a == "-V")) {
 			std::printf("Thunar++ %s\n", THUNAR_CPP_VERSION);
 			return 0;
@@ -5814,6 +5910,7 @@ int main(int argc, char* argv[]) {
 		if (parse_opts && (a == "--help" || a == "-h")) {
 			std::printf("Usage: %s [OPTION...] [--] [PATH|URI...]\n"
 			            "  -d, --desktop     Manage desktop icons (~/Desktop)\n"
+			            "  -driveview        Open in Windows 7 Drive & Partition View\n"
 			            "  -w, --wallpaper   Set wallpaper image in desktop mode\n"
 			            "  -h, --help        Show help\n"
 			            "  -n, --new-window  Open in a new window\n"
@@ -5968,6 +6065,7 @@ int main(int argc, char* argv[]) {
 
 	g_signal_connect(app.window, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
+		a->search_engine.cancel();
 		a->window = nullptr;
 		a->sel_span_btn = nullptr;
 		a->statusbar = nullptr;
@@ -6391,7 +6489,8 @@ int main(int argc, char* argv[]) {
 		auto* a = static_cast<AppState*>(d);
 		refresh_sidebar(a);
 		rebuild_dir_tree(a);
-		if (a->desktop_mode) app_refresh_active_dir(a);
+		TabContext* t = get_active_tab(a);
+		if (a->desktop_mode || (t && t->current_path == "computer:///")) app_refresh_active_dir(a);
 	};
 	g_signal_connect(monitor, "mount-added", G_CALLBACK(on_vol_changed), &app);
 	g_signal_connect(monitor, "mount-removed", G_CALLBACK(on_vol_changed), &app);
@@ -6632,10 +6731,10 @@ int main(int argc, char* argv[]) {
 	const char* xdg_desk = g_get_user_special_dir(G_USER_DIRECTORY_DESKTOP);
 	std::string desktop_dir = xdg_desk ? std::string(xdg_desk) : (home ? (std::string(home) + "/Desktop") : "/");
 	app.desktop_dir = desktop_dir;
-	std::string fallback_dir = app.desktop_mode ? desktop_dir : (home ? home : "/");
+	std::string fallback_dir = drive_view_mode ? "computer:///" : (app.desktop_mode ? desktop_dir : (home ? home : "/"));
 	struct CliTarget { std::string dir; std::string select_file; };
 	auto resolve_cli_target = [&](std::string arg) -> CliTarget {
-		if (arg == "trash:///") return {arg, ""};
+		if (arg == "trash:///" || arg == "computer:///") return {arg, ""};
 		if (arg.rfind("file://", 0) == 0) {
 			gchar* local_p = g_filename_from_uri(arg.c_str(), nullptr, nullptr);
 			if (local_p) { arg = local_p; g_free(local_p); }
@@ -6699,7 +6798,7 @@ int main(int argc, char* argv[]) {
 		}), &app);
 	}
 	bool restored_any_session = false;
-	if (!app.desktop_mode && cli_paths.empty() && app.config.restore_session_tabs) {
+	if (!app.desktop_mode && !drive_view_mode && cli_paths.empty() && app.config.restore_session_tabs) {
 		fs::path sess_file = ThunarConfig::get_ini_path().parent_path() / "session.ini";
 		std::ifstream sin(sess_file);
 		std::string sline;
