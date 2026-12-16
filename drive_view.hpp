@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cmath>
+#include <memory>
 #include <filesystem>
 #include "app_state.hpp"
 
@@ -223,6 +224,20 @@ inline GdkPixbuf* render_drive_pie_pixbuf(uintmax_t used_b, uintmax_t free_b, ui
 	return pb;
 }
 
+inline void defer_navigate_drive(AppState* app, TabContext* tab, const std::string& mpath) {
+	if (!app || !tab || mpath.empty()) return;
+	struct NavReq { AppState* app; uint64_t tid; std::string path; };
+	auto* req = new NavReq{app, tab->id, mpath};
+	g_idle_add(+[](gpointer d) -> gboolean {
+		std::unique_ptr<NavReq> h(static_cast<NavReq*>(d));
+		if (h->app && h->app->window) {
+			auto it = h->app->tabs_by_id.find(h->tid);
+			if (it != h->app->tabs_by_id.end()) navigate_to(h->app, it->second, h->path);
+		}
+		return G_SOURCE_REMOVE;
+	}, req);
+}
+
 inline void mount_and_open_drive_tile(AppState* app, uint64_t tab_id, GVolume* vol) {
 	if (!app || !vol) return;
 	GMountOperation* op = gtk_mount_operation_new(GTK_WINDOW(app->window));
@@ -384,7 +399,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 					gtk_flow_box_select_child(GTK_FLOW_BOX(fb), GTK_FLOW_BOX_CHILD(par));
 			}
 			if (ev->type == GDK_2BUTTON_PRESS && ev->button == 1) {
-				if (!c->mpath.empty()) navigate_to(c->app, c->tab, c->mpath);
+				if (!c->mpath.empty()) defer_navigate_drive(c->app, c->tab, c->mpath);
 				else if (c->vol) mount_and_open_drive_tile(c->app, c->tab ? c->tab->id : 0, c->vol);
 				return TRUE;
 			}
@@ -396,7 +411,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 				}), nullptr);
 				if (!c->mpath.empty()) {
 					add_menu_item(menu, "Open", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
-						auto* x = static_cast<TileClickCtx*>(d); navigate_to(x->app, x->tab, x->mpath);
+						auto* x = static_cast<TileClickCtx*>(d); defer_navigate_drive(x->app, x->tab, x->mpath);
 					}), c, "document-open-symbolic");
 					add_menu_item(menu, "Open in New Tab", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 						auto* x = static_cast<TileClickCtx*>(d); create_new_tab(x->app, x->mpath);
@@ -442,7 +457,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		GtkWidget* eb = gtk_bin_get_child(GTK_BIN(child));
 		auto* c = eb ? static_cast<TileClickCtx*>(g_object_get_data(G_OBJECT(eb), "tctx")) : nullptr;
 		if (!c) return;
-		if (!c->mpath.empty()) navigate_to(c->app, c->tab, c->mpath);
+		if (!c->mpath.empty()) defer_navigate_drive(c->app, c->tab, c->mpath);
 		else if (c->vol) mount_and_open_drive_tile(c->app, c->tab ? c->tab->id : 0, c->vol);
 	}), nullptr);
 	gtk_box_pack_start(GTK_BOX(outer), flow, FALSE, FALSE, 0);
