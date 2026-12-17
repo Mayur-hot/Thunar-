@@ -1,7 +1,9 @@
 ## Thunar++ `v1.0.14`
 
 ### ✨ What's New in `v1.0.14`
-* **Built-In XFCE4-Style Desktop Panel (`desktop_panel.hpp` / `desktop_panel.cpp` & `-panel=auto|override|off`):**
+* **Built-In XFCE4 / Windows 7 & Windows 11 Desktop Panel (`desktop_panel.hpp` / `desktop_panel.cpp` & `-panel=auto|override|off`):**
+  * Supports **Windows 7 (Classic Left)** and **Windows 11 (Centered Taskbar & Start)** styles, **Auto-Hide**, and horizontal or vertical (`Bottom`/`Top`/`Left`/`Right`) placement in **Panel Preferences** (`~/.config/thunar-cpp/panel.ini`).
+  * Includes **Start Menu**, **Places Menu**, **Quick Launch Apps** (right-click any app in Start Menu or taskbar to Pin/Unpin), **Window Buttons** (`_NET_WM_ICON` app icons, middle-click close, Windows-style right-click menu), **32-bit RGBA System Tray** (XEmbed, Java AWT `SystemTray`, and `snixembed`), **Volume Controller** (slider, scroll-wheel, middle-click mute), optional **CPU & RAM Monitor**, **Power / Battery Manager**, **7-Segment LCD Clock** (with `A`/`P` indicator, optional date, Calendar popup, and right-click **Date & Time Settings** with NTP sync & live 12H preview), and a **4px Show Desktop** edge strip.
   * Automatically activates in Desktop Mode (`-d`) when no external panel (`xfce4-panel`, `tint2`, `lxpanel`, `polybar`, etc.) is running—or overrides existing panels via **`-panel=override`**.
   * Includes built-in **Start Menu & Places** (Whisker-style searchable app launcher + Places + Log Out), **Window Buttons** (taskbar with app icons, active state, and middle-click close), **Separator**, **X11 System Tray**, **Volume Controller** (slider + mute + scroll-wheel control), **Power / Battery Manager**, **7-Segment LCD Digital Clock** (`12-Hour AM/PM` default or `24-Hour` + Calendar popup), and a **5px Windows-style Show Desktop edge strip**, fully customizable in **Panel Preferences** (`~/.config/thunar-cpp/panel.ini`) and theme-synced with Windows 7 Aero Light/Dark.
 * **Writable Archive Support for `.zip`, `.tar`, and `.tar.gz` / `.tgz` (`archive_vfs.hpp`):**
