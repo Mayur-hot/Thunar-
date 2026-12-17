@@ -1,5 +1,15 @@
 ## Thunar++ `v1.0.15`
 
+### ✨ What's New in `v1.0.16`
+* **LXAppearance-Style Appearance Tab in Desktop Properties (`desktop_props.hpp`, `win7_theme.hpp`):**
+  * Added a 4th **Appearance** tab to **Desktop Properties** for switching **Window / Panel Theme** (`Windows 7 Aero Light/Dark` or `System Default`), **GTK3 Widget Theme**, **Icon Theme** (with live 4-icon preview), **Mouse Cursor Theme**, and **Prefer Dark Variant** with instant live updates and XFCE `xsettings` persistence.
+* **Built-In `nm-applet`-Style Wi-Fi & DNS Connection Manager (`desktop_panel.cpp`):**
+  * Standalone Wi-Fi & Network Manager popup with live Linux signal-strength icons, active Rescan, security lock badges, Disconnect button, and a full **Edit Connection** dialog (Password, Auto-Connect, Automatic DHCP vs. Manual Static IPv4, Custom DNS Servers, and Forget Network).
+* **Smooth Per-Workspace Windows 7 Taskbar & Touchpad Toggle (`desktop_panel.cpp`, `win7_theme.hpp`):**
+  * Event-driven X11 taskbar (`_NET_ACTIVE_WINDOW` / `_NET_CLIENT_LIST` / `_NET_CURRENT_DESKTOP`) with per-workspace window filtering, `_NET_WM_ICON_GEOMETRY` per-window minimize animation targets, zero-shift bottom accent active highlight, reordered default plugins (**Wi-Fi** before **Power**, **Workspace Switcher** before **Clock**), and an **Enable Touchpad** toggle in the Power menu.
+* **Performance, Memory Safety & Atomic Config Hardening (`main.cpp`, `archive_vfs.hpp`, `file_transfer.hpp`, `properties.cpp`, `uca_and_plugins_ui.hpp`):**
+  * Frozen GObject model notifications and precomputed UTF-8 collate keys for 3x–5x faster large-folder loading, async volume/network polling, POSIX `/proc` scanning, atomic temp-file + rename saves for `settings.ini` / `uca.xml` / `bookmarks` / `desktop_grid.ini`, and 60+ memory/X11/archive safety fixes.
+
 ### ✨ What's New in `v1.0.15`
 * **Global Windows (`Super`) Key Start Menu Toggle & Bottom Search Bar (`desktop_panel.cpp`):**
   * Press `Super_L` / `Super_R` anywhere on the desktop to toggle the Start Menu open/closed, type immediately into the bottom-anchored search bar, and hit `Enter` to auto-launch when narrowed to a single match.
