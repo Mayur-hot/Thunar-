@@ -126,16 +126,21 @@ static void fast_scan_dir_posix(const std::string& root, std::atomic<bool>& canc
 		while ((de = readdir(dp)) != nullptr && !cancel.load()) {
 			const char* nm = de->d_name;
 			if (nm[0] == '.' && (nm[1] == '\0' || (nm[1] == '.' && nm[2] == '\0'))) continue;
-			struct stat st{};
-			if (fstatat(dfd, nm, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
+			if (de->d_type == DT_LNK || de->d_type == DT_FIFO || de->d_type == DT_SOCK || de->d_type == DT_CHR || de->d_type == DT_BLK) {
+				if (items) items->fetch_add(1);
+				continue;
+			}
+			struct statx stx{};
+			if (statx(dfd, nm, AT_SYMLINK_NOFOLLOW | AT_STATX_DONT_SYNC, STATX_TYPE | STATX_INO | STATX_NLINK | STATX_SIZE, &stx) != 0) continue;
 			if (items) items->fetch_add(1);
-			if (S_ISDIR(st.st_mode)) {
-				uint64_t dkey = (static_cast<uint64_t>(st.st_dev) << 32) ^ static_cast<uint64_t>(st.st_ino);
+			uint64_t dev_id = (static_cast<uint64_t>(stx.stx_dev_major) << 32) | static_cast<uint64_t>(stx.stx_dev_minor);
+			if (S_ISDIR(stx.stx_mode)) {
+				uint64_t dkey = dev_id ^ static_cast<uint64_t>(stx.stx_ino);
 				if (seen_dirs.insert(dkey).second)
 					stack.push_back(cur == "/" ? (std::string("/") + nm) : (cur + "/" + nm));
-			} else if (S_ISREG(st.st_mode)) {
-				uint64_t key = (static_cast<uint64_t>(st.st_dev) << 32) ^ static_cast<uint64_t>(st.st_ino);
-				if (st.st_nlink <= 1 || seen.insert(key).second) bytes.fetch_add(static_cast<uintmax_t>(st.st_size));
+			} else if (S_ISREG(stx.stx_mode)) {
+				uint64_t key = dev_id ^ static_cast<uint64_t>(stx.stx_ino);
+				if (stx.stx_nlink <= 1 || seen.insert(key).second) bytes.fetch_add(static_cast<uintmax_t>(stx.stx_size));
 			}
 		}
 		closedir(dp);

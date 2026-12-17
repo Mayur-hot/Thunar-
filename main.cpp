@@ -202,6 +202,11 @@ static void populate_search_results(AppState* app, TabContext* tab, const std::v
 			COL_PATH, item.full_path.c_str(),
 			COL_IS_DIR, item.is_dir,
 			COL_RAW_SIZE, static_cast<guint64>(item.is_dir ? 0 : item.size),
+			COL_TYPE_STR, item.is_dir ? "Folder" : ext_key.c_str(),
+			COL_CREATED_STR, "--",
+			COL_PERMS_STR, "--",
+			COL_OWNER_STR, "--",
+			COL_HAS_THUMB, FALSE,
 			-1);
 	}
 	for (auto& kv : search_icon_cache) {
@@ -1804,6 +1809,21 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	if (app->config.dir_cache_max > 0) {
 		if (GtkListStore* cached_st = take_cached_dir_store(app, cache_key)) {
 			auto hit_t0 = std::chrono::steady_clock::now();
+			if (app->config.view_mode == "icon" && !g_object_get_data(G_OBJECT(cached_st), "icon_wrapped")) {
+				g_object_set_data(G_OBJECT(cached_st), "icon_wrapped", GINT_TO_POINTER(1));
+				GtkTreeModel* cm = GTK_TREE_MODEL(cached_st);
+				GtkTreeIter cit;
+				int wrap_w = std::max(72, app->config.icon_size + 44);
+				g_object_freeze_notify(G_OBJECT(cached_st));
+				for (gboolean v = gtk_tree_model_get_iter_first(cm, &cit); v; v = gtk_tree_model_iter_next(cm, &cit)) {
+					gchar *nm = nullptr, *inm = nullptr;
+					gtk_tree_model_get(cm, &cit, COL_NAME, &nm, COL_ICON_NAME, &inm, -1);
+					if (nm && inm && std::strcmp(nm, inm) == 0 && std::strlen(nm) > 10)
+						gtk_list_store_set(cached_st, &cit, COL_ICON_NAME, make_icon_label(nm, wrap_w).c_str(), -1);
+					g_free(nm); g_free(inm);
+				}
+				g_object_thaw_notify(G_OBJECT(cached_st));
+			}
 			bind_store_to_tab(tab, cached_st);
 			update_tree_sort_indicators(app, tab);
 			const char* cur_v1 = gtk_stack_get_visible_child_name(GTK_STACK(tab->stack)); auto sc_it = tab->last_scroll_by_path.find(path + "|" + (cur_v1 ? cur_v1 : "icon"));
@@ -2016,6 +2036,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	};
 
 	g_object_freeze_notify(G_OBJECT(tab->store));
+	if (app->config.view_mode == "icon") g_object_set_data(G_OBJECT(tab->store), "icon_wrapped", GINT_TO_POINTER(1));
 	auto& uid_cache = app->uid_cache;
 	auto& gid_cache = app->gid_cache;
 	bool is_virtual_dir = (path == "/dev" || path.rfind("/dev/", 0) == 0 ||
@@ -2089,12 +2110,14 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 			}
 		}
 
+		bool need_icon_lbl = (app->config.view_mode == "icon");
+		std::string icon_lbl = need_icon_lbl ? make_icon_label(name, std::max(72, app->config.icon_size + 44)) : std::string();
 		GtkTreeIter iter;
 		gtk_list_store_insert_with_values(tab->store, &iter, -1,
 			COL_PIXBUF, pix,
 			COL_SMALL_PIXBUF, small_pix,
 			COL_NAME, name.c_str(),
-			COL_ICON_NAME, make_icon_label(name, std::max(72, app->config.icon_size + 44)).c_str(),
+			COL_ICON_NAME, need_icon_lbl ? icon_lbl.c_str() : name.c_str(),
 			COL_SIZE_STR, size_str.c_str(),
 			COL_DATE_STR, time_buf,
 			COL_PATH, full_p.c_str(),
@@ -6498,6 +6521,21 @@ void set_active_view_mode(AppState* app, const std::string& mode) {
 		}
 		record_current_folder_pref(app, tab->current_path);
 		auto sel = get_selected_paths(tab);
+		if (mode == "icon" && tab->store && !g_object_get_data(G_OBJECT(tab->store), "icon_wrapped")) {
+			g_object_set_data(G_OBJECT(tab->store), "icon_wrapped", GINT_TO_POINTER(1));
+			GtkTreeModel* m = GTK_TREE_MODEL(tab->store);
+			GtkTreeIter it;
+			int wrap_w = std::max(72, app->config.icon_size + 44);
+			g_object_freeze_notify(G_OBJECT(tab->store));
+			for (gboolean v = gtk_tree_model_get_iter_first(m, &it); v; v = gtk_tree_model_iter_next(m, &it)) {
+				gchar *nm = nullptr, *inm = nullptr;
+				gtk_tree_model_get(m, &it, COL_NAME, &nm, COL_ICON_NAME, &inm, -1);
+				if (nm && inm && std::strcmp(nm, inm) == 0 && std::strlen(nm) > 10)
+					gtk_list_store_set(tab->store, &it, COL_ICON_NAME, make_icon_label(nm, wrap_w).c_str(), -1);
+				g_free(nm); g_free(inm);
+			}
+			g_object_thaw_notify(G_OBJECT(tab->store));
+		}
 		gtk_stack_set_visible_child_name(GTK_STACK(tab->stack), mode.c_str());
 		sync_active_view_model(tab);
 		auto vm_sc_it = tab->last_scroll_by_path.find(tab->current_path + "|" + mode);
@@ -6801,7 +6839,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.16"
+#define THUNAR_CPP_VERSION "1.0.17"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -6879,6 +6917,10 @@ int main(int argc, char* argv[]) {
 
 	AppState app;
 	app.desktop_mode = desktop_mode;
+	if (desktop_mode) {
+		const char* xdg_cur = std::getenv("XDG_CURRENT_DESKTOP");
+		if (!xdg_cur || !*xdg_cur) setenv("XDG_CURRENT_DESKTOP", "XFCE", 1);
+	}
 	app.volume_monitor = g_volume_monitor_get();
 	app.transfer_mgr.on_batch_finished = [&app]() {
 		if (app.desktop_mode && g_win7_desk) { g_win7_desk->reload(); return; }

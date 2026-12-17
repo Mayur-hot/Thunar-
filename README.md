@@ -1,6 +1,13 @@
-## Thunar++ `v1.0.16`
+## Thunar++ `v1.0.17`
 
-### ✨ What's New in `v1.0.16`
+### ✨ What's New in `v1.0.17`
+* **Smart Pinned Apps, Live Start Menu Reload & 32-Bit ARGB System Tray (`desktop_panel.cpp`, `win7_theme.hpp`, `main.cpp`):**
+  * Left-clicking a pinned Quick Launch icon focuses/minimizes its running window (prioritizing the active instance when multiple windows are open) with a bottom running/active indicator bar in both **Windows 7** and **Windows 11** panel styles; middle-click or right-click **Open New** launches a new window.
+  * Added a **Reload Applications** refresh button in the Start Menu with background `.desktop` pre-warming, 32-bit ARGB visual support on `_NET_SYSTEM_TRAY_S<n>` with live `GtkSocket` preservation across panel rebuilds, and automatic `XDG_CURRENT_DESKTOP=XFCE` fallback in Desktop Mode (`-d`) for Openbox tray applets (`blueman-applet`, `nm-applet`).
+* **Performance & Stability (`desktop_panel.cpp`, `main.cpp`, `properties.cpp`, `desktop_props.hpp`):**
+  * Switched panel DBus initialization to non-blocking async `g_bus_get()`, added lazy `make_icon_label()` wrapping in Details/Compact views, optimized folder size scans with `statx(..., AT_STATX_DONT_SYNC)`, fixed recursive search Details columns, and made Openbox `rc.xml` theme updates symlink-safe.
+
+### ✨ Previously in `v1.0.16`
 * **KDE-Style Leave Session Dialog, Detached App Spawning & Panel Preferences (`desktop_panel.cpp`, `desktop_panel.hpp`, `context_menu.cpp`, `main.cpp`):**
   * Added a 4-option KDE-style **Leave Session** confirmation dialog (**Log Out**, **Suspend**, **Restart**, **Shut Down**) with a 30-second countdown across the Start Menu, Power menu, and Desktop Computer icon.
   * Launched Start Menu, Quick Launch, and file-manager apps in detached `setsid()` sessions so open windows stay running when Thunar++ exits.
@@ -89,7 +96,7 @@
 
 ## Build, Install & Run (CMake)
 
-    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.16)
+    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.17)
     cmake -B build && cmake --build build -j
 
     # Size-optimized LTO release build (-Os -flto=auto)
@@ -108,9 +115,9 @@
     sudo apt install ./build-deb/thunar-cpp_*.deb
 
     # Run File Manager, Drive View, or Desktop Mode
-    ./build/thunar_cpp_1.0.16
-    ./build/thunar_cpp_1.0.16 -driveview
-    ./build/thunar_cpp_1.0.16 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+    ./build/thunar_cpp_1.0.17
+    ./build/thunar_cpp_1.0.17 -driveview
+    ./build/thunar_cpp_1.0.17 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 
 ---
 
@@ -123,7 +130,7 @@
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-panel=<mode>` | Desktop panel mode (`auto`, `override`, or `off`) when running `-d` |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.0.16` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.0.17` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---

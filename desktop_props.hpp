@@ -245,6 +245,7 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 	if (!ob_thm.empty()) {
 		fs::path rc = fs::path(g_get_user_config_dir()) / "openbox/rc.xml";
 		std::error_code ec;
+		if (fs::is_symlink(rc, ec)) { fs::path canon = fs::weakly_canonical(rc, ec); if (!ec && !canon.empty()) rc = canon; }
 		if (fs::is_regular_file(rc, ec)) {
 			std::ifstream in(rc);
 			std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
