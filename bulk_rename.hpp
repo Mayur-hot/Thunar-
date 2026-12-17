@@ -259,16 +259,26 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 		struct PendingRen { fs::path orig; fs::path tmp; fs::path final_dst; };
 		std::vector<PendingRen> plan;
 
+		std::unordered_set<std::string> orig_set;
+		for (const auto& op : ctx->paths) orig_set.insert(fs::path(op).string());
 		std::unordered_set<std::string> seen_targets;
-		bool has_dup_target = false;
+		std::string conflict_msg;
 		for (size_t i = 0; i < ctx->paths.size(); ++i) {
 			fs::path p(ctx->paths[i]);
 			std::string new_name = compute_bulk_new_name(ctx, p, i);
 			if (new_name.empty() || new_name == "." || new_name == ".." || new_name.find('/') != std::string::npos) continue;
 			fs::path final_dst = p.parent_path() / new_name;
 			if (!seen_targets.insert(final_dst.string()).second) {
-				has_dup_target = true;
+				conflict_msg = "Two or more items resolve to the same filename: " + new_name;
 				break;
+			}
+			if (new_name != p.filename().string() && !orig_set.count(final_dst.string())) {
+				ec.clear();
+				auto est = fs::symlink_status(final_dst, ec);
+				if (est.type() != fs::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) {
+					conflict_msg = "Destination already exists on disk: " + new_name;
+					break;
+				}
 			}
 			if (new_name != p.filename().string()) {
 				fs::path tmp_p;
@@ -284,9 +294,9 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 				if (!tmp_p.empty()) plan.push_back({p, std::move(tmp_p), std::move(final_dst)});
 			}
 		}
-		if (has_dup_target) {
+		if (!conflict_msg.empty()) {
 			plan.clear();
-			GtkWidget* md = gtk_message_dialog_new(GTK_WINDOW(dialog), GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK, "Two or more items resolve to the same filename.");
+			GtkWidget* md = gtk_message_dialog_new(GTK_WINDOW(dialog), GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK, "%s", conflict_msg.c_str());
 			gtk_dialog_run(GTK_DIALOG(md));
 			gtk_widget_destroy(md);
 		}

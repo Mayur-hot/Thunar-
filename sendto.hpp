@@ -73,13 +73,13 @@ public:
 		fs::path p = get_conf_path();
 		std::error_code ec;
 		fs::create_directories(p.parent_path(), ec);
-		std::ofstream out(p);
-		out << "# Thunar++ Send To targets (name\\ticon\\tkind\\ttarget)\n";
-		for (const auto& it : items) {
-			out << sanitize_field(it.name) << "\t"
-			    << sanitize_field(it.icon) << "\t"
-			    << sanitize_field(it.kind) << "\t"
-			    << sanitize_field(it.target) << "\n";
+		fs::path tmp = p.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+		if (std::ofstream out{tmp}) {
+			out << "# Thunar++ Send To targets (name\\ticon\\tkind\\ttarget)\n";
+			for (const auto& it : items) {
+				out << sanitize_field(it.name) << "\t" << sanitize_field(it.icon) << "\t" << sanitize_field(it.kind) << "\t" << sanitize_field(it.target) << "\n";
+			}
+			out.close(); fs::rename(tmp, p, ec); if (ec) fs::remove(tmp, ec);
 		}
 	}
 

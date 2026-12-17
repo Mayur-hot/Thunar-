@@ -372,15 +372,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		g_object_set_data_full(G_OBJECT(menu), "logout_ctx", lctx, [](gpointer d) { delete static_cast<LogoutCtx*>(d); });
 		add_menu_item(menu, lo_lbl.c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* c = static_cast<LogoutCtx*>(d);
-			GtkWidget* dlg = gtk_message_dialog_new(GTK_WINDOW(c->app->window), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
-				"Log out of %s session now?", c->sess.c_str());
-			gtk_dialog_add_buttons(GTK_DIALOG(dlg), "_Cancel", GTK_RESPONSE_CANCEL, "_Log Out", GTK_RESPONSE_ACCEPT, nullptr);
-			gint r = gtk_dialog_run(GTK_DIALOG(dlg));
-			gtk_widget_destroy(dlg);
-			if (r == GTK_RESPONSE_ACCEPT) {
-				gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(c->cmd.c_str()), nullptr };
-				g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
-			}
+			show_desktop_logout_dialog(c->app && c->app->window ? GTK_WINDOW(c->app->window) : nullptr);
 		})), lctx, "system-log-out-symbolic");
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 		add_menu_item(menu, "Properties...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {

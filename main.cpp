@@ -720,10 +720,10 @@ void execute_local_program(const std::string& path) {
 		bool has_shebang = (f && f.read(magic, 2) && magic[0] == '#' && magic[1] == '!');
 		if (has_shebang) {
 			gchar* argv_direct[] = { const_cast<gchar*>(path.c_str()), nullptr };
-			g_spawn_async(workdir.empty() ? nullptr : workdir.c_str(), argv_direct, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr);
+			g_spawn_async(workdir.empty() ? nullptr : workdir.c_str(), argv_direct, nullptr, G_SPAWN_DEFAULT, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 		} else {
 			gchar* argv_sh[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>(path.c_str()), nullptr };
-			g_spawn_async(workdir.empty() ? nullptr : workdir.c_str(), argv_sh, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr);
+			g_spawn_async(workdir.empty() ? nullptr : workdir.c_str(), argv_sh, nullptr, G_SPAWN_DEFAULT, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 		}
 	} else if (ctype == "text/x-python3" || ctype == "text/x-python") {
 		gchar* py_bin = g_find_program_in_path(ctype == "text/x-python3" ? "python3" : "python");
@@ -731,12 +731,12 @@ void execute_local_program(const std::string& path) {
 		if (!py_bin) py_bin = g_find_program_in_path("python");
 		if (py_bin) {
 			gchar* argv_py[] = { py_bin, const_cast<gchar*>(path.c_str()), nullptr };
-			g_spawn_async(workdir.empty() ? nullptr : workdir.c_str(), argv_py, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr);
+			g_spawn_async(workdir.empty() ? nullptr : workdir.c_str(), argv_py, nullptr, G_SPAWN_DEFAULT, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 			g_free(py_bin);
 		}
 	} else {
 		gchar* argv_exec[] = { const_cast<gchar*>(path.c_str()), nullptr };
-		g_spawn_async(workdir.empty() ? nullptr : workdir.c_str(), argv_exec, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr);
+		g_spawn_async(workdir.empty() ? nullptr : workdir.c_str(), argv_exec, nullptr, G_SPAWN_DEFAULT, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 	}
 }
 
@@ -5444,11 +5444,11 @@ void open_new_window_for_path(const std::string& target_dir) {
 	exe_path[len] = '\0';
 	if (target_dir == "computer:///") {
 		gchar* argv_dv[] = { exe_path, const_cast<gchar*>("-driveview"), nullptr };
-		g_spawn_async(nullptr, argv_dv, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr);
+		g_spawn_async(nullptr, argv_dv, nullptr, G_SPAWN_DEFAULT, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 		return;
 	}
 	gchar* argv_spawn[] = { exe_path, const_cast<gchar*>("-n"), const_cast<gchar*>(target_dir.c_str()), nullptr };
-	g_spawn_async(nullptr, argv_spawn, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr);
+	g_spawn_async(nullptr, argv_spawn, nullptr, G_SPAWN_DEFAULT, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 }
 
 void open_new_window(AppState* app) {
@@ -7544,6 +7544,7 @@ int main(int argc, char* argv[]) {
 	auto on_vol_changed = +[](GVolumeMonitor*, GObject*, gpointer d) {
 		invalidate_volume_root_cache();
 		auto* a = static_cast<AppState*>(d);
+		if (!a || !a->window) return;
 		refresh_sidebar(a);
 		rebuild_dir_tree(a);
 		TabContext* t = get_active_tab(a);
@@ -7565,6 +7566,7 @@ int main(int argc, char* argv[]) {
 		if (tmon) {
 			g_signal_connect(tmon, "changed", G_CALLBACK((+[](GFileMonitor*, GFile*, GFile*, GFileMonitorEvent, gpointer d) {
 				auto* a = static_cast<AppState*>(d);
+				if (!a || !a->window) return;
 				update_trash_sidebar_icon(a);
 				TabContext* tab = get_active_tab(a);
 				if (tab && tab->current_path == "trash:///") populate_trash_directory(a, tab);
@@ -8032,6 +8034,10 @@ int main(int argc, char* argv[]) {
 		}
 	}
 	gtk_main();
+	if (desk_mon_timer != 0) { g_source_remove(desk_mon_timer); desk_mon_timer = 0; }
+	if (desk_mon) { g_signal_handlers_disconnect_by_data(desk_mon, &desk_mon_timer); g_file_monitor_cancel(desk_mon); g_object_unref(desk_mon); desk_mon = nullptr; }
+	if (tmon) { g_signal_handlers_disconnect_by_data(tmon, &app); g_file_monitor_cancel(tmon); g_object_unref(tmon); tmon = nullptr; }
+	if (monitor) { g_signal_handlers_disconnect_by_data(monitor, &app); g_object_unref(monitor); monitor = nullptr; app.volume_monitor = nullptr; }
 	if (startup_idle_id != 0) g_source_remove(startup_idle_id);
 	destroy_desktop_panel();
 	app.search_engine.cancel();

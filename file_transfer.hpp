@@ -792,7 +792,10 @@ private:
 						} else if (sub_act == ConflictAction::RENAME) {
 							active_dst = make_unique_renamed_path(active_dst);
 						} else if (sub_act == ConflictAction::OVERWRITE) {
-							fs::remove_all(active_dst, ec);
+							if (sub_dst_st.type() == fs::file_type::directory) {
+								continue;
+							}
+							fs::remove(active_dst, ec);
 						}
 					}
 				}
@@ -919,12 +922,10 @@ private:
 				}
 
 				ec.clear();
-				fs::path backup_dir;
 				auto dst_type = fs::symlink_status(active_dst, ec).type();
 				if (!ec && dst_type == fs::file_type::directory) {
-					backup_dir = active_dst.parent_path() / (".tpp_bak_" + std::to_string(getpid()) + "_" + std::to_string(i));
-					fs::rename(active_dst, backup_dir, ec);
-					if (ec) { fs::remove(stage_dst, ec); break; }
+					fs::remove(stage_dst, ec);
+					continue;
 				}
 				ec.clear();
 				fs::rename(stage_dst, active_dst, ec);
@@ -936,12 +937,9 @@ private:
 				}
 				if (ec) {
 					ec.clear();
-					if (!backup_dir.empty()) fs::rename(backup_dir, active_dst, ec);
-					ec.clear();
 					fs::remove(stage_dst, ec);
 					continue;
 				}
-				if (!backup_dir.empty()) { ec.clear(); fs::remove_all(backup_dir, ec); }
 
 				auto src_perms = fs::symlink_status(item.src, ec).permissions();
 				if (!ec) fs::permissions(active_dst, src_perms, fs::perm_options::replace, ec);

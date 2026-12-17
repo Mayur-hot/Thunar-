@@ -91,8 +91,11 @@ struct Win7DesktopGrid {
 		fs::path p = grid_ini_path();
 		std::error_code ec;
 		fs::create_directories(p.parent_path(), ec);
-		std::ofstream out(p);
-		for (const auto& kv : merged) out << kv.second.first << "\t" << kv.second.second << "\t" << kv.first << "\n";
+		fs::path tmp = p.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+		if (std::ofstream out{tmp}) {
+			for (const auto& kv : merged) out << kv.second.first << "\t" << kv.second.second << "\t" << kv.first << "\n";
+			out.close(); fs::rename(tmp, p, ec); if (ec) fs::remove(tmp, ec);
+		}
 	}
 
 	void move_coord(const std::string& old_path, const std::string& new_path) {
@@ -112,8 +115,11 @@ struct Win7DesktopGrid {
 		fs::path p = grid_ini_path();
 		std::error_code ec;
 		fs::create_directories(p.parent_path(), ec);
-		std::ofstream out(p);
-		for (const auto& kv : merged) out << kv.second.first << "\t" << kv.second.second << "\t" << kv.first << "\n";
+		fs::path tmp = p.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+		if (std::ofstream out{tmp}) {
+			for (const auto& kv : merged) out << kv.second.first << "\t" << kv.second.second << "\t" << kv.first << "\n";
+			out.close(); fs::rename(tmp, p, ec); if (ec) fs::remove(tmp, ec);
+		}
 	}
 
 	void save_coords() const {

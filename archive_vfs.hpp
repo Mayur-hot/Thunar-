@@ -14,6 +14,9 @@
 #include <ctime>
 #include <mutex>
 #include <functional>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <fcntl.h>
 
 namespace fs = std::filesystem;
 
@@ -235,23 +238,35 @@ inline bool read_tar_entries(const std::string& arc_path, std::vector<ArchiveEnt
 }
 
 inline bool spawn_argv_capture(const std::vector<std::string>& args, std::vector<uint8_t>& out) {
-	std::vector<const gchar*> argv;
-	for (const auto& a : args) argv.push_back(a.c_str());
-	argv.push_back(nullptr);
-	GSubprocess* sp = g_subprocess_newv(argv.data(),
-		static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE), nullptr);
-	if (!sp) return false;
-	GBytes* bytes = nullptr;
-	gboolean ok = g_subprocess_communicate(sp, nullptr, nullptr, &bytes, nullptr, nullptr);
-	bool success = (ok && g_subprocess_get_successful(sp) && bytes != nullptr);
-	if (success) {
-		gsize sz = 0;
-		const auto* ptr = static_cast<const uint8_t*>(g_bytes_get_data(bytes, &sz));
-		out.assign(ptr, ptr + sz);
+	out.clear();
+	if (args.empty()) return false;
+	int pfd[2];
+	if (pipe2(pfd, O_CLOEXEC) != 0) return false;
+	pid_t pid = fork();
+	if (pid < 0) { close(pfd[0]); close(pfd[1]); return false; }
+	if (pid == 0) {
+		dup2(pfd[1], STDOUT_FILENO);
+		int devnull = open("/dev/null", O_RDWR);
+		if (devnull >= 0) { dup2(devnull, STDIN_FILENO); dup2(devnull, STDERR_FILENO); if (devnull > 2) close(devnull); }
+		close(pfd[0]); close(pfd[1]);
+		std::vector<char*> argv;
+		argv.reserve(args.size() + 1);
+		for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+		argv.push_back(nullptr);
+		execvp(argv[0], argv.data());
+		_exit(127);
 	}
-	if (bytes) g_bytes_unref(bytes);
-	g_object_unref(sp);
-	return success;
+	close(pfd[1]);
+	uint8_t buf[65536];
+	for (;;) {
+		ssize_t n = read(pfd[0], buf, sizeof(buf));
+		if (n > 0) out.insert(out.end(), buf, buf + n);
+		else if (n == 0 || errno != EINTR) break;
+	}
+	close(pfd[0]);
+	int status = 0;
+	while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+	return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
 inline void parse_7z_slt(const std::vector<uint8_t>& raw, std::vector<ArchiveEntry>& out) {
@@ -544,7 +559,7 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 		gchar* qs1 = g_shell_quote(sub.c_str()); gchar* qs2 = g_shell_quote(("./" + sub).c_str());
 		if (has_cli("dpkg-deb")) {
 			std::string flag = is_ctrl ? "--ctrl-tarfile " : "--fsys-tarfile ";
-			std::string cmd = std::string("dpkg-deb ") + flag + qa + " | tar -x -O " + qs1 + " 2>/dev/null || dpkg-deb " + flag + qa + " | tar -x -O " + qs2;
+			std::string cmd = std::string("dpkg-deb ") + flag + qa + " | tar -x -O -- " + qs1 + " 2>/dev/null || dpkg-deb " + flag + qa + " | tar -x -O -- " + qs2;
 			g_free(qa); g_free(qs1); g_free(qs2);
 			return spawn_argv_capture({"/bin/sh", "-c", cmd}, out_bytes);
 		}
@@ -562,13 +577,13 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 		}
 		if (member.empty()) { g_free(qa); g_free(qs1); g_free(qs2); return false; }
 		gchar* qm = g_shell_quote(member.c_str());
-		std::string cmd = std::string("ar p ") + qa + " " + qm + " | tar -x -O " + qs1 + " 2>/dev/null || ar p " + qa + " " + qm + " | tar -x -O " + qs2;
+		std::string cmd = std::string("ar p ") + qa + " " + qm + " | tar -x -O -- " + qs1 + " 2>/dev/null || ar p " + qa + " " + qm + " | tar -x -O -- " + qs2;
 		g_free(qa); g_free(qm); g_free(qs1); g_free(qs2);
 		return spawn_argv_capture({"/bin/sh", "-c", cmd}, out_bytes);
 	}
 	if (is_ext_tar_archive(low)) {
-		return has_cli("tar") && (spawn_argv_capture({"tar", "-xf", arc_path, "-O", inner_target}, out_bytes) ||
-		                          spawn_argv_capture({"tar", "-xf", arc_path, "-O", "./" + inner_target}, out_bytes));
+		return has_cli("tar") && (spawn_argv_capture({"tar", "-xf", arc_path, "-O", "--", inner_target}, out_bytes) ||
+		                          spawn_argv_capture({"tar", "-xf", arc_path, "-O", "--", "./" + inner_target}, out_bytes));
 	}
 	if (is_7z_cli_archive(low)) {
 		std::string pw = get_archive_password(arc_path); std::string pflag = "-p" + (pw.empty() ? "-" : pw);
@@ -577,8 +592,8 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 	if (str_ends(low, ".rar")) {
 		std::string pw = get_archive_password(arc_path); std::string pflag = "-p" + (pw.empty() ? "-" : pw);
 		if (has_cli("unrar") && spawn_argv_capture({"unrar", "p", "-inul", pflag, arc_path, inner_target}, out_bytes)) return true;
-		if (has_cli("rar") && spawn_argv_capture({"rar", "p", "-inul", arc_path, inner_target}, out_bytes)) return true;
-		if (has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", "-p-", arc_path, inner_target}, out_bytes)) return true;
+		if (has_cli("rar") && spawn_argv_capture({"rar", "p", "-inul", pflag, arc_path, inner_target}, out_bytes)) return true;
+		if (has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", pflag, arc_path, inner_target}, out_bytes)) return true;
 		return false;
 	}
 	if (str_ends(low, ".zip")) {
@@ -610,7 +625,9 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 				inflateEnd(&zs);
 				return (r == Z_STREAM_END && zs.total_out == e.size);
 			}
-			return false;
+			std::string pw = get_archive_password(arc_path);
+			std::string pflag = "-p" + (pw.empty() ? "-" : pw);
+			return has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", pflag, arc_path, inner_target}, out_bytes);
 		}
 	}
 	gzFile gz = gzopen(arc_path.c_str(), "rb");

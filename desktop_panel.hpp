@@ -17,6 +17,7 @@ struct DesktopPanelConfig {
 	bool clock_24h = false;
 	bool autohide = false;
 	bool show_date = false;
+	bool show_battery_pct = false;
 	bool win11_style = false;
 	std::string start_style = "icon"; // "icon_text", "icon", "text"
 	std::vector<std::string> quick_apps;
@@ -31,3 +32,4 @@ bool is_external_panel_running();
 void init_desktop_panel(AppState* app, const std::string& cli_panel_mode = "");
 void destroy_desktop_panel();
 void show_panel_preferences_dialog(AppState* app);
+void show_desktop_logout_dialog(GtkWindow* parent);

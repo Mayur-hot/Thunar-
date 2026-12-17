@@ -1,6 +1,12 @@
-## Thunar++ `v1.0.15`
+## Thunar++ `v1.0.16`
 
 ### ✨ What's New in `v1.0.16`
+* **KDE-Style Leave Session Dialog, Detached App Spawning & Panel Preferences (`desktop_panel.cpp`, `desktop_panel.hpp`, `context_menu.cpp`, `main.cpp`):**
+  * Added a 4-option KDE-style **Leave Session** confirmation dialog (**Log Out**, **Suspend**, **Restart**, **Shut Down**) with a 30-second countdown across the Start Menu, Power menu, and Desktop Computer icon.
+  * Launched Start Menu, Quick Launch, and file-manager apps in detached `setsid()` sessions so open windows stay running when Thunar++ exits.
+  * Updated **Panel Preferences** with a two-column layout (`Windows 7` / `Windows 11` styles, **Show battery percentage** toggle, and full plugin list), OSD volume notifications, solid non-blinking LCD clock colons, Quick Launch right-click menus (`Open New` / `Unpin`), one-time active Wi-Fi scan when disconnected, and `XDG_DATA_DIRS` + `Exec` Start Menu search.
+* **Window Manager Decoration Sync & POSIX Archive Stability (`desktop_props.hpp`, `archive_vfs.hpp`, `bulk_rename.hpp`):**
+  * Synced window border themes across `xfwm4`, MATE `Marco`, and `Openbox` (`rc.xml` + `openbox --reconfigure`) from **Desktop Properties -> Appearance**, replaced worker-thread `GSubprocess` calls with POSIX `pipe2`/`fork`/`execvp` for crash-free `.tar.xz` browsing, and added pre-rename disk conflict checks in **Bulk Rename**.
 * **LXAppearance-Style Appearance Tab in Desktop Properties (`desktop_props.hpp`, `win7_theme.hpp`):**
   * Added a 4th **Appearance** tab to **Desktop Properties** for switching **Window / Panel Theme** (`Windows 7 Aero Light/Dark` or `System Default`), **GTK3 Widget Theme**, **Icon Theme** (with live 4-icon preview), **Mouse Cursor Theme**, and **Prefer Dark Variant** with instant live updates and XFCE `xsettings` persistence.
 * **Built-In `nm-applet`-Style Wi-Fi & DNS Connection Manager (`desktop_panel.cpp`):**
@@ -83,7 +89,7 @@
 
 ## Build, Install & Run (CMake)
 
-    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.15)
+    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.16)
     cmake -B build && cmake --build build -j
 
     # Size-optimized LTO release build (-Os -flto=auto)
@@ -102,9 +108,9 @@
     sudo apt install ./build-deb/thunar-cpp_*.deb
 
     # Run File Manager, Drive View, or Desktop Mode
-    ./build/thunar_cpp_1.0.15
-    ./build/thunar_cpp_1.0.15 -driveview
-    ./build/thunar_cpp_1.0.15 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+    ./build/thunar_cpp_1.0.16
+    ./build/thunar_cpp_1.0.16 -driveview
+    ./build/thunar_cpp_1.0.16 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 
 ---
 
@@ -117,7 +123,7 @@
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-panel=<mode>` | Desktop panel mode (`auto`, `override`, or `off`) when running `-d` |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.0.15` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.0.16` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---

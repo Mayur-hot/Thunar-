@@ -25,11 +25,19 @@ namespace fs = std::filesystem;
 
 std::string to_lower(std::string s);
 void open_new_window_for_path(const std::string& target_dir);
+void show_desktop_osd(AppState* app, const std::string& msg);
+
+static void spawn_detached_cmd(const std::string& cmd) {
+	if (cmd.empty()) return;
+	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
+	g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH,
+	              +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
+}
 
 std::vector<PanelPluginItem> DesktopPanelConfig::default_plugins() {
 	return {
 		{"whisker", "Start Menu (Applications)", true},
-		{"places", "Places Menu", true},
+		{"places", "Places Menu", false},
 		{"quicklaunch", "Quick Launch Apps", true},
 		{"window_buttons", "Window Buttons", true},
 		{"separator", "Separator (Spacer)", true},
@@ -61,6 +69,7 @@ void DesktopPanelConfig::load() {
 		else if (line.rfind("clock_24h=", 0) == 0) clock_24h = (line.substr(10) == "1");
 		else if (line.rfind("autohide=", 0) == 0) autohide = (line.substr(9) == "1");
 		else if (line.rfind("show_date=", 0) == 0) show_date = (line.substr(10) == "1");
+		else if (line.rfind("show_battery_pct=", 0) == 0) show_battery_pct = (line.substr(17) == "1");
 		else if (line.rfind("win11_style=", 0) == 0) win11_style = (line.substr(12) == "1");
 		else if (line.rfind("start_style=", 0) == 0) { std::string ss = line.substr(12); if (ss == "icon_text" || ss == "icon" || ss == "text") start_style = ss; }
 		else if (line.rfind("quick_apps=", 0) == 0) { std::stringstream qs(line.substr(11)); std::string q; while (std::getline(qs, q, '|')) if (!q.empty()) { if (gchar* u = g_uri_unescape_string(q.c_str(), nullptr)) { quick_apps.emplace_back(u); g_free(u); } else quick_apps.push_back(q); } }
@@ -106,6 +115,7 @@ void DesktopPanelConfig::save() const {
 	out << "clock_24h=" << (clock_24h ? "1" : "0") << "\n";
 	out << "autohide=" << (autohide ? "1" : "0") << "\n";
 	out << "show_date=" << (show_date ? "1" : "0") << "\n";
+	out << "show_battery_pct=" << (show_battery_pct ? "1" : "0") << "\n";
 	out << "win11_style=" << (win11_style ? "1" : "0") << "\n";
 	out << "start_style=" << start_style << "\n";
 	out << "quick_apps="; for (size_t i=0;i<quick_apps.size();++i){ if(i) out<<"|"; gchar* e = g_uri_escape_string(quick_apps[i].c_str(), ";/", TRUE); out << (e ? e : quick_apps[i]); g_free(e); } out << "\n";
@@ -164,8 +174,19 @@ static std::vector<AppDesktopItem> load_installed_apps() {
 	static std::vector<AppDesktopItem> cache;
 	if (!cache.empty()) return cache;
 	const char* hm = std::getenv("HOME");
-	std::vector<fs::path> dirs = {"/usr/share/applications", "/usr/local/share/applications"};
-	if (hm) dirs.insert(dirs.begin(), fs::path(hm) / ".local/share/applications");
+	std::vector<fs::path> dirs;
+	if (hm) dirs.push_back(fs::path(hm) / ".local/share/applications");
+	dirs.push_back("/usr/share/applications");
+	dirs.push_back("/usr/local/share/applications");
+	if (const char* xdg_dirs = std::getenv("XDG_DATA_DIRS")) {
+		std::stringstream xs(xdg_dirs); std::string xd;
+		while (std::getline(xs, xd, ':')) if (!xd.empty()) dirs.push_back(fs::path(xd) / "applications");
+	}
+	auto trim_s = [](std::string s) {
+		size_t a = s.find_first_not_of(" \t\r\n");
+		if (a == std::string::npos) return std::string();
+		return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
+	};
 	std::unordered_set<std::string> seen;
 	std::error_code ec;
 	for (const auto& d : dirs) {
@@ -179,20 +200,23 @@ static std::vector<AppDesktopItem> load_installed_apps() {
 			std::string id = de.path().filename().string();
 			if (!seen.insert(id).second) continue;
 			std::ifstream in(de.path());
-			std::string line, name, exec, icon, comment, type;
+			std::string line, name, loc_name, exec, icon, comment, type;
 			bool in_entry = false, no_disp = false, hidden = false;
 			while (std::getline(in, line)) {
-				while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+				line = trim_s(line);
 				if (line.empty() || line[0] == '#') continue;
 				if (line[0] == '[') { in_entry = (line == "[Desktop Entry]"); continue; }
 				if (!in_entry) continue;
-				if (line.rfind("Name=", 0) == 0 && name.empty()) name = line.substr(5);
-				else if (line.rfind("Exec=", 0) == 0) exec = line.substr(5);
-				else if (line.rfind("Icon=", 0) == 0) icon = line.substr(5);
-				else if (line.rfind("Comment=", 0) == 0 && comment.empty()) comment = line.substr(8);
-				else if (line.rfind("Type=", 0) == 0) type = line.substr(5);
-				else if (line == "NoDisplay=true" || line == "Hidden=true") no_disp = hidden = true;
+				if (line.rfind("Name=", 0) == 0) name = trim_s(line.substr(5));
+				else if (line.rfind("Name[", 0) == 0 && loc_name.empty()) { if (size_t eq = line.find('='); eq != std::string::npos) loc_name = trim_s(line.substr(eq + 1)); }
+				else if (line.rfind("Exec=", 0) == 0) exec = trim_s(line.substr(5));
+				else if (line.rfind("Icon=", 0) == 0) icon = trim_s(line.substr(5));
+				else if (line.rfind("Comment=", 0) == 0 && comment.empty()) comment = trim_s(line.substr(8));
+				else if (line.rfind("Type=", 0) == 0) type = trim_s(line.substr(5));
+				else if (line.rfind("NoDisplay=", 0) == 0 && trim_s(line.substr(10)) == "true") no_disp = true;
+				else if (line.rfind("Hidden=", 0) == 0 && trim_s(line.substr(7)) == "true") hidden = true;
 			}
+			if (name.empty()) name = loc_name;
 			if (no_disp || hidden || type != "Application" || name.empty() || exec.empty()) continue;
 			std::string clean_exec;
 			for (size_t i = 0; i < exec.size(); ++i) {
@@ -228,6 +252,7 @@ struct PanelRuntime {
 	bool hidden_now = false;
 	guint hide_timer = 0;
 	guint tick_timer = 0;
+	int last_clock_min = -1;
 	GtkWidget* start_btn = nullptr;
 	GtkWidget* start_pop = nullptr;
 	bool super_armed = false;
@@ -495,7 +520,6 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 	if (data) { XFree(data); data = nullptr; }
 	if (XGetWindowProperty(dpy, root, a_list, 0, 256, False, XA_WINDOW, &actual, &fmt, &n, &after, &data) == Success && data) {
 		Window* wins = reinterpret_cast<Window*>(data);
-		std::string sig = std::to_string(active_w) + "|";
 		struct TaskEntry { Window w; std::string title; std::string wm_class; };
 		std::vector<TaskEntry> items;
 		for (unsigned long i = 0; i < n; ++i) {
@@ -535,7 +559,6 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 				}
 				XFree(cdata);
 			}
-			sig += std::to_string(w) + ":" + title + ";";
 			items.push_back({w, std::move(title), std::move(wcls)});
 		}
 		XFree(data);
@@ -581,7 +604,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 		GtkIconTheme* itheme = gtk_icon_theme_get_default();
 		for (const auto& kv : items) {
 			Window w = kv.w; const std::string& title = kv.title;
-			bool is_act = (w == active_w); (void)is_act;
+			bool is_act = (w == active_w);
 			GtkWidget* btn = gtk_button_new();
 			gtk_button_set_relief(GTK_BUTTON(btn), GTK_RELIEF_NONE);
 			GtkStyleContext* bsc = gtk_widget_get_style_context(btn);
@@ -984,11 +1007,77 @@ static void show_datetime_settings_dialog(GtkWindow* parent) {
 		}();
 		gchar* av[] = { const_cast<gchar*>("pkexec"), const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 		g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
-		g_timeout_add(400, +[](gpointer) -> gboolean { if (g_panel && g_panel->clock_lbl) gtk_widget_queue_draw(g_panel->clock_lbl); return G_SOURCE_REMOVE; }, nullptr);
+		g_timeout_add(400, +[](gpointer) -> gboolean { if (g_panel && g_panel->clock_lbl) { g_panel->last_clock_min = -1; gtk_widget_queue_draw(g_panel->clock_lbl); } return G_SOURCE_REMOVE; }, nullptr);
 	}
 	gtk_widget_destroy(dlg);
 }
 
+
+static std::string detect_session_logout_cmd() {
+	const char* xdg = std::getenv("XDG_CURRENT_DESKTOP");
+	const char* dsk = std::getenv("DESKTOP_SESSION");
+	std::string env = to_lower(std::string(xdg ? xdg : "") + " " + (dsk ? dsk : ""));
+	if (env.find("xfce") != std::string::npos) return "xfce4-session-logout --logout";
+	if (env.find("lxde") != std::string::npos) return "lxsession-logout";
+	if (env.find("openbox") != std::string::npos) return "openbox --exit";
+	if (env.find("fluxbox") != std::string::npos) return "fluxbox-remote exit || pkill -TERM -x fluxbox";
+	if (env.find("mate") != std::string::npos) return "mate-session-save --logout";
+	if (env.find("i3") != std::string::npos) return "i3-msg exit";
+	return "openbox --exit 2>/dev/null || xfce4-session-logout --logout 2>/dev/null || loginctl terminate-session \"$XDG_SESSION_ID\"";
+}
+
+static void show_kde_session_dialog(GtkWindow* parent, int default_resp = 1) {
+	GtkWidget* dlg = gtk_dialog_new_with_buttons("Leave Session", parent, GTK_DIALOG_MODAL,
+		"_Cancel", GTK_RESPONSE_CANCEL,
+		"_Log Out", 1,
+		"_Suspend", 2,
+		"_Restart", 3,
+		"_Shut Down", 4, nullptr);
+	gtk_window_set_position(GTK_WINDOW(dlg), GTK_WIN_POS_CENTER);
+	gtk_window_set_keep_above(GTK_WINDOW(dlg), TRUE);
+	if (GtkWidget* sd = gtk_dialog_get_widget_for_response(GTK_DIALOG(dlg), 4))
+		gtk_style_context_add_class(gtk_widget_get_style_context(sd), "destructive-action");
+	gtk_dialog_set_default_response(GTK_DIALOG(dlg), default_resp);
+
+	GtkWidget* hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+	gtk_container_set_border_width(GTK_CONTAINER(hb), 16);
+	GtkWidget* ico = gtk_image_new_from_icon_name("system-log-out", GTK_ICON_SIZE_DIALOG);
+	gtk_image_set_pixel_size(GTK_IMAGE(ico), 48);
+	GtkWidget* vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+	GtkWidget* title = gtk_label_new(nullptr);
+	gtk_label_set_markup(GTK_LABEL(title), "<span size='large' weight='bold'>End Current Session?</span>");
+	gtk_widget_set_halign(title, GTK_ALIGN_START);
+	GtkWidget* sub = gtk_label_new("All open windows and unsaved work in this X11 session will be closed.");
+	gtk_label_set_line_wrap(GTK_LABEL(sub), TRUE);
+	gtk_widget_set_halign(sub, GTK_ALIGN_START);
+	gtk_box_pack_start(GTK_BOX(vb), title, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(vb), sub, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(hb), ico, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(hb), vb, TRUE, TRUE, 0);
+	const char* act_verb = (default_resp == 2) ? "Suspending" : (default_resp == 3) ? "Restarting" : (default_resp == 4) ? "Shutting down" : "Logging out";
+	GtkWidget* cd_lbl = gtk_label_new((std::string(act_verb) + " automatically in 30 seconds...").c_str());
+	gtk_widget_set_halign(cd_lbl, GTK_ALIGN_START);
+	gtk_box_pack_start(GTK_BOX(vb), cd_lbl, FALSE, FALSE, 4);
+	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), hb, TRUE, TRUE, 0);
+	gtk_widget_show_all(dlg);
+
+	struct CdCtx { GtkDialog* d; GtkLabel* l; const char* verb; int left; int def_resp; };
+	CdCtx cd{GTK_DIALOG(dlg), GTK_LABEL(cd_lbl), act_verb, 30, default_resp};
+	guint cd_tid = g_timeout_add_seconds(1, +[](gpointer p) -> gboolean {
+		auto* c = static_cast<CdCtx*>(p);
+		if (--c->left <= 0) { gtk_dialog_response(c->d, c->def_resp); return G_SOURCE_REMOVE; }
+		gtk_label_set_text(c->l, (std::string(c->verb) + " automatically in " + std::to_string(c->left) + " seconds...").c_str());
+		return G_SOURCE_CONTINUE;
+	}, &cd);
+
+	gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
+	if (cd_tid) g_source_remove(cd_tid);
+	gtk_widget_destroy(dlg);
+	if (resp == 1) spawn_detached_cmd(detect_session_logout_cmd());
+	else if (resp == 2) spawn_detached_cmd("systemctl suspend");
+	else if (resp == 3) spawn_detached_cmd("systemctl reboot");
+	else if (resp == 4) spawn_detached_cmd("systemctl poweroff");
+}
 
 static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	GtkWidget* vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
@@ -1062,16 +1151,8 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	gtk_button_set_relief(GTK_BUTTON(lo_btn), GTK_RELIEF_NONE);
 	g_signal_connect(lo_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		gtk_widget_hide(GTK_WIDGET(d));
-		const char* xdg = std::getenv("XDG_CURRENT_DESKTOP");
-		const char* dsk = std::getenv("DESKTOP_SESSION");
-		std::string env = to_lower(std::string(xdg ? xdg : "") + " " + (dsk ? dsk : ""));
-		const char* cmd = (env.find("xfce") != std::string::npos) ? "xfce4-session-logout --logout"
-			: (env.find("lxde") != std::string::npos) ? "lxsession-logout"
-			: (env.find("openbox") != std::string::npos) ? "openbox --exit"
-			: (env.find("fluxbox") != std::string::npos) ? "fluxbox-remote exit || pkill -TERM -x fluxbox"
-			: "xfce4-session-logout --logout 2>/dev/null || openbox --exit 2>/dev/null || fluxbox-remote exit 2>/dev/null || loginctl terminate-session \"$XDG_SESSION_ID\"";
-		gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd), nullptr };
-		g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+		g_active_panel_popup = nullptr;
+		show_kde_session_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr, 1);
 	})), pop);
 	gtk_box_pack_end(GTK_BOX(places_box), lo_btn, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(places_box), pref_btn, FALSE, FALSE, 0);
@@ -1080,6 +1161,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	gtk_box_pack_start(GTK_BOX(vbox), search, FALSE, FALSE, 0);
 
 	auto fill_apps = [app_list](const std::string& q_raw) {
+		if (!GTK_IS_LIST_BOX(app_list)) return;
 		GList* ch = gtk_container_get_children(GTK_CONTAINER(app_list));
 		for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
 		g_list_free(ch);
@@ -1087,7 +1169,9 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 		GtkListBoxRow* only_row = nullptr;
 		int match_cnt = 0;
 		for (const auto& item : load_installed_apps()) {
-			if (!q.empty() && to_lower(item.name).find(q) == std::string::npos && to_lower(item.comment).find(q) == std::string::npos) continue;
+			if (!q.empty() && to_lower(item.name).find(q) == std::string::npos &&
+			    to_lower(item.comment).find(q) == std::string::npos &&
+			    to_lower(item.exec).find(q) == std::string::npos) continue;
 			GtkWidget* row = gtk_list_box_row_new();
 			only_row = GTK_LIST_BOX_ROW(row);
 			++match_cnt;
@@ -1134,10 +1218,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	g_signal_connect(app_list, "row-activated", G_CALLBACK((+[](GtkListBox*, GtkListBoxRow* r, gpointer d) {
 		const char* cmd = static_cast<const char*>(g_object_get_data(G_OBJECT(r), "exec_cmd"));
 		gtk_widget_hide(GTK_WIDGET(d));
-		if (cmd && *cmd) {
-			gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd), nullptr };
-			g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
-		}
+		if (cmd && *cmd) spawn_detached_cmd(cmd);
 	})), pop);
 	g_signal_connect(search, "activate", G_CALLBACK((+[](GtkEntry*, gpointer d) {
 		GtkListBox* lb = GTK_LIST_BOX(d);
@@ -1157,7 +1238,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 static std::atomic<int> g_cached_vol_pct{50};
 static std::atomic<bool> g_cached_vol_muted{false};
 static std::atomic<guint64> g_vol_cache_ts{0};
-static void update_volume_button(PanelRuntime* pr);
+static void update_volume_button(PanelRuntime* pr, bool notify_osd = false);
 
 static int query_volume_percent(bool* out_muted = nullptr) {
 	if (out_muted) *out_muted = g_cached_vol_muted.load();
@@ -1202,15 +1283,20 @@ static void toggle_volume_mute() {
 	g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
 }
 
-static void update_volume_button(PanelRuntime* pr) {
+static void update_volume_button(PanelRuntime* pr, bool notify_osd) {
 	if (!pr || !pr->vol_btn) return;
 	bool muted = false;
 	int pct = query_volume_percent(&muted);
 	const char* ico = muted || pct == 0 ? "audio-volume-muted-symbolic"
 		: (pct < 35 ? "audio-volume-low-symbolic" : (pct < 70 ? "audio-volume-medium-symbolic" : "audio-volume-high-symbolic"));
-	gtk_button_set_image(GTK_BUTTON(pr->vol_btn), gtk_image_new_from_icon_name(ico, GTK_ICON_SIZE_MENU));
+	const char* prev = static_cast<const char*>(g_object_get_data(G_OBJECT(pr->vol_btn), "last_ico"));
+	if (g_strcmp0(prev, ico) != 0) {
+		g_object_set_data(G_OBJECT(pr->vol_btn), "last_ico", const_cast<char*>(ico));
+		gtk_button_set_image(GTK_BUTTON(pr->vol_btn), gtk_image_new_from_icon_name(ico, GTK_ICON_SIZE_MENU));
+	}
 	std::string tip = muted ? "Volume: Muted" : ("Volume: " + std::to_string(pct) + "%");
 	gtk_widget_set_tooltip_text(pr->vol_btn, tip.c_str());
+	if (notify_osd && pr->app) show_desktop_osd(pr->app, tip);
 }
 
 static void update_sysmon_label(PanelRuntime* pr) {
@@ -1377,15 +1463,19 @@ static void update_battery_button(PanelRuntime* pr) {
 		std::string st;
 		if (std::getline(sf, st) && st.find("Charging") != std::string::npos) charging = true;
 	}
+	gtk_button_set_always_show_image(GTK_BUTTON(pr->bat_btn), TRUE);
 	if (cap < 0) {
 		gtk_button_set_image(GTK_BUTTON(pr->bat_btn), gtk_image_new_from_icon_name("ac-adapter-symbolic", GTK_ICON_SIZE_MENU));
+		gtk_button_set_label(GTK_BUTTON(pr->bat_btn), pr->cfg.show_battery_pct ? "AC" : "");
 		gtk_widget_set_tooltip_text(pr->bat_btn, "Power: AC / Desktop");
 		return;
 	}
 	const char* ico = charging ? "battery-full-charging-symbolic"
 		: (cap >= 80 ? "battery-full-symbolic" : (cap >= 40 ? "battery-good-symbolic" : (cap >= 15 ? "battery-low-symbolic" : "battery-caution-symbolic")));
 	gtk_button_set_image(GTK_BUTTON(pr->bat_btn), gtk_image_new_from_icon_name(ico, GTK_ICON_SIZE_MENU));
-	std::string tip = "Battery: " + std::to_string(cap) + "%" + (charging ? " (Charging)" : "");
+	std::string pct_s = std::to_string(cap) + "%";
+	gtk_button_set_label(GTK_BUTTON(pr->bat_btn), pr->cfg.show_battery_pct ? pct_s.c_str() : "");
+	std::string tip = "Battery: " + pct_s + (charging ? " (Charging)" : "");
 	gtk_widget_set_tooltip_text(pr->bat_btn, tip.c_str());
 }
 
@@ -1421,10 +1511,34 @@ static void configure_tray_socket(GtkWidget* sock, int tsz) {
 		XFlush(dpy);
 		gdk_x11_display_error_trap_pop_ignored(gd);
 	};
+	auto on_tray_alloc = +[](GtkWidget* w, GdkRectangle*, gpointer) {
+		GdkDisplay* gd = gdk_display_get_default();
+		if (!gd || !GDK_IS_X11_DISPLAY(gd)) return;
+		GdkWindow* gw = gtk_widget_get_window(w);
+		GtkWidget* top = gtk_widget_get_toplevel(w);
+		if (!gw || !GDK_IS_X11_WINDOW(gw) || !top) return;
+		int sw = std::max(1, gtk_widget_get_allocated_width(w));
+		int sh = std::max(1, gtk_widget_get_allocated_height(w));
+		int th = std::max(sh, gtk_widget_get_allocated_height(top));
+		int wx = 0, wy = 0;
+		gtk_widget_translate_coordinates(w, top, 0, 0, &wx, &wy);
+		gdk_x11_display_error_trap_push(gd);
+		Display* dpy = gdk_x11_display_get_xdisplay(gd);
+		Window xw = GDK_WINDOW_XID(gw);
+		Pixmap pm = XCreatePixmap(dpy, xw, sw, sh, DefaultDepth(dpy, DefaultScreen(dpy)));
+		cairo_surface_t* surf = cairo_xlib_surface_create(dpy, pm, DefaultVisual(dpy, DefaultScreen(dpy)), sw, sh);
+		cairo_t* cr = cairo_create(surf);
+		gtk_render_background(gtk_widget_get_style_context(top), cr, -wx, -wy, std::max(sw, gtk_widget_get_allocated_width(top)), th);
+		cairo_destroy(cr);
+		cairo_surface_destroy(surf);
+		XSetWindowBackgroundPixmap(dpy, xw, pm);
+		XFreePixmap(dpy, pm);
+		XClearArea(dpy, xw, 0, 0, 0, 0, True);
+		XFlush(dpy);
+		gdk_x11_display_error_trap_pop_ignored(gd);
+	};
 	g_signal_connect(sock, "realize", G_CALLBACK(sync_tray_bg), nullptr);
-	g_signal_connect(sock, "size-allocate", G_CALLBACK((+[](GtkWidget* w, GdkRectangle*, gpointer d) {
-		reinterpret_cast<void(*)(GtkWidget*, gpointer)>(d)(w, nullptr);
-	})), reinterpret_cast<gpointer>(+sync_tray_bg));
+	g_signal_connect(sock, "size-allocate", G_CALLBACK(on_tray_alloc), nullptr);
 	g_signal_connect(sock, "style-updated", G_CALLBACK(sync_tray_bg), nullptr);
 	g_signal_connect(sock, "plug-removed", G_CALLBACK((+[](GtkSocket* w, gpointer) -> gboolean {
 		g_idle_add(+[](gpointer ptr) -> gboolean {
@@ -1630,11 +1744,14 @@ void show_panel_preferences_dialog(AppState* app) {
 	gtk_window_set_title(GTK_WINDOW(dlg), "Panel Preferences");
 	if (par) gtk_window_set_transient_for(GTK_WINDOW(dlg), par);
 	gtk_window_set_modal(GTK_WINDOW(dlg), TRUE);
-	gtk_window_set_default_size(GTK_WINDOW(dlg), 420, 420);
+	gtk_window_set_default_size(GTK_WINDOW(dlg), 560, 420);
 	GtkWidget* vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
 	gtk_container_set_border_width(GTK_CONTAINER(vbox), 12);
+	GtkWidget* cols_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
+	gtk_box_pack_start(GTK_BOX(vbox), cols_hbox, TRUE, TRUE, 0);
 
 	GtkWidget* grid = gtk_grid_new();
+	gtk_widget_set_valign(grid, GTK_ALIGN_START);
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
 
@@ -1674,7 +1791,6 @@ void show_panel_preferences_dialog(AppState* app) {
 		p->cfg.save();
 		apply_panel_geometry(p);
 	})), pr);
-	gtk_grid_attach(GTK_GRID(grid), ah_chk, 0, 3, 2, 1);
 	GtkWidget* dt_chk = gtk_check_button_new_with_label("Show date on clock");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dt_chk), pr->cfg.show_date);
 	g_signal_connect(dt_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
@@ -1683,18 +1799,17 @@ void show_panel_preferences_dialog(AppState* app) {
 		p->cfg.save();
 		rebuild_panel_widgets(p);
 	})), pr);
-	gtk_grid_attach(GTK_GRID(grid), dt_chk, 0, 4, 2, 1);
 	GtkWidget* sty_cb = gtk_combo_box_text_new();
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sty_cb), "Windows 7 (Classic Left)");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sty_cb), "Windows 11 (Centered Taskbar & Start)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sty_cb), "Windows 7");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sty_cb), "Windows 11");
 	gtk_combo_box_set_active(GTK_COMBO_BOX(sty_cb), pr->cfg.win11_style ? 1 : 0);
 	g_signal_connect(sty_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* p = static_cast<PanelRuntime*>(d);
 		p->cfg.win11_style = (gtk_combo_box_get_active(cb) == 1);
 		p->cfg.save(); rebuild_panel_widgets(p);
 	})), pr);
-	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Panel Style:"), 0, 5, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), sty_cb, 1, 5, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Panel Style:"), 0, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), sty_cb, 1, 3, 1, 1);
 	GtkWidget* sbtn_cb = gtk_combo_box_text_new();
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sbtn_cb), "Icon + Text");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sbtn_cb), "Icon Only");
@@ -1707,9 +1822,21 @@ void show_panel_preferences_dialog(AppState* app) {
 		p->cfg.start_style = (idx == 1) ? "icon" : (idx == 2) ? "text" : "icon_text";
 		p->cfg.save(); rebuild_panel_widgets(p);
 	})), pr);
-	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Start Button:"), 0, 6, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), sbtn_cb, 1, 6, 1, 1);
-	gtk_box_pack_start(GTK_BOX(vbox), grid, FALSE, FALSE, 0);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Start Button:"), 0, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), sbtn_cb, 1, 4, 1, 1);
+	GtkWidget* bp_chk = gtk_check_button_new_with_label("Show battery percentage");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bp_chk), pr->cfg.show_battery_pct);
+	g_signal_connect(bp_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* p = static_cast<PanelRuntime*>(d);
+		p->cfg.show_battery_pct = gtk_toggle_button_get_active(b);
+		p->cfg.save();
+		update_battery_button(p);
+	})), pr);
+	gtk_grid_attach(GTK_GRID(grid), ah_chk, 0, 5, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), dt_chk, 0, 6, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), bp_chk, 0, 7, 2, 1);
+	gtk_box_pack_start(GTK_BOX(cols_hbox), grid, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(cols_hbox), gtk_separator_new(GTK_ORIENTATION_VERTICAL), FALSE, FALSE, 0);
 
 	GtkListStore* st = gtk_list_store_new(3, G_TYPE_BOOLEAN, G_TYPE_STRING, G_TYPE_STRING);
 	for (const auto& it : pr->cfg.plugins) {
@@ -1802,7 +1929,7 @@ void show_panel_preferences_dialog(AppState* app) {
 	gtk_box_pack_start(GTK_BOX(ord_row), up_b, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(ord_row), dn_b, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(ord_row), close_b, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(vbox), sc, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(cols_hbox), sc, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox), ord_row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), vbox, TRUE, TRUE, 0);
 	gtk_widget_show_all(dlg);
@@ -1844,7 +1971,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 		gtk_style_context_add_class(wsc, "w11-panel");
 		if (!vert) gtk_box_pack_start(GTK_BOX(pr->box), gtk_label_new(""), TRUE, TRUE, 0);
 	} else gtk_style_context_remove_class(wsc, "w11-panel");
-	pr->start_btn = nullptr; pr->start_pop = nullptr; pr->task_box = nullptr; pr->tray_box = nullptr; pr->clock_lbl = nullptr; pr->vol_btn = nullptr; pr->bat_btn = nullptr; pr->net_btn = nullptr; pr->ws_box = nullptr; pr->sysmon_lbl = nullptr; pr->last_task_sig.clear();
+	pr->last_clock_min = -1; pr->start_btn = nullptr; pr->start_pop = nullptr; pr->task_box = nullptr; pr->tray_box = nullptr; pr->clock_lbl = nullptr; pr->vol_btn = nullptr; pr->bat_btn = nullptr; pr->net_btn = nullptr; pr->ws_box = nullptr; pr->sysmon_lbl = nullptr; pr->last_task_sig.clear();
 
 	for (const auto& item : pr->cfg.plugins) {
 		if (!item.enabled) continue;
@@ -1901,7 +2028,8 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				const char* iname = qicon.empty() ? "application-x-executable" : qicon.c_str();
 				GtkWidget* im = gtk_image_new_from_icon_name(iname, GTK_ICON_SIZE_MENU);
 				gtk_image_set_pixel_size(GTK_IMAGE(im), 18); gtk_container_add(GTK_CONTAINER(b), im);
-				gtk_widget_set_tooltip_text(b, (qname + " (Drag to reorder • Right-click to unpin)").c_str());
+				gtk_widget_set_tooltip_text(b, (qname + " (Middle-click: New window • Right-click: Options)").c_str());
+				g_object_set_data_full(G_OBJECT(b), "qname", g_strdup(qname.c_str()), g_free);
 				g_object_set_data_full(G_OBJECT(b), "qcmd", g_strdup(qcmd.c_str()), g_free);
 				g_object_set_data_full(G_OBJECT(b), "qspec", g_strdup(qa.c_str()), g_free);
 				gtk_drag_source_set(b, GDK_BUTTON1_MASK, ql_dnd, 1, GDK_ACTION_MOVE);
@@ -1946,11 +2074,32 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				})), nullptr);
 				gtk_widget_add_events(b, GDK_BUTTON_PRESS_MASK);
 				g_signal_connect(b, "button-press-event", G_CALLBACK((+[](GtkWidget* btn, GdkEventButton* ev, gpointer) -> gboolean {
+					if (ev->type == GDK_BUTTON_PRESS && ev->button == 2) {
+						gtk_button_clicked(GTK_BUTTON(btn));
+						return TRUE;
+					}
 					if (ev->type == GDK_BUTTON_PRESS && ev->button == 3 && g_panel) {
+						const char* qn = static_cast<const char*>(g_object_get_data(G_OBJECT(btn), "qname"));
 						const char* qs = static_cast<const char*>(g_object_get_data(G_OBJECT(btn), "qspec"));
-						auto& qa = g_panel->cfg.quick_apps;
-						auto it = qs ? std::find(qa.begin(), qa.end(), qs) : qa.end();
-						if (it != qa.end()) { qa.erase(it); g_panel->cfg.save(); close_active_panel_popup(); g_idle_add(+[](gpointer) -> gboolean { if (g_panel) rebuild_panel_widgets(g_panel); return G_SOURCE_REMOVE; }, nullptr); return TRUE; }
+						GtkWidget* m = gtk_menu_new(); g_object_ref_sink(m);
+						g_signal_connect(m, "deactivate", G_CALLBACK((+[](GtkMenuShell* ms, gpointer) { g_idle_add(+[](gpointer x)->gboolean{ g_object_unref(x); return G_SOURCE_REMOVE; }, ms); })), nullptr);
+						std::string open_lbl = std::string("Open New ") + (qn && *qn ? qn : "Window");
+						GtkWidget* oit = gtk_menu_item_new_with_label(open_lbl.c_str());
+						g_signal_connect_swapped(oit, "activate", G_CALLBACK(gtk_button_clicked), btn);
+						gtk_menu_shell_append(GTK_MENU_SHELL(m), oit);
+						gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
+						GtkWidget* uit = gtk_menu_item_new_with_label("Unpin from Panel");
+						auto* sp_copy = new std::string(qs ? qs : "");
+						g_signal_connect_data(uit, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
+							std::string sp = *static_cast<std::string*>(p);
+							if (!g_panel) return;
+							auto& qa = g_panel->cfg.quick_apps;
+							auto it = std::find(qa.begin(), qa.end(), sp);
+							if (it != qa.end()) { qa.erase(it); g_panel->cfg.save(); close_active_panel_popup(); g_idle_add(+[](gpointer)->gboolean{ if(g_panel) rebuild_panel_widgets(g_panel); return G_SOURCE_REMOVE; }, nullptr); }
+						})), sp_copy, [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
+						gtk_menu_shell_append(GTK_MENU_SHELL(m), uit);
+						gtk_widget_show_all(m); gtk_menu_popup_at_pointer(GTK_MENU(m), reinterpret_cast<GdkEvent*>(ev));
+						return TRUE;
 					}
 					return FALSE;
 				})), nullptr);
@@ -1963,17 +2112,13 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 						ssize_t len = readlink("/proc/self/exe", self_exe, sizeof(self_exe) - 1);
 						if (len > 0) { self_exe[len] = '\0'; cmd = std::string("\"") + self_exe + "\""; }
 					}
-					gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
-					g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+					spawn_detached_cmd(cmd);
 				})), nullptr);
 				gtk_box_pack_start(GTK_BOX(qb), b, FALSE, FALSE, 0);
 			}
 			gtk_box_pack_start(GTK_BOX(pr->box), qb, FALSE, FALSE, 2);
 		} else if (item.id == "show_desktop") {
 			GtkWidget* b = gtk_button_new();
-			GtkWidget* strip = gtk_drawing_area_new();
-			gtk_widget_set_size_request(strip, vert ? -1 : 4, vert ? 4 : -1);
-			gtk_container_add(GTK_CONTAINER(b), strip);
 			gtk_widget_set_size_request(b, vert ? -1 : 4, vert ? 4 : -1);
 			gtk_style_context_add_class(gtk_widget_get_style_context(b), "tpp-show-desk");
 			gtk_widget_set_tooltip_text(b, "Show Desktop");
@@ -2100,6 +2245,19 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			g_object_set_data_full(G_OBJECT(pr->net_btn), "npop", npop, reinterpret_cast<GDestroyNotify>(gtk_widget_destroy));
 			g_object_set_data(G_OBJECT(npop), "wf_sw", wf_sw); g_object_set_data(G_OBJECT(npop), "net_list", net_list);
 			auto trigger_wifi_scan = +[](GtkWidget* pop_w, bool rescan) {
+				if (rescan) {
+					if (GtkWidget* lb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(pop_w), "net_list"))) {
+						GList* ch = gtk_container_get_children(GTK_CONTAINER(lb));
+						for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
+						g_list_free(ch);
+						GtkWidget* srow = gtk_list_box_row_new();
+						GtkWidget* slbl = gtk_label_new("Scanning for Wi-Fi networks...");
+						gtk_widget_set_margin_top(slbl, 8); gtk_widget_set_margin_bottom(slbl, 8);
+						gtk_container_add(GTK_CONTAINER(srow), slbl);
+						gtk_list_box_insert(GTK_LIST_BOX(lb), srow, -1);
+						gtk_widget_show_all(lb);
+					}
+				}
 				GtkWidget* pop = GTK_WIDGET(g_object_ref(pop_w));
 				std::thread([pop, rescan]() {
 					gchar *ro = nullptr, *wo = nullptr, *so = nullptr;
@@ -2193,7 +2351,8 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			g_object_set_data(G_OBJECT(npop), "scan_fn", reinterpret_cast<gpointer>(+trigger_wifi_scan));
 			g_signal_connect(pr->net_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
 				auto* fn = reinterpret_cast<void(*)(GtkWidget*, bool)>(g_object_get_data(G_OBJECT(d), "scan_fn"));
-				if (fn) fn(GTK_WIDGET(d), false);
+				bool not_connected = (g_net_state.load() == 0);
+				if (fn) fn(GTK_WIDGET(d), not_connected);
 				toggle_panel_popup_window(GTK_WIDGET(b), GTK_WIDGET(d));
 			})), npop);
 			gtk_box_pack_start(GTK_BOX(pr->box), pr->net_btn, FALSE, FALSE, 0);
@@ -2212,12 +2371,12 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_range_set_value(GTK_RANGE(sc), query_volume_percent());
 			g_signal_connect(sc, "value-changed", G_CALLBACK((+[](GtkRange* r, gpointer d) {
 				set_volume_percent(static_cast<int>(gtk_range_get_value(r)));
-				update_volume_button(static_cast<PanelRuntime*>(d));
+				update_volume_button(static_cast<PanelRuntime*>(d), true);
 			})), pr);
 			GtkWidget* mbtn = gtk_button_new_with_label("Mute / Unmute");
 			g_signal_connect(mbtn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 				toggle_volume_mute();
-				update_volume_button(static_cast<PanelRuntime*>(d));
+				update_volume_button(static_cast<PanelRuntime*>(d), true);
 			})), pr);
 			gtk_box_pack_start(GTK_BOX(vb), sc, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(vb), mbtn, FALSE, FALSE, 0);
@@ -2227,7 +2386,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			g_signal_connect(pr->vol_btn, "button-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventButton* ev, gpointer d) -> gboolean {
 				if (ev->type == GDK_BUTTON_PRESS && ev->button == 2) {
 					toggle_volume_mute();
-					update_volume_button(static_cast<PanelRuntime*>(d));
+					update_volume_button(static_cast<PanelRuntime*>(d), true);
 					return TRUE;
 				}
 				return FALSE;
@@ -2245,7 +2404,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				int cur = query_volume_percent();
 				int delta = (ev->direction == GDK_SCROLL_UP || (ev->direction == GDK_SCROLL_SMOOTH && ev->delta_y < 0)) ? 5
 				          : (ev->direction == GDK_SCROLL_DOWN || (ev->direction == GDK_SCROLL_SMOOTH && ev->delta_y > 0)) ? -5 : 0;
-				if (delta != 0) { set_volume_percent(cur + delta); update_volume_button(static_cast<PanelRuntime*>(d)); return TRUE; }
+				if (delta != 0) { set_volume_percent(cur + delta); update_volume_button(static_cast<PanelRuntime*>(d), true); return TRUE; }
 				return FALSE;
 			})), pr);
 			update_volume_button(pr);
@@ -2256,8 +2415,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			pr->sysmon_lbl = gtk_label_new("CPU 0%  RAM 0%");
 			gtk_container_add(GTK_CONTAINER(sb), pr->sysmon_lbl);
 			g_signal_connect(sb, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
-				gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>("xfce4-taskmanager 2>/dev/null || mate-system-monitor 2>/dev/null || x-terminal-emulator -e top &"), nullptr };
-				g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+				spawn_detached_cmd("xfce4-taskmanager 2>/dev/null || mate-system-monitor 2>/dev/null || x-terminal-emulator -e top");
 			})), nullptr);
 			update_sysmon_label(pr);
 			gtk_box_pack_start(GTK_BOX(pr->box), sb, FALSE, FALSE, 2);
@@ -2289,7 +2447,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tp_chk), TRUE);
 			g_signal_connect(tp_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer) {
 				bool on = gtk_toggle_button_get_active(b);
-				std::string v = on ? "1" : "0", bstr = on ? "true" : "false", gstr = on ? "enabled" : "disabled";
+				std::string v = on ? "1" : "0", gstr = on ? "enabled" : "disabled";
 				std::string cmd = "for id in $(xinput list --id-only 2>/dev/null); do xinput list-props $id 2>/dev/null | grep -qiE 'Touchpad|Synaptics|ELAN|FocalTech' && xinput set-prop $id 'Device Enabled' " + v + " 2>/dev/null; done; "
 				                  "xfconf-query -c pointers -p /SynPS2_Synaptics_TouchPad/Properties/Device_Enabled -s " + v + " 2>/dev/null || true; "
 				                  "gsettings set org.gnome.desktop.peripherals.touchpad send-events " + gstr + " 2>/dev/null || true";
@@ -2298,30 +2456,22 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			})), nullptr);
 			gtk_box_pack_start(GTK_BOX(pvb), tp_chk, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(pvb), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
-			auto add_pwr = [&](const char* lbl, const char* cmd) {
+			auto add_pwr = [&](const char* lbl, int resp_id) {
 				GtkWidget* b = gtk_button_new_with_label(lbl);
 				gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
-				g_object_set_data_full(G_OBJECT(b), "pcmd", g_strdup(cmd), g_free);
+				g_object_set_data(G_OBJECT(b), "resp_id", GINT_TO_POINTER(resp_id));
 				g_signal_connect(b, "clicked", G_CALLBACK((+[](GtkButton* btn, gpointer) {
 					close_active_panel_popup();
-					const char* c = static_cast<const char*>(g_object_get_data(G_OBJECT(btn), "pcmd"));
-					if (c) { gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(c), nullptr }; g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr); }
+					int rid = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(btn), "resp_id"));
+					show_kde_session_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr, rid);
 				})), nullptr);
 				gtk_box_pack_start(GTK_BOX(pvb), b, FALSE, FALSE, 0);
 			};
-			const char* xdg = std::getenv("XDG_CURRENT_DESKTOP");
-			const char* dsk = std::getenv("DESKTOP_SESSION");
-			std::string env = to_lower(std::string(xdg ? xdg : "") + " " + (dsk ? dsk : ""));
-			const char* lo_cmd = (env.find("xfce") != std::string::npos) ? "xfce4-session-logout --logout"
-				: (env.find("lxde") != std::string::npos) ? "lxsession-logout"
-				: (env.find("openbox") != std::string::npos) ? "openbox --exit"
-				: (env.find("fluxbox") != std::string::npos) ? "fluxbox-remote exit || pkill -TERM -x fluxbox"
-				: "xfce4-session-logout --logout 2>/dev/null || openbox --exit 2>/dev/null || fluxbox-remote exit 2>/dev/null || loginctl terminate-session \"$XDG_SESSION_ID\"";
-			add_pwr("Log Out", lo_cmd);
+			add_pwr("Log Out...", 1);
 			gtk_box_pack_start(GTK_BOX(pvb), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
-			add_pwr("Suspend", "systemctl suspend");
-			add_pwr("Restart", "systemctl reboot");
-			add_pwr("Shut Down", "systemctl poweroff");
+			add_pwr("Suspend...", 2);
+			add_pwr("Restart...", 3);
+			add_pwr("Shut Down...", 4);
 			GtkWidget* bpop = make_panel_popup_window(pvb);
 			g_object_set_data_full(G_OBJECT(pr->bat_btn), "bpop", bpop, reinterpret_cast<GDestroyNotify>(gtk_widget_destroy));
 			g_object_set_data(G_OBJECT(bpop), "br_scale", br_sc);
@@ -2397,7 +2547,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					double x = ox;
 					draw_dig(x, oy, dw, dh, d[0], !is24 && d[0] == 0); x += dw + gap;
 					draw_dig(x, oy, dw, dh, d[1], false); x += dw + gap * 1.1;
-					cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, (tb.tm_sec % 2 == 0) ? 0.95 : 0.30);
+					cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, 0.95);
 					cairo_arc(cr, x + 1.0, oy + dh * 0.32, std::max(1.4, dh * 0.075), 0, 6.283);
 					cairo_arc(cr, x + 1.0, oy + dh * 0.68, std::max(1.4, dh * 0.075), 0, 6.283); cairo_fill(cr);
 					x += gap * 1.4;
@@ -2564,7 +2714,8 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode) {
 	auto tick_fn = +[](gpointer d) -> gboolean {
 		auto* p = static_cast<PanelRuntime*>(d);
 		if (!p->win) return G_SOURCE_REMOVE;
-		if (p->clock_lbl) gtk_widget_queue_draw(p->clock_lbl);
+		time_t now_t = time(nullptr); struct tm cur_tm{}; localtime_r(&now_t, &cur_tm);
+		if (p->clock_lbl && cur_tm.tm_min != p->last_clock_min) { p->last_clock_min = cur_tm.tm_min; gtk_widget_queue_draw(p->clock_lbl); }
 		static int slow_sync = 0;
 		if (++slow_sync >= 5) { slow_sync = 0; refresh_window_buttons(p); }
 		update_battery_button(p);
@@ -2679,4 +2830,8 @@ void destroy_desktop_panel() {
 		g_panel->win = nullptr;
 	}
 	delete g_panel; g_panel = nullptr;
+}
+
+void show_desktop_logout_dialog(GtkWindow* parent) {
+	show_kde_session_dialog(parent, 1);
 }

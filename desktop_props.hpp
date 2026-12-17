@@ -219,6 +219,60 @@ inline AppearanceLists scan_system_appearance() {
 	return out;
 }
 
+inline bool theme_has_wm_decor(const std::string& name, const char* subdir) {
+	if (name.empty()) return false;
+	const char* hm = std::getenv("HOME");
+	std::error_code ec;
+	std::vector<fs::path> dirs = {"/usr/share/themes", "/usr/local/share/themes"};
+	if (hm) { dirs.insert(dirs.begin(), fs::path(hm) / ".local/share/themes"); dirs.insert(dirs.begin(), fs::path(hm) / ".themes"); }
+	for (const auto& d : dirs) if (fs::is_directory(d / name / subdir, ec)) return true;
+	return false;
+}
+
+inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fallback = false) {
+	std::string wm_thm;
+	if (theme_has_wm_decor(preferred, "xfwm4")) wm_thm = preferred;
+	else {
+		const char* cands[] = { dark_fallback ? "Adwaita-dark" : "Adwaita", dark_fallback ? "Arc-Dark" : "Arc", "Greybird", "Default", "Kokodi" };
+		for (const char* c : cands) if (theme_has_wm_decor(c, "xfwm4")) { wm_thm = c; break; }
+	}
+	std::string ob_thm;
+	if (theme_has_wm_decor(preferred, "openbox-3")) ob_thm = preferred;
+	else {
+		const char* ob_cands[] = { dark_fallback ? "Nightmare" : "Clearlooks", dark_fallback ? "Onyx-Citrus" : "Onyx", "Syscrash", "Mikachu" };
+		for (const char* c : ob_cands) if (theme_has_wm_decor(c, "openbox-3")) { ob_thm = c; break; }
+	}
+	if (!ob_thm.empty()) {
+		fs::path rc = fs::path(g_get_user_config_dir()) / "openbox/rc.xml";
+		std::error_code ec;
+		if (fs::is_regular_file(rc, ec)) {
+			std::ifstream in(rc);
+			std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+			size_t tp = xml.find("<theme>");
+			size_t n1 = (tp != std::string::npos) ? xml.find("<name>", tp) : std::string::npos;
+			size_t n2 = (n1 != std::string::npos) ? xml.find("</name>", n1) : std::string::npos;
+			if (n2 != std::string::npos) {
+				xml.replace(n1 + 6, n2 - (n1 + 6), ob_thm);
+				fs::path tmp = rc.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+				if (std::ofstream out{tmp}) { out << xml; out.close(); fs::rename(tmp, rc, ec); if (ec) fs::remove(tmp, ec); }
+			}
+		}
+	}
+	if (!wm_thm.empty() || !ob_thm.empty()) {
+		std::string cmd;
+		if (!wm_thm.empty()) {
+			gchar* qw = g_shell_quote(wm_thm.c_str());
+			cmd += std::string("xfconf-query -c xfwm4 -p /general/theme -s ") + qw + " 2>/dev/null; "
+			     + "gsettings set org.mate.Marco.general theme " + qw + " 2>/dev/null; ";
+			g_free(qw);
+		}
+		if (!ob_thm.empty()) cmd += "pgrep -x openbox >/dev/null 2>&1 && openbox --reconfigure 2>/dev/null; ";
+		cmd += "true";
+		gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
+		g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+	}
+}
+
 inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std::string& ico_thm, const std::string& cur_thm, bool dark_pref) {
 	if (GtkSettings* gs = gtk_settings_get_default()) {
 		if (!gtk_thm.empty()) g_object_set(gs, "gtk-theme-name", gtk_thm.c_str(), nullptr);
@@ -720,6 +774,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		gchar* ct = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(c->ccb));
 		bool dk = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->dk));
 		save_and_apply_gtk_appearance(gt ? gt : "", it ? it : "", ct ? ct : "", dk);
+		apply_wm_decoration_theme(gt ? gt : "", dk);
 		if (c->app && c->app->desktop_theme != "system") {
 			apply_win7_or_system_theme(c->app->desktop_theme, c->app->desktop_mode);
 		}
@@ -748,6 +803,14 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (idx >= 0 && idx < static_cast<int>(list.size())) {
 			a->desktop_theme = list[idx].id;
 			apply_win7_or_system_theme(a->desktop_theme, a->desktop_mode);
+			if (a->desktop_theme == "win7") apply_wm_decoration_theme("Redmond", false);
+			else if (a->desktop_theme == "win7_dark") apply_wm_decoration_theme("Arc-Dark", true);
+			else if (GtkSettings* gs = gtk_settings_get_default()) {
+				gchar* gname = nullptr; gboolean gdk = FALSE;
+				g_object_get(gs, "gtk-theme-name", &gname, "gtk-application-prefer-dark-theme", &gdk, nullptr);
+				apply_wm_decoration_theme(gname ? gname : "Adwaita", gdk != FALSE);
+				g_free(gname);
+			}
 			persist_desktop_prefs_and_refresh(a);
 		}
 	}), app);
