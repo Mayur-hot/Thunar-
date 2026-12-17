@@ -84,6 +84,9 @@ struct AppState {
 	GdkPixbuf* desktop_wp_raw = nullptr;
 	GdkPixbuf* desktop_wp_scaled = nullptr;
 	GtkWidget* statusbar = nullptr;
+	GtkWidget* term_revealer = nullptr;
+	GtkWidget* term_entry = nullptr;
+	GtkTextBuffer* term_buf = nullptr;
 	GtkWidget* preview_revealer = nullptr;
 	GtkWidget* preview_btn = nullptr;
 	GtkWidget* pane_radio_places = nullptr;
@@ -210,6 +213,7 @@ struct TabContext {
 	std::unordered_map<std::string, double> last_scroll_by_path;
 	uint64_t id = 0;
 	bool pinned = false;
+	std::string group_color; // "blue", "green", "orange", "purple", "red", or ""
 	std::vector<std::pair<std::vector<std::string>, std::vector<std::string>>> span_history;
 	RubberBandState rb;
 };

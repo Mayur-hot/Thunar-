@@ -30,6 +30,26 @@ struct ArchiveEntry {
 
 namespace archive_vfs {
 
+inline std::mutex& archive_pw_mutex() {
+	static std::mutex m;
+	return m;
+}
+inline std::unordered_map<std::string, std::string>& archive_passwords() {
+	static std::unordered_map<std::string, std::string> pw_map;
+	return pw_map;
+}
+inline std::string get_archive_password(const std::string& arc) {
+	std::lock_guard<std::mutex> lk(archive_pw_mutex());
+	auto& m = archive_passwords();
+	auto it = m.find(arc);
+	return it != m.end() ? it->second : "";
+}
+inline void set_archive_password(const std::string& arc, const std::string& pw) {
+	std::lock_guard<std::mutex> lk(archive_pw_mutex());
+	if (pw.empty()) archive_passwords().erase(arc);
+	else archive_passwords()[arc] = pw;
+}
+
 inline bool is_archive_uri(const std::string& p) { return p.rfind("archive://", 0) == 0; }
 
 inline std::pair<std::string, std::string> split_archive_uri(const std::string& uri) {
@@ -287,7 +307,8 @@ inline bool read_rar_or_sqfs_entries(const std::string& arc_path, bool is_sqfs, 
 		}
 		return true;
 	}
-	if (has_cli("7z") && spawn_argv_capture({"7z", "l", "-slt", "-p-", arc_path}, raw)) {
+	std::string pw = get_archive_password(arc_path); std::string pflag = "-p" + (pw.empty() ? "-" : pw);
+	if (has_cli("7z") && spawn_argv_capture({"7z", "l", "-slt", pflag, arc_path}, raw)) {
 		parse_7z_slt(raw, out);
 		return true;
 	}
@@ -548,10 +569,12 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 		                          spawn_argv_capture({"tar", "-xf", arc_path, "-O", "./" + inner_target}, out_bytes));
 	}
 	if (is_7z_cli_archive(low)) {
-		return has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", "-p-", arc_path, inner_target}, out_bytes);
+		std::string pw = get_archive_password(arc_path); std::string pflag = "-p" + (pw.empty() ? "-" : pw);
+		return has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", pflag, arc_path, inner_target}, out_bytes);
 	}
 	if (str_ends(low, ".rar")) {
-		if (has_cli("unrar") && spawn_argv_capture({"unrar", "p", "-inul", "-p-", arc_path, inner_target}, out_bytes)) return true;
+		std::string pw = get_archive_password(arc_path); std::string pflag = "-p" + (pw.empty() ? "-" : pw);
+		if (has_cli("unrar") && spawn_argv_capture({"unrar", "p", "-inul", pflag, arc_path, inner_target}, out_bytes)) return true;
 		if (has_cli("rar") && spawn_argv_capture({"rar", "p", "-inul", arc_path, inner_target}, out_bytes)) return true;
 		if (has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", "-p-", arc_path, inner_target}, out_bytes)) return true;
 		return false;

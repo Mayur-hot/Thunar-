@@ -4,6 +4,8 @@
 #include <iomanip>
 #include <fstream>
 #include <gtk/gtk.h>
+#include <gdk/gdkx.h>
+#include <X11/Xatom.h>
 #include <gio/gio.h>
 #include <filesystem>
 #include <vector>
@@ -827,9 +829,9 @@ static void show_history_popup_menu(AppState* app, GtkWidget* btn, GdkEventButto
 	if (hist.empty()) return;
 	GtkWidget* menu = gtk_menu_new();
 	g_object_ref_sink(menu);
-	g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkMenuShell* m, gpointer) {
+	g_signal_connect(menu, "deactivate", G_CALLBACK((+[](GtkMenuShell* m, gpointer) {
 		g_idle_add(+[](gpointer ptr) -> gboolean { g_object_unref(ptr); return G_SOURCE_REMOVE; }, m);
-	}), nullptr);
+	})), nullptr);
 	size_t limit = std::min<size_t>(hist.size(), 15);
 	for (size_t step = 1; step <= limit; ++step) {
 		const std::string& p_str = hist[hist.size() - step];
@@ -848,11 +850,11 @@ static void show_history_popup_menu(AppState* app, GtkWidget* btn, GdkEventButto
 		auto* hj = new HistJump{app, tab->id, is_back, step};
 		GtkWidget* item = add_menu_item(menu, lbl.c_str(), nullptr, nullptr, ico);
 		gtk_widget_set_tooltip_text(item, p_str.c_str());
-		g_signal_connect_data(item, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
+		g_signal_connect_data(item, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* h = static_cast<HistJump*>(d);
 			auto it = h->app->tabs_by_id.find(h->tid);
 			if (it != h->app->tabs_by_id.end()) jump_history_to(h->app, it->second, h->back, h->steps);
-		}), hj, [](gpointer d, GClosure*) { delete static_cast<HistJump*>(d); }, static_cast<GConnectFlags>(0));
+		})), hj, [](gpointer d, GClosure*) { delete static_cast<HistJump*>(d); }, static_cast<GConnectFlags>(0));
 	}
 	gtk_widget_show_all(menu);
 	if (ev) gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent*>(ev));
@@ -2183,9 +2185,9 @@ void paste_archive_uris_async(AppState* app, std::vector<std::string> arc_uris, 
 	gtk_box_pack_start(GTK_BOX(box), pbar, FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), box);
 	gtk_widget_show_all(dlg);
-	g_signal_connect(dlg, "response", G_CALLBACK(+[](GtkDialog*, gint, gpointer d) {
+	g_signal_connect(dlg, "response", G_CALLBACK((+[](GtkDialog*, gint, gpointer d) {
 		static_cast<ArcProgressState*>(d)->cancel.store(true);
-	}), st.get());
+	})), st.get());
 	std::thread([st, cmode, uris = std::move(arc_uris), dest_dir]() {
 		size_t n = archive_vfs::extract_uris_to_dir(uris, dest_dir, [&](size_t done, size_t tot, const std::string& name) {
 			st->cur.store(done); st->total.store(tot);
@@ -2502,7 +2504,7 @@ void show_rename_dialog(AppState* app, const std::string& filepath) {
 	auto* rctx = new InlineRenameCtx{app, p, fname, pop, false};
 	g_object_set_data_full(G_OBJECT(pop), "rctx", rctx, [](gpointer d) { delete static_cast<InlineRenameCtx*>(d); });
 
-	g_signal_connect(entry, "activate", G_CALLBACK(+[](GtkEntry* ent, gpointer d) {
+	g_signal_connect(entry, "activate", G_CALLBACK((+[](GtkEntry* ent, gpointer d) {
 		auto* c = static_cast<InlineRenameCtx*>(d);
 		if (c->committed) return;
 		c->committed = true;
@@ -2520,9 +2522,9 @@ void show_rename_dialog(AppState* app, const std::string& filepath) {
 			}
 			app_refresh_active_dir(ap);
 		}
-	}), rctx);
+	})), rctx);
 
-	g_signal_connect(entry, "key-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventKey* ev, gpointer d) -> gboolean {
+	g_signal_connect(entry, "key-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventKey* ev, gpointer d) -> gboolean {
 		if (ev->keyval == GDK_KEY_Escape) {
 			auto* c = static_cast<InlineRenameCtx*>(d);
 			c->committed = true;
@@ -2530,11 +2532,11 @@ void show_rename_dialog(AppState* app, const std::string& filepath) {
 			return TRUE;
 		}
 		return FALSE;
-	}), rctx);
+	})), rctx);
 
-	g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover* p_wid, gpointer) {
+	g_signal_connect(pop, "closed", G_CALLBACK((+[](GtkPopover* p_wid, gpointer) {
 		gtk_widget_destroy(GTK_WIDGET(p_wid));
-	}), nullptr);
+	})), nullptr);
 
 	gtk_widget_show_all(pop);
 	gtk_popover_popup(GTK_POPOVER(pop));
@@ -3704,9 +3706,9 @@ static void on_icon_item_activated(GtkIconView*, GtkTreePath* tp, gpointer data)
 static void show_column_chooser_menu(AppState* app, TabContext* tab, GdkEventButton* event) {
 	GtkWidget* menu = gtk_menu_new();
 	g_object_ref_sink(menu);
-	g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkMenuShell* m, gpointer) {
+	g_signal_connect(menu, "deactivate", G_CALLBACK((+[](GtkMenuShell* m, gpointer) {
 		g_idle_add(+[](gpointer ptr) -> gboolean { g_object_unref(ptr); return G_SOURCE_REMOVE; }, m);
-	}), nullptr);
+	})), nullptr);
 
 	auto add_col_chk = [&](const char* label, bool* flag_ptr, const char* xf_prop) {
 		GtkWidget* item = gtk_check_menu_item_new_with_label(label);
@@ -3714,14 +3716,14 @@ static void show_column_chooser_menu(AppState* app, TabContext* tab, GdkEventBut
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
 		struct ColToggleCtx { AppState* app; TabContext* tab; bool* flag; std::string prop; };
 		auto* ctc = new ColToggleCtx{app, tab, flag_ptr, xf_prop};
-		g_signal_connect_data(item, "toggled", G_CALLBACK(+[](GtkCheckMenuItem* ci, gpointer d) {
+		g_signal_connect_data(item, "toggled", G_CALLBACK((+[](GtkCheckMenuItem* ci, gpointer d) {
 			auto* c = static_cast<ColToggleCtx*>(d);
 			*c->flag = gtk_check_menu_item_get_active(ci);
 			ThunarConfig::set_ini_bool(c->prop, *c->flag);
 			apply_details_column_visibility(c->app, c->tab);
 			invalidate_dir_cache_for_path(c->app, c->tab->current_path);
 			populate_directory(c->app, c->tab, c->tab->current_path);
-		}), ctc, [](gpointer d, GClosure*) { delete static_cast<ColToggleCtx*>(d); }, static_cast<GConnectFlags>(0));
+		})), ctc, [](gpointer d, GClosure*) { delete static_cast<ColToggleCtx*>(d); }, static_cast<GConnectFlags>(0));
 	};
 
 	add_col_chk("Type", &app->config.col_show_type, "/misc-col-type");
@@ -4095,16 +4097,26 @@ static gboolean on_tab_header_button_press(GtkWidget*, GdkEventButton* event, gp
 		auto* td = static_cast<TabHeaderData*>(d);
 		GtkWidget* menu = gtk_menu_new();
 		g_object_ref_sink(menu);
-		g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkMenuShell* m, gpointer) {
+		g_signal_connect(menu, "deactivate", G_CALLBACK((+[](GtkMenuShell* m, gpointer) {
 			g_idle_add(+[](gpointer ptr) -> gboolean { g_object_unref(ptr); return G_SOURCE_REMOVE; }, m);
-		}), nullptr);
+		})), nullptr);
 		auto* tctx = static_cast<TabContext*>(g_object_get_data(G_OBJECT(td->page_widget), "tab_ctx"));
 		bool is_pinned = (tctx && tctx->pinned);
-		add_menu_item(menu, is_pinned ? "Unpin Tab" : "Pin Tab", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
+		add_menu_item(menu, is_pinned ? "Unpin Tab" : "Pin Tab", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* data = static_cast<TabHeaderData*>(d);
 			auto* tc = static_cast<TabContext*>(g_object_get_data(G_OBJECT(data->page_widget), "tab_ctx"));
 			set_tab_pinned(data->app, data->page_widget, !(tc && tc->pinned));
-		}), td, "view-pin-symbolic");
+		})), td, "view-pin-symbolic");
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+		for (const auto& gc : std::vector<std::pair<const char*, const char*>>{{"Group: Blue","blue"},{"Group: Green","green"},{"Group: Orange","orange"},{"Group: Purple","purple"},{"Group: Red","red"},{"Group: None",""}}) {
+			auto* gd = new std::pair<TabHeaderData*, std::string>(td, gc.second);
+			GtkWidget* gi = add_menu_item(menu, gc.first, nullptr, nullptr, nullptr);
+			g_signal_connect_data(gi, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
+				auto* x = static_cast<std::pair<TabHeaderData*, std::string>*>(p);
+				if (auto* tc = static_cast<TabContext*>(g_object_get_data(G_OBJECT(x->first->page_widget), "tab_ctx"))) tc->group_color = x->second;
+				rebuild_titlebar_tabs(x->first->app);
+			})), gd, [](gpointer p, GClosure*) { delete static_cast<std::pair<TabHeaderData*, std::string>*>(p); }, static_cast<GConnectFlags>(0));
+		}
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 		add_menu_item(menu, "Close", G_CALLBACK(on_tab_close_this), td, "window-close-symbolic");
 		add_menu_item(menu, "Close All", G_CALLBACK(on_tab_close_all), td, "window-close-symbolic");
@@ -4135,8 +4147,7 @@ static void rebuild_titlebar_tabs(AppState* app, TabContext* explicit_active) {
 	int n = gtk_notebook_get_n_pages(nb);
 
 	GList* ch = gtk_container_get_children(GTK_CONTAINER(app->title_tab_box));
-	int expected = n + 1 + (split ? 1 : 0);
-	bool can_reuse = (static_cast<int>(g_list_length(ch)) == expected);
+	bool can_reuse = false;
 	if (can_reuse) {
 		GList* it = ch;
 		if (split) {
@@ -4191,10 +4202,10 @@ static void rebuild_titlebar_tabs(AppState* app, TabContext* explicit_active) {
 		GtkWidget* pbadge = gtk_button_new_with_label(is_right ? "Pane 2 ⇄" : "Pane 1 ⇄");
 		gtk_button_set_relief(GTK_BUTTON(pbadge), GTK_RELIEF_NONE);
 		gtk_widget_set_tooltip_text(pbadge, "Switch Active Split Pane");
-		g_signal_connect(pbadge, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+		g_signal_connect(pbadge, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 			auto* a = static_cast<AppState*>(d);
 			set_active_pane(a, (a->active_notebook == a->notebook) ? a->secondary_notebook : a->notebook);
-		}), app);
+		})), app);
 		gtk_box_pack_start(GTK_BOX(app->title_tab_box), pbadge, FALSE, FALSE, 2);
 	}
 	for (int i = 0; i < n; ++i) {
@@ -4211,7 +4222,9 @@ static void rebuild_titlebar_tabs(AppState* app, TabContext* explicit_active) {
 		}
 		if (title.empty()) title = "/";
 		GtkWidget* pill = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
-		gtk_style_context_add_class(gtk_widget_get_style_context(pill), "chrome-tab");
+		GtkStyleContext* psc = gtk_widget_get_style_context(pill);
+		gtk_style_context_add_class(psc, "chrome-tab");
+		if (tc && !tc->group_color.empty()) gtk_style_context_add_class(psc, ("tab-grp-" + tc->group_color).c_str());
 		GtkWidget* btn = gtk_toggle_button_new();
 		gtk_button_set_relief(GTK_BUTTON(btn), GTK_RELIEF_NONE);
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(btn), tc == active_tc);
@@ -4229,28 +4242,28 @@ static void rebuild_titlebar_tabs(AppState* app, TabContext* explicit_active) {
 		gtk_style_context_add_class(gtk_widget_get_style_context(cbtn), "chrome-tab-close");
 		auto* td = new TabHeaderData{app, pg};
 		g_object_set_data_full(G_OBJECT(pill), "td", td, [](gpointer d) { delete static_cast<TabHeaderData*>(d); });
-		g_signal_connect(btn, "button-press-event", G_CALLBACK(+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
+		g_signal_connect(btn, "button-press-event", G_CALLBACK((+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
 			if (ev->type == GDK_BUTTON_PRESS && ev->button == 2) { close_tab_widget(static_cast<TabHeaderData*>(d)->app, static_cast<TabHeaderData*>(d)->page_widget); return TRUE; }
 			return on_tab_header_button_press(w, ev, d);
-		}), td);
-		g_signal_connect(btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+		})), td);
+		g_signal_connect(btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 			auto* data = static_cast<TabHeaderData*>(d);
 			GtkWidget* pnb = gtk_widget_get_parent(data->page_widget);
 			if (pnb && GTK_IS_NOTEBOOK(pnb)) {
 				int idx = gtk_notebook_page_num(GTK_NOTEBOOK(pnb), data->page_widget);
 				if (idx >= 0) gtk_notebook_set_current_page(GTK_NOTEBOOK(pnb), idx);
 			}
-		}), td);
-		g_signal_connect(cbtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+		})), td);
+		g_signal_connect(cbtn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 			auto* data = static_cast<TabHeaderData*>(d);
 			auto* t = static_cast<TabContext*>(g_object_get_data(G_OBJECT(data->page_widget), "tab_ctx"));
 			if (t && t->pinned) set_tab_pinned(data->app, data->page_widget, false);
 			else close_tab_widget(data->app, data->page_widget);
-		}), td);
+		})), td);
 		gtk_drag_source_set(btn, GDK_BUTTON1_MASK, title_tab_dnd_targets, 1, GDK_ACTION_MOVE);
-		g_signal_connect(btn, "drag-data-get", G_CALLBACK(+[](GtkWidget*, GdkDragContext*, GtkSelectionData* sel, guint, guint, gpointer d) {
+		g_signal_connect(btn, "drag-data-get", G_CALLBACK((+[](GtkWidget*, GdkDragContext*, GtkSelectionData* sel, guint, guint, gpointer d) {
 			gtk_selection_data_set(sel, gdk_atom_intern_static_string("thunar-tab-pill"), 8, reinterpret_cast<const guchar*>(&static_cast<TabHeaderData*>(d)->page_widget), sizeof(GtkWidget*));
-		}), td);
+		})), td);
 		gtk_drag_dest_set(pill, GTK_DEST_DEFAULT_ALL, title_tab_dnd_targets, 2, static_cast<GdkDragAction>(GDK_ACTION_MOVE | GDK_ACTION_COPY));
 		g_signal_connect(pill, "drag-motion", G_CALLBACK((+[](GtkWidget* w, GdkDragContext* ctx, gint, gint, guint, gpointer d) -> gboolean {
 			if (gtk_drag_dest_find_target(w, ctx, nullptr) == gdk_atom_intern_static_string("text/uri-list") && !g_object_get_data(G_OBJECT(w), "hover_tid")) {
@@ -4269,8 +4282,8 @@ static void rebuild_titlebar_tabs(AppState* app, TabContext* explicit_active) {
 			}
 			return FALSE;
 		})), td);
-		g_signal_connect(pill, "drag-leave", G_CALLBACK(+[](GtkWidget* w, GdkDragContext*, guint, gpointer) { g_object_set_data(G_OBJECT(w), "hover_tid", nullptr); }), nullptr);
-		g_signal_connect(pill, "drag-data-received", G_CALLBACK(+[](GtkWidget*, GdkDragContext* ctx, gint, gint, GtkSelectionData* sel, guint info, guint time, gpointer d) {
+		g_signal_connect(pill, "drag-leave", G_CALLBACK((+[](GtkWidget* w, GdkDragContext*, guint, gpointer) { g_object_set_data(G_OBJECT(w), "hover_tid", nullptr); })), nullptr);
+		g_signal_connect(pill, "drag-data-received", G_CALLBACK((+[](GtkWidget*, GdkDragContext* ctx, gint, gint, GtkSelectionData* sel, guint info, guint time, gpointer d) {
 			auto* dst = static_cast<TabHeaderData*>(d);
 			if (info == 1 && gtk_selection_data_get_length(sel) == sizeof(GtkWidget*)) {
 				GtkWidget* sp = *reinterpret_cast<GtkWidget* const*>(gtk_selection_data_get_data(sel));
@@ -4287,7 +4300,7 @@ static void rebuild_titlebar_tabs(AppState* app, TabContext* explicit_active) {
 				else gtk_drag_finish(ctx, FALSE, FALSE, time);
 				if (uris) g_strfreev(uris);
 			} else gtk_drag_finish(ctx, FALSE, FALSE, time);
-		}), td);
+		})), td);
 		gtk_box_pack_start(GTK_BOX(pill), btn, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(pill), cbtn, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(app->title_tab_box), pill, FALSE, FALSE, 0);
@@ -4684,7 +4697,7 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 	auto connect_col_sort = [&](GtkTreeViewColumn* col, SortField field) {
 		struct ColSortData { AppState* app; TabContext* tab; SortField field; };
 		auto* csd = new ColSortData{app, tab, field};
-		g_signal_connect_data(col, "clicked", G_CALLBACK(+[](GtkTreeViewColumn*, gpointer d) {
+		g_signal_connect_data(col, "clicked", G_CALLBACK((+[](GtkTreeViewColumn*, gpointer d) {
 			auto* c = static_cast<ColSortData*>(d);
 			if (c->app->sort_field == c->field) {
 				c->app->sort_ascending = !c->app->sort_ascending;
@@ -4694,7 +4707,7 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 			}
 			record_current_folder_pref(c->app, c->tab->current_path);
 			populate_directory(c->app, c->tab, c->tab->current_path);
-		}), csd, [](gpointer d, GClosure*) { delete static_cast<ColSortData*>(d); }, static_cast<GConnectFlags>(0));
+		})), csd, [](gpointer d, GClosure*) { delete static_cast<ColSortData*>(d); }, static_cast<GConnectFlags>(0));
 	};
 	auto make_extra_col = [&](const char* title, int model_col, int width) -> GtkTreeViewColumn* {
 		GtkTreeViewColumn* c = gtk_tree_view_column_new_with_attributes(title, text_renderer, "text", model_col, nullptr);
@@ -4774,7 +4787,7 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 	auto connect_lazy_scroll = [&](GtkWidget* sc) {
 		GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sc));
 		if (!vadj) return;
-		g_signal_connect(vadj, "value-changed", G_CALLBACK(+[](GtkAdjustment*, gpointer d) {
+		g_signal_connect(vadj, "value-changed", G_CALLBACK((+[](GtkAdjustment*, gpointer d) {
 			auto* a = static_cast<AppState*>(d);
 			if (a->thumb_refresh_timer == 0) {
 				a->thumb_refresh_timer = g_timeout_add(45, +[](gpointer td) -> gboolean {
@@ -4784,7 +4797,7 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 					return G_SOURCE_REMOVE;
 				}, a);
 			}
-		}), app);
+		})), app);
 	};
 	connect_lazy_scroll(tab->icon_scroll);
 	connect_lazy_scroll(tab->list_scroll);
@@ -4864,14 +4877,14 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 
 	for (GtkWidget* vw : {tab->icon_view, tab->compact_view, tab->tree_view}) {
 		attach_rubberband_gesture(vw, ctx_pair);
-		g_signal_connect(vw, "drag-begin", G_CALLBACK(+[](GtkWidget*, GdkDragContext*, gpointer d) {
+		g_signal_connect(vw, "drag-begin", G_CALLBACK((+[](GtkWidget*, GdkDragContext*, gpointer d) {
 			cancel_slow_rename(static_cast<std::pair<AppState*, TabContext*>*>(d)->first);
-		}), ctx_pair);
-		g_signal_connect(vw, "motion-notify-event", G_CALLBACK(+[](GtkWidget*, GdkEventMotion* ev, gpointer d) -> gboolean {
+		})), ctx_pair);
+		g_signal_connect(vw, "motion-notify-event", G_CALLBACK((+[](GtkWidget*, GdkEventMotion* ev, gpointer d) -> gboolean {
 			if (ev->state & GDK_BUTTON1_MASK)
 				cancel_slow_rename(static_cast<std::pair<AppState*, TabContext*>*>(d)->first);
 			return FALSE;
-		}), ctx_pair);
+		})), ctx_pair);
 	}
 
 	GtkWidget* header_box = create_tab_header();
@@ -4908,9 +4921,9 @@ static gboolean on_sidebar_list_button_press(GtkWidget* list_box, GdkEventButton
 		if (vol) {
 			GtkWidget* menu = gtk_menu_new();
 			g_object_ref_sink(menu);
-			g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkMenuShell* m, gpointer) {
+			g_signal_connect(menu, "deactivate", G_CALLBACK((+[](GtkMenuShell* m, gpointer) {
 				g_idle_add(+[](gpointer ptr) -> gboolean { g_object_unref(ptr); return G_SOURCE_REMOVE; }, m);
-			}), nullptr);
+			})), nullptr);
 			auto* vpair = new std::pair<AppState*, GVolume*>(app, G_VOLUME(g_object_ref(vol)));
 			g_object_set_data_full(G_OBJECT(menu), "vpair", vpair, [](gpointer ptr) {
 				auto* vp = static_cast<std::pair<AppState*, GVolume*>*>(ptr);
@@ -4936,9 +4949,9 @@ static gboolean on_sidebar_list_button_press(GtkWidget* list_box, GdkEventButton
 		std::string p_str(path);
 		GtkWidget* menu = gtk_menu_new();
 		g_object_ref_sink(menu);
-		g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkMenuShell* m, gpointer) {
+		g_signal_connect(menu, "deactivate", G_CALLBACK((+[](GtkMenuShell* m, gpointer) {
 			g_idle_add(+[](gpointer ptr) -> gboolean { g_object_unref(ptr); return G_SOURCE_REMOVE; }, m);
-		}), nullptr);
+		})), nullptr);
 		auto* act = new MenuActionData{app, {p_str}};
 		g_object_set_data_full(G_OBJECT(menu), "act_data", act, [](gpointer ptr) { delete static_cast<MenuActionData*>(ptr); });
 
@@ -5639,6 +5652,12 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 	bool ctrl = (event->state & GDK_CONTROL_MASK) != 0;
 	bool shift = (event->state & GDK_SHIFT_MASK) != 0;
 
+	if (event->keyval == GDK_KEY_F12 && app->term_revealer) {
+		bool vis = !gtk_revealer_get_reveal_child(GTK_REVEALER(app->term_revealer));
+		gtk_revealer_set_reveal_child(GTK_REVEALER(app->term_revealer), vis);
+		if (vis && app->term_entry) gtk_widget_grab_focus(app->term_entry);
+		return TRUE;
+	}
 	if (event->keyval == GDK_KEY_F1) {
 		show_plugins_and_uca_dialog(GTK_WINDOW(app->window), &app->thunarx_host, &app->plugin_cfg, &app->uca_mgr, &app->sendto_mgr, &app->config, nullptr, true);
 		return TRUE;
@@ -6541,11 +6560,11 @@ static GtkWidget* create_panes_dropdown_menu(AppState* app) {
 	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(prev_chk), app->config.show_preview_pane);
 	app->pane_chk_preview = prev_chk;
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), prev_chk);
-	g_signal_connect(prev_chk, "toggled", G_CALLBACK(+[](GtkCheckMenuItem* ci, gpointer d) {
+	g_signal_connect(prev_chk, "toggled", G_CALLBACK((+[](GtkCheckMenuItem* ci, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		if (a->syncing_pane_ui) return;
 		toggle_preview_pane(a, gtk_check_menu_item_get_active(ci), true);
-	}), app);
+	})), app);
 
 	gtk_widget_show_all(menu);
 	return menu;
@@ -6671,13 +6690,13 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	GtkWidget* up = gtk_button_new_with_label("Move Up");
 	GtkWidget* dn = gtk_button_new_with_label("Move Down");
 	GtkWidget* df = gtk_button_new_with_label("Default");
-	g_signal_connect(up, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) { tb_move((TbDlgCtx*)d, -1); }), &ctx);
-	g_signal_connect(dn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) { tb_move((TbDlgCtx*)d, +1); }), &ctx);
-	g_signal_connect(df, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+	g_signal_connect(up, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) { tb_move((TbDlgCtx*)d, -1); })), &ctx);
+	g_signal_connect(dn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) { tb_move((TbDlgCtx*)d, +1); })), &ctx);
+	g_signal_connect(df, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto* c = (TbDlgCtx*)d;
 		tb_fill(c->store, DEFAULT_TOOLBAR_LAYOUT);
 		tb_commit(c);
-	}), &ctx);
+	})), &ctx);
 	GtkWidget* sc = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_container_add(GTK_CONTAINER(sc), tv);
 	GtkWidget* col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
@@ -6694,7 +6713,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.15"
+#define THUNAR_CPP_VERSION "1.0.16"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -6792,8 +6811,12 @@ int main(int argc, char* argv[]) {
 	app.plugin_cfg.load();
 	app.uca_mgr.load();
 	app.sendto_mgr.load();
-	guint startup_idle_id = g_idle_add(+[](gpointer d) -> gboolean {
-		auto* a = static_cast<AppState*>(d);
+	guint startup_idle_id = 0;
+	auto* idle_pair = new std::pair<AppState*, guint*>(&app, &startup_idle_id);
+	startup_idle_id = g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, +[](gpointer d) -> gboolean {
+		auto* pr = static_cast<std::pair<AppState*, guint*>*>(d);
+		*(pr->second) = 0;
+		auto* a = pr->first;
 		if (!a || !a->window) return G_SOURCE_REMOVE;
 		if (!a->desktop_mode && a->sidebar_list) {
 			refresh_sidebar(a);
@@ -6801,7 +6824,7 @@ int main(int argc, char* argv[]) {
 		}
 		a->thunarx_host.load_directory(detect_thunarx_extensions_dir(), a->plugin_cfg.disabled_plugins);
 		return G_SOURCE_REMOVE;
-	}, &app);
+	}, idle_pair, [](gpointer d) { delete static_cast<std::pair<AppState*, guint*>*>(d); });
 
 	app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	if (app.desktop_mode) {
@@ -6812,6 +6835,20 @@ int main(int argc, char* argv[]) {
 		gtk_window_set_skip_pager_hint(GTK_WINDOW(app.window), TRUE);
 		gtk_window_set_keep_below(GTK_WINDOW(app.window), TRUE);
 		gtk_window_stick(GTK_WINDOW(app.window));
+		g_signal_connect(app.window, "map-event", G_CALLBACK((+[](GtkWidget* w, GdkEvent*, gpointer) -> gboolean {
+			if (GdkWindow* dgw = gtk_widget_get_window(w); dgw && GDK_IS_X11_WINDOW(dgw)) {
+				Display* dpy = GDK_WINDOW_XDISPLAY(dgw); Window xw = GDK_WINDOW_XID(dgw);
+				unsigned long all_d = 0xFFFFFFFFUL;
+				Atom a_wmd = XInternAtom(dpy, "_NET_WM_DESKTOP", False);
+				XChangeProperty(dpy, xw, a_wmd, XA_CARDINAL, 32, PropModeReplace, reinterpret_cast<unsigned char*>(&all_d), 1);
+				XEvent dmsg{}; dmsg.xclient.type = ClientMessage; dmsg.xclient.window = xw;
+				dmsg.xclient.message_type = a_wmd; dmsg.xclient.format = 32;
+				dmsg.xclient.data.l[0] = static_cast<long>(0xFFFFFFFFUL); dmsg.xclient.data.l[1] = 2;
+				XSendEvent(dpy, DefaultRootWindow(dpy), False, SubstructureRedirectMask | SubstructureNotifyMask, &dmsg);
+				XFlush(dpy);
+			}
+			return FALSE;
+		})), nullptr);
 		GdkDisplay* disp = gdk_display_get_default();
 		GdkMonitor* mon = disp ? gdk_display_get_primary_monitor(disp) : nullptr;
 		if (!mon && disp && gdk_display_get_n_monitors(disp) > 0) mon = gdk_display_get_monitor(disp, 0);
@@ -6851,7 +6888,7 @@ int main(int argc, char* argv[]) {
 		gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(hb_scroll), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
 		gtk_widget_set_hexpand(hb_scroll, TRUE);
 		gtk_widget_add_events(hb_scroll, GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
-		g_signal_connect(hb_scroll, "scroll-event", G_CALLBACK(+[](GtkWidget* sw, GdkEventScroll* ev, gpointer) -> gboolean {
+		g_signal_connect(hb_scroll, "scroll-event", G_CALLBACK((+[](GtkWidget* sw, GdkEventScroll* ev, gpointer) -> gboolean {
 			GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(sw));
 			if (!hadj) return FALSE;
 			double delta = (ev->direction == GDK_SCROLL_UP || ev->direction == GDK_SCROLL_LEFT) ? -48.0
@@ -6860,7 +6897,7 @@ int main(int argc, char* argv[]) {
 			double max_v = std::max(0.0, gtk_adjustment_get_upper(hadj) - gtk_adjustment_get_page_size(hadj));
 			gtk_adjustment_set_value(hadj, std::clamp(gtk_adjustment_get_value(hadj) + delta, 0.0, max_v));
 			return TRUE;
-		}), nullptr);
+		})), nullptr);
 		gtk_container_add(GTK_CONTAINER(hb_scroll), app.title_tab_box);
 		gtk_header_bar_set_custom_title(GTK_HEADER_BAR(app.header_bar), hb_scroll);
 		gtk_window_set_titlebar(GTK_WINDOW(app.window), app.header_bar);
@@ -6902,7 +6939,7 @@ int main(int argc, char* argv[]) {
 		return FALSE;
 	})), &app);
 
-	g_signal_connect(app.window, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+	g_signal_connect(app.window, "destroy", G_CALLBACK((+[](GtkWidget*, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->search_engine.cancel();
 		if (a->thumb_refresh_timer != 0) { g_source_remove(a->thumb_refresh_timer); a->thumb_refresh_timer = 0; }
@@ -6914,7 +6951,7 @@ int main(int argc, char* argv[]) {
 		a->statusbar = nullptr;
 		a->preview_revealer = nullptr;
 		gtk_main_quit();
-	}), &app);
+	})), &app);
 	g_signal_connect(app.window, "button-press-event", G_CALLBACK(on_window_button_press), &app);
 	g_signal_connect(app.window, "key-press-event", G_CALLBACK(on_window_key_press), &app);
 
@@ -7032,7 +7069,7 @@ int main(int argc, char* argv[]) {
 	g_object_unref(path_comp_store);
 	g_object_unref(path_comp);
 
-	g_signal_connect(app.path_entry, "changed", G_CALLBACK(+[](GtkEditable* ed, gpointer) {
+	g_signal_connect(app.path_entry, "changed", G_CALLBACK((+[](GtkEditable* ed, gpointer) {
 		GtkEntryCompletion* c = gtk_entry_get_completion(GTK_ENTRY(ed));
 		GtkTreeModel* m = c ? gtk_entry_completion_get_model(c) : nullptr;
 		if (!m) return;
@@ -7056,7 +7093,7 @@ int main(int argc, char* argv[]) {
 				return G_SOURCE_REMOVE;
 			}, cr);
 		}).detach();
-	}), nullptr);
+	})), nullptr);
 
 	g_signal_connect(app.path_entry, "key-press-event", G_CALLBACK((+[](GtkWidget* w, GdkEventKey* ev, gpointer d) -> gboolean {
 		if (ev->keyval == GDK_KEY_Escape) {
@@ -7181,20 +7218,36 @@ int main(int argc, char* argv[]) {
 	GtkWidget* arc_ext_btn = gtk_button_new_with_label("Extract All...");
 	gtk_button_set_image(GTK_BUTTON(arc_ext_btn), gtk_image_new_from_icon_name("package-x-generic-symbolic", GTK_ICON_SIZE_MENU));
 	gtk_button_set_always_show_image(GTK_BUTTON(arc_ext_btn), TRUE);
-	g_signal_connect(arc_ext_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+	g_signal_connect(arc_ext_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		if (!g_arc_banner_file.empty()) show_extract_to_dialog_win(GTK_WINDOW(a->window), GTK_STATUSBAR(a->statusbar), a->status_ctx, g_arc_banner_file);
-	}), &app);
+	})), &app);
 	gtk_box_pack_start(GTK_BOX(g_arc_banner), gtk_image_new_from_icon_name("dialog-information-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(g_arc_banner), g_arc_banner_lbl, TRUE, TRUE, 0);
 	g_arc_install_btn = gtk_button_new_with_label("Install Package...");
 	gtk_button_set_image(GTK_BUTTON(g_arc_install_btn), gtk_image_new_from_icon_name("system-software-install-symbolic", GTK_ICON_SIZE_MENU));
 	gtk_button_set_always_show_image(GTK_BUTTON(g_arc_install_btn), TRUE);
-	g_signal_connect(g_arc_install_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+	g_signal_connect(g_arc_install_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		if (!g_arc_banner_file.empty()) show_deb_install_dialog(GTK_WINDOW(a->window), g_arc_banner_file);
-	}), &app);
+	})), &app);
 	gtk_box_pack_end(GTK_BOX(g_arc_banner), g_arc_install_btn, FALSE, FALSE, 0);
+	GtkWidget* arc_pw_btn = gtk_button_new_with_label("Password...");
+	g_signal_connect(arc_pw_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		if (g_arc_banner_file.empty()) return;
+		GtkWidget* dlg = gtk_dialog_new_with_buttons("Archive Password", GTK_WINDOW(a->window), GTK_DIALOG_MODAL, "_Cancel", GTK_RESPONSE_CANCEL, "_Unlock", GTK_RESPONSE_ACCEPT, nullptr);
+		GtkWidget* ent = gtk_entry_new(); gtk_entry_set_visibility(GTK_ENTRY(ent), FALSE);
+		gtk_entry_set_placeholder_text(GTK_ENTRY(ent), "Enter archive password...");
+		gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), ent); gtk_widget_show_all(dlg);
+		if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+			archive_vfs::set_archive_password(g_arc_banner_file, gtk_entry_get_text(GTK_ENTRY(ent)));
+			archive_vfs::invalidate_archive_cache(g_arc_banner_file);
+			app_refresh_active_dir(a);
+		}
+		gtk_widget_destroy(dlg);
+	})), &app);
+	gtk_box_pack_end(GTK_BOX(g_arc_banner), arc_pw_btn, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(g_arc_banner), arc_ext_btn, FALSE, FALSE, 0);
 	gtk_widget_set_no_show_all(g_arc_banner, TRUE);
 	gtk_box_pack_start(GTK_BOX(vbox), g_arc_banner, FALSE, FALSE, 0);
@@ -7337,16 +7390,16 @@ int main(int argc, char* argv[]) {
 	gtk_tree_view_append_column(GTK_TREE_VIEW(app.dir_tree_view), tcol);
 	if (app.config.side_pane_mode == "tree") rebuild_dir_tree(&app);
 
-	g_signal_connect(app.dir_tree_view, "row-expanded", G_CALLBACK(+[](GtkTreeView*, GtkTreeIter* iter, GtkTreePath*, gpointer d) {
+	g_signal_connect(app.dir_tree_view, "row-expanded", G_CALLBACK((+[](GtkTreeView*, GtkTreeIter* iter, GtkTreePath*, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		gchar* fp = nullptr;
 		gboolean loaded = FALSE;
 		gtk_tree_model_get(GTK_TREE_MODEL(a->dir_tree_store), iter, TREE_COL_PATH, &fp, TREE_COL_LOADED, &loaded, -1);
 		if (fp && *fp && !loaded) populate_tree_children(a, iter, fp);
 		g_free(fp);
-	}), &app);
+	})), &app);
 
-	g_signal_connect(gtk_tree_view_get_selection(GTK_TREE_VIEW(app.dir_tree_view)), "changed", G_CALLBACK(+[](GtkTreeSelection* sel, gpointer d) {
+	g_signal_connect(gtk_tree_view_get_selection(GTK_TREE_VIEW(app.dir_tree_view)), "changed", G_CALLBACK((+[](GtkTreeSelection* sel, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		if (a->syncing_dir_tree) return;
 		GtkTreeModel* mdl = nullptr;
@@ -7360,10 +7413,10 @@ int main(int argc, char* argv[]) {
 			}
 			g_free(fp);
 		}
-	}), &app);
+	})), &app);
 
 	gtk_drag_dest_set(app.dir_tree_view, GTK_DEST_DEFAULT_ALL, dnd_targets, 1, static_cast<GdkDragAction>(GDK_ACTION_MOVE | GDK_ACTION_COPY));
-	g_signal_connect(app.dir_tree_view, "drag-data-received", G_CALLBACK(+[](GtkWidget* w, GdkDragContext* ctx, gint x, gint y, GtkSelectionData* sel_data, guint, guint time, gpointer d) {
+	g_signal_connect(app.dir_tree_view, "drag-data-received", G_CALLBACK((+[](GtkWidget* w, GdkDragContext* ctx, gint x, gint y, GtkSelectionData* sel_data, guint, guint time, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		gchar** uris = gtk_selection_data_get_uris(sel_data);
 		GtkTreePath* tp = nullptr;
@@ -7387,7 +7440,7 @@ int main(int argc, char* argv[]) {
 		}
 		if (uris) g_strfreev(uris);
 		gtk_drag_finish(ctx, FALSE, FALSE, time);
-	}), &app);
+	})), &app);
 
 	GtkWidget* tree_scroll = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(tree_scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
@@ -7552,6 +7605,56 @@ int main(int argc, char* argv[]) {
 	gtk_box_pack_start(GTK_BOX(body_hbox), paned, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(body_hbox), app.preview_revealer, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox), body_hbox, TRUE, TRUE, 0);
+	app.term_revealer = gtk_revealer_new();
+	GtkWidget* tbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4); gtk_container_set_border_width(GTK_CONTAINER(tbox), 6);
+	GtkWidget* tview = gtk_text_view_new(); gtk_text_view_set_editable(GTK_TEXT_VIEW(tview), FALSE); gtk_text_view_set_monospace(GTK_TEXT_VIEW(tview), TRUE);
+	app.term_buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(tview));
+	GtkWidget* tsc = gtk_scrolled_window_new(nullptr, nullptr); gtk_widget_set_size_request(tsc, -1, 135); gtk_container_add(GTK_CONTAINER(tsc), tview);
+	app.term_entry = gtk_entry_new(); gtk_entry_set_placeholder_text(GTK_ENTRY(app.term_entry), "Run shell command in active folder (F12 to toggle)...");
+	auto term_alive = std::make_shared<std::atomic<bool>>(true);
+	g_object_set_data_full(G_OBJECT(app.term_entry), "term_alive", new std::shared_ptr<std::atomic<bool>>(term_alive),
+		+[](gpointer p) { auto* sp = static_cast<std::shared_ptr<std::atomic<bool>>*>(p); **sp = false; delete sp; });
+	g_signal_connect(app.term_entry, "activate", G_CALLBACK((+[](GtkEntry* ent, gpointer d) {
+		auto* a = static_cast<AppState*>(d); std::string cmd = gtk_entry_get_text(ent); if (cmd.empty()) return;
+		auto* alive_ptr = static_cast<std::shared_ptr<std::atomic<bool>>*>(g_object_get_data(G_OBJECT(ent), "term_alive"));
+		if (!alive_ptr) return;
+		gtk_entry_set_text(ent, ""); TabContext* t = get_active_tab(a);
+		std::string wd = (t && !t->current_path.empty() && t->current_path[0] == '/') ? t->current_path : ".";
+		GtkTextIter end; gtk_text_buffer_get_end_iter(a->term_buf, &end);
+		gtk_text_buffer_insert(a->term_buf, &end, ("$ " + cmd + "\n").c_str(), -1);
+		struct TermJob { std::shared_ptr<std::atomic<bool>> alive; AppState* app; std::string wd; std::string cmd; std::string out; };
+		auto* job = new TermJob{*alive_ptr, a, std::move(wd), std::move(cmd), {}};
+		std::thread([job]() {
+			gchar* out = nullptr; gchar* err = nullptr;
+			gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(job->cmd.c_str()), nullptr };
+			g_spawn_sync(job->wd.c_str(), av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, &out, &err, nullptr, nullptr);
+			if (out) { job->out += out; g_free(out); }
+			if (err) { job->out += err; g_free(err); }
+			g_idle_add(+[](gpointer p) -> gboolean {
+				std::unique_ptr<TermJob> j(static_cast<TermJob*>(p));
+				if (j->alive && j->alive->load() && j->app && j->app->window && j->app->term_buf) {
+					GtkTextIter it; gtk_text_buffer_get_end_iter(j->app->term_buf, &it);
+					gtk_text_buffer_insert(j->app->term_buf, &it, j->out.c_str(), -1);
+					gtk_text_buffer_get_end_iter(j->app->term_buf, &it);
+					GtkTextMark* mk = gtk_text_buffer_get_insert(j->app->term_buf);
+					gtk_text_buffer_place_cursor(j->app->term_buf, &it);
+					if (GtkWidget* sc = gtk_widget_get_parent(j->app->term_entry)) {
+						GList* ch = gtk_container_get_children(GTK_CONTAINER(sc));
+						if (ch && GTK_IS_SCROLLED_WINDOW(ch->data)) {
+							GtkWidget* tv = gtk_bin_get_child(GTK_BIN(ch->data));
+							if (GTK_IS_TEXT_VIEW(tv)) gtk_text_view_scroll_mark_onscreen(GTK_TEXT_VIEW(tv), mk);
+						}
+						g_list_free(ch);
+					}
+					app_refresh_active_dir(j->app);
+				}
+				return G_SOURCE_REMOVE;
+			}, job);
+		}).detach();
+	})), &app);
+	gtk_box_pack_start(GTK_BOX(tbox), tsc, TRUE, TRUE, 0); gtk_box_pack_start(GTK_BOX(tbox), app.term_entry, FALSE, FALSE, 0);
+	gtk_container_add(GTK_CONTAINER(app.term_revealer), tbox);
+	gtk_box_pack_start(GTK_BOX(vbox), app.term_revealer, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox), app.statusbar, FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(app.window), vbox);
 
@@ -7563,7 +7666,7 @@ int main(int argc, char* argv[]) {
 			if (c->hold_tid != 0) g_source_remove(c->hold_tid);
 			delete c;
 		});
-		g_signal_connect(btn, "button-press-event", G_CALLBACK(+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
+		g_signal_connect(btn, "button-press-event", G_CALLBACK((+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
 			auto* c = static_cast<HBtnCtx*>(d);
 			if (ev->type == GDK_BUTTON_PRESS && ev->button == 3) {
 				show_history_popup_menu(c->app, w, ev, c->is_back);
@@ -7580,18 +7683,18 @@ int main(int argc, char* argv[]) {
 				}, c);
 			}
 			return FALSE;
-		}), ctx);
-		g_signal_connect(btn, "button-release-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton*, gpointer d) -> gboolean {
+		})), ctx);
+		g_signal_connect(btn, "button-release-event", G_CALLBACK((+[](GtkWidget*, GdkEventButton*, gpointer d) -> gboolean {
 			auto* c = static_cast<HBtnCtx*>(d);
 			if (c->hold_tid != 0) { g_source_remove(c->hold_tid); c->hold_tid = 0; }
 			return FALSE;
-		}), ctx);
-		g_signal_connect(btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+		})), ctx);
+		g_signal_connect(btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 			auto* c = static_cast<HBtnCtx*>(d);
 			if (c->opened) { c->opened = false; return; }
 			if (c->is_back) go_back(c->app, get_active_tab(c->app));
 			else go_forward(c->app, get_active_tab(c->app));
-		}), ctx);
+		})), ctx);
 	};
 	gtk_widget_set_tooltip_text(back_btn, "Back (Alt+Left • Right-click or hold for history)");
 	gtk_widget_set_tooltip_text(fwd_btn, "Forward (Alt+Right • Right-click or hold for history)");
@@ -7726,7 +7829,7 @@ int main(int argc, char* argv[]) {
 			g_object_unref(single_app);
 			return 0;
 		}
-		g_signal_connect(single_app, "open", G_CALLBACK(+[](GApplication*, GFile** files, gint n_files, const gchar*, gpointer d) {
+		g_signal_connect(single_app, "open", G_CALLBACK((+[](GApplication*, GFile** files, gint n_files, const gchar*, gpointer d) {
 			auto* a = static_cast<AppState*>(d);
 			for (gint i = 0; i < n_files; ++i) {
 				char* lp = g_file_get_path(files[i]);
@@ -7746,7 +7849,7 @@ int main(int argc, char* argv[]) {
 				}
 			}
 			if (a->window) gtk_window_present(GTK_WINDOW(a->window));
-		}), &app);
+		})), &app);
 	}
 	bool restored_any_session = false;
 	if (!app.desktop_mode && !drive_view_mode && cli_paths.empty() && app.config.restore_session_tabs) {
@@ -7826,7 +7929,7 @@ int main(int argc, char* argv[]) {
 		desk_mon = g_file_monitor_directory(dgf, G_FILE_MONITOR_NONE, nullptr, nullptr);
 		g_object_unref(dgf);
 		if (desk_mon) {
-			g_signal_connect(desk_mon, "changed", G_CALLBACK(+[](GFileMonitor*, GFile*, GFile*, GFileMonitorEvent ev, gpointer d) {
+			g_signal_connect(desk_mon, "changed", G_CALLBACK((+[](GFileMonitor*, GFile*, GFile*, GFileMonitorEvent ev, gpointer d) {
 				if (ev == G_FILE_MONITOR_EVENT_ATTRIBUTE_CHANGED || ev == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT) return;
 				auto* tid = static_cast<guint*>(d);
 				if (*tid == 0) {
@@ -7836,7 +7939,7 @@ int main(int argc, char* argv[]) {
 						return G_SOURCE_REMOVE;
 					}, tid);
 				}
-			}), &desk_mon_timer);
+			})), &desk_mon_timer);
 		}
 	}
 	gtk_main();
