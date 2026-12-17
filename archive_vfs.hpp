@@ -13,6 +13,7 @@
 #include <cstring>
 #include <ctime>
 #include <mutex>
+#include <functional>
 
 namespace fs = std::filesystem;
 
@@ -675,7 +676,7 @@ inline size_t extract_uris_to_dir(
 		fs::path top_dst = dst_root / base_name;
 		if (fs::symlink_status(top_dst, ec).type() != fs::file_type::not_found) {
 			if (conflict_mode == ArcConflictMode::SKIP) continue;
-			if (conflict_mode == ArcConflictMode::OVERWRITE && !inner.empty()) {
+			if (conflict_mode == ArcConflictMode::OVERWRITE) {
 				fs::remove_all(top_dst, ec);
 			} else if (conflict_mode == ArcConflictMode::RENAME) {
 				int n = 2;
@@ -719,7 +720,7 @@ inline size_t extract_uris_to_dir(
 						std::ofstream out(out_p, std::ios::binary | std::ios::trunc);
 						if (out) {
 							bool ok_w = true;
-							if (is_zip) { if (!zin.is_open()) ok_w = false; else {
+							if (is_zip) {
 								zin.clear();
 								zin.seekg(e.lhoff);
 								uint8_t lh[30];
@@ -754,7 +755,7 @@ inline size_t extract_uris_to_dir(
 										inflateEnd(&zs);
 									}
 								}
-							}} else if (!bytes.empty()) {
+							} else if (!bytes.empty()) {
 								out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 							}
 							out.close();

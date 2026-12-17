@@ -9,6 +9,7 @@
 #include <unordered_set>
 #include <algorithm>
 #include <cstdlib>
+#include <sys/stat.h>
 #include "app_state.hpp"
 
 namespace fs = std::filesystem;
@@ -482,14 +483,17 @@ inline void Win7DesktopGrid::reload() {
 
 	std::error_code ec;
 	if (!app->desktop_dir.empty() && fs::exists(app->desktop_dir, ec) && fs::is_directory(app->desktop_dir, ec)) {
-		struct DeskRawEntry { fs::path path; std::string fn; bool is_dir; };
+		struct DeskRawEntry { fs::path path; std::string fn; bool is_dir; bool is_link; };
 		std::vector<DeskRawEntry> dentries;
 		for (const auto& de : fs::directory_iterator(app->desktop_dir, fs::directory_options::skip_permission_denied, ec)) {
 			std::string fn = de.path().filename().string();
 			if (!app->config.show_hidden && !fn.empty() && fn[0] == '.') continue;
-			bool is_d = de.is_directory(ec);
-			ec.clear();
-			dentries.push_back({de.path(), std::move(fn), is_d});
+			struct stat lst{};
+			if (lstat(de.path().c_str(), &lst) != 0) continue;
+			bool is_lnk = S_ISLNK(lst.st_mode);
+			bool is_d = S_ISDIR(lst.st_mode);
+			if (is_lnk) { struct stat st{}; if (stat(de.path().c_str(), &st) == 0) is_d = S_ISDIR(st.st_mode); }
+			dentries.push_back({de.path(), std::move(fn), is_d, is_lnk});
 		}
 		std::sort(dentries.begin(), dentries.end(), [](const DeskRawEntry& a, const DeskRawEntry& b) {
 			if (a.is_dir != b.is_dir) return a.is_dir > b.is_dir;
@@ -511,7 +515,7 @@ inline void Win7DesktopGrid::reload() {
 				GIcon* gi = is_d ? g_themed_icon_new("folder") : create_file_gicon(fp, fn);
 				pb = load_ico(gi);
 			}
-			if (pb && fs::is_symlink(de.path, ec)) {
+			if (pb && de.is_link) {
 				int emb_sz = std::clamp(ico_sz * 45 / 100, 12, 32);
 				if (GdkPixbuf* emb = gtk_icon_theme_load_icon(theme, "emblem-symbolic-link", emb_sz, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr)) {
 					GdkPixbuf* copy = gdk_pixbuf_copy(pb);

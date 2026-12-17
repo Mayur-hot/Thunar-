@@ -892,7 +892,7 @@ inline GtkWidget* build_help_tab_widget() {
 inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, PluginConfigManager* pcfg, UcaManager* uca, SendToManager* sendto, ThunarConfig* tcfg = nullptr, std::function<void()> on_cfg_changed = nullptr, bool open_help_tab = false) {
 	GtkWidget* dialog = gtk_dialog_new_with_buttons("Thunar Plugins & Custom Actions (uca.xml)", parent,
 		GTK_DIALOG_MODAL, "_Close", GTK_RESPONSE_CLOSE, nullptr);
-	gtk_window_set_default_size(GTK_WINDOW(dialog), 560, 420);
+	gtk_window_set_default_size(GTK_WINDOW(dialog), 640, 460);
 	GtkWidget* content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
 
 	GtkWidget* notebook = gtk_notebook_new();
@@ -941,10 +941,12 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 	gtk_container_set_border_width(GTK_CONTAINER(uca_vbox), 12);
 
 	auto* sctx = new SettingsDialogCtx{host, pcfg, uca, sendto, nullptr, nullptr, nullptr, nullptr, GTK_WINDOW(dialog)};
+	g_object_set_data_full(G_OBJECT(dialog), "sctx", sctx, [](gpointer d) { delete static_cast<SettingsDialogCtx*>(d); });
 	sctx->uca_store = gtk_list_store_new(4, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_INT);
 	sctx->uca_tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(sctx->uca_store));
 	g_object_unref(sctx->uca_store);
 	GtkCellRenderer* rend = gtk_cell_renderer_text_new();
+	g_object_set(rend, "ellipsize", PANGO_ELLIPSIZE_END, nullptr);
 	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->uca_tree), -1, "Action Name", rend, "text", 0, nullptr);
 	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->uca_tree), -1, "Command", rend, "text", 1, nullptr);
 	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->uca_tree), -1, "Pattern", rend, "text", 2, nullptr);
@@ -986,6 +988,7 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		sctx->sendto_tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(sctx->sendto_store));
 		g_object_unref(sctx->sendto_store);
 		GtkCellRenderer* sr = gtk_cell_renderer_text_new();
+	g_object_set(sr, "ellipsize", PANGO_ELLIPSIZE_END, nullptr);
 		gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->sendto_tree), -1, "Name", sr, "text", 0, nullptr);
 		gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->sendto_tree), -1, "Type", sr, "text", 1, nullptr);
 		gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->sendto_tree), -1, "Destination / Command", sr, "text", 2, nullptr);
@@ -1235,5 +1238,4 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 	if (open_help_tab) gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook), gtk_notebook_get_n_pages(GTK_NOTEBOOK(notebook)) - 1);
 	gtk_dialog_run(GTK_DIALOG(dialog));
 	gtk_widget_destroy(dialog);
-	delete sctx;
 }

@@ -406,33 +406,40 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 			if (ev->type == GDK_BUTTON_PRESS && ev->button == 3) {
 				GtkWidget* menu = gtk_menu_new();
 				g_object_ref_sink(menu);
+				auto* mc = new TileClickCtx(*c);
+				if (mc->vol) g_object_ref(mc->vol);
+				g_object_set_data_full(G_OBJECT(menu), "mctx", mc, [](gpointer ptr) {
+					auto* x = static_cast<TileClickCtx*>(ptr);
+					if (x->vol) g_object_unref(x->vol);
+					delete x;
+				});
 				g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkMenuShell* m, gpointer) {
 					g_idle_add(+[](gpointer ptr) -> gboolean { g_object_unref(ptr); return G_SOURCE_REMOVE; }, m);
 				}), nullptr);
 				if (!c->mpath.empty()) {
 					add_menu_item(menu, "Open", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 						auto* x = static_cast<TileClickCtx*>(d); defer_navigate_drive(x->app, x->tab_id, x->mpath);
-					}), c, "document-open-symbolic");
+					}), mc, "document-open-symbolic");
 					add_menu_item(menu, "Open in New Tab", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 						auto* x = static_cast<TileClickCtx*>(d); create_new_tab(x->app, x->mpath);
-					}), c, "tab-new-symbolic");
+					}), mc, "tab-new-symbolic");
 					if (!c->is_root) {
 						gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 						add_menu_item(menu, "Unmount Volume", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 							auto* x = static_cast<TileClickCtx*>(d); eject_or_unmount_path_volume(x->app, x->mpath, false);
-						}), c, "media-eject-symbolic");
+						}), mc, "media-eject-symbolic");
 					}
 					gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 					add_menu_item(menu, "Properties...", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 						auto* x = static_cast<TileClickCtx*>(d); show_multi_properties_dialog(x->app, {x->mpath});
-					}), c, "document-properties-symbolic");
+					}), mc, "document-properties-symbolic");
 				} else if (c->vol) {
 					add_menu_item(menu, "Mount Volume", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 						auto* x = static_cast<TileClickCtx*>(d); mount_and_open_drive_tile(x->app, 0, x->vol);
-					}), c, "media-mount-symbolic");
+					}), mc, "media-mount-symbolic");
 					add_menu_item(menu, "Mount and Open", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 						auto* x = static_cast<TileClickCtx*>(d); mount_and_open_drive_tile(x->app, x->tab_id, x->vol);
-					}), c, "document-open-symbolic");
+					}), mc, "document-open-symbolic");
 				}
 				gtk_widget_show_all(menu);
 				gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent*>(ev));

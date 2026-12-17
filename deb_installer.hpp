@@ -181,11 +181,12 @@ inline void show_deb_install_dialog(GtkWindow* parent, const std::string& deb_pa
 	                      [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<DebInstallCtx>*>(d); }, static_cast<GConnectFlags>(0));
 
 	g_signal_connect(dlg, "delete-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer d) -> gboolean {
-		return !gtk_widget_get_sensitive(GTK_WIDGET(d));
+		return GTK_IS_WIDGET(d) && !gtk_widget_get_sensitive(GTK_WIDGET(d));
 	}), close_btn);
-	while (true) {
+	while (ctx->alive && GTK_IS_WIDGET(dlg)) {
 		gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
+		if (!ctx->alive || !GTK_IS_WIDGET(close_btn)) break;
 		if ((resp == GTK_RESPONSE_CLOSE || resp == GTK_RESPONSE_DELETE_EVENT) && gtk_widget_get_sensitive(close_btn)) break;
 	}
-	gtk_widget_destroy(dlg);
+	if (GTK_IS_WIDGET(dlg)) gtk_widget_destroy(dlg);
 }

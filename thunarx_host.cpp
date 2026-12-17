@@ -23,12 +23,12 @@ G_DEFINE_TYPE_WITH_CODE(
 
 static gchar* cpp_fi_get_name(ThunarxFileInfo* fi) {
 	auto* self = reinterpret_cast<CppThunarxFileInfo*>(fi);
-	return g_file_get_basename(self->location);
+	return self->location ? g_file_get_basename(self->location) : nullptr;
 }
 
 static gchar* cpp_fi_get_uri(ThunarxFileInfo* fi) {
 	auto* self = reinterpret_cast<CppThunarxFileInfo*>(fi);
-	return g_file_get_uri(self->location);
+	return self->location ? g_file_get_uri(self->location) : nullptr;
 }
 
 static gchar* cpp_fi_get_parent_uri(ThunarxFileInfo* fi) {
@@ -42,7 +42,7 @@ static gchar* cpp_fi_get_parent_uri(ThunarxFileInfo* fi) {
 
 static gchar* cpp_fi_get_uri_scheme(ThunarxFileInfo* fi) {
 	auto* self = reinterpret_cast<CppThunarxFileInfo*>(fi);
-	return g_file_get_uri_scheme(self->location);
+	return self->location ? g_file_get_uri_scheme(self->location) : nullptr;
 }
 
 static gboolean cpp_fi_is_directory(ThunarxFileInfo* fi);
@@ -114,7 +114,7 @@ static GFileInfo* cpp_fi_get_filesystem_info(ThunarxFileInfo* fi) {
 
 static GFile* cpp_fi_get_location(ThunarxFileInfo* fi) {
 	auto* self = reinterpret_cast<CppThunarxFileInfo*>(fi);
-	return G_FILE(g_object_ref(self->location));
+	return self->location ? G_FILE(g_object_ref(self->location)) : nullptr;
 }
 
 static void cpp_file_info_iface_init(ThunarxFileInfoIface* iface) {

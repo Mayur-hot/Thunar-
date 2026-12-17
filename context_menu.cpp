@@ -26,6 +26,7 @@ TabContext* get_active_tab(AppState* app);
 void restore_trash_items(AppState* app, const std::vector<std::string>& uris);
 void empty_trash_bin(AppState* app);
 void do_paste(AppState* app);
+void set_system_file_clipboard(AppState* app, const std::vector<std::string>& paths, bool is_cut);
 void show_rename_dialog(AppState* app, const std::string& filepath);
 void create_folder_and_rename(AppState* app);
 void create_blank_file_and_rename(AppState* app);
@@ -151,9 +152,11 @@ static void spawn_archive_cmd(AppState* app, GtkStatusbar* statusbar, guint stat
 	if (g_spawn_async(workdir.c_str(), argv, nullptr,
 	                  static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD),
 	                  nullptr, nullptr, &pid, nullptr)) {
-		gtk_statusbar_pop(statusbar, status_ctx);
-		gtk_statusbar_push(statusbar, status_ctx, start_msg.c_str());
-		g_object_ref(statusbar);
+		if (statusbar) {
+			gtk_statusbar_pop(statusbar, status_ctx);
+			gtk_statusbar_push(statusbar, status_ctx, start_msg.c_str());
+			g_object_ref(statusbar);
+		}
 		GtkWidget* win = app ? app->window : nullptr;
 		auto* ctx = new ArchiveWatchCtx{app, win, statusbar, status_ctx, done_msg, fail_msg};
 		if (ctx->win) g_object_add_weak_pointer(G_OBJECT(ctx->win), reinterpret_cast<gpointer*>(&ctx->win));
@@ -167,9 +170,11 @@ static void spawn_archive_cmd(AppState* app, GtkStatusbar* statusbar, guint stat
 				g_object_remove_weak_pointer(G_OBJECT(c->win), reinterpret_cast<gpointer*>(&c->win));
 				if (ok && c->app && c->app->window == c->win) app_refresh_active_dir(c->app);
 			}
-			gtk_statusbar_pop(c->statusbar, c->status_ctx);
-			gtk_statusbar_push(c->statusbar, c->status_ctx, (ok ? c->done_msg : c->fail_msg).c_str());
-			g_object_unref(c->statusbar);
+			if (c->statusbar) {
+				gtk_statusbar_pop(c->statusbar, c->status_ctx);
+				gtk_statusbar_push(c->statusbar, c->status_ctx, (ok ? c->done_msg : c->fail_msg).c_str());
+				g_object_unref(c->statusbar);
+			}
 			delete c;
 		}, ctx);
 	}
@@ -450,8 +455,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			}
 			add_menu_item(menu, "Copy (Extract on Paste)", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
-				m->app->clipboard_paths = m->paths;
-				m->app->clipboard_is_cut = false;
+				set_system_file_clipboard(m->app, m->paths, false);
 				if (m->app->statusbar) {
 					gtk_statusbar_pop(GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx);
 					std::string msg = "Copied " + std::to_string(m->paths.size()) + " archive item(s) — Paste in any folder to extract";
@@ -608,14 +612,12 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 
 		add_menu_item(menu, "Cut", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
-			m->app->clipboard_paths = m->paths;
-			m->app->clipboard_is_cut = true;
+			set_system_file_clipboard(m->app, m->paths, true);
 		})), act, "edit-cut-symbolic");
 
 		add_menu_item(menu, "Copy", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
-			m->app->clipboard_paths = m->paths;
-			m->app->clipboard_is_cut = false;
+			set_system_file_clipboard(m->app, m->paths, false);
 		})), act, "edit-copy-symbolic");
 
 		add_menu_item(menu, "Copy Path (Ctrl+Shift+C)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
@@ -665,6 +667,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 							sd->app->transfer_mgr.enqueue(GTK_WINDOW(sd->app->window), srcs, dest, false);
 						},
 						[sd](const std::string& msg) {
+							if (!sd->app || !sd->app->statusbar) return;
 							gtk_statusbar_pop(GTK_STATUSBAR(sd->app->statusbar), sd->app->status_ctx);
 							gtk_statusbar_push(GTK_STATUSBAR(sd->app->statusbar), sd->app->status_ctx, msg.c_str());
 						}

@@ -1582,7 +1582,7 @@ void open_archive_entry_external(AppState* app, TabContext* tab, const std::stri
 	}
 }
 
-static void render_archive_entries(AppState* app, TabContext* tab, const std::string& arc_file, const std::string& inner_dir, std::vector<ArchiveEntry> items) {
+static void render_archive_entries(AppState* app, TabContext* tab, const std::string& arc_file, const std::string&, std::vector<ArchiveEntry> items) {
 	GtkListStore* st = create_file_list_store();
 	bind_store_to_tab(tab, st);
 	g_object_unref(st);
@@ -1627,7 +1627,6 @@ static void render_archive_entries(AppState* app, TabContext* tab, const std::st
 		std::string smsg = std::to_string(items.size()) + " archive item(s)";
 		gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, smsg.c_str());
 	}
-	std::string tab_t = inner_dir.empty() ? fs::path(arc_file).filename().string() : fs::path(inner_dir).filename().string();
 	rebuild_titlebar_tabs(app);
 }
 
@@ -1873,7 +1872,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		if (dname[0] == '.' && (dname[1] == '\0' || (dname[1] == '.' && dname[2] == '\0'))) continue;
 		if (!app->config.show_hidden && dname[0] == '.') continue;
 		std::string name(dname);
-		std::string nlow = to_lower(name);
+		std::string nlow = (has_search || has_filter || app->sort_field != SortField::NAME) ? to_lower(name) : std::string();
 		if (has_search) {
 			bool smatch = search_is_glob ? wildcard_match(query_lower, nlow) : (nlow.find(query_lower) != std::string::npos);
 			if (!smatch) continue;
@@ -2325,9 +2324,57 @@ void create_folder_in_archive_prompt(AppState* app, const std::string& arc_uri) 
 	gtk_widget_destroy(dlg);
 }
 
+void set_system_file_clipboard(AppState* app, const std::vector<std::string>& paths, bool is_cut) {
+	if (app) { app->clipboard_paths = paths; app->clipboard_is_cut = is_cut; }
+	if (paths.empty()) return;
+	std::string gnome_buf = is_cut ? "cut" : "copy";
+	std::string plain_buf;
+	for (size_t i = 0; i < paths.size(); ++i) {
+		if (i > 0) plain_buf += "\n";
+		plain_buf += paths[i];
+		if (archive_vfs::is_archive_uri(paths[i])) gnome_buf += "\n" + paths[i];
+		else if (gchar* u = g_filename_to_uri(paths[i].c_str(), nullptr, nullptr)) { gnome_buf += "\n" + std::string(u); g_free(u); }
+	}
+	struct ClipData { std::string gnome; std::string plain; };
+	auto* cd = new ClipData{std::move(gnome_buf), std::move(plain_buf)};
+	static const GtkTargetEntry tgs[] = {
+		{ const_cast<gchar*>("x-special/gnome-copied-files"), 0, 1 },
+		{ const_cast<gchar*>("text/uri-list"), 0, 2 },
+		{ const_cast<gchar*>("UTF8_STRING"), 0, 3 }
+	};
+	gtk_clipboard_set_with_data(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), tgs, 3,
+		+[](GtkClipboard*, GtkSelectionData* sd, guint info, gpointer d) {
+			auto* c = static_cast<ClipData*>(d);
+			if (info == 1) gtk_selection_data_set(sd, gdk_atom_intern_static_string("x-special/gnome-copied-files"), 8, reinterpret_cast<const guchar*>(c->gnome.data()), c->gnome.size());
+			else if (info == 2) { size_t nl = c->gnome.find('\n'); std::string u = (nl == std::string::npos) ? "" : c->gnome.substr(nl + 1) + "\r\n"; gtk_selection_data_set(sd, gdk_atom_intern_static_string("text/uri-list"), 8, reinterpret_cast<const guchar*>(u.data()), u.size()); }
+			else gtk_selection_data_set_text(sd, c->plain.c_str(), c->plain.size());
+		}, +[](GtkClipboard*, gpointer d) { delete static_cast<ClipData*>(d); }, cd);
+}
+
+static bool load_clipboard_into_app(AppState* app) {
+	if (!app) return false;
+	GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+	GtkSelectionData* sd = gtk_clipboard_wait_for_contents(cb, gdk_atom_intern_static_string("x-special/gnome-copied-files"));
+	if (sd && gtk_selection_data_get_length(sd) > 0) {
+		app->clipboard_paths.clear();
+		std::string raw(reinterpret_cast<const char*>(gtk_selection_data_get_data(sd)), gtk_selection_data_get_length(sd));
+		gtk_selection_data_free(sd);
+		std::istringstream iss(raw); std::string ln; bool first = true;
+		while (std::getline(iss, ln)) {
+			while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+			if (first) { app->clipboard_is_cut = (ln == "cut"); first = false; continue; }
+			if (archive_vfs::is_archive_uri(ln)) app->clipboard_paths.push_back(ln);
+			else if (gchar* lp = g_filename_from_uri(ln.c_str(), nullptr, nullptr)) { app->clipboard_paths.emplace_back(lp); g_free(lp); }
+		}
+		return !app->clipboard_paths.empty();
+	}
+	if (sd) gtk_selection_data_free(sd);
+	return !app->clipboard_paths.empty();
+}
+
 void do_paste(AppState* app) {
 	TabContext* tab = get_active_tab(app);
-	if (!tab || app->clipboard_paths.empty() || tab->current_path == "trash:///" || tab->current_path == "computer:///") return;
+	if (!tab || !load_clipboard_into_app(app) || tab->current_path == "trash:///" || tab->current_path == "computer:///") return;
 	if (archive_vfs::is_archive_uri(tab->current_path)) {
 		std::vector<std::string> local_srcs;
 		for (const auto& sp : app->clipboard_paths) if (!archive_vfs::is_archive_uri(sp)) local_srcs.push_back(sp);
@@ -2344,7 +2391,7 @@ void do_paste(AppState* app) {
 		else normal_srcs.push_back(s);
 	}
 	bool is_move = app->clipboard_is_cut;
-	if (is_move) app->clipboard_paths.clear();
+	if (is_move) { app->clipboard_paths.clear(); gtk_clipboard_clear(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD)); }
 
 	if (!arc_srcs.empty()) paste_archive_uris_async(app, std::move(arc_srcs), tab->current_path);
 	if (!normal_srcs.empty()) app->transfer_mgr.enqueue(GTK_WINDOW(app->window), normal_srcs, tab->current_path, is_move);
@@ -3672,7 +3719,6 @@ static gboolean on_tree_button_press(GtkWidget* widget, GdkEventButton* event, g
 		}
 	}
 	if (event->type == GDK_BUTTON_PRESS && event->button == 2) {
-		auto* pair = static_cast<std::pair<AppState*, TabContext*>*>(user_data);
 		int bx = 0, by = 0;
 		gtk_tree_view_convert_widget_to_bin_window_coords(GTK_TREE_VIEW(widget), static_cast<gint>(event->x), static_cast<gint>(event->y), &bx, &by);
 		GtkTreePath* tp = nullptr;
@@ -5741,12 +5787,10 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 		if (ctrl && !shift && (event->keyval == GDK_KEY_x || event->keyval == GDK_KEY_X) && (tab || (app->desktop_mode && g_win7_desk))) {
 			auto paths = (app->desktop_mode && g_win7_desk) ? get_desk_real_sel() : get_selected_paths(tab);
 			if (!paths.empty()) {
-				app->clipboard_paths = paths;
-				app->clipboard_is_cut = true;
-				gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
+				set_system_file_clipboard(app, paths, true);
 				std::string cmsg = "Cut " + std::to_string(paths.size()) + " item(s)";
 				show_desktop_osd(app, cmsg);
-				gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, cmsg.c_str());
+				if (app->statusbar) { gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx); gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, cmsg.c_str()); }
 				return TRUE;
 			}
 		}
@@ -5771,12 +5815,10 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 		if (ctrl && !shift && (event->keyval == GDK_KEY_c || event->keyval == GDK_KEY_C) && (tab || (app->desktop_mode && g_win7_desk))) {
 			auto paths = (app->desktop_mode && g_win7_desk) ? get_desk_real_sel() : get_selected_paths(tab);
 			if (!paths.empty()) {
-				app->clipboard_paths = paths;
-				app->clipboard_is_cut = false;
-				gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
+				set_system_file_clipboard(app, paths, false);
 				std::string cpmsg = "Copied " + std::to_string(paths.size()) + " item(s)";
 				show_desktop_osd(app, cpmsg);
-				gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, cpmsg.c_str());
+				if (app->statusbar) { gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx); gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, cpmsg.c_str()); }
 				return TRUE;
 			}
 		}
@@ -5797,7 +5839,7 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 		}
 
 		if (ctrl && !shift && (event->keyval == GDK_KEY_v || event->keyval == GDK_KEY_V)) {
-			if (!app->clipboard_paths.empty()) {
+			if (load_clipboard_into_app(app)) {
 				if (app->desktop_mode && !app->desktop_dir.empty()) {
 					std::vector<std::string> srcs, arc_srcs;
 					for (const auto& s : app->clipboard_paths) {
@@ -6727,6 +6769,21 @@ int main(int argc, char* argv[]) {
 		if (mon) gdk_monitor_get_workarea(mon, &wa);
 		gtk_window_set_default_size(GTK_WINDOW(app.window), wa.width, wa.height);
 		gtk_window_move(GTK_WINDOW(app.window), wa.x, wa.y);
+		if (GdkScreen* scr = gdk_screen_get_default()) {
+			auto sync_desk_geom = +[](GdkScreen*, gpointer d) {
+				auto* a = static_cast<AppState*>(d);
+				if (!a || !a->window) return;
+				GdkDisplay* dp = gdk_display_get_default();
+				GdkMonitor* mn = dp ? gdk_display_get_primary_monitor(dp) : nullptr;
+				if (!mn && dp && gdk_display_get_n_monitors(dp) > 0) mn = gdk_display_get_monitor(dp, 0);
+				GdkRectangle r{0, 0, 1024, 768};
+				if (mn) gdk_monitor_get_workarea(mn, &r);
+				gtk_window_resize(GTK_WINDOW(a->window), r.width, r.height);
+				gtk_window_move(GTK_WINDOW(a->window), r.x, r.y);
+			};
+			g_signal_connect(scr, "size-changed", G_CALLBACK(sync_desk_geom), &app);
+			g_signal_connect(scr, "monitors-changed", G_CALLBACK(sync_desk_geom), &app);
+		}
 	} else {
 		gtk_window_set_default_size(GTK_WINDOW(app.window), app.config.window_width, app.config.window_height);
 		if (app.config.window_maximized) {
@@ -7746,6 +7803,7 @@ int main(int argc, char* argv[]) {
 		app.session_bus = nullptr;
 	}
 	if (desk_mon_timer != 0) { g_source_remove(desk_mon_timer); desk_mon_timer = 0; }
+	if (GdkScreen* scr = gdk_screen_get_default()) g_signal_handlers_disconnect_by_data(scr, &app);
 	if (desk_mon) { g_signal_handlers_disconnect_by_data(desk_mon, &desk_mon_timer); g_file_monitor_cancel(desk_mon); g_object_unref(desk_mon); }
 	if (tmon) { g_signal_handlers_disconnect_by_data(tmon, &app); g_file_monitor_cancel(tmon); g_object_unref(tmon); }
 	if (monitor) { g_signal_handlers_disconnect_by_data(monitor, &app); g_object_unref(monitor); app.volume_monitor = nullptr; }
