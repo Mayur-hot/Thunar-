@@ -1,3 +1,4 @@
+#include <cerrno>
 #include <atomic>
 #include <memory>
 #include <filesystem>
@@ -279,7 +280,7 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 		auto* poll_holder = new std::shared_ptr<SingleDirScan>(dir_scan);
 		dir_scan->poll_id = g_timeout_add_full(G_PRIORITY_DEFAULT, 100, +[](gpointer d) -> gboolean {
 			auto& st = *static_cast<std::shared_ptr<SingleDirScan>*>(d);
-			if (st->cancel.load()) { st->poll_id = 0; return G_SOURCE_REMOVE; }
+			if (st->cancel.load() || !GTK_IS_LABEL(st->size_lbl)) { st->poll_id = 0; return G_SOURCE_REMOVE; }
 			bool fin = st->done.load();
 			std::string sz_t = format_bytes_human(st->bytes.load()) + (fin ? "" : " (calculating...)");
 			std::string ct_t = std::to_string(st->items.load()) + " item(s)" + (fin ? "" : "...");
@@ -455,12 +456,18 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 				GChecksum* c_sha1 = g_checksum_new(G_CHECKSUM_SHA1);
 				GChecksum* c_sha256 = g_checksum_new(G_CHECKSUM_SHA256);
 				int fd = open(worker_hs->filepath.c_str(), O_RDONLY | O_CLOEXEC);
+				bool read_ok = (fd >= 0);
 				if (fd >= 0) {
 					posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
 					std::vector<guchar> buf(131072);
 					while (!worker_hs->cancel.load()) {
 						ssize_t n = read(fd, buf.data(), buf.size());
-						if (n <= 0) break;
+						if (n == 0) break;
+						if (n < 0) {
+							if (errno == EINTR) continue;
+							read_ok = false;
+							break;
+						}
 						g_checksum_update(c_md5, buf.data(), n);
 						g_checksum_update(c_sha1, buf.data(), n);
 						g_checksum_update(c_sha256, buf.data(), n);
@@ -469,9 +476,13 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 				}
 				if (!worker_hs->cancel.load()) {
 					std::lock_guard<std::mutex> lk(worker_hs->mtx);
-					worker_hs->md5 = g_checksum_get_string(c_md5);
-					worker_hs->sha1 = g_checksum_get_string(c_sha1);
-					worker_hs->sha256 = g_checksum_get_string(c_sha256);
+					if (read_ok) {
+						worker_hs->md5 = g_checksum_get_string(c_md5);
+						worker_hs->sha1 = g_checksum_get_string(c_sha1);
+						worker_hs->sha256 = g_checksum_get_string(c_sha256);
+					} else {
+						worker_hs->md5 = worker_hs->sha1 = worker_hs->sha256 = "Error: Unreadable file";
+					}
 				}
 				g_checksum_free(c_md5);
 				g_checksum_free(c_sha1);
@@ -481,7 +492,7 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 			auto* poll_hs = new std::shared_ptr<HashCalcState>(hs);
 			hs->poll_id = g_timeout_add_full(G_PRIORITY_DEFAULT, 80, +[](gpointer pd) -> gboolean {
 				auto& st = *static_cast<std::shared_ptr<HashCalcState>*>(pd);
-				if (st->cancel.load()) { st->poll_id = 0; return G_SOURCE_REMOVE; }
+				if (st->cancel.load() || !GTK_IS_ENTRY(st->md5_entry)) { st->poll_id = 0; return G_SOURCE_REMOVE; }
 				if (!st->done.load()) return G_SOURCE_CONTINUE;
 				{
 					std::lock_guard<std::mutex> lk(st->mtx);
@@ -636,7 +647,7 @@ void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const st
 		auto* mp_holder = new std::shared_ptr<MultiPropState>(mp_state);
 		mp_state->poll_id = g_timeout_add_full(G_PRIORITY_DEFAULT, 100, +[](gpointer d) -> gboolean {
 			auto& st = *static_cast<std::shared_ptr<MultiPropState>*>(d);
-			if (st->cancel.load()) { st->poll_id = 0; return G_SOURCE_REMOVE; }
+			if (st->cancel.load() || !GTK_IS_LABEL(st->size_lbl)) { st->poll_id = 0; return G_SOURCE_REMOVE; }
 			bool finished = st->done.load();
 			std::string txt = format_bytes_human(st->bytes.load()) + (finished ? "" : " (calculating...)");
 			gtk_label_set_text(GTK_LABEL(st->size_lbl), txt.c_str());

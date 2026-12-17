@@ -86,7 +86,8 @@ static std::string format_conflict_meta(const fs::path& p) {
 static fs::path make_unique_renamed_path(const fs::path& dst) {
 	std::error_code ec;
 	fs::path dir = dst.parent_path();
-	bool is_dir = fs::is_directory(dst, ec);
+	auto dst_st = fs::symlink_status(dst, ec);
+	bool is_dir = (!ec && dst_st.type() == fs::file_type::directory);
 	std::string stem = is_dir ? dst.filename().string() : dst.stem().string();
 	std::string ext = is_dir ? "" : dst.extension().string();
 

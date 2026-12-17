@@ -41,6 +41,22 @@ inline std::pair<std::string, std::string> split_archive_uri(const std::string& 
 	return {rest.substr(0, hash), sub};
 }
 
+inline std::string sanitize_archive_relpath(const std::string& raw) {
+	std::string out;
+	size_t i = 0;
+	while (i <= raw.size()) {
+		size_t sl = raw.find('/', i);
+		std::string seg = (sl == std::string::npos) ? raw.substr(i) : raw.substr(i, sl - i);
+		if (!seg.empty() && seg != "." && seg != "..") {
+			if (!out.empty()) out += '/';
+			out += seg;
+		}
+		if (sl == std::string::npos) break;
+		i = sl + 1;
+	}
+	return out;
+}
+
 inline std::string make_archive_uri(const std::string& arc_file, const std::string& inner = "") {
 	return inner.empty() ? ("archive://" + arc_file) : ("archive://" + arc_file + "#" + inner);
 }
@@ -394,6 +410,7 @@ inline bool read_ext_tar_entries(const std::string& arc_path, std::vector<Archiv
 struct CachedArchive {
 	std::string path;
 	fs::file_time_type mtime{};
+	std::vector<ArchiveEntry> all_entries;
 	std::unordered_map<std::string, std::vector<ArchiveEntry>> dir_index;
 	std::unordered_map<std::string, ArchiveEntry> by_path;
 };
@@ -403,8 +420,13 @@ inline std::unordered_map<std::string, fs::file_time_type>& archive_known_mtimes
 	return m;
 }
 
-inline CachedArchive* get_cached_archive_locked(const std::string& arc_path) {
+inline std::list<CachedArchive>& archive_lru_list() {
 	static std::list<CachedArchive> lru;
+	return lru;
+}
+
+inline CachedArchive* get_cached_archive_locked(const std::string& arc_path) {
+	auto& lru = archive_lru_list();
 	std::error_code ec;
 	auto mt = fs::last_write_time(arc_path, ec);
 	if (ec) return nullptr;
@@ -423,7 +445,7 @@ inline CachedArchive* get_cached_archive_locked(const std::string& arc_path) {
 		: (str_ends(low, ".squashfs") || str_ends(low, ".sb")) ? read_rar_or_sqfs_entries(arc_path, true, all)
 		: read_tar_entries(arc_path, all);
 	if (!ok) return nullptr;
-	CachedArchive ca{arc_path, mt, {}, {}};
+	CachedArchive ca{arc_path, mt, all, {}, {}};
 	ca.by_path.reserve(all.size());
 	std::unordered_map<std::string, std::unordered_set<std::string>> seen_per_dir;
 	for (auto& e : all) {
@@ -563,7 +585,6 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 			}
 			return false;
 		}
-		return false;
 	}
 	gzFile gz = gzopen(arc_path.c_str(), "rb");
 	if (!gz) return false;
@@ -604,6 +625,12 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 }
 
 inline std::vector<ArchiveEntry> list_all_entries(const std::string& arc_path) {
+	{
+		std::lock_guard<std::mutex> lk(archive_cache_mutex());
+		if (CachedArchive* ca = get_cached_archive_locked(arc_path)) {
+			return ca->all_entries;
+		}
+	}
 	std::vector<ArchiveEntry> all;
 	std::string low = lower_fname(arc_path);
 	bool ok = str_ends(low, ".zip") ? read_zip_entries(arc_path, all)
@@ -660,15 +687,22 @@ inline size_t extract_uris_to_dir(
 		}
 
 		std::string prefix = inner.empty() ? "" : (inner + "/");
+		bool is_zip_arc = str_ends(lower_fname(arc_f), ".zip");
+		std::ifstream zin;
+		if (is_zip_arc) zin.open(arc_f, std::ios::binary);
+		std::vector<uint8_t> inb(is_zip_arc ? 131072 : 0), outb(is_zip_arc ? 131072 : 0);
 		for (const auto& e : all) {
 			if (!inner.empty() && e.inner_path != inner && e.inner_path.rfind(prefix, 0) != 0) continue;
-			fs::path out_p = inner.empty() ? (top_dst / e.inner_path)
-				: (e.inner_path == inner ? top_dst : (top_dst / e.inner_path.substr(prefix.size())));
+			std::string safe_rel = sanitize_archive_relpath(inner.empty() ? e.inner_path
+				: (e.inner_path == inner ? "" : e.inner_path.substr(prefix.size())));
+			fs::path out_p = safe_rel.empty() ? top_dst : (top_dst / safe_rel);
 			if (e.is_dir) {
 				fs::create_directories(out_p, ec);
 			} else {
 				std::vector<uint8_t> bytes;
-				if (extract_single_entry(arc_f, e.inner_path, bytes)) {
+				bool is_zip = is_zip_arc && (e.method == 0 || e.method == 8);
+				bool has_data = is_zip ? zin.is_open() : extract_single_entry(arc_f, e.inner_path, bytes);
+				if (has_data) {
 					fs::create_directories(out_p.parent_path(), ec);
 					bool skip_file = false;
 					if (fs::symlink_status(out_p, ec).type() != fs::file_type::not_found) {
@@ -684,9 +718,48 @@ inline size_t extract_uris_to_dir(
 					if (!skip_file) {
 						std::ofstream out(out_p, std::ios::binary | std::ios::trunc);
 						if (out) {
-							if (!bytes.empty()) out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+							bool ok_w = true;
+							if (is_zip) { if (!zin.is_open()) ok_w = false; else {
+								zin.clear();
+								zin.seekg(e.lhoff);
+								uint8_t lh[30];
+								if (!zin.read(reinterpret_cast<char*>(lh), 30) || r32(lh) != 0x04034b50) ok_w = false;
+								else {
+									zin.seekg(e.lhoff + 30 + r16(lh + 26) + r16(lh + 28));
+									uint64_t rem = e.comp_size;
+									if (e.method == 0) {
+										while (rem > 0 && ok_w) {
+											size_t n = static_cast<size_t>(std::min<uint64_t>(rem, inb.size()));
+											if (!zin.read(reinterpret_cast<char*>(inb.data()), n)) { ok_w = false; break; }
+											out.write(reinterpret_cast<const char*>(inb.data()), n);
+											rem -= n;
+										}
+									} else {
+										z_stream zs{};
+										if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) ok_w = false;
+										while (ok_w && rem > 0) {
+											size_t n = static_cast<size_t>(std::min<uint64_t>(rem, inb.size()));
+											if (!zin.read(reinterpret_cast<char*>(inb.data()), n)) { ok_w = false; break; }
+											rem -= n; zs.next_in = inb.data(); zs.avail_in = n;
+											do {
+												zs.next_out = outb.data(); zs.avail_out = outb.size();
+												int r = inflate(&zs, rem == 0 ? Z_FINISH : Z_NO_FLUSH);
+												if (r != Z_OK && r != Z_STREAM_END && r != Z_BUF_ERROR) { ok_w = false; break; }
+												size_t produced = outb.size() - zs.avail_out;
+												if (produced > 0) out.write(reinterpret_cast<const char*>(outb.data()), produced);
+												if (r == Z_STREAM_END || (r == Z_BUF_ERROR && zs.avail_in == 0 && produced == 0)) break;
+											} while (zs.avail_out == 0 && ok_w);
+										}
+										if (zs.total_out != e.size) ok_w = false;
+										inflateEnd(&zs);
+									}
+								}
+							}} else if (!bytes.empty()) {
+								out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+							}
 							out.close();
-							++extracted;
+							if (ok_w) ++extracted;
+							else fs::remove(out_p, ec);
 						}
 					}
 				}
@@ -696,6 +769,134 @@ inline size_t extract_uris_to_dir(
 		}
 	}
 	return extracted;
+}
+
+inline bool is_writable_archive(const std::string& arc_path) {
+	std::string low = lower_fname(arc_path);
+	if (str_ends(low, ".zip")) return has_cli("zip");
+	if (str_ends(low, ".tar")) return has_cli("tar");
+	if (str_ends(low, ".tar.gz") || str_ends(low, ".tgz")) return has_cli("tar") && (has_cli("gzip") || has_cli("gunzip"));
+	return false;
+}
+
+inline void invalidate_archive_cache(const std::string& arc_path) {
+	std::lock_guard<std::mutex> lk(archive_cache_mutex());
+	archive_known_mtimes().erase(arc_path);
+	auto& lru = archive_lru_list();
+	for (auto it = lru.begin(); it != lru.end(); ) {
+		if (it->path == arc_path) it = lru.erase(it);
+		else ++it;
+	}
+}
+
+inline bool run_argv_in_dir(const std::vector<std::string>& args, const std::string& workdir) {
+	std::vector<const gchar*> argv;
+	for (const auto& a : args) argv.push_back(a.c_str());
+	argv.push_back(nullptr);
+	GSubprocessLauncher* l = g_subprocess_launcher_new(static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE));
+	if (!workdir.empty()) g_subprocess_launcher_set_cwd(l, workdir.c_str());
+	GSubprocess* sp = g_subprocess_launcher_spawnv(l, argv.data(), nullptr);
+	g_object_unref(l);
+	if (!sp) return false;
+	bool ok = g_subprocess_wait_check(sp, nullptr, nullptr);
+	g_object_unref(sp);
+	return ok;
+}
+
+inline bool add_paths_to_archive(const std::string& arc_path, const std::string& inner_dir, const std::vector<std::string>& src_paths) {
+	if (!is_writable_archive(arc_path) || src_paths.empty()) return false;
+	std::error_code ec;
+	std::string abs_arc = fs::weakly_canonical(arc_path, ec).string();
+	if (abs_arc.empty()) abs_arc = arc_path;
+	fs::path stage = fs::temp_directory_path(ec) / ("tpp_arc_add_" + std::to_string(getpid()) + "_" + std::to_string(g_get_monotonic_time()));
+	fs::path target_sub = inner_dir.empty() ? stage : (stage / inner_dir);
+	fs::create_directories(target_sub, ec);
+	std::vector<std::string> top_names;
+	for (const auto& sp : src_paths) {
+		fs::path p(sp);
+		if (!fs::exists(p, ec)) continue;
+		fs::path dst = target_sub / p.filename();
+		fs::copy(p, dst, fs::copy_options::recursive | fs::copy_options::copy_symlinks | fs::copy_options::overwrite_existing, ec);
+		top_names.push_back(inner_dir.empty() ? p.filename().string() : (inner_dir + "/" + p.filename().string()));
+	}
+	bool ok = false;
+	std::string low = lower_fname(abs_arc);
+	if (!top_names.empty()) {
+		if (str_ends(low, ".zip")) {
+			std::vector<std::string> cmd = {"zip", "-r", abs_arc};
+			cmd.insert(cmd.end(), top_names.begin(), top_names.end());
+			ok = run_argv_in_dir(cmd, stage.string());
+		} else if (str_ends(low, ".tar")) {
+			std::vector<std::string> cmd = {"tar", "-rf", abs_arc};
+			cmd.insert(cmd.end(), top_names.begin(), top_names.end());
+			ok = run_argv_in_dir(cmd, stage.string());
+		} else if (str_ends(low, ".tar.gz") || str_ends(low, ".tgz")) {
+			fs::path tmp_tar = stage.string() + ".tar";
+			gchar* qa = g_shell_quote(abs_arc.c_str());
+			gchar* qt = g_shell_quote(tmp_tar.c_str());
+			std::string gunz = std::string("gzip -dc ") + qa + " > " + qt;
+			if (run_argv_in_dir({"/bin/sh", "-c", gunz}, "")) {
+				std::vector<std::string> cmd = {"tar", "-rf", tmp_tar.string()};
+				cmd.insert(cmd.end(), top_names.begin(), top_names.end());
+				if (run_argv_in_dir(cmd, stage.string())) {
+					fs::path tmp_gz = stage.string() + ".tgz";
+					gchar* qg = g_shell_quote(tmp_gz.c_str());
+					std::string regz = std::string("gzip -c ") + qt + " > " + qg;
+					if (run_argv_in_dir({"/bin/sh", "-c", regz}, "")) {
+						fs::rename(tmp_gz, abs_arc, ec);
+						ok = !ec;
+					}
+					fs::remove(tmp_gz, ec);
+					g_free(qg);
+				}
+			}
+			g_free(qa); g_free(qt);
+			fs::remove(tmp_tar, ec);
+		}
+	}
+	fs::remove_all(stage, ec);
+	if (ok) invalidate_archive_cache(arc_path);
+	return ok;
+}
+
+inline bool delete_from_archive(const std::string& arc_path, const std::vector<std::string>& inner_targets) {
+	if (!is_writable_archive(arc_path) || inner_targets.empty()) return false;
+	std::error_code ec;
+	std::string abs_arc = fs::weakly_canonical(arc_path, ec).string();
+	if (abs_arc.empty()) abs_arc = arc_path;
+	std::string low = lower_fname(abs_arc);
+	bool ok = false;
+	if (str_ends(low, ".zip")) {
+		std::vector<std::string> cmd = {"zip", "-d", abs_arc};
+		for (const auto& t : inner_targets) { cmd.push_back(t); cmd.push_back(t + "/*"); }
+		ok = run_argv_in_dir(cmd, "");
+	} else if (str_ends(low, ".tar")) {
+		std::vector<std::string> cmd = {"tar", "--delete", "-f", abs_arc};
+		for (const auto& t : inner_targets) { cmd.push_back(t); cmd.push_back("./" + t); }
+		ok = run_argv_in_dir(cmd, "");
+	} else if (str_ends(low, ".tar.gz") || str_ends(low, ".tgz")) {
+		fs::path tmp_tar = fs::temp_directory_path(ec) / ("tpp_arc_del_" + std::to_string(getpid()) + "_" + std::to_string(g_get_monotonic_time()) + ".tar");
+		gchar* qa = g_shell_quote(abs_arc.c_str());
+		gchar* qt = g_shell_quote(tmp_tar.c_str());
+		if (run_argv_in_dir({"/bin/sh", "-c", std::string("gzip -dc ") + qa + " > " + qt}, "")) {
+			std::vector<std::string> cmd = {"tar", "--delete", "-f", tmp_tar.string()};
+			for (const auto& t : inner_targets) { cmd.push_back(t); cmd.push_back("./" + t); }
+			if (run_argv_in_dir(cmd, "")) {
+				fs::path tmp_gz = tmp_tar.string() + ".tgz";
+				gchar* qg = g_shell_quote(tmp_gz.c_str());
+				if (run_argv_in_dir({"/bin/sh", "-c", std::string("gzip -c ") + qt + " > " + qg}, "")) {
+					fs::rename(tmp_gz, abs_arc, ec);
+					ok = !ec;
+				}
+				fs::remove(tmp_gz, ec);
+				g_free(qg);
+			}
+		}
+		g_free(qa); g_free(qt);
+		fs::remove(tmp_tar, ec);
+	}
+	if (ok) invalidate_archive_cache(arc_path);
+	return ok;
 }
 
 } // namespace archive_vfs

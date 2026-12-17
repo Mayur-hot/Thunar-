@@ -1,6 +1,17 @@
-## Thunar++ `v1.0.13`
+## Thunar++ `v1.0.14`
 
-### ✨ What's New in `v1.0.13`
+### ✨ What's New in `v1.0.14`
+* **Built-In XFCE4-Style Desktop Panel (`desktop_panel.hpp` / `desktop_panel.cpp` & `-panel=auto|override|off`):**
+  * Automatically activates in Desktop Mode (`-d`) when no external panel (`xfce4-panel`, `tint2`, `lxpanel`, `polybar`, etc.) is running—or overrides existing panels via **`-panel=override`**.
+  * Includes built-in **Start Menu & Places** (Whisker-style searchable app launcher + Places + Log Out), **Window Buttons** (taskbar with app icons, active state, and middle-click close), **Separator**, **X11 System Tray**, **Volume Controller** (slider + mute + scroll-wheel control), **Power / Battery Manager**, **7-Segment LCD Digital Clock** (`12-Hour AM/PM` default or `24-Hour` + Calendar popup), and a **5px Windows-style Show Desktop edge strip**, fully customizable in **Panel Preferences** (`~/.config/thunar-cpp/panel.ini`) and theme-synced with Windows 7 Aero Light/Dark.
+* **Writable Archive Support for `.zip`, `.tar`, and `.tar.gz` / `.tgz` (`archive_vfs.hpp`):**
+  * Add files/folders via **Drag & Drop** or **Paste (`Ctrl+V`)**, create folders inside archives, and delete entries (`Delete` key or right-click **Delete from Archive**) with atomic `.tar.gz` re-packing, Zip-Slip path sanitization, and 128 KB streaming `zlib` extraction.
+* **Desktop Session Detection & Computer Icon Logout (`context_menu.cpp`):**
+  * Zero-fork `/proc` session detector recognizing **XFCE**, **Openbox**, **Fluxbox**, **LXDE**, **MATE**, and **i3**, adding a session-aware **Logout...** action to the Desktop **Computer** icon context menu and clamping desktop icon drags inside screen bounds (`desktop_grid.hpp`).
+* **Tab Switch, Sidebar Sync & Stability Hardening (`main.cpp`, `properties.cpp`, `drive_view.hpp`):**
+  * Fixed GTK3 `switch-page` timing so titlebar tab highlights, window titles, and sidebar selections stay synchronized across tabs and split panes; hardened `close_window_on_last_tab`, background Properties poll timers, and `EINTR`/unreadable-file checksum reporting.
+
+### ✨ Previously in `v1.0.13`
 * **Built-In `.deb` Package Installer (`deb_installer.hpp`) & In-Place `.deb` Browsing:**
   * Double-click any `.deb` package to browse **`DEBIAN/`** control metadata alongside the installed filesystem payload (`usr/`, `etc/`, etc.), and click **Install Package...** (in the archive banner or right-click menu) to install via a native GTK3 `apt-get` dialog with live progress bar and auto-scrolling log.
 * **Async Archive Loading, 4-Archive LRU Cache & `.tar.xz`/`.tar.zst` Support:**
@@ -47,7 +58,7 @@
 
 ## Build, Install & Run (CMake)
 
-    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.13)
+    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.14)
     cmake -B build && cmake --build build -j
 
     # Size-optimized LTO release build (-Os -flto=auto)
@@ -66,9 +77,9 @@
     sudo apt install ./build-deb/thunar-cpp_*.deb
 
     # Run File Manager, Drive View, or Desktop Mode
-    ./build/thunar_cpp_1.0.13
-    ./build/thunar_cpp_1.0.13 -driveview
-    ./build/thunar_cpp_1.0.13 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+    ./build/thunar_cpp_1.0.14
+    ./build/thunar_cpp_1.0.14 -driveview
+    ./build/thunar_cpp_1.0.14 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 
 ---
 
@@ -79,8 +90,9 @@
 | `-d`, `--desktop` | Launch in Desktop mode (`~/Desktop` icon & wallpaper manager) |
 | `-driveview`, `--driveview` | Open directly in Windows 7 Drive & NTFS Partition View (`computer:///`) |
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
+| `-panel=<mode>` | Desktop panel mode (`auto`, `override`, or `off`) when running `-d` |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.0.13` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.0.14` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---
@@ -117,6 +129,7 @@ Thunar++ reads existing XFCE4 / GTK3 settings automatically and stores its state
 | `~/.config/thunar-cpp/settings.ini` | Window size, LRU cache limit, columns, debug throttle, and toolbar layout |
 | `~/.config/thunar-cpp/desktop.ini` | Desktop Mode wallpaper, scaling mode (`fit`/`stretch`/`center`), icon alignment, and Aero theme |
 | `~/.config/thunar-cpp/desktop_grid.ini` | Persistent `(col, row)` grid coordinates for every desktop icon |
+| `~/.config/thunar-cpp/panel.ini` | Built-in desktop panel position, row size, 12h/24h LCD clock format, and plugin layout |
 | `~/.config/thunar-cpp/folder_prefs.ini` | Per-folder View mode and Sort order overrides |
 | `~/.config/thunar-cpp/session.ini` | Open and pinned tabs (across both split panes) restored on startup |
 | `~/.config/thunar-cpp/sendto.conf` | Custom **Send To** menu targets (`desktop_link`, `bluetooth`, `mail`, `folder`, `command`) |

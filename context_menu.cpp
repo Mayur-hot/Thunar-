@@ -1,9 +1,12 @@
+#include <unordered_set>
+#include <fstream>
 #include <filesystem>
 #include <unistd.h>
 #include <string>
 #include <vector>
 #include <gtk/gtk.h>
 #include "desktop_props.hpp"
+#include "desktop_panel.hpp"
 #include "archive_vfs.hpp"
 #include "deb_installer.hpp"
 
@@ -47,6 +50,9 @@ void apply_desktop_icon_alignment(AppState* app, const std::string& align);
 void app_open_bulk_rename(AppState* app, const std::vector<std::string>& paths);
 void open_archive_entry_external(AppState* app, TabContext* tab, const std::string& uri);
 void paste_archive_uris_async(AppState* app, std::vector<std::string> arc_uris, const std::string& dest_dir);
+void add_files_to_archive_async(AppState* app, const std::string& arc_uri, std::vector<std::string> src_paths);
+void delete_archive_uris_async(AppState* app, std::vector<std::string> arc_uris);
+void create_folder_in_archive_prompt(AppState* app, const std::string& arc_uri);
 
 namespace fs = std::filesystem;
 
@@ -332,6 +338,48 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			open_new_window_for_path("computer:///");
 		})), nullptr, "computer-symbolic");
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+		auto detect_sess = []() -> std::pair<std::string, std::string> {
+			const char* xdg = std::getenv("XDG_CURRENT_DESKTOP");
+			const char* dsk = std::getenv("DESKTOP_SESSION");
+			std::string env = to_lower(std::string(xdg ? xdg : "") + " " + (dsk ? dsk : ""));
+			std::unordered_set<std::string> procs;
+			std::error_code pec;
+			for (const auto& de : fs::directory_iterator("/proc", fs::directory_options::skip_permission_denied, pec)) {
+				std::string fn = de.path().filename().string();
+				if (fn.empty() || fn[0] < '0' || fn[0] > '9') continue;
+				std::ifstream cf(de.path() / "comm");
+				std::string c;
+				if (std::getline(cf, c)) {
+					while (!c.empty() && (c.back() == '\n' || c.back() == '\r')) c.pop_back();
+					procs.insert(std::move(c));
+				}
+			}
+			if (env.find("xfce") != std::string::npos || procs.count("xfce4-session")) return {"XFCE", "xfce4-session-logout --logout"};
+			if (env.find("lxde") != std::string::npos || procs.count("lxsession")) return {"LXDE", "lxsession-logout"};
+			if (env.find("openbox") != std::string::npos || procs.count("openbox")) return {"Openbox", "openbox --exit"};
+			if (env.find("fluxbox") != std::string::npos || procs.count("fluxbox")) return {"Fluxbox", "fluxbox-remote exit || pkill -TERM -x fluxbox"};
+			if (env.find("mate") != std::string::npos || procs.count("mate-session")) return {"MATE", "mate-session-save --logout"};
+			if (env.find("i3") != std::string::npos || procs.count("i3")) return {"i3", "i3-msg exit"};
+			return {"Session", "[ -n \"$XDG_SESSION_ID\" ] && loginctl terminate-session \"$XDG_SESSION_ID\" || loginctl terminate-user \"$USER\""};
+		};
+		auto [sess_name, logout_cmd] = detect_sess();
+		std::string lo_lbl = "Logout (" + sess_name + ")...";
+		struct LogoutCtx { AppState* app; std::string sess; std::string cmd; };
+		auto* lctx = new LogoutCtx{app, sess_name, logout_cmd};
+		g_object_set_data_full(G_OBJECT(menu), "logout_ctx", lctx, [](gpointer d) { delete static_cast<LogoutCtx*>(d); });
+		add_menu_item(menu, lo_lbl.c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			auto* c = static_cast<LogoutCtx*>(d);
+			GtkWidget* dlg = gtk_message_dialog_new(GTK_WINDOW(c->app->window), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
+				"Log out of %s session now?", c->sess.c_str());
+			gtk_dialog_add_buttons(GTK_DIALOG(dlg), "_Cancel", GTK_RESPONSE_CANCEL, "_Log Out", GTK_RESPONSE_ACCEPT, nullptr);
+			gint r = gtk_dialog_run(GTK_DIALOG(dlg));
+			gtk_widget_destroy(dlg);
+			if (r == GTK_RESPONSE_ACCEPT) {
+				gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(c->cmd.c_str()), nullptr };
+				g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+			}
+		})), lctx, "system-log-out-symbolic");
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 		add_menu_item(menu, "Properties...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			show_multi_properties_dialog(m->app, {"/"});
@@ -426,9 +474,27 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			}), act, "folder-open-symbolic");
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 		}
-		std::string rest = cur_tab->current_path.substr(10);
-		size_t hpos = rest.find('#');
-		std::string arc_f = (hpos == std::string::npos) ? rest : rest.substr(0, hpos);
+		auto [arc_f, inner_cur] = archive_vfs::split_archive_uri(cur_tab->current_path);
+		bool writable_arc = archive_vfs::is_writable_archive(arc_f);
+		if (writable_arc) {
+			if (!is_background) {
+				add_menu_item(menu, "Delete from Archive", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
+					auto* m = static_cast<MenuActionData*>(d);
+					delete_archive_uris_async(m->app, m->paths);
+				}), act, "edit-delete-symbolic");
+			} else {
+				add_menu_item(menu, "Create Folder...", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
+					auto* m = static_cast<MenuActionData*>(d);
+					if (TabContext* t = get_active_tab(m->app)) create_folder_in_archive_prompt(m->app, t->current_path);
+				}), act, "folder-new-symbolic");
+				GtkWidget* p_arc = add_menu_item(menu, "Paste into Archive", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
+					auto* m = static_cast<MenuActionData*>(d);
+					do_paste(m->app);
+				}), act, "edit-paste-symbolic");
+				gtk_widget_set_sensitive(p_arc, !app->clipboard_paths.empty());
+			}
+			gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+		}
 		auto* arc_act = new MenuActionData{app, {arc_f}};
 		g_object_set_data_full(G_OBJECT(menu), "arc_act", arc_act, [](gpointer d) { delete static_cast<MenuActionData*>(d); });
 		add_menu_item(menu, "Extract All...", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
@@ -908,6 +974,10 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
 	if (is_background && app->desktop_mode) {
+		add_menu_item(menu, "Panel Preferences...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			auto* m = static_cast<MenuActionData*>(d);
+			show_panel_preferences_dialog(m->app);
+		})), act, "preferences-system-windows-symbolic");
 		add_menu_item(menu, "Desktop Properties...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			AppState* ap = m->app;

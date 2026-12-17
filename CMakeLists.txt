@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(thunar_cpp VERSION 1.0.13 LANGUAGES CXX)
+project(thunar_cpp VERSION 1.0.14 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,7 +22,7 @@ endif()
 
 find_package(ZLIB REQUIRED)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(DEPS REQUIRED IMPORTED_TARGET thunarx-3 gtk+-3.0 gio-2.0 gmodule-2.0)
+pkg_check_modules(DEPS REQUIRED IMPORTED_TARGET thunarx-3 gtk+-3.0 gio-2.0 gmodule-2.0 x11)
 pkg_get_variable(THUNARX_EXTDIR thunarx-3 extensionsdir)
 
 file(GLOB SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")

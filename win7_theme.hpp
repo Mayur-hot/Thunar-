@@ -84,7 +84,7 @@ inline std::string build_win7_css(const Win7Palette& p) {
 		"scrollbar trough { background-image: @G; border: 1px solid @4; border-radius: 3px; }"
 		"scrollbar slider { background-image: @H; border: 1px solid @6; border-radius: 3px; min-width: 12px; min-height: 12px; }"
 		"scrollbar slider:hover { background-image: @7; border-color: @8; }"
-		"scrollbar button { background-image: @5; color: @3; border: 1px solid @6; border-radius: 3px; min-width: 12px; min-height: 12px; padding: 0; }";
+		"scrollbar button { background-image: @5; color: @3; border: 1px solid @6; border-radius: 3px; min-width: 12px; min-height: 12px; padding: 0; }"".tpp-panel { background-image: @F; background-color: @D; color: @3; border-top: 1px solid @4; border-bottom: 1px solid @4; }"".tpp-panel button { background-image: none; background-color: transparent; border: 1px solid transparent; border-radius: 4px; padding: 2px 6px; color: @3; }"".tpp-panel button:hover { background-image: @7; border-color: @8; }"".tpp-panel button:checked, .tpp-task-btn:checked { background-image: @9; border-color: @C; color: @B; font-weight: bold; }"".tpp-panel button.tpp-show-desk { min-width: 5px; min-height: 5px; padding: 0; margin: 0; border-radius: 1px; border-left: 1px solid @4; background-image: @5; }"".tpp-panel button.tpp-show-desk:hover { background-image: @7; border-color: @8; }";
 
 	std::string css;
 	css.reserve(4096);

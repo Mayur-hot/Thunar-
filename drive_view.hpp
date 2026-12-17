@@ -100,7 +100,7 @@ inline std::vector<DriveTileEntry> collect_win7_drives() {
 	DriveTileEntry linux_root;
 	linux_root.display_name = "Linux /";
 	linux_root.mount_path = "/";
-	linux_root.fs_type = fstypes.count("/") ? fstypes["/"] : "linux";
+	{ std::ifstream pm("/proc/mounts"); std::string d, m, t; while (pm >> d >> m >> t) { if (m == "/" && d != "rootfs") linux_root.fs_type = t; pm.ignore(4096, '\n'); } if (linux_root.fs_type.empty()) linux_root.fs_type = "linux"; }
 	linux_root.is_linux_root = true;
 	linux_root.is_mounted = true;
 	fill_statvfs_space(linux_root);

@@ -163,21 +163,29 @@ struct Win7DesktopGrid {
 		return {pad_x + col * cell_w, pad_y + row * cell_h};
 	}
 
+	int compute_max_cols() const {
+		int avail_w = (scroll ? gtk_widget_get_allocated_width(scroll) : 0);
+		if (avail_w <= 100 && app && app->window) avail_w = gtk_widget_get_allocated_width(app->window);
+		if (avail_w <= 100) avail_w = 1024;
+		return std::max(1, (avail_w - pad_x * 2) / cell_w);
+	}
+
 	std::pair<int, int> pixel_to_cell(double px, double py) const {
+		int max_cols = compute_max_cols();
 		int avail_w = (scroll ? gtk_widget_get_allocated_width(scroll) : 0);
 		if (avail_w <= 100 && app && app->window) avail_w = gtk_widget_get_allocated_width(app->window);
 		if (avail_w <= 100) avail_w = 1024;
 		if (app && app->desktop_align == "top") {
-			int max_cols = std::max(1, (avail_w - pad_x * 2) / cell_w);
 			int tc = std::clamp(static_cast<int>((px - pad_x) / cell_w), 0, max_cols - 1);
-			int tr = std::max(0, static_cast<int>((py - pad_y) / cell_h));
+			int tr = std::clamp(static_cast<int>((py - pad_y) / cell_h), 0, std::max(0, max_rows - 1));
 			int idx = tr * max_cols + tc;
 			return {idx / std::max(1, max_rows), idx % std::max(1, max_rows)};
 		}
 		int r = std::clamp(static_cast<int>((py - pad_y) / cell_h), 0, std::max(0, max_rows - 1));
-		int c = (app && app->desktop_align == "right")
-			? std::max(0, static_cast<int>((avail_w - pad_x - px) / cell_w))
-			: std::max(0, static_cast<int>((px - pad_x) / cell_w));
+		int raw_c = (app && app->desktop_align == "right")
+			? static_cast<int>((avail_w - pad_x - px) / cell_w)
+			: static_cast<int>((px - pad_x) / cell_w);
+		int c = std::clamp(raw_c, 0, max_cols - 1);
 		return {c, r};
 	}
 
@@ -1004,8 +1012,10 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 				int cur_c = drop_c, cur_r = drop_r;
 				for (auto& it : g->items) {
 					if (!moving.count(it.path)) continue;
-					while (occ.count(cell_key(cur_c, cur_r))) {
-						if (++cur_r >= g->max_rows) { cur_r = 0; ++cur_c; }
+					int max_c = g->compute_max_cols();
+					size_t guard = 0;
+					while (occ.count(cell_key(cur_c, cur_r)) && guard++ < 4096) {
+						if (++cur_r >= g->max_rows) { cur_r = 0; cur_c = (cur_c + 1) % max_c; }
 					}
 					it.col = cur_c;
 					it.row = cur_r;
