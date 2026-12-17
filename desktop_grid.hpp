@@ -380,7 +380,7 @@ static const GtkTargetEntry win7_desk_dnd_targets[] = {
 };
 
 inline void win7_desk_trash_with_confirm(AppState* app, const std::vector<std::string>& paths) {
-	if (!app || paths.empty()) return;
+	if (!app || !app->window || paths.empty()) return;
 	std::string msg = (paths.size() == 1)
 		? ("Move \"" + fs::path(paths[0]).filename().string() + "\" to Trash?")
 		: ("Move " + std::to_string(paths.size()) + " selected items to Trash?");
@@ -486,6 +486,7 @@ inline void Win7DesktopGrid::reload() {
 		struct DeskRawEntry { fs::path path; std::string fn; bool is_dir; bool is_link; };
 		std::vector<DeskRawEntry> dentries;
 		for (const auto& de : fs::directory_iterator(app->desktop_dir, fs::directory_options::skip_permission_denied, ec)) {
+			if (dentries.size() >= 500) break;
 			std::string fn = de.path().filename().string();
 			if (!app->config.show_hidden && !fn.empty() && fn[0] == '.') continue;
 			struct stat lst{};
@@ -820,7 +821,17 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 			int tw = 0, th = 0;
 			pango_layout_get_pixel_size(pl, &tw, &th);
 			double bw = tw + 28.0, bh = th + 14.0;
-			double bx = (width - bw) * 0.5, by = height - bh - 28.0;
+			double bottom_margin = 56.0;
+			if (GdkDisplay* gd = gdk_display_get_default()) {
+				if (GdkMonitor* mon = gdk_display_get_primary_monitor(gd)) {
+					GdkRectangle mg{}, wa{};
+					gdk_monitor_get_geometry(mon, &mg);
+					gdk_monitor_get_workarea(mon, &wa);
+					int dock_h = (mg.y + mg.height) - (wa.y + wa.height);
+					if (dock_h > 0) bottom_margin = dock_h + 18.0;
+				}
+			}
+			double bx = (width - bw) * 0.5, by = std::max(16.0, height - bh - bottom_margin);
 			double r = bh * 0.5;
 			cairo_new_sub_path(cr);
 			cairo_arc(cr, bx + bw - r, by + r, r, -1.5708, 0.0);
@@ -1019,7 +1030,7 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 					int max_c = g->compute_max_cols();
 					size_t guard = 0;
 					while (occ.count(cell_key(cur_c, cur_r)) && guard++ < 4096) {
-						if (++cur_r >= g->max_rows) { cur_r = 0; cur_c = (cur_c + 1) % max_c; }
+						if (++cur_r >= g->max_rows) { cur_r = 0; cur_c = (cur_c + 1) % std::max(1, max_c); }
 					}
 					it.col = cur_c;
 					it.row = cur_r;

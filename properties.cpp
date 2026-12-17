@@ -17,6 +17,9 @@
 #include <sys/statvfs.h>
 #include <pwd.h>
 #include <grp.h>
+#include <dirent.h>
+#include <unistd.h>
+#include <unordered_set>
 #include "metadata.hpp"
 
 namespace fs = std::filesystem;
@@ -90,6 +93,7 @@ static void apply_permissions_from_ui(PermDialogCtx* ctx) {
 }
 
 static bool query_clean_statvfs(const std::string& path, struct statvfs& vfs) {
+	if (path.find("/gvfs/") != std::string::npos) return false;
 	if (statvfs(path.c_str(), &vfs) != 0) return false;
 	uintmax_t tot = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
 	if (tot >= (64ULL << 40)) {
@@ -105,13 +109,10 @@ static bool query_clean_statvfs(const std::string& path, struct statvfs& vfs) {
 	return (real_tot > 0 && real_tot < (64ULL << 40));
 }
 
-#include <dirent.h>
-#include <unistd.h>
-#include <unordered_set>
-
 static void fast_scan_dir_posix(const std::string& root, std::atomic<bool>& cancel,
                                 std::atomic<uintmax_t>& bytes, std::atomic<uintmax_t>* items) {
 	std::unordered_set<uint64_t> seen;
+	std::unordered_set<uint64_t> seen_dirs;
 	std::vector<std::string> stack{root};
 	while (!stack.empty() && !cancel.load()) {
 		std::string cur = std::move(stack.back());
@@ -129,7 +130,9 @@ static void fast_scan_dir_posix(const std::string& root, std::atomic<bool>& canc
 			if (fstatat(dfd, nm, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
 			if (items) items->fetch_add(1);
 			if (S_ISDIR(st.st_mode)) {
-				stack.push_back(cur == "/" ? (std::string("/") + nm) : (cur + "/" + nm));
+				uint64_t dkey = (static_cast<uint64_t>(st.st_dev) << 32) ^ static_cast<uint64_t>(st.st_ino);
+				if (seen_dirs.insert(dkey).second)
+					stack.push_back(cur == "/" ? (std::string("/") + nm) : (cur + "/" + nm));
 			} else if (S_ISREG(st.st_mode)) {
 				uint64_t key = (static_cast<uint64_t>(st.st_dev) << 32) ^ static_cast<uint64_t>(st.st_ino);
 				if (st.st_nlink <= 1 || seen.insert(key).second) bytes.fetch_add(static_cast<uintmax_t>(st.st_size));

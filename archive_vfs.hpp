@@ -148,7 +148,8 @@ inline bool read_zip_entries(const std::string& arc_path, std::vector<ArchiveEnt
 		uint32_t usz = r32(&cd[p + 24]);
 		uint16_t nlen = r16(&cd[p + 28]), elen = r16(&cd[p + 30]), clen = r16(&cd[p + 32]);
 		uint32_t lhoff = r32(&cd[p + 42]);
-		if (p + 46 + nlen > cd_sz) break;
+		size_t rec_len = 46 + size_t(nlen) + size_t(elen) + size_t(clen);
+		if (rec_len > cd_sz - p) break;
 		std::string raw(reinterpret_cast<const char*>(&cd[p + 46]), nlen);
 		p += 46 + nlen + elen + clen;
 		bool is_d = (!raw.empty() && raw.back() == '/');
@@ -216,7 +217,7 @@ inline bool spawn_argv_capture(const std::vector<std::string>& args, std::vector
 	for (const auto& a : args) argv.push_back(a.c_str());
 	argv.push_back(nullptr);
 	GSubprocess* sp = g_subprocess_newv(argv.data(),
-		static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE), nullptr);
+		static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE), nullptr);
 	if (!sp) return false;
 	GBytes* bytes = nullptr;
 	gboolean ok = g_subprocess_communicate(sp, nullptr, nullptr, &bytes, nullptr, nullptr);
@@ -286,7 +287,7 @@ inline bool read_rar_or_sqfs_entries(const std::string& arc_path, bool is_sqfs, 
 		}
 		return true;
 	}
-	if (has_cli("7z") && spawn_argv_capture({"7z", "l", "-slt", arc_path}, raw)) {
+	if (has_cli("7z") && spawn_argv_capture({"7z", "l", "-slt", "-p-", arc_path}, raw)) {
 		parse_7z_slt(raw, out);
 		return true;
 	}
@@ -510,7 +511,7 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 	std::string low = lower_fname(arc_path);
 	if (str_ends(low, ".squashfs") || str_ends(low, ".sb")) {
 		if (has_cli("unsquashfs") && spawn_argv_capture({"unsquashfs", "-cat", arc_path, inner_target}, out_bytes)) return true;
-		if (has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", arc_path, inner_target}, out_bytes)) return true;
+		if (has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", "-p-", arc_path, inner_target}, out_bytes)) return true;
 		return false;
 	}
 	if (is_deb_archive(low)) {
@@ -547,12 +548,12 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 		                          spawn_argv_capture({"tar", "-xf", arc_path, "-O", "./" + inner_target}, out_bytes));
 	}
 	if (is_7z_cli_archive(low)) {
-		return has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", arc_path, inner_target}, out_bytes);
+		return has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", "-p-", arc_path, inner_target}, out_bytes);
 	}
 	if (str_ends(low, ".rar")) {
-		if (has_cli("unrar") && spawn_argv_capture({"unrar", "p", "-inul", arc_path, inner_target}, out_bytes)) return true;
+		if (has_cli("unrar") && spawn_argv_capture({"unrar", "p", "-inul", "-p-", arc_path, inner_target}, out_bytes)) return true;
 		if (has_cli("rar") && spawn_argv_capture({"rar", "p", "-inul", arc_path, inner_target}, out_bytes)) return true;
-		if (has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", arc_path, inner_target}, out_bytes)) return true;
+		if (has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", "-p-", arc_path, inner_target}, out_bytes)) return true;
 		return false;
 	}
 	if (str_ends(low, ".zip")) {
@@ -743,12 +744,14 @@ inline size_t extract_uris_to_dir(
 											if (!zin.read(reinterpret_cast<char*>(inb.data()), n)) { ok_w = false; break; }
 											rem -= n; zs.next_in = inb.data(); zs.avail_in = n;
 											do {
+												uInt prev_in = zs.avail_in;
 												zs.next_out = outb.data(); zs.avail_out = outb.size();
 												int r = inflate(&zs, rem == 0 ? Z_FINISH : Z_NO_FLUSH);
 												if (r != Z_OK && r != Z_STREAM_END && r != Z_BUF_ERROR) { ok_w = false; break; }
 												size_t produced = outb.size() - zs.avail_out;
 												if (produced > 0) out.write(reinterpret_cast<const char*>(outb.data()), produced);
-												if (r == Z_STREAM_END || (r == Z_BUF_ERROR && zs.avail_in == 0 && produced == 0)) break;
+												if (r == Z_STREAM_END) break;
+												if (produced == 0 && zs.avail_in == prev_in) { if (r != Z_BUF_ERROR) ok_w = false; break; }
 											} while (zs.avail_out == 0 && ok_w);
 										}
 										if (zs.total_out != e.size) ok_w = false;
@@ -828,6 +831,9 @@ inline bool add_paths_to_archive(const std::string& arc_path, const std::string&
 			cmd.insert(cmd.end(), top_names.begin(), top_names.end());
 			ok = run_argv_in_dir(cmd, stage.string());
 		} else if (str_ends(low, ".tar")) {
+			std::vector<std::string> del_cmd = {"tar", "--delete", "-f", abs_arc};
+			for (const auto& tn : top_names) { del_cmd.push_back(tn); del_cmd.push_back("./" + tn); }
+			run_argv_in_dir(del_cmd, "");
 			std::vector<std::string> cmd = {"tar", "-rf", abs_arc};
 			cmd.insert(cmd.end(), top_names.begin(), top_names.end());
 			ok = run_argv_in_dir(cmd, stage.string());
@@ -837,6 +843,9 @@ inline bool add_paths_to_archive(const std::string& arc_path, const std::string&
 			gchar* qt = g_shell_quote(tmp_tar.c_str());
 			std::string gunz = std::string("gzip -dc ") + qa + " > " + qt;
 			if (run_argv_in_dir({"/bin/sh", "-c", gunz}, "")) {
+				std::vector<std::string> del_cmd = {"tar", "--delete", "-f", tmp_tar.string()};
+				for (const auto& tn : top_names) { del_cmd.push_back(tn); del_cmd.push_back("./" + tn); }
+				run_argv_in_dir(del_cmd, "");
 				std::vector<std::string> cmd = {"tar", "-rf", tmp_tar.string()};
 				cmd.insert(cmd.end(), top_names.begin(), top_names.end());
 				if (run_argv_in_dir(cmd, stage.string())) {

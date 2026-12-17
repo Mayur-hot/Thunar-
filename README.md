@@ -1,6 +1,19 @@
-## Thunar++ `v1.0.14`
+## Thunar++ `v1.0.15`
 
-### ✨ What's New in `v1.0.14`
+### ✨ What's New in `v1.0.15`
+* **Global Windows (`Super`) Key Start Menu Toggle & Bottom Search Bar (`desktop_panel.cpp`):**
+  * Press `Super_L` / `Super_R` anywhere on the desktop to toggle the Start Menu open/closed, type immediately into the bottom-anchored search bar, and hit `Enter` to auto-launch when narrowed to a single match.
+  * Configurable **Start Button** display in **Panel Preferences** (`Icon Only` default with scaled icon, `Icon + Text`, or `Text Only`).
+* **Drag-and-Drop Reordering for Taskbar Windows & Quick Launch Apps (`desktop_panel.cpp`, `win7_theme.hpp`):**
+  * Rearrange open window buttons and pinned Quick Launch icons directly on the panel with live blue drop-guide indicators, plus unified centered **Windows 11** dock layout (`Start + Quick Launch + Taskbar + Tray + Clock`) and 0px corner-flush **Show Desktop** strip.
+* **Windows 7 / KDE Taskbar Progress Bars (`desktop_panel.cpp`, `file_transfer.hpp`):**
+  * Listens for `com.canonical.Unity.LauncherEntry` D-Bus progress signals from web browsers (Chrome, Chromium, Firefox, Brave, Edge) and Thunar++ copy/move operations to render live green progress bars inside taskbar window buttons.
+* **GNOME-Style Screen Brightness Slider & Session Logout (`desktop_panel.cpp`):**
+  * Control hardware backlight (`systemd-logind` D-Bus `SetBrightness` + sysfs + `brightnessctl`/`xrandr` fallback) and session-aware **Log Out** directly from the Power/Battery menu.
+* **Default File Preview Pane, Cross-Process Desktop Paste & Hardening (`xfce_integration.hpp`, `main.cpp`, `context_menu.cpp`, `archive_vfs.hpp`):**
+  * Enables the right-side File Preview Pane by default, supports cross-process clipboard Paste onto the Desktop, renders theme-matched X11 `Pixmap` tray backgrounds, and adds non-blocking `/gvfs/` guards and corrupt-archive protections.
+
+### ✨ Previously in `v1.0.14`
 * **Built-In XFCE4 / Windows 7 & Windows 11 Desktop Panel (`desktop_panel.hpp` / `desktop_panel.cpp` & `-panel=auto|override|off`):**
   * Supports **Windows 7 (Classic Left)** and **Windows 11 (Centered Taskbar & Start)** styles, **Auto-Hide**, and horizontal or vertical (`Bottom`/`Top`/`Left`/`Right`) placement in **Panel Preferences** (`~/.config/thunar-cpp/panel.ini`).
   * Includes **Start Menu**, **Places Menu**, **Quick Launch Apps** (right-click any app in Start Menu or taskbar to Pin/Unpin), **Window Buttons** (`_NET_WM_ICON` app icons, middle-click close, Windows-style right-click menu), **32-bit RGBA System Tray** (XEmbed, Java AWT `SystemTray`, and `snixembed`), **Volume Controller** (slider, scroll-wheel, middle-click mute), optional **CPU & RAM Monitor**, **Power / Battery Manager**, **7-Segment LCD Clock** (with `A`/`P` indicator, optional date, Calendar popup, and right-click **Date & Time Settings** with NTP sync & live 12H preview), and a **4px Show Desktop** edge strip.
@@ -60,7 +73,7 @@
 
 ## Build, Install & Run (CMake)
 
-    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.14)
+    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.15)
     cmake -B build && cmake --build build -j
 
     # Size-optimized LTO release build (-Os -flto=auto)
@@ -79,9 +92,9 @@
     sudo apt install ./build-deb/thunar-cpp_*.deb
 
     # Run File Manager, Drive View, or Desktop Mode
-    ./build/thunar_cpp_1.0.14
-    ./build/thunar_cpp_1.0.14 -driveview
-    ./build/thunar_cpp_1.0.14 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+    ./build/thunar_cpp_1.0.15
+    ./build/thunar_cpp_1.0.15 -driveview
+    ./build/thunar_cpp_1.0.15 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 
 ---
 
@@ -94,7 +107,7 @@
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-panel=<mode>` | Desktop panel mode (`auto`, `override`, or `off`) when running `-d` |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.0.14` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.0.15` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---

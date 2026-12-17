@@ -46,7 +46,7 @@ struct ThunarConfig {
 	bool close_window_on_last_tab = true;
 	bool restore_session_tabs = false;
 	bool show_delete_in_context_menu = false;
-	bool show_preview_pane = false;
+	bool show_preview_pane = true;
 	int icon_size = 48;
 	std::string view_mode = "icon";
 	std::string side_pane_mode = "places";

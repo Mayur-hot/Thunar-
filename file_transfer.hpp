@@ -1,5 +1,6 @@
 #pragma once
 #include <gtk/gtk.h>
+#include <gio/gio.h>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -146,19 +147,12 @@ public:
 
 	~FileTransferManager() {
 		*alive_ = false;
-		if (pending_parent_) {
-			g_object_remove_weak_pointer(G_OBJECT(pending_parent_), reinterpret_cast<gpointer*>(&pending_parent_));
-			pending_parent_ = nullptr;
-		}
-		if (show_delay_timer_ != 0) { g_source_remove(show_delay_timer_); show_delay_timer_ = 0; }
-		if (ui_timer_ != 0) { g_source_remove(ui_timer_); ui_timer_ = 0; }
-		if (dialog_) { gtk_widget_destroy(dialog_); dialog_ = nullptr; }
 		{
 			std::lock_guard<std::mutex> lk(mtx_);
 			shutdown_ = true;
 			paused_ = false;
 			cancelled_ = true;
-			if (active_conflict_dlg_) {
+			if (active_conflict_dlg_ && GTK_IS_DIALOG(active_conflict_dlg_)) {
 				gtk_dialog_response(GTK_DIALOG(active_conflict_dlg_), GTK_RESPONSE_CANCEL);
 			}
 			if (active_req_) {
@@ -169,7 +163,15 @@ public:
 			}
 		}
 		cv_.notify_all();
+		if (pending_parent_) {
+			g_object_remove_weak_pointer(G_OBJECT(pending_parent_), reinterpret_cast<gpointer*>(&pending_parent_));
+			pending_parent_ = nullptr;
+		}
+		if (show_delay_timer_ != 0) { g_source_remove(show_delay_timer_); show_delay_timer_ = 0; }
+		if (ui_timer_ != 0) { g_source_remove(ui_timer_); ui_timer_ = 0; }
+		if (dialog_) { gtk_widget_destroy(dialog_); dialog_ = nullptr; }
 		if (worker_.joinable()) worker_.join();
+		if (dbus_conn_) { g_object_unref(dbus_conn_); dbus_conn_ = nullptr; }
 	}
 
 private:
@@ -199,6 +201,25 @@ private:
 	GtkWidget* queue_box_ = nullptr;
 	std::vector<std::pair<uint64_t, std::string>> rendered_queue_;
 	guint ui_timer_ = 0;
+	GDBusConnection* dbus_conn_ = nullptr;
+	double last_dbus_prog_ = -1.0;
+
+	void emit_unity_progress(double frac, bool visible) {
+		if (!visible && last_dbus_prog_ < 0.0) return;
+		double cl = std::clamp(frac, 0.0, 1.0);
+		if (visible && std::abs(cl - last_dbus_prog_) < 0.01) return;
+		last_dbus_prog_ = visible ? cl : -1.0;
+		if (!dbus_conn_) dbus_conn_ = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+		if (!dbus_conn_) return;
+		GVariantBuilder b;
+		g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
+		g_variant_builder_add(&b, "{sv}", "progress", g_variant_new_double(cl));
+		g_variant_builder_add(&b, "{sv}", "progress-visible", g_variant_new_boolean(visible ? TRUE : FALSE));
+		g_dbus_connection_emit_signal(dbus_conn_, nullptr, "/com/canonical/unity/launcherentry/thunar_cpp",
+			"com.canonical.Unity.LauncherEntry", "Update",
+			g_variant_new("(sa{sv})", "application://thunar-cpp.desktop", &b), nullptr);
+		if (!visible) g_dbus_connection_flush_sync(dbus_conn_, nullptr, nullptr);
+	}
 
 	struct UiSnapshot {
 		bool active = false;
@@ -310,8 +331,10 @@ private:
 				}
 				if (still_running) {
 					self->ensure_dialog(self->pending_parent_);
-				} else if (self->on_batch_finished) {
-					self->on_batch_finished();
+				} else {
+					self->emit_unity_progress(0.0, false);
+					if (self->dbus_conn_) g_dbus_connection_flush_sync(self->dbus_conn_, nullptr, nullptr);
+					if (self->on_batch_finished) self->on_batch_finished();
 				}
 				return G_SOURCE_REMOVE;
 			}, this);
@@ -465,6 +488,8 @@ private:
 				rendered_queue_.clear();
 			}
 			ui_timer_ = 0;
+			emit_unity_progress(0.0, false);
+			if (dbus_conn_) g_dbus_connection_flush_sync(dbus_conn_, nullptr, nullptr);
 			if (on_batch_finished) on_batch_finished();
 			return G_SOURCE_REMOVE;
 		}
@@ -877,6 +902,8 @@ private:
 							std::lock_guard<std::mutex> lk(mtx_);
 							snap_.done_bytes = transferred_in_job;
 							snap_.speed_bps = spd;
+							if (snap_.total_bytes > 0)
+								emit_unity_progress(static_cast<double>(transferred_in_job) / static_cast<double>(snap_.total_bytes), true);
 						}
 					}
 				}
@@ -941,6 +968,7 @@ private:
 			std::lock_guard<std::mutex> lk(mtx_);
 			snap_.active = false;
 			worker_running_ = false;
+			emit_unity_progress(0.0, false);
 		}
 	}
 };

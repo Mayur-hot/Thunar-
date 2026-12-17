@@ -212,6 +212,8 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), grid, gtk_label_new("Pattern & Replace"));
 
+	ctx->preview_store = gtk_list_store_new(2, G_TYPE_STRING, G_TYPE_STRING);
+
 	if (host) {
 		for (size_t idx = 0; idx < host->renamers.size(); ++idx) {
 			if (idx < host->renamer_files.size() && !host->is_so_enabled(host->renamer_files[idx])) continue;
@@ -222,8 +224,6 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 			g_signal_connect_swapped(ren, "changed", G_CALLBACK(refresh_bulk_preview), ctx);
 		}
 	}
-
-	ctx->preview_store = gtk_list_store_new(2, G_TYPE_STRING, G_TYPE_STRING);
 	GtkWidget* tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(ctx->preview_store));
 	g_object_unref(ctx->preview_store);
 	GtkCellRenderer* rend = gtk_cell_renderer_text_new();

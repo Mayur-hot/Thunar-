@@ -18,6 +18,7 @@ struct DesktopPanelConfig {
 	bool autohide = false;
 	bool show_date = false;
 	bool win11_style = false;
+	std::string start_style = "icon"; // "icon_text", "icon", "text"
 	std::vector<std::string> quick_apps;
 	std::vector<PanelPluginItem> plugins;
 

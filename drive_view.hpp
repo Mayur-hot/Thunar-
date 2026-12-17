@@ -48,7 +48,7 @@ inline std::string fmt_drive_gb(uintmax_t bytes) {
 }
 
 inline void fill_statvfs_space(DriveTileEntry& d) {
-	if (!d.is_mounted || d.mount_path.empty()) return;
+	if (!d.is_mounted || d.mount_path.empty() || d.mount_path.find("/gvfs/") != std::string::npos) return;
 	struct statvfs vfs{};
 	if (statvfs(d.mount_path.c_str(), &vfs) == 0 && vfs.f_blocks > 0) {
 		uintmax_t tot = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
@@ -277,7 +277,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 	gtk_container_set_border_width(GTK_CONTAINER(outer), 18);
 
 	GtkWidget* hdr = gtk_label_new(nullptr);
-	gtk_label_set_markup(GTK_LABEL(hdr), "<span size='large' weight='bold' foreground='#1e5799'>Hard Disk Drives &amp; NTFS Partitions</span>");
+	gtk_label_set_markup(GTK_LABEL(hdr), "<span size='large' weight='bold'>Hard Disk Drives &amp; NTFS Partitions</span>");
 	gtk_widget_set_halign(hdr, GTK_ALIGN_START);
 	gtk_box_pack_start(GTK_BOX(outer), hdr, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(outer), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);

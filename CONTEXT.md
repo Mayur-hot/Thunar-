@@ -1,4 +1,4 @@
-# Thunar++ (`thunar-cpp` v1.0.14) — Project Context & Architecture
+# Thunar++ (`thunar-cpp` v1.0.15) — Project Context & Architecture
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and desktop icon/wallpaper manager built as a modern replacement and companion for XFCE4 Thunar and `xfdesktop`. It preserves full compatibility with native `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding Opera/Chromium-style titlebar-mixed tabs, dual-pane split view, a lazy-loaded directory tree side pane, a Windows 7 Drive & NTFS Partition view, in-place archive browsing, LRU directory caching, viewport-lazy thumbnail decoding, POSIX sequential I/O transfers, a Windows 7-style interactive desktop icon grid, and instant type-ahead navigation.
 
@@ -8,17 +8,17 @@
 
 Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22.04 / 26.04 LTS packages (`cmake`, `build-essential`, `pkg-config`, `zlib1g-dev`, `libgtk-3-dev`, `libglib2.0-dev`, `libthunarx-3-dev`; `gvfs` enables `trash:///` and volume mounts outside Xfce).
 
-    cmake -B build && cmake --build build -j && ./build/thunar_cpp_1.0.14
+    cmake -B build && cmake --build build -j && ./build/thunar_cpp_1.0.15
 
 * **`CMakeLists.txt` Build Types & Optimizations:**
   * `MinSizeRel` (default when `CMAKE_BUILD_TYPE` is unset): Builds with `-Os -flto=auto` whole-program size + link-time optimization and strips unneeded symbols.
-  * `Release`: `-DCMAKE_BUILD_TYPE=Release` compiles all `*.cpp` with `-std=c++17 -O2 -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables` (plus auto-detected `ccache` and `mold`/`lld` linkers), links `thunar_cpp_1.0.14` with `-Wl,--gc-sections,--as-needed,-O1`, and strips unneeded symbols.
+  * `Release`: `-DCMAKE_BUILD_TYPE=Release` compiles all `*.cpp` with `-std=c++17 -O2 -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables` (plus auto-detected `ccache` and `mold`/`lld` linkers), links `thunar_cpp_1.0.15` with `-Wl,--gc-sections,--as-needed,-O1`, and strips unneeded symbols.
   * `Debug`: `-DCMAKE_BUILD_TYPE=Debug` builds an unstripped `-O1 -g -fsanitize=address,undefined` binary for runtime memory and UB testing.
-  * `install`: `sudo cmake --install build` installs `$(BINDIR)/thunar-cpp`, symlink `$(BINDIR)/thunar_cpp_1.0.14`, and `$(DATADIR)/applications/thunar-cpp.desktop`.
+  * `install`: `sudo cmake --install build` installs `$(BINDIR)/thunar-cpp`, symlink `$(BINDIR)/thunar_cpp_1.0.15`, and `$(DATADIR)/applications/thunar-cpp.desktop`.
 
 ---
 
-## Recent Hardening & Bug Fixes (`v1.0.14`)
+## Recent Hardening & Bug Fixes (`v1.0.15`)
 
 * **Windows 11 Centered Panel Style, Quick-Launch Pinning, Date & Time Settings & 32-Bit RGBA System Tray (`desktop_panel.cpp`, `desktop_panel.hpp`, `win7_theme.hpp`):** Added selectable Windows 7 (Classic Left) and Windows 11 (Centered Taskbar & Start) panel styles, standalone Places & Quick-Launch app pinning (via Start Menu or taskbar right-click), Windows-style taskbar window context menus (`Minimize`, `Maximize / Restore`, `Always on Top`, `Close`), full-height 7-segment LCD time with `A`/`P` indicator and optional date toggle, right-click Date & Time Settings dialog (Calendar, `HH:MM:SS` spinners, live 12H preview, NTP sync), auto-hide support, 32-bit RGBA alpha-transparent XEmbed/Java system tray sockets (`_NET_SYSTEM_TRAY_VISUAL` + `snixembed`), 4px Show Desktop edge strip, and X11 `BadWindow` error trapping.
 * **Tab Switch, Sidebar Sync & Titlebar Pill Consistency (`main.cpp`):** Fixed GTK3 `switch-page` timing so active tab pills, window titles, and sidebar selections synchronize immediately when switching tabs or closing the final tab (`close_window_on_last_tab`).

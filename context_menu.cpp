@@ -77,7 +77,7 @@ static bool ends_with_ci(const std::string& low, const char* ext) {
 	return low.size() > e.size() && low.compare(low.size() - e.size(), e.size(), e) == 0;
 }
 
-bool is_archive_file(const std::string& path) {
+static bool is_archive_file(const std::string& path) {
 	std::string low = to_lower(fs::path(path).filename().string());
 	const char* exts[] = {".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst", ".tzst", ".gz", ".bz2", ".7z", ".rar"};
 	for (const char* ext : exts) {
@@ -803,7 +803,13 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			auto* m = static_cast<MenuActionData*>(d);
 			do_paste(m->app);
 		})), act, "edit-paste-symbolic");
-		gtk_widget_set_sensitive(paste_item, !app->clipboard_paths.empty());
+		bool can_paste = !app->clipboard_paths.empty();
+		if (!can_paste) {
+			GtkClipboard* sys_cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+			can_paste = gtk_clipboard_wait_is_uris_available(sys_cb) ||
+				gtk_clipboard_wait_is_target_available(sys_cb, gdk_atom_intern_static_string("x-special/gnome-copied-files"));
+		}
+		gtk_widget_set_sensitive(paste_item, can_paste);
 
 
 		add_menu_item(menu, "Select by Pattern... (Ctrl+S)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
