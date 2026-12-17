@@ -126,10 +126,15 @@ struct Win7DesktopGrid {
 		fs::path p = grid_ini_path();
 		std::error_code ec;
 		fs::create_directories(p.parent_path(), ec);
-		std::ofstream out(p);
+		fs::path tmp = p.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+		std::ofstream out(tmp);
+		if (!out) return;
 		for (const auto& kv : merged) {
 			out << kv.second.first << "\t" << kv.second.second << "\t" << kv.first << "\n";
 		}
+		out.close();
+		fs::rename(tmp, p, ec);
+		if (ec) fs::remove(tmp, ec);
 	}
 
 	void compute_grid_metrics() {
@@ -399,6 +404,8 @@ inline void win7_desk_trash_with_confirm(AppState* app, const std::vector<std::s
 inline void Win7DesktopGrid::reload() {
 	if (!app || !fixed || reloading) return;
 	reloading = true;
+	drop_active = false;
+	drop_into_folder = false;
 	clear_items();
 	compute_grid_metrics();
 
@@ -509,7 +516,10 @@ inline void Win7DesktopGrid::reload() {
 				std::string ext = de.path.extension().string();
 				std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
 				if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".svg" || ext == ".gif" || ext == ".webp") {
-					pb = gdk_pixbuf_new_from_file_at_scale(fp.c_str(), ico_sz, ico_sz, TRUE, nullptr);
+					std::error_code sz_ec;
+					auto fsz = fs::file_size(de.path, sz_ec);
+					if (!sz_ec && fsz <= (8ULL << 20))
+						pb = gdk_pixbuf_new_from_file_at_scale(fp.c_str(), ico_sz, ico_sz, TRUE, nullptr);
 				}
 			}
 			if (!pb) {
@@ -984,7 +994,10 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 
 		if (hit_idx >= 0) {
 			const auto& target = g->items[hit_idx];
-			bool is_self = (std::find(paths.begin(), paths.end(), target.path) != paths.end());
+			bool is_self = false;
+			for (const auto& sp : paths) {
+				if (sp == target.path || target.path.rfind(sp + "/", 0) == 0) { is_self = true; break; }
+			}
 			if (!is_self && target.is_dir && target.path != "/" && target.path.rfind("unmounted://", 0) != 0) {
 				if (target.path == "trash:///" && all_real_files) {
 					struct TrashReq { AppState* app; std::vector<std::string> p; };

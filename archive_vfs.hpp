@@ -173,10 +173,7 @@ inline bool read_zip_entries(const std::string& arc_path, std::vector<ArchiveEnt
 		std::string raw(reinterpret_cast<const char*>(&cd[p + 46]), nlen);
 		p += 46 + nlen + elen + clen;
 		bool is_d = (!raw.empty() && raw.back() == '/');
-		while (!raw.empty() && (raw.back() == '/' || raw.front() == '/')) {
-			if (raw.back() == '/') raw.pop_back();
-			else raw.erase(raw.begin());
-		}
+		raw = sanitize_archive_relpath(raw);
 		if (raw.empty()) continue;
 		out.push_back({fs::path(raw).filename().string(), raw, is_d, usz, csz, dos_to_time(dt), method, lhoff});
 	}
@@ -205,9 +202,10 @@ inline bool read_tar_entries(const std::string& arc_path, std::vector<ArchiveEnt
 		char typeflag = hdr[156];
 		uint64_t blocks = (sz + 511) / 512;
 		if (typeflag == 'L' || typeflag == 'x' || typeflag == 'X') {
+			if (blocks > 1024) break;
 			std::string extra(blocks * 512, '\0');
 			if (gzread(gz, extra.data(), extra.size()) != int(extra.size())) break;
-			if (typeflag == 'L') pax_path = extra.substr(0, sz).c_str();
+			if (typeflag == 'L') pax_path = extra.substr(0, std::min<size_t>(sz, extra.size())).c_str();
 			continue;
 		}
 		std::string name;
@@ -226,7 +224,11 @@ inline bool read_tar_entries(const std::string& arc_path, std::vector<ArchiveEnt
 		if (!name.empty() && name != ".") {
 			out.push_back({fs::path(name).filename().string(), name, is_d, sz, sz, mt, 0, 0});
 		}
-		if (blocks > 0 && gzseek(gz, static_cast<z_off_t>(blocks * 512), SEEK_CUR) < 0) break;
+		if (blocks > 0) {
+			z_off_t cur_pos = gztell(gz);
+			z_off_t next_pos = gzseek(gz, static_cast<z_off_t>(blocks * 512), SEEK_CUR);
+			if (next_pos < 0 || next_pos <= cur_pos) break;
+		}
 	}
 	gzclose(gz);
 	return true;
@@ -624,9 +626,10 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 		char tf = hdr[156];
 		uint64_t blocks = (sz + 511) / 512;
 		if (tf == 'L' || tf == 'x' || tf == 'X') {
+			if (blocks > 1024) break;
 			std::string extra(blocks * 512, '\0');
 			if (gzread(gz, extra.data(), extra.size()) != int(extra.size())) break;
-			if (tf == 'L') pax_path = extra.substr(0, sz).c_str();
+			if (tf == 'L') pax_path = extra.substr(0, std::min<size_t>(sz, extra.size())).c_str();
 			continue;
 		}
 		std::string name;
@@ -636,6 +639,7 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 			std::string base(hdr, strnlen(hdr, 100));
 			name = pref.empty() ? base : (pref + "/" + base);
 		}
+		while (!name.empty() && name.front() == '/') name.erase(name.begin());
 		if (name.rfind("./", 0) == 0) name.erase(0, 2);
 		if (name == inner_target && tf != '5') {
 			out_bytes.resize(sz);
@@ -643,28 +647,22 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 			found = true;
 			break;
 		}
-		if (blocks > 0 && gzseek(gz, static_cast<z_off_t>(blocks * 512), SEEK_CUR) < 0) break;
+		if (blocks > 0) {
+			z_off_t cur_pos = gztell(gz);
+			z_off_t next_pos = gzseek(gz, static_cast<z_off_t>(blocks * 512), SEEK_CUR);
+			if (next_pos < 0 || next_pos <= cur_pos) break;
+		}
 	}
 	gzclose(gz);
 	return found;
 }
 
 inline std::vector<ArchiveEntry> list_all_entries(const std::string& arc_path) {
-	{
-		std::lock_guard<std::mutex> lk(archive_cache_mutex());
-		if (CachedArchive* ca = get_cached_archive_locked(arc_path)) {
-			return ca->all_entries;
-		}
+	std::lock_guard<std::mutex> lk(archive_cache_mutex());
+	if (CachedArchive* ca = get_cached_archive_locked(arc_path)) {
+		return ca->all_entries;
 	}
-	std::vector<ArchiveEntry> all;
-	std::string low = lower_fname(arc_path);
-	bool ok = str_ends(low, ".zip") ? read_zip_entries(arc_path, all)
-		: is_deb_archive(low) ? read_deb_entries(arc_path, all)
-		: is_ext_tar_archive(low) ? read_ext_tar_entries(arc_path, all)
-		: (str_ends(low, ".rar") || is_7z_cli_archive(low)) ? read_rar_or_sqfs_entries(arc_path, false, all)
-		: (str_ends(low, ".squashfs") || str_ends(low, ".sb")) ? read_rar_or_sqfs_entries(arc_path, true, all)
-		: read_tar_entries(arc_path, all);
-	return ok ? all : std::vector<ArchiveEntry>{};
+	return {};
 }
 
 enum class ArcConflictMode { RENAME, OVERWRITE, SKIP };
@@ -761,7 +759,8 @@ inline size_t extract_uris_to_dir(
 										}
 									} else {
 										z_stream zs{};
-										if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) ok_w = false;
+										bool z_init = (inflateInit2(&zs, -MAX_WBITS) == Z_OK);
+										if (!z_init) ok_w = false;
 										while (ok_w && rem > 0) {
 											size_t n = static_cast<size_t>(std::min<uint64_t>(rem, inb.size()));
 											if (!zin.read(reinterpret_cast<char*>(inb.data()), n)) { ok_w = false; break; }
@@ -778,7 +777,7 @@ inline size_t extract_uris_to_dir(
 											} while (zs.avail_out == 0 && ok_w);
 										}
 										if (zs.total_out != e.size) ok_w = false;
-										inflateEnd(&zs);
+										if (z_init) inflateEnd(&zs);
 									}
 								}
 							} else if (!bytes.empty()) {
@@ -835,16 +834,18 @@ inline bool add_paths_to_archive(const std::string& arc_path, const std::string&
 	std::error_code ec;
 	std::string abs_arc = fs::weakly_canonical(arc_path, ec).string();
 	if (abs_arc.empty()) abs_arc = arc_path;
+	std::string safe_inner = sanitize_archive_relpath(inner_dir);
 	fs::path stage = fs::temp_directory_path(ec) / ("tpp_arc_add_" + std::to_string(getpid()) + "_" + std::to_string(g_get_monotonic_time()));
-	fs::path target_sub = inner_dir.empty() ? stage : (stage / inner_dir);
+	fs::path target_sub = safe_inner.empty() ? stage : (stage / safe_inner);
 	fs::create_directories(target_sub, ec);
 	std::vector<std::string> top_names;
 	for (const auto& sp : src_paths) {
 		fs::path p(sp);
-		if (!fs::exists(p, ec)) continue;
+		ec.clear();
+		if (fs::symlink_status(p, ec).type() == fs::file_type::not_found) continue;
 		fs::path dst = target_sub / p.filename();
 		fs::copy(p, dst, fs::copy_options::recursive | fs::copy_options::copy_symlinks | fs::copy_options::overwrite_existing, ec);
-		top_names.push_back(inner_dir.empty() ? p.filename().string() : (inner_dir + "/" + p.filename().string()));
+		top_names.push_back(safe_inner.empty() ? p.filename().string() : (safe_inner + "/" + p.filename().string()));
 	}
 	bool ok = false;
 	std::string low = lower_fname(abs_arc);
@@ -900,7 +901,7 @@ inline bool delete_from_archive(const std::string& arc_path, const std::vector<s
 	std::string low = lower_fname(abs_arc);
 	bool ok = false;
 	if (str_ends(low, ".zip")) {
-		std::vector<std::string> cmd = {"zip", "-d", abs_arc};
+		std::vector<std::string> cmd = {"zip", "-d", abs_arc, "--"};
 		for (const auto& t : inner_targets) { cmd.push_back(t); cmd.push_back(t + "/*"); }
 		ok = run_argv_in_dir(cmd, "");
 	} else if (str_ends(low, ".tar")) {

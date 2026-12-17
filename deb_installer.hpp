@@ -139,10 +139,12 @@ inline void show_deb_install_dialog(GtkWindow* parent, const std::string& deb_pa
 		                       [](gpointer p) { delete static_cast<std::shared_ptr<DebInstallCtx>*>(p); });
 		static GAsyncReadyCallback on_line = nullptr;
 		on_line = +[](GObject* src, GAsyncResult* res, gpointer) {
-			gsize len = 0; gchar* line = g_data_input_stream_read_line_finish_utf8(G_DATA_INPUT_STREAM(src), res, &len, nullptr);
+			gsize len = 0; char* line = g_data_input_stream_read_line_finish(G_DATA_INPUT_STREAM(src), res, &len, nullptr);
 			if (line) {
 				auto* x = static_cast<std::shared_ptr<DebInstallCtx>*>(g_object_get_data(src, "ctx"));
-				std::string clean(line);
+				gchar* valid = g_utf8_make_valid(line, static_cast<gssize>(len));
+				std::string clean(valid ? valid : "");
+				g_free(valid);
 				while (!clean.empty() && (clean.back() == '\r' || clean.back() == ' ')) clean.pop_back();
 				if (size_t cr = clean.rfind('\r'); cr != std::string::npos) clean = clean.substr(cr + 1);
 				if (x && (*x)->alive && !clean.empty()) {

@@ -129,7 +129,7 @@ public:
 					std::string attr_key = std::string(k) + "=\"";
 					size_t p = rtag.find(attr_key);
 					if (p == std::string::npos) return 0;
-					p += pat.size();
+					p += attr_key.size();
 					size_t q = rtag.find('"', p);
 					size_t out_v = 0; if (q != std::string::npos) std::from_chars(rtag.data() + p, rtag.data() + q, out_v); return out_v;
 				};
@@ -146,7 +146,9 @@ public:
 		fs::path path = get_user_uca_path();
 		std::error_code ec;
 		fs::create_directories(path.parent_path(), ec);
-		std::ofstream out(path);
+		fs::path tmp = path.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+		std::ofstream out(tmp);
+		if (!out) return;
 		out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<actions>\n";
 		for (const auto& a : actions) {
 			out << "<action>\n";
@@ -171,6 +173,9 @@ public:
 			out << "</action>\n";
 		}
 		out << "</actions>\n";
+		out.close();
+		fs::rename(tmp, path, ec);
+		if (ec) fs::remove(tmp, ec);
 	}
 
 	static bool match_patterns(const std::string& filename, const std::string& patterns_str) {

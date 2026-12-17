@@ -218,6 +218,7 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 		for (size_t idx = 0; idx < host->renamers.size(); ++idx) {
 			if (idx < host->renamer_files.size() && !host->is_so_enabled(host->renamer_files[idx])) continue;
 			ThunarxRenamer* ren = host->renamers[idx];
+			g_object_ref(ren);
 			ctx->active_renamers.push_back(ren);
 			const gchar* rname = thunarx_renamer_get_name(ren);
 			gtk_notebook_append_page(GTK_NOTEBOOK(notebook), GTK_WIDGET(ren), gtk_label_new(rname ? rname : "Plugin Renamer"));

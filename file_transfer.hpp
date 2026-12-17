@@ -912,6 +912,7 @@ private:
 				close(in_fd);
 
 				if (file_aborted || !write_ok) {
+					ec.clear();
 					fs::remove(stage_dst, ec);
 					if (cancelled_ || shutdown_) break;
 					continue;
@@ -929,10 +930,16 @@ private:
 				fs::rename(stage_dst, active_dst, ec);
 				if (ec) {
 					ec.clear();
+					fs::remove(active_dst, ec);
+					ec.clear();
+					fs::rename(stage_dst, active_dst, ec);
+				}
+				if (ec) {
+					ec.clear();
 					if (!backup_dir.empty()) fs::rename(backup_dir, active_dst, ec);
 					ec.clear();
 					fs::remove(stage_dst, ec);
-					break;
+					continue;
 				}
 				if (!backup_dir.empty()) { ec.clear(); fs::remove_all(backup_dir, ec); }
 

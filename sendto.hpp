@@ -199,8 +199,11 @@ public:
 			if (!replaced) expanded += " " + all_F;
 			cmd = std::move(expanded);
 			std::string work_dir = fs::is_directory(paths[0], ec) ? paths[0] : fs::path(paths[0]).parent_path().string();
-			gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
-			g_spawn_async(work_dir.empty() ? nullptr : work_dir.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+			gchar** argv = nullptr;
+			if (g_shell_parse_argv(cmd.c_str(), nullptr, &argv, nullptr)) {
+				g_spawn_async(work_dir.empty() ? nullptr : work_dir.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+				g_strfreev(argv);
+			}
 		}
 	}
 };

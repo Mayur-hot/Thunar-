@@ -178,6 +178,84 @@ inline void confirm_resolution_change(
 	if (on_done) on_done(kept);
 }
 
+struct AppearanceLists {
+	std::vector<std::string> gtk_themes;
+	std::vector<std::string> icon_themes;
+	std::vector<std::string> cursor_themes;
+};
+
+inline AppearanceLists scan_system_appearance() {
+	AppearanceLists out;
+	std::unordered_set<std::string> seen_g, seen_i, seen_c;
+	const char* hm = std::getenv("HOME");
+	std::vector<fs::path> tdirs = {"/usr/share/themes", "/usr/local/share/themes"};
+	std::vector<fs::path> idirs = {"/usr/share/icons", "/usr/local/share/icons"};
+	if (hm) {
+		tdirs.push_back(fs::path(hm) / ".themes"); tdirs.push_back(fs::path(hm) / ".local/share/themes");
+		idirs.push_back(fs::path(hm) / ".icons"); idirs.push_back(fs::path(hm) / ".local/share/icons");
+	}
+	std::error_code ec;
+	for (const auto& d : tdirs) {
+		if (!fs::is_directory(d, ec)) continue;
+		for (const auto& de : fs::directory_iterator(d, fs::directory_options::skip_permission_denied, ec)) {
+			std::string nm = de.path().filename().string();
+			if (!nm.empty() && nm[0] != '.' && (fs::exists(de.path() / "gtk-3.0", ec) || fs::exists(de.path() / "gtk-3.20", ec)))
+				if (seen_g.insert(nm).second) out.gtk_themes.push_back(nm);
+		}
+	}
+	for (const auto& d : idirs) {
+		if (!fs::is_directory(d, ec)) continue;
+		for (const auto& de : fs::directory_iterator(d, fs::directory_options::skip_permission_denied, ec)) {
+			std::string nm = de.path().filename().string();
+			if (nm.empty() || nm[0] == '.' || nm == "default" || nm == "hicolor") continue;
+			if (fs::is_directory(de.path() / "cursors", ec) && seen_c.insert(nm).second) out.cursor_themes.push_back(nm);
+			if (fs::exists(de.path() / "index.theme", ec) && seen_i.insert(nm).second) out.icon_themes.push_back(nm);
+		}
+	}
+	auto ci_sort = [](std::vector<std::string>& v) {
+		std::sort(v.begin(), v.end(), [](const std::string& a, const std::string& b) { return g_ascii_strcasecmp(a.c_str(), b.c_str()) < 0; });
+	};
+	ci_sort(out.gtk_themes); ci_sort(out.icon_themes); ci_sort(out.cursor_themes);
+	return out;
+}
+
+inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std::string& ico_thm, const std::string& cur_thm, bool dark_pref) {
+	if (GtkSettings* gs = gtk_settings_get_default()) {
+		if (!gtk_thm.empty()) g_object_set(gs, "gtk-theme-name", gtk_thm.c_str(), nullptr);
+		if (!ico_thm.empty()) g_object_set(gs, "gtk-icon-theme-name", ico_thm.c_str(), nullptr);
+		if (!cur_thm.empty()) g_object_set(gs, "gtk-cursor-theme-name", cur_thm.c_str(), nullptr);
+		g_object_set(gs, "gtk-application-prefer-dark-theme", dark_pref ? TRUE : FALSE, nullptr);
+	}
+	fs::path ini = fs::path(g_get_user_config_dir()) / "gtk-3.0/settings.ini";
+	std::error_code ec; fs::create_directories(ini.parent_path(), ec);
+	std::vector<std::string> lines;
+	{ std::ifstream in(ini); std::string ln;
+	  while (std::getline(in, ln)) {
+		while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+		if (ln.rfind("gtk-theme-name=", 0) == 0 || ln.rfind("gtk-icon-theme-name=", 0) == 0 ||
+		    ln.rfind("gtk-cursor-theme-name=", 0) == 0 || ln.rfind("gtk-application-prefer-dark-theme=", 0) == 0 || ln == "[Settings]") continue;
+		if (!ln.empty()) lines.push_back(ln);
+	  }
+	}
+	fs::path tmp = ini.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+	if (std::ofstream out{tmp}) {
+		out << "[Settings]\n";
+		if (!gtk_thm.empty()) out << "gtk-theme-name=" << gtk_thm << "\n";
+		if (!ico_thm.empty()) out << "gtk-icon-theme-name=" << ico_thm << "\n";
+		if (!cur_thm.empty()) out << "gtk-cursor-theme-name=" << cur_thm << "\n";
+		out << "gtk-application-prefer-dark-theme=" << (dark_pref ? "1" : "0") << "\n";
+		for (const auto& l : lines) out << l << "\n";
+		out.close(); fs::rename(tmp, ini, ec); if (ec) fs::remove(tmp, ec);
+	}
+	gchar *qg = g_shell_quote(gtk_thm.c_str()), *qi = g_shell_quote(ico_thm.c_str()), *qc = g_shell_quote(cur_thm.c_str());
+	std::string xcmd = std::string("xfconf-query -c xsettings -p /Net/ThemeName -s ") + qg + " 2>/dev/null; "
+	                 + "xfconf-query -c xsettings -p /Net/IconThemeName -s " + qi + " 2>/dev/null; "
+	                 + "xfconf-query -c xsettings -p /Gtk/CursorThemeName -s " + qc + " 2>/dev/null || true";
+	g_free(qg); g_free(qi); g_free(qc);
+	gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(xcmd.c_str()), nullptr };
+	g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+}
+
 inline void show_desktop_properties_dialog(AppState* app) {
 	if (!app) return;
 	load_desktop_prefs(app);
@@ -229,36 +307,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	add_icon_toggle("Mounted Volumes", &app->desktop_show_mounted);
 	add_icon_toggle("Unmounted Volumes", &app->desktop_show_unmounted);
 
-	gtk_box_pack_start(GTK_BOX(gen_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 8);
 
-	GtkWidget* thm_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-	GtkWidget* thm_lbl = gtk_label_new(nullptr);
-	gtk_label_set_markup(GTK_LABEL(thm_lbl), "<b>Theme:</b>");
-	gtk_widget_set_halign(thm_lbl, GTK_ALIGN_START);
-
-	GtkWidget* thm_combo = gtk_combo_box_text_new();
-	const auto& themes = get_classic_themes();
-	int active_idx = static_cast<int>(themes.size()) - 1;
-	for (size_t i = 0; i < themes.size(); ++i) {
-		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(thm_combo), themes[i].label);
-		if (app->desktop_theme == themes[i].id) active_idx = static_cast<int>(i);
-	}
-	gtk_combo_box_set_active(GTK_COMBO_BOX(thm_combo), active_idx);
-
-	g_signal_connect(thm_combo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
-		auto* a = static_cast<AppState*>(d);
-		int idx = gtk_combo_box_get_active(cb);
-		const auto& list = get_classic_themes();
-		if (idx >= 0 && idx < static_cast<int>(list.size())) {
-			a->desktop_theme = list[idx].id;
-			apply_win7_or_system_theme(a->desktop_theme, a->desktop_mode);
-			persist_desktop_prefs_and_refresh(a);
-		}
-	}), app);
-
-	gtk_box_pack_start(GTK_BOX(thm_hbox), thm_lbl, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(thm_hbox), thm_combo, TRUE, TRUE, 0);
-	gtk_box_pack_start(GTK_BOX(gen_vbox), thm_hbox, FALSE, FALSE, 0);
 
 
 	// Tab 2: Backgrounds (/usr/share/backgrounds + Center / Stretch / Fit) — Viewport-Lazy Thumbnails
@@ -595,7 +644,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(btn));
 			GtkWindow* pwin = GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr;
 			confirm_resolution_change(pwin, out_name, prev_mode, new_mode, [c, out_idx, prev_mode, new_mode](bool kept) {
-				if (!c || !c->alive) return;
+				if (!c || !c->alive || !GTK_IS_COMBO_BOX_TEXT(c->res_cb)) return;
 				if (out_idx >= 0 && out_idx < static_cast<int>(c->outputs.size())) {
 					if (kept) {
 						c->outputs[out_idx].current_mode = new_mode;
@@ -624,6 +673,98 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), bg_vbox, gtk_label_new("Backgrounds"));
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), disp_grid, gtk_label_new("Display"));
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), gen_vbox, gtk_label_new("General Settings"));
+
+	// Tab 4: Appearance (LXAppearance-style GTK3 Theme, Icon Theme & Cursor)
+	GtkWidget* app_grid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(app_grid), 12);
+	gtk_grid_set_column_spacing(GTK_GRID(app_grid), 12);
+	gtk_container_set_border_width(GTK_CONTAINER(app_grid), 16);
+
+	auto alist = scan_system_appearance();
+	gchar *cur_gt = nullptr, *cur_it = nullptr, *cur_ct = nullptr; gboolean cur_dk = FALSE;
+	if (GtkSettings* gs = gtk_settings_get_default()) {
+		g_object_get(gs, "gtk-theme-name", &cur_gt, "gtk-icon-theme-name", &cur_it, "gtk-cursor-theme-name", &cur_ct, "gtk-application-prefer-dark-theme", &cur_dk, nullptr);
+	}
+	auto fill_combo = [](GtkWidget* cb, const std::vector<std::string>& items, const gchar* active) {
+		int sel = -1;
+		for (size_t i = 0; i < items.size(); ++i) {
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(cb), items[i].c_str());
+			if (active && items[i] == active) sel = static_cast<int>(i);
+		}
+		if (sel >= 0) gtk_combo_box_set_active(GTK_COMBO_BOX(cb), sel);
+		else if (!items.empty()) gtk_combo_box_set_active(GTK_COMBO_BOX(cb), 0);
+	};
+	GtkWidget* gtk_cb = gtk_combo_box_text_new(); fill_combo(gtk_cb, alist.gtk_themes, cur_gt);
+	GtkWidget* ico_cb = gtk_combo_box_text_new(); fill_combo(ico_cb, alist.icon_themes, cur_it);
+	GtkWidget* cur_cb = gtk_combo_box_text_new(); fill_combo(cur_cb, alist.cursor_themes, cur_ct);
+	GtkWidget* dark_chk = gtk_check_button_new_with_label("Prefer Dark Theme Variant");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dark_chk), cur_dk);
+	g_free(cur_gt); g_free(cur_it); g_free(cur_ct);
+
+	GtkWidget* prev_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
+	const char* pnames[4] = {"folder", "user-home", "utilities-terminal", "text-x-generic"};
+	GtkWidget* pimgs[4];
+	for (int i = 0; i < 4; ++i) {
+		pimgs[i] = gtk_image_new_from_icon_name(pnames[i], GTK_ICON_SIZE_DIALOG);
+		gtk_image_set_pixel_size(GTK_IMAGE(pimgs[i]), 36);
+		gtk_box_pack_start(GTK_BOX(prev_box), pimgs[i], FALSE, FALSE, 0);
+	}
+
+	struct AppTabCtx { AppState* app; GtkWidget *gcb, *icb, *ccb, *dk, *thm_cb; GtkWidget* imgs[4]; };
+	auto* actx = new AppTabCtx{app, gtk_cb, ico_cb, cur_cb, dark_chk, nullptr, {pimgs[0], pimgs[1], pimgs[2], pimgs[3]}};
+	g_object_set_data_full(G_OBJECT(app_grid), "actx", actx, [](gpointer d) { delete static_cast<AppTabCtx*>(d); });
+	auto on_app_changed = +[](gpointer d) {
+		auto* c = static_cast<AppTabCtx*>(d);
+		gchar* gt = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(c->gcb));
+		gchar* it = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(c->icb));
+		gchar* ct = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(c->ccb));
+		bool dk = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->dk));
+		save_and_apply_gtk_appearance(gt ? gt : "", it ? it : "", ct ? ct : "", dk);
+		if (c->app && c->app->desktop_theme != "system") {
+			apply_win7_or_system_theme(c->app->desktop_theme, c->app->desktop_mode);
+		}
+		const char* names[4] = {"folder", "user-home", "utilities-terminal", "text-x-generic"};
+		for (int i = 0; i < 4; ++i) gtk_image_set_from_icon_name(GTK_IMAGE(c->imgs[i]), names[i], GTK_ICON_SIZE_DIALOG);
+		if (c->app) persist_desktop_prefs_and_refresh(c->app);
+		g_free(gt); g_free(it); g_free(ct);
+	};
+	g_signal_connect_swapped(gtk_cb, "changed", G_CALLBACK(on_app_changed), actx);
+	g_signal_connect_swapped(ico_cb, "changed", G_CALLBACK(on_app_changed), actx);
+	g_signal_connect_swapped(cur_cb, "changed", G_CALLBACK(on_app_changed), actx);
+	g_signal_connect_swapped(dark_chk, "toggled", G_CALLBACK(on_app_changed), actx);
+
+	GtkWidget* thm_combo = gtk_combo_box_text_new();
+	const auto& themes = get_classic_themes();
+	int active_idx = static_cast<int>(themes.size()) - 1;
+	for (size_t i = 0; i < themes.size(); ++i) {
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(thm_combo), themes[i].label);
+		if (app->desktop_theme == themes[i].id) active_idx = static_cast<int>(i);
+	}
+	gtk_combo_box_set_active(GTK_COMBO_BOX(thm_combo), active_idx);
+	g_signal_connect(thm_combo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		int idx = gtk_combo_box_get_active(cb);
+		const auto& list = get_classic_themes();
+		if (idx >= 0 && idx < static_cast<int>(list.size())) {
+			a->desktop_theme = list[idx].id;
+			apply_win7_or_system_theme(a->desktop_theme, a->desktop_mode);
+			persist_desktop_prefs_and_refresh(a);
+		}
+	}), app);
+	actx->thm_cb = thm_combo;
+
+	gtk_grid_attach(GTK_GRID(app_grid), gtk_label_new("Window / Panel Theme:"), 0, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), thm_combo, 1, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), gtk_label_new("GTK3 Widget Theme:"), 0, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), gtk_cb, 1, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), gtk_label_new("Icon Theme:"), 0, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), ico_cb, 1, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), gtk_label_new("Icon Preview:"), 0, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), prev_box, 1, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), gtk_label_new("Mouse Cursor Theme:"), 0, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), cur_cb, 1, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), dark_chk, 1, 5, 1, 1);
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), app_grid, gtk_label_new("Appearance"));
 
 	// Bottom Close button
 	GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);

@@ -270,6 +270,10 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 		GtkWidget* size_lbl = nullptr;
 		GtkWidget* contents_lbl = nullptr;
 		guint poll_id = 0;
+		~SingleDirScan() {
+			if (size_lbl) g_object_remove_weak_pointer(G_OBJECT(size_lbl), reinterpret_cast<gpointer*>(&size_lbl));
+			if (contents_lbl) g_object_remove_weak_pointer(G_OBJECT(contents_lbl), reinterpret_cast<gpointer*>(&contents_lbl));
+		}
 	};
 	auto dir_scan = std::make_shared<SingleDirScan>();
 
@@ -280,10 +284,12 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 			fast_scan_dir_posix(filepath, dir_scan->cancel, dir_scan->bytes, &dir_scan->items);
 			dir_scan->done.store(true);
 		}).detach();
+		g_object_add_weak_pointer(G_OBJECT(dir_scan->size_lbl), reinterpret_cast<gpointer*>(&dir_scan->size_lbl));
+		g_object_add_weak_pointer(G_OBJECT(dir_scan->contents_lbl), reinterpret_cast<gpointer*>(&dir_scan->contents_lbl));
 		auto* poll_holder = new std::shared_ptr<SingleDirScan>(dir_scan);
 		dir_scan->poll_id = g_timeout_add_full(G_PRIORITY_DEFAULT, 100, +[](gpointer d) -> gboolean {
 			auto& st = *static_cast<std::shared_ptr<SingleDirScan>*>(d);
-			if (st->cancel.load() || !GTK_IS_LABEL(st->size_lbl)) { st->poll_id = 0; return G_SOURCE_REMOVE; }
+			if (st->cancel.load() || !st->size_lbl || !st->contents_lbl) { st->poll_id = 0; return G_SOURCE_REMOVE; }
 			bool fin = st->done.load();
 			std::string sz_t = format_bytes_human(st->bytes.load()) + (fin ? "" : " (calculating...)");
 			std::string ct_t = std::to_string(st->items.load()) + " item(s)" + (fin ? "" : "...");
@@ -526,6 +532,7 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 
 void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const std::vector<std::string>& paths) {
 	if (paths.empty()) return;
+	if (paths[0].rfind("trash://", 0) == 0 || paths[0].rfind("computer://", 0) == 0 || paths[0].rfind("archive://", 0) == 0 || paths[0].rfind("unmounted://", 0) == 0) return;
 	if (paths.size() == 1) {
 		show_properties_dialog_win(parent, app, paths[0]);
 		return;

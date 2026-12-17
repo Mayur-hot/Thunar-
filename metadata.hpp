@@ -115,18 +115,19 @@ inline std::string get_audio_duration(const std::string& path) {
 		while (f.read(reinterpret_cast<char*>(ch), 8) && f.gcount() == 8) {
 			uint64_t csz = static_cast<uint64_t>(ch[4]) | (static_cast<uint64_t>(ch[5]) << 8) | (static_cast<uint64_t>(ch[6]) << 16) | (static_cast<uint64_t>(ch[7]) << 24);
 			if (csz > static_cast<uint64_t>(file_size)) break;
-			if (std::strncmp(reinterpret_cast<char*>(ch), "fmt ", 4) == 0 && csz >= 12) {
+			uint64_t padded = csz + (csz & 1ULL);
+			if (padded > static_cast<uint64_t>(file_size)) break;
+			if (std::strncmp(reinterpret_cast<char*>(ch), "fmt ", 4) == 0 && csz >= 16) {
 				unsigned char fmt_b[12];
 				f.read(reinterpret_cast<char*>(fmt_b), 12);
-				if (f.gcount() == 12) {
-					byte_rate = static_cast<uint32_t>(fmt_b[8]) | (static_cast<uint32_t>(fmt_b[9]) << 8) | (static_cast<uint32_t>(fmt_b[10]) << 16) | (static_cast<uint32_t>(fmt_b[11]) << 24);
-				}
-				f.seekg(static_cast<std::streamoff>((csz - 12) + (csz & 1)), std::ios::cur);
+				if (f.gcount() != 12) break;
+				byte_rate = static_cast<uint32_t>(fmt_b[8]) | (static_cast<uint32_t>(fmt_b[9]) << 8) | (static_cast<uint32_t>(fmt_b[10]) << 16) | (static_cast<uint32_t>(fmt_b[11]) << 24);
+				f.seekg(static_cast<std::streamoff>(padded - 12), std::ios::cur);
 			} else if (std::strncmp(reinterpret_cast<char*>(ch), "data", 4) == 0) {
 				data_size = static_cast<uint32_t>(csz);
-				f.seekg(static_cast<std::streamoff>(csz + (csz & 1)), std::ios::cur);
+				f.seekg(static_cast<std::streamoff>(padded), std::ios::cur);
 			} else {
-				f.seekg(static_cast<std::streamoff>(csz + (csz & 1)), std::ios::cur);
+				f.seekg(static_cast<std::streamoff>(padded), std::ios::cur);
 			}
 			if (byte_rate > 0 && data_size > 0) break;
 		}

@@ -33,6 +33,7 @@ static gchar* cpp_fi_get_uri(ThunarxFileInfo* fi) {
 
 static gchar* cpp_fi_get_parent_uri(ThunarxFileInfo* fi) {
 	auto* self = reinterpret_cast<CppThunarxFileInfo*>(fi);
+	if (!self->location) return nullptr;
 	GFile* parent = g_file_get_parent(self->location);
 	if (!parent) return nullptr;
 	gchar* uri = g_file_get_uri(parent);
@@ -91,6 +92,7 @@ static gboolean cpp_fi_is_directory(ThunarxFileInfo* fi) {
 	if (self->file_info) {
 		return g_file_info_get_file_type(self->file_info) == G_FILE_TYPE_DIRECTORY;
 	}
+	if (!self->location) return FALSE;
 	return g_file_query_file_type(self->location, G_FILE_QUERY_INFO_NONE, nullptr) == G_FILE_TYPE_DIRECTORY;
 }
 

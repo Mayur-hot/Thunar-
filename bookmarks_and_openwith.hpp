@@ -63,7 +63,9 @@ public:
 		fs::path bm_file = get_bookmarks_file();
 		std::error_code ec;
 		fs::create_directories(bm_file.parent_path(), ec);
-		std::ofstream out(bm_file);
+		fs::path tmp_file = bm_file.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+		std::ofstream out(tmp_file);
+		if (!out) return;
 		for (const auto& b : bookmarks) {
 			gchar* uri = g_filename_to_uri(b.path.c_str(), nullptr, nullptr);
 			if (!uri) continue;
@@ -77,6 +79,9 @@ public:
 			g_free(uri);
 		}
 		for (const auto& raw : extra_lines) out << raw << "\n";
+		out.close();
+		fs::rename(tmp_file, bm_file, ec);
+		if (ec) fs::remove(tmp_file, ec);
 	}
 
 	bool add_bookmark(const std::string& raw_path) {
@@ -109,7 +114,9 @@ public:
 
 inline void show_open_with_dialog(GtkWindow* parent, const std::vector<std::string>& paths) {
 	if (paths.empty()) return;
-	GFile* gf = g_file_new_for_path(paths[0].c_str());
+	GFile* gf = (paths[0].find("://") != std::string::npos)
+		? g_file_new_for_uri(paths[0].c_str())
+		: g_file_new_for_path(paths[0].c_str());
 	GtkWidget* dlg = gtk_app_chooser_dialog_new(parent, GTK_DIALOG_MODAL, gf);
 	gtk_window_set_title(GTK_WINDOW(dlg), "Open With");
 

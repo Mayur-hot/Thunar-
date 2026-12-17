@@ -92,6 +92,7 @@ public:
 				loaded_so_files.insert(fname);
 				const GType* types = nullptr;
 				gint n_types = 0;
+				if (!mod->list_types) continue;
 				mod->list_types(&types, &n_types);
 				if (!types || n_types <= 0) continue;
 				for (gint i = 0; i < n_types; ++i) {

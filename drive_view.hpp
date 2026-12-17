@@ -151,7 +151,11 @@ inline std::vector<DriveTileEntry> collect_win7_drives() {
 	g_object_unref(vmon);
 
 	std::sort(ntfs_drives.begin(), ntfs_drives.end(), [](const DriveTileEntry& a, const DriveTileEntry& b) {
-		return a.device_path < b.device_path;
+		gchar* ka = g_utf8_collate_key_for_filename(a.device_path.c_str(), -1);
+		gchar* kb = g_utf8_collate_key_for_filename(b.device_path.c_str(), -1);
+		int cmp = (ka && kb) ? std::strcmp(ka, kb) : a.device_path.compare(b.device_path);
+		g_free(ka); g_free(kb);
+		return cmp < 0;
 	});
 	char letter = 'C';
 	for (auto& d : ntfs_drives) {
@@ -241,17 +245,20 @@ inline void defer_navigate_drive(AppState* app, uint64_t tid, const std::string&
 inline void mount_and_open_drive_tile(AppState* app, uint64_t tab_id, GVolume* vol) {
 	if (!app || !vol) return;
 	GMountOperation* op = gtk_mount_operation_new(GTK_WINDOW(app->window));
-	struct MountOpenCtx { AppState* app; uint64_t tid; GVolume* vol; };
-	auto* ctx = new MountOpenCtx{app, tab_id, G_VOLUME(g_object_ref(vol))};
+	struct MountOpenCtx { AppState* app; GtkWidget* win; uint64_t tid; GVolume* vol; };
+	auto* ctx = new MountOpenCtx{app, app->window, tab_id, G_VOLUME(g_object_ref(vol))};
+	if (ctx->win) g_object_add_weak_pointer(G_OBJECT(ctx->win), reinterpret_cast<gpointer*>(&ctx->win));
 	g_volume_mount(vol, G_MOUNT_MOUNT_NONE, op, nullptr, +[](GObject* src, GAsyncResult* res, gpointer d) {
 		std::unique_ptr<MountOpenCtx> c(static_cast<MountOpenCtx*>(d));
+		GtkWidget* wref = c->win;
+		if (wref) g_object_remove_weak_pointer(G_OBJECT(wref), reinterpret_cast<gpointer*>(&c->win));
 		GVolume* v = G_VOLUME(src);
 		GError* err = nullptr;
 		if (g_volume_mount_finish(v, res, &err)) {
 			if (GMount* mnt = g_volume_get_mount(v)) {
 				GFile* rt = g_mount_get_root(mnt);
 				if (char* mp = rt ? g_file_get_path(rt) : nullptr) {
-					if (c->app && c->app->window && c->tid != 0) {
+					if (wref && c->app && c->app->window == wref && c->tid != 0) {
 						auto it = c->app->tabs_by_id.find(c->tid);
 						if (it != c->app->tabs_by_id.end()) navigate_to(c->app, it->second, mp);
 						else create_new_tab(c->app, mp);

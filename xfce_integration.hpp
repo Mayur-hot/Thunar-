@@ -94,10 +94,14 @@ struct ThunarConfig {
 		fs::path ini = get_ini_path();
 		std::error_code ec;
 		fs::create_directories(ini.parent_path(), ec);
-		std::ofstream out(ini);
+		fs::path tmp = ini.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+		std::ofstream out(tmp);
 		if (!out) return;
 		out << "[thunar]\n";
 		for (const auto& k : keys) out << k << "=" << kv[k] << "\n";
+		out.close();
+		fs::rename(tmp, ini, ec);
+		if (ec) fs::remove(tmp, ec);
 	}
 
 	static void set_ini_int(const std::string& prop, int val) {
@@ -173,10 +177,14 @@ struct ThunarConfig {
 		fs::path ini = get_ini_path();
 		std::error_code ec;
 		fs::create_directories(ini.parent_path(), ec);
-		std::ofstream out(ini);
+		fs::path tmp = ini.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+		std::ofstream out(tmp);
 		if (!out) return;
 		out << "[thunar]\n";
 		for (const auto& k : keys) out << k << "=" << kv[k] << "\n";
+		out.close();
+		fs::rename(tmp, ini, ec);
+		if (ec) fs::remove(tmp, ec);
 	}
 
 	void save_side_pane() const {
