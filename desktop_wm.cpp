@@ -194,6 +194,9 @@ void wm_apply_geom(WmClient& wc, int x, int y, int w, int h) {
 		int b = wc.max_h ? 0 : g_wm.bdr, bb = wc.max_v ? 0 : g_wm.bdr;
 		XMoveResizeWindow(g_wm.dpy, wc.frame, wc.x, wc.y, wc.w + b * 2, wc.h + g_wm.tb_h + bb);
 		XMoveResizeWindow(g_wm.dpy, wc.client, b, g_wm.tb_h, wc.w, wc.h);
+		XEvent ce{}; ce.xconfigure.type=ConfigureNotify; ce.xconfigure.event=wc.client; ce.xconfigure.window=wc.client;
+		ce.xconfigure.x=wc.x+b; ce.xconfigure.y=wc.y+g_wm.tb_h; ce.xconfigure.width=wc.w; ce.xconfigure.height=wc.h;
+		XSendEvent(g_wm.dpy, wc.client, False, StructureNotifyMask, &ce);
 		wm_draw_frame(wc);
 	} else {
 		XMoveResizeWindow(g_wm.dpy, wc.client, wc.x, wc.y, wc.w, wc.h);
@@ -516,6 +519,11 @@ GdkFilterReturn wm_gdk_filter(GdkXEvent* gxev, GdkEvent*, gpointer) {
 	if (ev->type == UnmapNotify && g_wm.by_client.count(ev->xunmap.window) && !g_wm.by_client[ev->xunmap.window].iconic && !g_wm.by_client[ev->xunmap.window].hidden_ws && (ev->xunmap.send_event || ev->xunmap.event == g_wm.by_client[ev->xunmap.window].frame)) {
 		wm_unmanage_window(ev->xunmap.window, true); return GDK_FILTER_CONTINUE;
 	}
+	if (ev->type == KeyRelease && !g_wm.tab_list.empty() && (XLookupKeysym(&ev->xkey,0)==XK_Alt_L||XLookupKeysym(&ev->xkey,0)==XK_Alt_R)) {
+		XUngrabKeyboard(g_wm.dpy,CurrentTime); XUnmapWindow(g_wm.dpy,g_wm.tab_win); Window nx=g_wm.tab_list[g_wm.tab_idx]; g_wm.tab_list.clear(); g_wm.tab_idx=0;
+		if (g_wm.by_client.count(nx)) { auto& nw=g_wm.by_client[nx]; if (nw.iconic) { wm_set_client_state(nw,false); if (nw.frame) XMapWindow(g_wm.dpy,nw.frame); XMapWindow(g_wm.dpy,nx); } wm_focus_client(nx); } return GDK_FILTER_REMOVE;
+	}
+	if (ev->type == Expose && ev->xexpose.window == g_wm.tab_win) wm_draw_switcher();
 	if (ev->type == Expose && ev->xexpose.count == 0 && g_wm.frame_to_client.count(ev->xexpose.window)) {
 		wm_draw_frame(g_wm.by_client[g_wm.frame_to_client[ev->xexpose.window]]); return GDK_FILTER_REMOVE;
 	}
@@ -539,7 +547,12 @@ GdkFilterReturn wm_gdk_filter(GdkXEvent* gxev, GdkEvent*, gpointer) {
 	if (ev->type == ClientMessage) wm_handle_client_msg(ev->xclient);
 	if (ev->type == KeyPress) {
 		KeySym ks = XLookupKeysym(&ev->xkey, 0);
-		if (ks == XK_Tab && (ev->xkey.state & Mod1Mask) && g_wm.order.size() > 1) { Window nx = None; for (Window w : g_wm.order) if (g_wm.by_client.count(w) && !g_wm.by_client[w].hidden_ws && w != g_wm.active) { nx = w; break; }
+		if (ks == XK_F4 && (ev->xkey.state & Mod1Mask) && g_wm.active != None) { wm_close_client(g_wm.active, ev->xkey.time); return GDK_FILTER_REMOVE; }
+		if (ks == XK_Tab && (ev->xkey.state & Mod1Mask) && !g_wm.order.empty()) {
+			if (g_wm.tab_list.empty()) { for (auto it=g_wm.order.rbegin();it!=g_wm.order.rend();++it) if (g_wm.by_client.count(*it)&&!g_wm.by_client[*it].hidden_ws) g_wm.tab_list.push_back(*it); XGrabKeyboard(g_wm.dpy,g_wm.root,True,GrabModeAsync,GrabModeAsync,CurrentTime); }
+			if (!g_wm.tab_list.empty()) { g_wm.tab_idx=(g_wm.tab_idx+1)%(int)g_wm.tab_list.size(); wm_draw_switcher(); } return GDK_FILTER_REMOVE;
+		}
+		if (0) { Window nx = None; for (Window w : g_wm.order) if (g_wm.by_client.count(w) && !g_wm.by_client[w].hidden_ws && w != g_wm.active) { nx = w; break; }
 			if (nx == None) return GDK_FILTER_REMOVE;
 			auto& nw = g_wm.by_client[nx];
 			if (nw.iconic) { wm_set_client_state(nw, false);
@@ -613,6 +626,8 @@ bool init_desktop_wm(bool force_wm, bool replace_wm) {
 	}
 	if (g_wm.x11_err) { XSetErrorHandler(old_eh); XDestroyWindow(g_wm.dpy, g_wm.check_win); g_wm.check_win = None; return false; }
 	g_wm.running = true;
+	XSetWindowAttributes tsa{}; tsa.override_redirect=True; tsa.event_mask=ExposureMask;
+	g_wm.tab_win=XCreateWindow(g_wm.dpy,g_wm.root,0,0,10,10,0,CopyFromParent,InputOutput,CopyFromParent,CWOverrideRedirect|CWEventMask,&tsa);
 	gdk_window_add_filter(nullptr, wm_gdk_filter, nullptr);
 	unsigned int msks[4] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask};
 	KeySym ksyms[6] = {XK_Tab, XK_F4, XK_Left, XK_Right, XK_Up, XK_Down};
@@ -642,6 +657,7 @@ void destroy_desktop_wm() {
 	for (auto& kv : g_wm.by_client) all.push_back(kv.first);
 	for (Window c : all) wm_unmanage_window(c, true);
 	if (g_wm.snap_win != None) { XDestroyWindow(g_wm.dpy, g_wm.snap_win); g_wm.snap_win = None; }
+	if (g_wm.tab_win != None) { XDestroyWindow(g_wm.dpy,g_wm.tab_win); g_wm.tab_win=None; }
 	if (g_wm.check_win != None) { XDestroyWindow(g_wm.dpy, g_wm.check_win); g_wm.check_win = None; }
 	g_wm.running = false;
 }
