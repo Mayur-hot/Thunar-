@@ -1,4 +1,4 @@
-# Thunar++ (`thunar-cpp` v1.0.18) — Project Context & Architecture
+# Thunar++ (`thunar-cpp` v1.0.19) — Project Context & Architecture
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and desktop icon/wallpaper manager built as a modern replacement and companion for XFCE4 Thunar and `xfdesktop`. It preserves full compatibility with native `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding Opera/Chromium-style titlebar-mixed tabs, dual-pane split view, a lazy-loaded directory tree side pane, a Windows 7 Drive & NTFS Partition view, in-place archive browsing, LRU directory caching, viewport-lazy thumbnail decoding, POSIX sequential I/O transfers, a Windows 7-style interactive desktop icon grid, and instant type-ahead navigation.
 
@@ -8,17 +8,17 @@
 
 Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22.04 / 26.04 LTS packages (`cmake`, `build-essential`, `pkg-config`, `zlib1g-dev`, `libgtk-3-dev`, `libglib2.0-dev`, `libthunarx-3-dev`; `gvfs` enables `trash:///` and volume mounts outside Xfce).
 
-    cmake -B build && cmake --build build -j && ./build/thunar_cpp_1.0.18
+    cmake -B build && cmake --build build -j && ./build/thunar_cpp_1.0.19
 
 * **`CMakeLists.txt` Build Types & Optimizations:**
   * `MinSizeRel` (default when `CMAKE_BUILD_TYPE` is unset): Builds with `-Os -flto=auto` whole-program size + link-time optimization and strips unneeded symbols.
-  * `Release`: `-DCMAKE_BUILD_TYPE=Release` compiles all `*.cpp` with `-std=c++17 -O2 -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables` (plus auto-detected `ccache` and `mold`/`lld` linkers), links `thunar_cpp_1.0.18` with `-Wl,--gc-sections,--as-needed,-O1`, and strips unneeded symbols.
+  * `Release`: `-DCMAKE_BUILD_TYPE=Release` compiles all `*.cpp` with `-std=c++17 -O2 -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables` (plus auto-detected `ccache` and `mold`/`lld` linkers), links `thunar_cpp_1.0.19` with `-Wl,--gc-sections,--as-needed,-O1`, and strips unneeded symbols.
   * `Debug`: `-DCMAKE_BUILD_TYPE=Debug` builds an unstripped `-O1 -g -fsanitize=address,undefined` binary for runtime memory and UB testing.
-  * `install`: `sudo cmake --install build` installs `$(BINDIR)/thunar-cpp`, symlink `$(BINDIR)/thunar_cpp_1.0.18`, and `$(DATADIR)/applications/thunar-cpp.desktop`.
+  * `install`: `sudo cmake --install build` installs `$(BINDIR)/thunar-cpp`, symlink `$(BINDIR)/thunar_cpp_1.0.19`, and `$(DATADIR)/applications/thunar-cpp.desktop`.
 
 ---
 
-## Recent Hardening & Bug Fixes (`v1.0.18`)
+## Recent Hardening & Bug Fixes (`v1.0.19`)
 
 * **Built-In Zero-Dependency X11 Window Manager (`desktop_wm.hpp`, `desktop_wm.cpp`):** Added a lightweight reparenting EWMH/ICCCM X11 window manager (`--wm`, `--replace`, or automatic fallback when no WM owns `WM_S0`) featuring Windows 11/Breeze right-aligned titlebars, CSD detection, motion-compressed 120Hz+ drag/resize, Aero half-screen/maximize edge-snap with preview overlay, smooth cubic ease-out animations, `Alt+Tab` cycling, and `Super+Left/Right/Up/Down` snap shortcuts.
 * **Built-In Lock Screen (`Ctrl+Alt+L`), Suspend Auto-Lock & Smart Auto-Hiding Pins (`desktop_panel.cpp`):** Added a zero-dependency fullscreen GTK3/X11 Lock Screen (`PTY /bin/su PAM` password verification, live clock, darkened wallpaper backdrop, and seat grab) accessible via `Ctrl+Alt+L`, the Power menu, Start Menu, and Leave Session dialog—plus automatic screen locking before `systemctl suspend`. Upgraded Quick Launch pins to auto-hide while running (with OSD pin/unpin toasts and `StartupWMClass` matching), numbered multiple open instances (`#1`, `#2`, ...), scaled all panel/tray icons proportionally with row size, and added Opera/Vivaldi download progress bars.

@@ -1,6 +1,7 @@
-## Thunar++ `v1.0.18`
+## Thunar++ `v1.0.19`
 
-### ✨ What's New in `v1.0.18`
+### ✨ What's New in `v1.0.19`
+* **Version `1.0.19` Milestone:** Includes the built-in zero-dependency X11 Window Manager (`--wm`, `--replace`), frosted-glass Lock Screen (`Ctrl+Alt+L` + Suspend auto-lock), auto-hiding Smart Pin shortcuts, `#1`/`#2` instance numbering, Opera/Vivaldi download progress bars, proportional panel icon scaling, and core hardening fixes.
 * **Built-In Zero-Dependency X11 Window Manager (`--wm`, `--replace`, auto-fallback):**
   * Standalone EWMH/ICCCM reparenting window manager (`desktop_wm.cpp`) with Windows 11/Breeze right-aligned titlebars, CSD detection, motion-compressed 120Hz+ drag/resize, Aero half-screen/maximize edge-snap with preview overlay, smooth cubic ease-out animations, `Alt+Tab` cycling, and `Super+Left/Right/Up/Down` snap hotkeys.
 * **Built-In Lock Screen (`Ctrl+Alt+L`), Suspend Auto-Lock & Smart Auto-Hiding Pins (`desktop_panel.cpp`):**
@@ -111,7 +112,7 @@
 
 ## Build, Install & Run (CMake)
 
-    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.18)
+    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.19)
     cmake -B build && cmake --build build -j
 
     # Size-optimized LTO release build (-Os -flto=auto)
@@ -130,9 +131,9 @@
     sudo apt install ./build-deb/thunar-cpp_*.deb
 
     # Run File Manager, Drive View, or Desktop Mode
-    ./build/thunar_cpp_1.0.18
-    ./build/thunar_cpp_1.0.18 -driveview
-    ./build/thunar_cpp_1.0.18 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+    ./build/thunar_cpp_1.0.19
+    ./build/thunar_cpp_1.0.19 -driveview
+    ./build/thunar_cpp_1.0.19 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 
 ---
 
@@ -145,7 +146,7 @@
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-panel=<mode>` | Desktop panel mode (`auto`, `override`, or `off`) when running `-d` |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.0.18` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.0.19` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---
