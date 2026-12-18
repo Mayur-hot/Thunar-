@@ -1,4 +1,4 @@
-# Thunar++ (`thunar-cpp` v1.0.17) — Project Context & Architecture
+# Thunar++ (`thunar-cpp` v1.0.18) — Project Context & Architecture
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and desktop icon/wallpaper manager built as a modern replacement and companion for XFCE4 Thunar and `xfdesktop`. It preserves full compatibility with native `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding Opera/Chromium-style titlebar-mixed tabs, dual-pane split view, a lazy-loaded directory tree side pane, a Windows 7 Drive & NTFS Partition view, in-place archive browsing, LRU directory caching, viewport-lazy thumbnail decoding, POSIX sequential I/O transfers, a Windows 7-style interactive desktop icon grid, and instant type-ahead navigation.
 
@@ -8,17 +8,26 @@
 
 Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22.04 / 26.04 LTS packages (`cmake`, `build-essential`, `pkg-config`, `zlib1g-dev`, `libgtk-3-dev`, `libglib2.0-dev`, `libthunarx-3-dev`; `gvfs` enables `trash:///` and volume mounts outside Xfce).
 
-    cmake -B build && cmake --build build -j && ./build/thunar_cpp_1.0.17
+    cmake -B build && cmake --build build -j && ./build/thunar_cpp_1.0.18
 
 * **`CMakeLists.txt` Build Types & Optimizations:**
   * `MinSizeRel` (default when `CMAKE_BUILD_TYPE` is unset): Builds with `-Os -flto=auto` whole-program size + link-time optimization and strips unneeded symbols.
-  * `Release`: `-DCMAKE_BUILD_TYPE=Release` compiles all `*.cpp` with `-std=c++17 -O2 -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables` (plus auto-detected `ccache` and `mold`/`lld` linkers), links `thunar_cpp_1.0.17` with `-Wl,--gc-sections,--as-needed,-O1`, and strips unneeded symbols.
+  * `Release`: `-DCMAKE_BUILD_TYPE=Release` compiles all `*.cpp` with `-std=c++17 -O2 -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables` (plus auto-detected `ccache` and `mold`/`lld` linkers), links `thunar_cpp_1.0.18` with `-Wl,--gc-sections,--as-needed,-O1`, and strips unneeded symbols.
   * `Debug`: `-DCMAKE_BUILD_TYPE=Debug` builds an unstripped `-O1 -g -fsanitize=address,undefined` binary for runtime memory and UB testing.
-  * `install`: `sudo cmake --install build` installs `$(BINDIR)/thunar-cpp`, symlink `$(BINDIR)/thunar_cpp_1.0.17`, and `$(DATADIR)/applications/thunar-cpp.desktop`.
+  * `install`: `sudo cmake --install build` installs `$(BINDIR)/thunar-cpp`, symlink `$(BINDIR)/thunar_cpp_1.0.18`, and `$(DATADIR)/applications/thunar-cpp.desktop`.
 
 ---
 
-## Recent Hardening & Bug Fixes (`v1.0.17`)
+## Recent Hardening & Bug Fixes (`v1.0.18`)
+
+* **Built-In Screenshot Panel Plugin, Global `PrintScreen` Hotkey & Floating Notification Toast (`desktop_panel.cpp`):** Added a native GDK root/window `screenshot` panel plugin (`camera-photo-symbolic`) plus global `Print` (full screen) and `Alt+Print` (active window) X11 key grabs that save timestamped PNGs to `~/Pictures/Screenshot/`, copy the image to the system clipboard, and display an always-on-top floating thumbnail toast (`GDK_WINDOW_TYPE_HINT_NOTIFICATION`) with **Open Image** and **Open Folder** actions.
+* **Merged Favorites & Collapsible Categories Start Menu (`desktop_panel.cpp`, `desktop_panel.hpp`):** Unified the Start Menu into a compact 2-column layout combining an always-expanded **Favorites** section (`favorite_apps` persisted in `panel.ini`), collapsible `.desktop` category accordions (`Accessories`, `Development`, `Graphics`, `Internet`, `Multimedia`, `Office`, `Settings`, `System`), live right-click **Add/Remove Favorites** & **Pin/Unpin Panel**, and borderless Start Menu positioning across Windows 7 and Windows 11 styles.
+* **60-FPS Resizable File Preview Pane (`main.cpp`, `app_state.hpp`, `drive_view.hpp`, `xfce_integration.hpp`):** Replaced the fixed-width preview container with a draggable `GtkPaned` splitter (`preview_width` persisted in `settings.ini`) and a zero-lag Cairo `GtkDrawingArea` canvas so preview images and Drive View pie charts scale smoothly up and down as you resize.
+* **Persistent Brightness & Touchpad State, Session-Aware WM Settings & Non-Blocking UI Hardening (`desktop_panel.cpp`, `desktop_props.hpp`, `archive_vfs.hpp`, `main.cpp`, `desktop_grid.hpp`, `win7_theme.hpp`):** Saved `brightness_pct` and `touchpad_enabled` in `panel.ini` with automatic startup restore; added Fluxbox style sync (`~/.fluxbox/init` + `SIGUSR2`) and session-aware WM settings buttons (`xfwm4-settings`, `obconf`, or Fluxbox style picker) in **Desktop Properties -> Appearance**; eliminated UI-thread stalls via async `nmcli` Wi-Fi profile loading, `AT_STATX_DONT_SYNC` directory scans, `/gvfs/` fast-path guards, single-pass POSIX `/proc` scanning, cached desktop thumbnails, zero-lookup Cairo preview icons, smooth hover highlights on Start Menu categories/apps, `Enter`-to-launch top search matches, LCD clock resize fixes, Quick Launch deduplication + `WM_CLASS` matching, and POSIX thread-safe archive subprocess execution with `--` option guards.
+
+---
+
+## Previously in `v1.0.17`
 
 * **Unified Smart Pinned Apps, Live App Reload & 32-Bit ARGB System Tray (`desktop_panel.cpp`, `win7_theme.hpp`, `main.cpp`):** Left-clicking a Quick Launch icon now focuses or minimizes its running X11 window (prioritizing the active window when multiple instances exist) while middle-click or right-click **Open New** launches a fresh window, accompanied by a live bottom indicator pill in both **Windows 7** and **Windows 11** panel styles; added background `.desktop` pre-warming with a Start Menu **Reload Applications** refresh button, advertised a 32-bit ARGB visual on `_NET_SYSTEM_TRAY_S<n>` while preserving live `GtkSocket` tray widgets across panel rebuilds, and added an `XDG_CURRENT_DESKTOP=XFCE` fallback in Desktop Mode (`-d`) so tray applets (`blueman-applet`, `nm-applet`) dock cleanly in Openbox.
 * **Non-Blocking DBus, Lazy Icon Wrapping & Fast Folder Scanning (`desktop_panel.cpp`, `main.cpp`, `properties.cpp`, `desktop_props.hpp`, `context_menu.cpp`):** Replaced synchronous `g_bus_get_sync` in `init_desktop_panel()` with async `g_bus_get()`, skipped `make_icon_label()` UTF-8 wrapping in **Details**/**Compact** views with an `icon_wrapped` cache flag, switched `fast_scan_dir_posix()` to `statx(..., AT_STATX_DONT_SYNC)`, fixed `NULL` extra columns in recursive search results, and made Openbox `rc.xml` theme updates symlink-safe.

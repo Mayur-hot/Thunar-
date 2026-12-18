@@ -23,6 +23,8 @@ void show_multi_properties_dialog(AppState* app, const std::vector<std::string>&
 void update_addressbar(AppState* app, const std::string& path);
 void eject_or_unmount_path_volume(AppState* app, const std::string& mount_path, bool eject);
 GtkWidget* add_menu_item(GtkWidget* menu, const char* label, GCallback cb, gpointer data, const char* icon_name);
+void set_preview_pixbuf(AppState* app, GdkPixbuf* pb);
+void set_preview_icon(AppState* app, const char* icon_name);
 
 struct DriveTileEntry {
 	std::string display_name; // e.g. "Linux /" or "Windows (C:)"
@@ -329,7 +331,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		if (!c->mpath.empty() && c->total_b > 0) {
 			uintmax_t used = (c->total_b >= c->free_b) ? (c->total_b - c->free_b) : 0;
 			if (GdkPixbuf* pie = render_drive_pie_pixbuf(used, c->free_b, c->total_b)) {
-				gtk_image_set_from_pixbuf(GTK_IMAGE(c->app->preview_image), pie);
+				set_preview_pixbuf(c->app, pie);
 				g_object_unref(pie);
 			}
 			int pct = static_cast<int>((used * 100ULL) / c->total_b);
@@ -339,7 +341,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 			     << "\nCapacity: " << fmt_drive_gb(c->total_b);
 		} else {
 			const char* ico = c->is_root ? "drive-harddisk-system" : "drive-harddisk";
-			gtk_image_set_from_icon_name(GTK_IMAGE(c->app->preview_image), ico, GTK_ICON_SIZE_DIALOG);
+			set_preview_icon(c->app, ico);
 			meta << "\nStatus: Unmounted\n\nDouble-click to mount this drive.";
 		}
 		gtk_label_set_text(GTK_LABEL(c->app->preview_meta), meta.str().c_str());

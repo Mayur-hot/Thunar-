@@ -103,9 +103,6 @@ inline bool str_ends(const std::string& s, const char* e) {
 	return s.size() > n && s.compare(s.size() - n, n, e) == 0;
 }
 
-inline bool has_rar_support() { return has_cli("unrar") || has_cli("rar") || has_cli("7z"); }
-inline bool has_squashfs_support() { return has_cli("unsquashfs") || has_cli("7z"); }
-inline bool has_7z_support() { return has_cli("7z"); }
 inline bool is_deb_archive(const std::string& low) { return str_ends(low, ".deb"); }
 inline bool is_ext_tar_archive(const std::string& low) {
 	return str_ends(low, ".tar.xz") || str_ends(low, ".txz") || str_ends(low, ".tar.bz2") || str_ends(low, ".tbz2") || str_ends(low, ".tar.zst") || str_ends(low, ".tzst");
@@ -119,9 +116,9 @@ inline bool is_browsable_archive(const std::string& path) {
 	if (str_ends(low, ".zip") || str_ends(low, ".tar") || str_ends(low, ".tar.gz") || str_ends(low, ".tgz")) return true;
 	if (is_deb_archive(low)) return has_cli("dpkg-deb") || (has_cli("ar") && has_cli("tar"));
 	if (is_ext_tar_archive(low)) return has_cli("tar");
-	if (is_7z_cli_archive(low)) return has_7z_support();
-	if (str_ends(low, ".rar")) return has_rar_support();
-	if (str_ends(low, ".squashfs") || str_ends(low, ".sb")) return has_squashfs_support();
+	if (is_7z_cli_archive(low)) return has_cli("7z");
+	if (str_ends(low, ".rar")) return has_cli("unrar") || has_cli("rar") || has_cli("7z");
+	if (str_ends(low, ".squashfs") || str_ends(low, ".sb")) return has_cli("unsquashfs") || has_cli("7z");
 	return false;
 }
 
@@ -296,7 +293,7 @@ inline void parse_7z_slt(const std::vector<uint8_t>& raw, std::vector<ArchiveEnt
 inline bool read_rar_or_sqfs_entries(const std::string& arc_path, bool is_sqfs, std::vector<ArchiveEntry>& out) {
 	std::vector<uint8_t> raw;
 	if (is_sqfs && has_cli("unsquashfs")) {
-		if (!spawn_argv_capture({"unsquashfs", "-lln", arc_path}, raw)) return false;
+		if (!spawn_argv_capture({"unsquashfs", "-lln", "--", arc_path}, raw)) return false;
 		std::string txt(reinterpret_cast<const char*>(raw.data()), raw.size());
 		size_t pos = 0;
 		while (pos <= txt.size()) {
@@ -325,13 +322,13 @@ inline bool read_rar_or_sqfs_entries(const std::string& arc_path, bool is_sqfs, 
 		return true;
 	}
 	std::string pw = get_archive_password(arc_path); std::string pflag = "-p" + (pw.empty() ? "-" : pw);
-	if (has_cli("7z") && spawn_argv_capture({"7z", "l", "-slt", pflag, arc_path}, raw)) {
+	if (has_cli("7z") && spawn_argv_capture({"7z", "l", "-slt", pflag, "--", arc_path}, raw)) {
 		parse_7z_slt(raw, out);
 		return true;
 	}
 	if (!is_sqfs && (has_cli("unrar") || has_cli("rar"))) {
 		const char* bin = has_cli("unrar") ? "unrar" : "rar";
-		if (!spawn_argv_capture({bin, "lb", arc_path}, raw)) return false;
+		if (!spawn_argv_capture({bin, "lb", "--", arc_path}, raw)) return false;
 		std::string txt(reinterpret_cast<const char*>(raw.data()), raw.size());
 		size_t pos = 0;
 		while (pos <= txt.size()) {
@@ -388,13 +385,13 @@ inline bool read_deb_entries(const std::string& arc_path, std::vector<ArchiveEnt
 		if (spawn_argv_capture({"/bin/sh", "-c", c_cmd}, raw)) {
 			parse_tar_tv_lines(std::string(reinterpret_cast<const char*>(raw.data()), raw.size()), "DEBIAN", out);
 		}
-		if (spawn_argv_capture({"dpkg-deb", "-c", arc_path}, raw)) {
+		if (spawn_argv_capture({"dpkg-deb", "-c", "--", arc_path}, raw)) {
 			parse_tar_tv_lines(std::string(reinterpret_cast<const char*>(raw.data()), raw.size()), "", out);
 		}
 		return !out.empty();
 	}
 	std::vector<uint8_t> mraw;
-	if (!spawn_argv_capture({"ar", "t", arc_path}, mraw)) return false;
+	if (!spawn_argv_capture({"ar", "t", "--", arc_path}, mraw)) return false;
 	std::string mtxt(reinterpret_cast<const char*>(mraw.data()), mraw.size());
 	size_t p = 0;
 	while (p <= mtxt.size()) {
@@ -833,17 +830,26 @@ inline void invalidate_archive_cache(const std::string& arc_path) {
 }
 
 inline bool run_argv_in_dir(const std::vector<std::string>& args, const std::string& workdir) {
-	std::vector<const gchar*> argv;
-	for (const auto& a : args) argv.push_back(a.c_str());
-	argv.push_back(nullptr);
-	GSubprocessLauncher* l = g_subprocess_launcher_new(static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE));
-	if (!workdir.empty()) g_subprocess_launcher_set_cwd(l, workdir.c_str());
-	GSubprocess* sp = g_subprocess_launcher_spawnv(l, argv.data(), nullptr);
-	g_object_unref(l);
-	if (!sp) return false;
-	bool ok = g_subprocess_wait_check(sp, nullptr, nullptr);
-	g_object_unref(sp);
-	return ok;
+	if (args.empty()) return false;
+	pid_t pid = fork();
+	if (pid < 0) return false;
+	if (pid == 0) {
+		if (!workdir.empty() && chdir(workdir.c_str()) != 0) _exit(127);
+		int devnull = open("/dev/null", O_RDWR);
+		if (devnull >= 0) {
+			dup2(devnull, STDIN_FILENO); dup2(devnull, STDOUT_FILENO); dup2(devnull, STDERR_FILENO);
+			if (devnull > 2) close(devnull);
+		}
+		std::vector<char*> argv;
+		argv.reserve(args.size() + 1);
+		for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+		argv.push_back(nullptr);
+		execvp(argv[0], argv.data());
+		_exit(127);
+	}
+	int status = 0;
+	while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+	return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
 inline bool add_paths_to_archive(const std::string& arc_path, const std::string& inner_dir, const std::vector<std::string>& src_paths) {
@@ -862,7 +868,7 @@ inline bool add_paths_to_archive(const std::string& arc_path, const std::string&
 		if (fs::symlink_status(p, ec).type() == fs::file_type::not_found) continue;
 		fs::path dst = target_sub / p.filename();
 		fs::copy(p, dst, fs::copy_options::recursive | fs::copy_options::copy_symlinks | fs::copy_options::overwrite_existing, ec);
-		top_names.push_back(safe_inner.empty() ? p.filename().string() : (safe_inner + "/" + p.filename().string()));
+		if (!ec) top_names.push_back(safe_inner.empty() ? p.filename().string() : (safe_inner + "/" + p.filename().string()));
 	}
 	bool ok = false;
 	std::string low = lower_fname(abs_arc);

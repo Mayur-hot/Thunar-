@@ -1,6 +1,16 @@
-## Thunar++ `v1.0.17`
+## Thunar++ `v1.0.18`
 
-### ✨ What's New in `v1.0.17`
+### ✨ What's New in `v1.0.18`
+* **Screenshot Panel Plugin, Global `PrintScreen` Hotkey & Floating Thumbnail Toast (`desktop_panel.cpp`):**
+  * Added a built-in **Screenshot Tool** plugin to the desktop panel (`camera-photo-symbolic`) and global **`PrintScreen`** (full screen) / **`Alt+PrintScreen`** (active window) hotkeys that save timestamped PNGs to `~/Pictures/Screenshot/`, copy to the clipboard, and display a floating notification toast with **Open Image** and **Open Folder** buttons.
+* **Merged Favorites & Collapsible Categories Start Menu (`desktop_panel.cpp`, `desktop_panel.hpp`):**
+  * Combined **Favorites** (persisted in `panel.ini`) and collapsible `.desktop` **Categories** into a unified 2-column Start Menu with live right-click **Add/Remove Favorites** & **Pin to Panel**, global search across all categories, and borderless Start Menu alignment in both Windows 7 and Windows 11 styles.
+* **60-FPS Resizable File Preview Pane (`main.cpp`, `app_state.hpp`, `drive_view.hpp`, `xfce_integration.hpp`):**
+  * Made the right-side File Preview Pane draggable with a `GtkPaned` splitter (saving width to `settings.ini`) and upgraded the preview surface to a 60-FPS Cairo canvas so images and Drive View pie charts scale smoothly up and down as you resize.
+* **Persistent Brightness & Touchpad Settings, Session-Aware WM Settings & Zero-Lag UI Polish (`desktop_panel.cpp`, `desktop_props.hpp`, `archive_vfs.hpp`, `main.cpp`, `desktop_grid.hpp`, `win7_theme.hpp`):**
+  * Persisted backlight brightness and touchpad state in `panel.ini` with startup restore; added Fluxbox style sync and session-aware WM settings buttons (`xfwm4-settings`, `obconf`, or Fluxbox style picker) in **Desktop Properties -> Appearance**; added async `nmcli` Wi-Fi editor loading, `AT_STATX_DONT_SYNC` + `/gvfs/` non-blocking guards, cached desktop thumbnails, Start Menu category/app hover highlights, `Enter`-to-launch top search matches, clock resize fixes, Quick Launch deduplication + `WM_CLASS` matching, and POSIX thread-safe archive subprocess execution.
+
+### ✨ Previously in `v1.0.17`
 * **Smart Pinned Apps, Live Start Menu Reload & 32-Bit ARGB System Tray (`desktop_panel.cpp`, `win7_theme.hpp`, `main.cpp`):**
   * Left-clicking a pinned Quick Launch icon focuses/minimizes its running window (prioritizing the active instance when multiple windows are open) with a bottom running/active indicator bar in both **Windows 7** and **Windows 11** panel styles; middle-click or right-click **Open New** launches a new window.
   * Added a **Reload Applications** refresh button in the Start Menu with background `.desktop` pre-warming, 32-bit ARGB visual support on `_NET_SYSTEM_TRAY_S<n>` with live `GtkSocket` preservation across panel rebuilds, and automatic `XDG_CURRENT_DESKTOP=XFCE` fallback in Desktop Mode (`-d`) for Openbox tray applets (`blueman-applet`, `nm-applet`).
@@ -96,7 +106,7 @@
 
 ## Build, Install & Run (CMake)
 
-    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.17)
+    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.18)
     cmake -B build && cmake --build build -j
 
     # Size-optimized LTO release build (-Os -flto=auto)
@@ -115,9 +125,9 @@
     sudo apt install ./build-deb/thunar-cpp_*.deb
 
     # Run File Manager, Drive View, or Desktop Mode
-    ./build/thunar_cpp_1.0.17
-    ./build/thunar_cpp_1.0.17 -driveview
-    ./build/thunar_cpp_1.0.17 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+    ./build/thunar_cpp_1.0.18
+    ./build/thunar_cpp_1.0.18 -driveview
+    ./build/thunar_cpp_1.0.18 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 
 ---
 
@@ -130,7 +140,7 @@
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-panel=<mode>` | Desktop panel mode (`auto`, `override`, or `off`) when running `-d` |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.0.17` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.0.18` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---
@@ -155,6 +165,8 @@
 | `Alt+Left` / `Alt+Right` / `Alt+Up` | Back / Forward / Parent directory (also `BackSpace` & Mouse Buttons 8/9) |
 | `Delete` / `Shift+Delete` | Move to Trash / Permanently delete |
 | `Type Any Characters` | Instant type-ahead jump-to-file (`Esc` or 1.2s timeout resets) |
+
+| `PrintScreen` / `Alt+PrintScreen` | Capture full screen or active window PNG to `~/Pictures/Screenshot/` (Desktop Mode) |
 
 ---
 

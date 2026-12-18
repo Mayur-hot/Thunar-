@@ -522,10 +522,22 @@ inline void Win7DesktopGrid::reload() {
 				std::string ext = de.path.extension().string();
 				std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
 				if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".svg" || ext == ".gif" || ext == ".webp") {
-					std::error_code sz_ec;
-					auto fsz = fs::file_size(de.path, sz_ec);
-					if (!sz_ec && fsz <= (8ULL << 20))
-						pb = gdk_pixbuf_new_from_file_at_scale(fp.c_str(), ico_sz, ico_sz, TRUE, nullptr);
+					if (const char* hm = std::getenv("HOME")) {
+						if (gchar* uri = g_filename_to_uri(fp.c_str(), nullptr, nullptr)) {
+							if (gchar* md5 = g_compute_checksum_for_string(G_CHECKSUM_MD5, uri, -1)) {
+								std::string tp = std::string(hm) + "/.cache/thumbnails/normal/" + md5 + ".png";
+								pb = gdk_pixbuf_new_from_file_at_scale(tp.c_str(), ico_sz, ico_sz, TRUE, nullptr);
+								g_free(md5);
+							}
+							g_free(uri);
+						}
+					}
+					if (!pb) {
+						std::error_code sz_ec;
+						auto fsz = fs::file_size(de.path, sz_ec);
+						if (!sz_ec && fsz <= (8ULL << 20))
+							pb = gdk_pixbuf_new_from_file_at_scale(fp.c_str(), ico_sz, ico_sz, TRUE, nullptr);
+					}
 				}
 			}
 			if (!pb) {
@@ -932,8 +944,9 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 		bool into_folder = false;
 		if (hit >= 0) {
 			const auto& target_item = g->items[hit];
-			if (target_item.is_dir && target_item.path != "/" && target_item.path != g->app->desktop_dir &&
-			    target_item.path.rfind("unmounted://", 0) != 0 && !g->selected.count(target_item.path)) {
+			if (target_item.is_dir && target_item.path != "/" && target_item.path != "computer:///" &&
+			    target_item.path != g->app->desktop_dir && target_item.path.rfind("unmounted://", 0) != 0 &&
+			    !g->selected.count(target_item.path)) {
 				into_folder = true;
 			}
 		}
@@ -1004,7 +1017,7 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 			for (const auto& sp : paths) {
 				if (sp == target.path || target.path.rfind(sp + "/", 0) == 0) { is_self = true; break; }
 			}
-			if (!is_self && target.is_dir && target.path != "/" && target.path.rfind("unmounted://", 0) != 0) {
+			if (!is_self && target.is_dir && target.path != "/" && target.path != "computer:///" && target.path.rfind("unmounted://", 0) != 0) {
 				if (target.path == "trash:///" && all_real_files) {
 					struct TrashReq { AppState* app; std::vector<std::string> p; };
 					auto* tr = new TrashReq{g->app, std::move(paths)};

@@ -54,6 +54,7 @@ struct ThunarConfig {
 	int window_height = 650;
 	bool window_maximized = false;
 	int separator_position = 200;
+	int preview_width = 260;
 	int dir_cache_max = 5;
 	bool debug_copy_throttle = false;
 	int debug_copy_kbps = 100;
@@ -138,6 +139,7 @@ struct ThunarConfig {
 			parse_i(get_p("/last-window-height"), window_height); window_height = std::max(300, window_height);
 			if (auto v = get_p("/last-window-maximized"); !v.empty()) window_maximized = (v == "true");
 			parse_i(get_p("/last-separator-position"), separator_position); separator_position = std::max(100, separator_position);
+			parse_i(get_p("/last-preview-width"), preview_width); preview_width = std::clamp(preview_width, 180, 1200);
 			parse_i(get_p("/misc-dir-cache-max"), dir_cache_max); dir_cache_max = std::clamp(dir_cache_max, 0, 50);
 			if (auto v = get_p("/misc-debug-copy-throttle"); !v.empty()) debug_copy_throttle = (v == "true");
 			parse_i(get_p("/misc-debug-copy-kbps"), debug_copy_kbps); debug_copy_kbps = std::clamp(debug_copy_kbps, 1, 1024);
@@ -168,6 +170,7 @@ struct ThunarConfig {
 		kv["/last-window-height"] = std::to_string(window_height);
 		kv["/last-window-maximized"] = window_maximized ? "true" : "false";
 		kv["/last-separator-position"] = std::to_string(separator_position);
+		kv["/last-preview-width"] = std::to_string(preview_width);
 		kv["/last-view"] = thunar_v;
 		kv["/last-side-pane"] = sp;
 		std::vector<std::string> keys;

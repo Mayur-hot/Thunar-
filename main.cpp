@@ -3202,11 +3202,56 @@ static void sync_preview_trash_state(AppState* app) {
 	}
 }
 
+void set_preview_pixbuf(AppState* app, GdkPixbuf* pb) {
+	if (!app) return;
+	if (app->preview_raw_pixbuf) { g_object_unref(app->preview_raw_pixbuf); app->preview_raw_pixbuf = nullptr; }
+	if (pb) app->preview_raw_pixbuf = GDK_PIXBUF(g_object_ref(pb));
+	if (app->preview_image) {
+		int pw = app->preview_raw_pixbuf ? gdk_pixbuf_get_width(app->preview_raw_pixbuf) : 0;
+		int ph = app->preview_raw_pixbuf ? gdk_pixbuf_get_height(app->preview_raw_pixbuf) : 0;
+		int cur_w = app->preview_revealer ? gtk_widget_get_allocated_width(app->preview_revealer) : app->config.preview_width;
+		if (cur_w < 160) cur_w = app->config.preview_width;
+		int target_w = std::clamp(cur_w - 28, 140, 1200);
+		int h = (pw > 0 && ph > 0) ? std::clamp((ph * target_w) / pw, 80, std::max(180, static_cast<int>(target_w * 0.85))) : 64;
+		gtk_widget_set_size_request(app->preview_image, -1, h);
+		gtk_widget_queue_draw(app->preview_image);
+	}
+}
+
+void set_preview_icon(AppState* app, const char* icon_name) {
+	if (!app) return;
+	if (app->preview_raw_pixbuf) { g_object_unref(app->preview_raw_pixbuf); app->preview_raw_pixbuf = nullptr; }
+	if (icon_name && *icon_name) {
+		app->preview_raw_pixbuf = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), icon_name, 64, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
+	}
+	if (app->preview_image) {
+		gtk_widget_set_size_request(app->preview_image, -1, app->preview_raw_pixbuf ? 64 : 16);
+		gtk_widget_queue_draw(app->preview_image);
+	}
+}
+
+static void set_preview_gicon(AppState* app, GIcon* gi) {
+	if (!app || !gi) { set_preview_icon(app, "text-x-generic"); return; }
+	GtkIconInfo* info = gtk_icon_theme_lookup_by_gicon(gtk_icon_theme_get_default(), gi, 64, GTK_ICON_LOOKUP_USE_BUILTIN);
+	if (info) {
+		if (GdkPixbuf* pb = gtk_icon_info_load_icon(info, nullptr)) {
+			set_preview_pixbuf(app, pb);
+			g_object_unref(pb);
+			g_object_unref(info);
+			return;
+		}
+		g_object_unref(info);
+	}
+	set_preview_icon(app, "text-x-generic");
+}
+
 static void update_preview_pane(AppState* app, const std::string& filepath) {
 	sync_preview_trash_state(app);
-	if (!app || !app->preview_revealer || !gtk_revealer_get_reveal_child(GTK_REVEALER(app->preview_revealer))) return;
+	if (!app) return;
+	app->current_preview_path = filepath;
+	if (!app->preview_revealer || !gtk_revealer_get_reveal_child(GTK_REVEALER(app->preview_revealer))) return;
 	gtk_widget_hide(app->preview_text_scroll);
-	gtk_image_clear(GTK_IMAGE(app->preview_image));
+	set_preview_icon(app, nullptr);
 	if (archive_vfs::is_archive_uri(filepath)) {
 		auto [arc_f, inner] = archive_vfs::split_archive_uri(filepath);
 		std::string fn = fs::path(inner).filename().string();
@@ -3231,13 +3276,13 @@ static void update_preview_pane(AppState* app, const std::string& filepath) {
 			std::ostringstream m; m << "Archive item (" << (bytes.size() / 1024) << " KB)";
 			if (is_supported_image(ext) && !bytes.empty()) {
 				GInputStream* gis = g_memory_input_stream_new_from_data(bytes.data(), bytes.size(), nullptr);
-				if (GdkPixbuf* pb = gdk_pixbuf_new_from_stream_at_scale(gis, 230, 180, TRUE, nullptr, nullptr)) {
-					gtk_image_set_from_pixbuf(GTK_IMAGE(app->preview_image), pb); g_object_unref(pb);
+				if (GdkPixbuf* pb = gdk_pixbuf_new_from_stream_at_scale(gis, 1200, 1200, TRUE, nullptr, nullptr)) {
+					set_preview_pixbuf(app, pb); g_object_unref(pb);
 				}
 				g_object_unref(gis);
 			} else {
 				GIcon* gi = create_file_gicon("", fn);
-				gtk_image_set_from_gicon(GTK_IMAGE(app->preview_image), gi, GTK_ICON_SIZE_DIALOG); g_object_unref(gi);
+				set_preview_gicon(app, gi); g_object_unref(gi);
 				size_t n = std::min<size_t>(bytes.size(), 4096);
 				const char* raw = reinterpret_cast<const char*>(bytes.data());
 				if (n > 0 && std::memchr(raw, '\0', n) == nullptr) {
@@ -3262,7 +3307,7 @@ static void update_preview_pane(AppState* app, const std::string& filepath) {
 			}
 			gtk_label_set_text(GTK_LABEL(app->preview_meta), m.str().c_str());
 		} else {
-			gtk_image_set_from_icon_name(GTK_IMAGE(app->preview_image), "folder", GTK_ICON_SIZE_DIALOG);
+			set_preview_icon(app, "folder");
 			gtk_label_set_text(GTK_LABEL(app->preview_meta), "Archive Folder (Read-only)");
 		}
 		return;
@@ -3283,7 +3328,7 @@ static void update_preview_pane(AppState* app, const std::string& filepath) {
 	std::string ext = p.extension().string();
 	std::ostringstream meta;
 	if (is_dir) {
-		gtk_image_set_from_icon_name(GTK_IMAGE(app->preview_image), "folder", GTK_ICON_SIZE_DIALOG);
+		set_preview_icon(app, "folder");
 		meta << "Folder";
 	} else {
 		uintmax_t sz = fs::is_regular_file(p, ec) ? fs::file_size(p, ec) : 0;
@@ -3297,18 +3342,18 @@ static void update_preview_pane(AppState* app, const std::string& filepath) {
 		if (is_supported_image(ext)) {
 			std::string res = get_image_resolution(filepath);
 			if (!res.empty()) meta << "\nResolution: " << res;
-			GdkPixbuf* pb = (sz <= (16ULL << 20)) ? gdk_pixbuf_new_from_file_at_scale(filepath.c_str(), 230, 180, TRUE, nullptr) : nullptr;
+			GdkPixbuf* pb = (sz <= (16ULL << 20)) ? gdk_pixbuf_new_from_file_at_scale(filepath.c_str(), 1200, 1200, TRUE, nullptr) : nullptr;
 			if (pb) {
-				gtk_image_set_from_pixbuf(GTK_IMAGE(app->preview_image), pb);
+				set_preview_pixbuf(app, pb);
 				g_object_unref(pb);
 			} else {
 				GIcon* gi = create_file_gicon(filepath, fname);
-				gtk_image_set_from_gicon(GTK_IMAGE(app->preview_image), gi, GTK_ICON_SIZE_DIALOG);
+				set_preview_gicon(app, gi);
 				g_object_unref(gi);
 			}
 		} else {
 			GIcon* gi = create_file_gicon(filepath, fname);
-			gtk_image_set_from_gicon(GTK_IMAGE(app->preview_image), gi, GTK_ICON_SIZE_DIALOG);
+			set_preview_gicon(app, gi);
 			g_object_unref(gi);
 			if (is_supported_audio(ext)) {
 				std::string dur = get_audio_duration(filepath);
@@ -3372,6 +3417,10 @@ static void toggle_preview_pane(AppState* app, bool show, bool persist = true) {
 	app->config.show_preview_pane = show;
 	if (persist) ThunarConfig::set_ini_bool("/misc-show-preview-pane", show);
 	gtk_revealer_set_reveal_child(GTK_REVEALER(app->preview_revealer), !in_trash && show);
+	if (!in_trash && show && app->right_paned) {
+		int rw = gtk_widget_get_allocated_width(app->right_paned);
+		if (rw > 300) gtk_paned_set_position(GTK_PANED(app->right_paned), std::max(200, rw - app->config.preview_width));
+	}
 	sync_pane_menu_ui(app);
 	if (!in_trash && show) {
 		TabContext* tab = get_active_tab(app);
@@ -6839,7 +6888,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.17"
+#define THUNAR_CPP_VERSION "1.0.18"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -7076,10 +7125,14 @@ int main(int argc, char* argv[]) {
 		if (a->typeahead_timer != 0) { g_source_remove(a->typeahead_timer); a->typeahead_timer = 0; }
 		if (a->search_debounce_timer != 0) { g_source_remove(a->search_debounce_timer); a->search_debounce_timer = 0; }
 		if (a->sel_span_status_timer != 0) { g_source_remove(a->sel_span_status_timer); a->sel_span_status_timer = 0; }
+		if (a->preview_resize_timer != 0) { g_source_remove(a->preview_resize_timer); a->preview_resize_timer = 0; }
 		a->window = nullptr;
 		a->sel_span_btn = nullptr;
 		a->statusbar = nullptr;
 		a->preview_revealer = nullptr;
+		g_arc_banner = nullptr;
+		g_arc_banner_lbl = nullptr;
+		g_arc_install_btn = nullptr;
 		gtk_main_quit();
 	})), &app);
 	g_signal_connect(app.window, "button-press-event", G_CALLBACK(on_window_button_press), &app);
@@ -7697,13 +7750,36 @@ int main(int argc, char* argv[]) {
 	GtkWidget* prev_outer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_box_pack_start(GTK_BOX(prev_outer), gtk_separator_new(GTK_ORIENTATION_VERTICAL), FALSE, FALSE, 0);
 	GtkWidget* prev_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-	gtk_widget_set_size_request(prev_box, 260, -1);
-	gtk_widget_set_hexpand(prev_box, FALSE);
+	gtk_widget_set_size_request(prev_box, 180, -1);
+	gtk_widget_set_hexpand(prev_box, TRUE);
 	gtk_container_set_border_width(GTK_CONTAINER(prev_box), 12);
-	app.preview_image = gtk_image_new();
+	app.preview_image = gtk_drawing_area_new();
+	gtk_widget_set_size_request(app.preview_image, -1, 64);
+	gtk_widget_set_hexpand(app.preview_image, TRUE);
+	g_signal_connect(app.preview_image, "draw", G_CALLBACK((+[](GtkWidget* w, cairo_t* cr, gpointer d) -> gboolean {
+		auto* a = static_cast<AppState*>(d);
+		int aw = gtk_widget_get_allocated_width(w);
+		int ah = gtk_widget_get_allocated_height(w);
+		if (aw <= 2 || ah <= 2) return FALSE;
+		GdkPixbuf* pb = a->preview_raw_pixbuf;
+		if (pb) {
+			int pw = std::max(1, gdk_pixbuf_get_width(pb));
+			int ph = std::max(1, gdk_pixbuf_get_height(pb));
+			double sc = std::min(1.0, std::min(static_cast<double>(aw) / pw, static_cast<double>(ah) / ph));
+			double dw = pw * sc, dh = ph * sc;
+			cairo_save(cr);
+			cairo_translate(cr, (aw - dw) * 0.5, (ah - dh) * 0.5);
+			cairo_scale(cr, sc, sc);
+			gdk_cairo_set_source_pixbuf(cr, pb, 0, 0);
+			cairo_paint(cr);
+			cairo_restore(cr);
+		}
+		return FALSE;
+	})), &app);
 	app.preview_title = gtk_label_new("No file selected");
 	gtk_label_set_line_wrap(GTK_LABEL(app.preview_title), TRUE);
 	gtk_label_set_line_wrap_mode(GTK_LABEL(app.preview_title), PANGO_WRAP_WORD_CHAR);
+	gtk_label_set_width_chars(GTK_LABEL(app.preview_title), 8);
 	gtk_label_set_max_width_chars(GTK_LABEL(app.preview_title), 28);
 	gtk_label_set_xalign(GTK_LABEL(app.preview_title), 0.5f);
 	PangoAttrList* battrs = pango_attr_list_new();
@@ -7713,6 +7789,7 @@ int main(int argc, char* argv[]) {
 	app.preview_meta = gtk_label_new("Select a single file or folder to preview.");
 	gtk_label_set_line_wrap(GTK_LABEL(app.preview_meta), TRUE);
 	gtk_label_set_line_wrap_mode(GTK_LABEL(app.preview_meta), PANGO_WRAP_WORD_CHAR);
+	gtk_label_set_width_chars(GTK_LABEL(app.preview_meta), 8);
 	gtk_label_set_max_width_chars(GTK_LABEL(app.preview_meta), 32);
 	gtk_label_set_xalign(GTK_LABEL(app.preview_meta), 0.0f);
 	gtk_widget_set_halign(app.preview_meta, GTK_ALIGN_START);
@@ -7733,9 +7810,30 @@ int main(int argc, char* argv[]) {
 	gtk_box_pack_start(GTK_BOX(prev_outer), prev_box, TRUE, TRUE, 0);
 	gtk_container_add(GTK_CONTAINER(app.preview_revealer), prev_outer);
 
+	app.right_paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+	gtk_paned_pack1(GTK_PANED(app.right_paned), paned, TRUE, TRUE);
+	gtk_paned_pack2(GTK_PANED(app.right_paned), app.preview_revealer, FALSE, TRUE);
+	gtk_widget_set_size_request(app.preview_revealer, 180, -1);
+	g_signal_connect(app.right_paned, "map", G_CALLBACK((+[](GtkWidget* rp, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		int w = gtk_widget_get_allocated_width(rp);
+		if (w > 300) gtk_paned_set_position(GTK_PANED(rp), std::max(200, w - a->config.preview_width));
+	})), &app);
+	g_signal_connect(app.preview_revealer, "size-allocate", G_CALLBACK((+[](GtkWidget*, GdkRectangle* alloc, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		if (!a || !alloc || alloc->width < 160 || !gtk_revealer_get_reveal_child(GTK_REVEALER(a->preview_revealer))) return;
+		a->config.preview_width = std::clamp(alloc->width, 180, 1200);
+		if (a->preview_raw_pixbuf && a->preview_image) {
+			int pw = std::max(1, gdk_pixbuf_get_width(a->preview_raw_pixbuf));
+			int ph = std::max(1, gdk_pixbuf_get_height(a->preview_raw_pixbuf));
+			int target_w = std::clamp(alloc->width - 28, 140, 1200);
+			int h = std::clamp((ph * target_w) / pw, 80, std::max(180, static_cast<int>(target_w * 0.85)));
+			gtk_widget_set_size_request(a->preview_image, -1, h);
+			gtk_widget_queue_draw(a->preview_image);
+		}
+	})), &app);
 	GtkWidget* body_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_box_pack_start(GTK_BOX(body_hbox), paned, TRUE, TRUE, 0);
-	gtk_box_pack_start(GTK_BOX(body_hbox), app.preview_revealer, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(body_hbox), app.right_paned, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox), body_hbox, TRUE, TRUE, 0);
 	app.term_revealer = gtk_revealer_new();
 	GtkWidget* tbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4); gtk_container_set_border_width(GTK_CONTAINER(tbox), 6);
@@ -8046,7 +8144,7 @@ int main(int argc, char* argv[]) {
 			GTK_STYLE_PROVIDER(dcss), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 		g_object_unref(dcss);
 		gtk_widget_hide(tb_scroll);
-		gtk_widget_hide(paned);
+		gtk_widget_hide(app.right_paned);
 		gtk_widget_hide(app.preview_revealer);
 		gtk_widget_hide(app.statusbar);
 
@@ -8097,11 +8195,7 @@ int main(int argc, char* argv[]) {
 		g_object_unref(app.session_bus);
 		app.session_bus = nullptr;
 	}
-	if (desk_mon_timer != 0) { g_source_remove(desk_mon_timer); desk_mon_timer = 0; }
 	if (GdkScreen* scr = gdk_screen_get_default()) g_signal_handlers_disconnect_by_data(scr, &app);
-	if (desk_mon) { g_signal_handlers_disconnect_by_data(desk_mon, &desk_mon_timer); g_file_monitor_cancel(desk_mon); g_object_unref(desk_mon); }
-	if (tmon) { g_signal_handlers_disconnect_by_data(tmon, &app); g_file_monitor_cancel(tmon); g_object_unref(tmon); }
-	if (monitor) { g_signal_handlers_disconnect_by_data(monitor, &app); g_object_unref(monitor); app.volume_monitor = nullptr; }
 	if (app.dir_tree_store) { g_object_unref(app.dir_tree_store); app.dir_tree_store = nullptr; }
 	app.config.dir_cache_max = 0;
 	trim_dir_cache(&app);
@@ -8109,6 +8203,7 @@ int main(int argc, char* argv[]) {
 		g_signal_handlers_disconnect_by_data(def_theme, &app);
 	}
 	clear_app_icon_cache(&app);
+	if (app.preview_raw_pixbuf) g_object_unref(app.preview_raw_pixbuf);
 	if (app.desktop_wp_raw) g_object_unref(app.desktop_wp_raw);
 	if (app.desktop_wp_scaled) g_object_unref(app.desktop_wp_scaled);
 	{

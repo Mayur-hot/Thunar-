@@ -6,6 +6,10 @@
 #include <sstream>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <algorithm>
 #include <functional>
 #include <thread>
@@ -271,6 +275,31 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 		cmd += "true";
 		gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 		g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+	}
+	const char* hm = std::getenv("HOME");
+	fs::path fb_init = hm ? (fs::path(hm) / ".fluxbox/init") : fs::path();
+	std::error_code fec;
+	if (!fb_init.empty() && fs::is_regular_file(fb_init, fec)) {
+		std::vector<fs::path> fb_dirs = { fs::path(hm) / ".fluxbox/styles", "/usr/share/fluxbox/styles", "/usr/local/share/fluxbox/styles" };
+		std::string fb_style;
+		const char* fb_cands[] = { dark_fallback ? "NightRun" : "Clean", dark_fallback ? "Emerge" : "Meta", "zimek_darkblue", "bora_black", "Results" };
+		for (const auto& d : fb_dirs) {
+			if (!fb_style.empty()) break;
+			if (fs::exists(d / preferred, fec)) { fb_style = (d / preferred).string(); break; }
+			for (const char* c : fb_cands) if (fs::exists(d / c, fec)) { fb_style = (d / c).string(); break; }
+		}
+		if (!fb_style.empty()) {
+			std::ifstream in(fb_init); std::vector<std::string> lns; std::string ln; bool found = false;
+			while (std::getline(in, ln)) {
+				if (ln.rfind("session.styleFile:", 0) == 0) { lns.push_back("session.styleFile:	" + fb_style); found = true; }
+				else lns.push_back(ln);
+			}
+			if (!found) lns.push_back("session.styleFile:	" + fb_style);
+			fs::path tmp = fb_init.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+			if (std::ofstream out{tmp}) { for (const auto& l : lns) out << l << "\n"; out.close(); fs::rename(tmp, fb_init, fec); if (fec) fs::remove(tmp, fec); }
+			gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>("pgrep -x fluxbox >/dev/null 2>&1 && pkill -USR2 -x fluxbox 2>/dev/null || true"), nullptr };
+			g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+		}
 	}
 }
 
@@ -828,6 +857,99 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_grid_attach(GTK_GRID(app_grid), gtk_label_new("Mouse Cursor Theme:"), 0, 4, 1, 1);
 	gtk_grid_attach(GTK_GRID(app_grid), cur_cb, 1, 4, 1, 1);
 	gtk_grid_attach(GTK_GRID(app_grid), dark_chk, 1, 5, 1, 1);
+	bool is_xfce = false, is_openbox = false, is_fluxbox = false;
+	if (DIR* dp = opendir("/proc")) {
+		int dfd = dirfd(dp);
+		struct dirent* de = nullptr;
+		char pbuf[64], cbuf[64];
+		while ((de = readdir(dp)) != nullptr) {
+			const char* fn = de->d_name;
+			if (fn[0] < '0' || fn[0] > '9') continue;
+			std::snprintf(pbuf, sizeof(pbuf), "%s/comm", fn);
+			int fd = openat(dfd, pbuf, O_RDONLY | O_CLOEXEC);
+			if (fd >= 0) {
+				ssize_t r = read(fd, cbuf, sizeof(cbuf) - 1);
+				close(fd);
+				if (r > 0) {
+					while (r > 0 && (cbuf[r - 1] == '\n' || cbuf[r - 1] == '\r')) --r;
+					cbuf[r] = '\0';
+					if (std::strcmp(cbuf, "xfce4-session") == 0 || std::strcmp(cbuf, "xfwm4") == 0) is_xfce = true;
+					else if (std::strcmp(cbuf, "openbox") == 0) is_openbox = true;
+					else if (std::strcmp(cbuf, "fluxbox") == 0) is_fluxbox = true;
+				}
+			}
+		}
+		closedir(dp);
+	}
+	int wm_row = 6;
+	if (is_xfce) {
+		if (gchar* xf_bin = g_find_program_in_path("xfwm4-settings")) {
+			g_free(xf_bin);
+			GtkWidget* xf_btn = gtk_button_new_with_label("XFCE Window Manager (xfwm4-settings)...");
+			g_signal_connect(xf_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
+				gchar* av[] = { const_cast<gchar*>("xfwm4-settings"), nullptr };
+				g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+			})), nullptr);
+			gtk_grid_attach(GTK_GRID(app_grid), xf_btn, 1, wm_row++, 1, 1);
+		}
+	}
+	if (is_openbox) {
+		if (gchar* ob_bin = g_find_program_in_path("obconf")) {
+			g_free(ob_bin);
+			GtkWidget* ob_btn = gtk_button_new_with_label("Openbox Window Borders (obconf)...");
+			g_signal_connect(ob_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
+				gchar* av[] = { const_cast<gchar*>("obconf"), nullptr };
+				g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+			})), nullptr);
+			gtk_grid_attach(GTK_GRID(app_grid), ob_btn, 1, wm_row++, 1, 1);
+		}
+	}
+	if (is_fluxbox) {
+		GtkWidget* fb_btn = gtk_button_new_with_label("Fluxbox Window Style...");
+		g_signal_connect(fb_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer) {
+			GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
+			GtkWidget* dlg = gtk_dialog_new_with_buttons("Fluxbox Window Style", GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr,
+				GTK_DIALOG_MODAL, "_Close", GTK_RESPONSE_CLOSE, nullptr);
+			GtkWidget* cb = gtk_combo_box_text_new();
+			const char* hm = std::getenv("HOME");
+			std::vector<fs::path> sdirs = { "/usr/share/fluxbox/styles", "/usr/local/share/fluxbox/styles" };
+			if (hm) sdirs.insert(sdirs.begin(), fs::path(hm) / ".fluxbox/styles");
+			std::vector<std::pair<std::string, std::string>> styles;
+			std::error_code ec;
+			for (const auto& d : sdirs) {
+				if (!fs::is_directory(d, ec)) continue;
+				for (const auto& de : fs::directory_iterator(d, fs::directory_options::skip_permission_denied, ec)) {
+					std::string nm = de.path().filename().string();
+					if (!nm.empty() && nm[0] != '.') styles.emplace_back(nm, de.path().string());
+				}
+			}
+			for (const auto& s : styles) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(cb), s.first.c_str());
+			if (!styles.empty()) gtk_combo_box_set_active(GTK_COMBO_BOX(cb), 0);
+			auto* sp = new std::vector<std::pair<std::string, std::string>>(std::move(styles));
+			g_object_set_data_full(G_OBJECT(dlg), "fb_styles", sp, [](gpointer d) { delete static_cast<std::vector<std::pair<std::string, std::string>>*>(d); });
+			g_signal_connect(cb, "changed", G_CALLBACK((+[](GtkComboBox* c, gpointer d) {
+				auto* vec = static_cast<std::vector<std::pair<std::string, std::string>>*>(d);
+				int i = gtk_combo_box_get_active(c);
+				const char* h = std::getenv("HOME");
+				if (!h || i < 0 || i >= static_cast<int>(vec->size())) return;
+				fs::path ini = fs::path(h) / ".fluxbox/init"; std::error_code fec;
+				std::ifstream in(ini); std::vector<std::string> lns; std::string ln; bool fnd = false;
+				while (std::getline(in, ln)) {
+					if (ln.rfind("session.styleFile:", 0) == 0) { lns.push_back("session.styleFile:\t" + (*vec)[i].second); fnd = true; }
+					else lns.push_back(ln);
+				}
+				if (!fnd) lns.push_back("session.styleFile:\t" + (*vec)[i].second);
+				fs::path tmp = ini.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+				if (std::ofstream out{tmp}) { for (const auto& l : lns) out << l << "\n"; out.close(); fs::rename(tmp, ini, fec); if (fec) fs::remove(tmp, fec); }
+				gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>("pkill -USR2 -x fluxbox 2>/dev/null || true"), nullptr };
+				g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+			})), sp);
+			gtk_container_set_border_width(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), 14);
+			gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), cb, FALSE, FALSE, 0);
+			gtk_widget_show_all(dlg); gtk_dialog_run(GTK_DIALOG(dlg)); gtk_widget_destroy(dlg);
+		})), nullptr);
+		gtk_grid_attach(GTK_GRID(app_grid), fb_btn, 1, wm_row++, 1, 1);
+	}
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), app_grid, gtk_label_new("Appearance"));
 
 	// Bottom Close button

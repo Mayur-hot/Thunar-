@@ -55,7 +55,7 @@ inline std::string build_win7_css(const Win7Palette& p) {
 		"notebook > header > tabs > tab label, label { color: @3; }"
 		"list { background-color: @1; color: @3; }"
 		"list > row, row { background-color: transparent; background-image: none; color: @3; }"
-		"list > row:hover, row:hover { background-image: @7; }"
+		"list > row:hover, row:hover, .tpp-panel list > row.tpp-row-hover { background-image: @7; }"
 		"list > row:selected, list > row:selected label, row:selected, row:selected label { background-image: @9; color: @B; }"
 		"button { background-image: @5; color: @3; border: 1px solid @6; border-radius: 4px; padding: 3px 9px; }"
 		"button label { color: inherit; }"
@@ -162,7 +162,7 @@ inline void apply_win7_or_system_theme(const std::string& theme_id, bool = false
 			"gtk-theme-name", orig_theme_name ? orig_theme_name : "Adwaita",
 			"gtk-application-prefer-dark-theme", orig_dark_pref,
 			nullptr);
-		css = "iconview.view:selected, treeview.view:selected { border-radius: 10px; }";
+		css = "iconview.view:selected, treeview.view:selected { border-radius: 10px; } .tpp-panel list > row:hover, .tpp-panel list > row.tpp-row-hover { background-color: rgba(53, 132, 228, 0.24); border-radius: 4px; }";
 		theme_provider = gtk_css_provider_new();
 		gtk_css_provider_load_from_data(theme_provider, css.c_str(), -1, nullptr);
 		gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(theme_provider), GTK_STYLE_PROVIDER_PRIORITY_USER);

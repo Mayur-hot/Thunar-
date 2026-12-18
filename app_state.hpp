@@ -87,14 +87,18 @@ struct AppState {
 	GtkWidget* term_revealer = nullptr;
 	GtkWidget* term_entry = nullptr;
 	GtkTextBuffer* term_buf = nullptr;
+	GtkWidget* right_paned = nullptr;
 	GtkWidget* preview_revealer = nullptr;
 	GtkWidget* preview_btn = nullptr;
+	std::string current_preview_path;
+	guint preview_resize_timer = 0;
 	GtkWidget* pane_radio_places = nullptr;
 	GtkWidget* pane_radio_tree = nullptr;
 	GtkWidget* pane_radio_hidden = nullptr;
 	GtkWidget* pane_chk_preview = nullptr;
 	bool syncing_pane_ui = false;
 	GtkWidget* preview_image = nullptr;
+	GdkPixbuf* preview_raw_pixbuf = nullptr;
 	GtkWidget* preview_title = nullptr;
 	GtkWidget* preview_meta = nullptr;
 	GtkWidget* preview_text_scroll = nullptr;

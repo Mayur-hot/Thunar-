@@ -19,8 +19,12 @@ struct DesktopPanelConfig {
 	bool show_date = false;
 	bool show_battery_pct = false;
 	bool win11_style = false;
+	int brightness_pct = -1;
+	bool touchpad_enabled = true;
 	std::string start_style = "icon"; // "icon_text", "icon", "text"
 	std::vector<std::string> quick_apps;
+	std::vector<std::string> favorite_apps;
+	bool favorites_init = false;
 	std::vector<PanelPluginItem> plugins;
 
 	static std::vector<PanelPluginItem> default_plugins();
