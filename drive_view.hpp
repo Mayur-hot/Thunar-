@@ -50,7 +50,7 @@ inline std::string fmt_drive_gb(uintmax_t bytes) {
 }
 
 inline void fill_statvfs_space(DriveTileEntry& d) {
-	if (!d.is_mounted || d.mount_path.empty() || d.mount_path.find("/gvfs/") != std::string::npos) return;
+	if (!d.is_mounted || d.mount_path.empty() || d.mount_path.find("/gvfs") != std::string::npos) return;
 	struct statvfs vfs{};
 	if (statvfs(d.mount_path.c_str(), &vfs) == 0 && vfs.f_blocks > 0) {
 		uintmax_t tot = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
@@ -95,7 +95,7 @@ inline std::unordered_map<std::string, std::string> read_dev_fstypes() {
 	return out;
 }
 
-inline std::vector<DriveTileEntry> collect_win7_drives() {
+inline std::vector<DriveTileEntry> collect_win7_drives(GVolumeMonitor* shared_vmon = nullptr) {
 	std::vector<DriveTileEntry> result;
 	auto fstypes = read_dev_fstypes();
 
@@ -109,7 +109,7 @@ inline std::vector<DriveTileEntry> collect_win7_drives() {
 	result.push_back(std::move(linux_root));
 
 	std::vector<DriveTileEntry> ntfs_drives;
-	GVolumeMonitor* vmon = g_volume_monitor_get();
+	GVolumeMonitor* vmon = shared_vmon ? G_VOLUME_MONITOR(g_object_ref(shared_vmon)) : g_volume_monitor_get();
 	GList* vols = g_volume_monitor_get_volumes(vmon);
 	for (GList* l = vols; l != nullptr; l = l->next) {
 		GVolume* vol = G_VOLUME(l->data);
@@ -346,7 +346,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		}
 		gtk_label_set_text(GTK_LABEL(c->app->preview_meta), meta.str().c_str());
 	};
-	auto drives = collect_win7_drives();
+	auto drives = collect_win7_drives(app ? app->volume_monitor : nullptr);
 	for (auto& d : drives) {
 		GtkWidget* ebox = gtk_event_box_new();
 		gtk_widget_set_size_request(ebox, 275, 76);

@@ -3484,7 +3484,7 @@ static void update_selection_statusbar(AppState* app, TabContext* tab) {
 		update_preview_pane(app, "");
 		int total_items = gtk_tree_model_iter_n_children(GTK_TREE_MODEL(tab->store), nullptr);
 		std::string free_suffix;
-		if (!tab->current_path.empty() && tab->current_path[0] == '/' && tab->current_path.find("/gvfs/") == std::string::npos) {
+		if (!tab->current_path.empty() && tab->current_path[0] == '/' && tab->current_path.find("/gvfs") == std::string::npos) {
 			struct statvfs sv{};
 			if (statvfs(tab->current_path.c_str(), &sv) == 0 && sv.f_blocks > 0) {
 				uintmax_t fb = static_cast<uintmax_t>(sv.f_bavail) * sv.f_frsize;
@@ -5972,7 +5972,6 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 			auto paths = (app->desktop_mode && g_win7_desk) ? get_desk_real_sel() : get_selected_paths(tab);
 			if (paths.size() == 1) {
 				show_rename_dialog(app, paths[0]);
-				app_refresh_active_dir(app);
 				return TRUE;
 			} else if (paths.size() > 1) {
 				app_open_bulk_rename(app, paths);
@@ -6892,7 +6891,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.19"
+#define THUNAR_CPP_VERSION "1.0.20"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -6924,6 +6923,7 @@ int main(int argc, char* argv[]) {
 		if (parse_opts && (a == "--help" || a == "-h")) {
 			std::printf("Usage: %s [OPTION...] [--] [PATH|URI...]\n"
 			            "  -d, --desktop     Manage desktop icons (~/Desktop)\n"
+            "  --wm, --replace   Start or replace active X11 window manager\n"
 			            "  -driveview        Open in Windows 7 Drive & Partition View\n"
 			            "  -w, --wallpaper   Set wallpaper image in desktop mode\n"
 			            "  -panel=<mode>     Desktop panel mode: auto, override, off\n"
@@ -6936,10 +6936,14 @@ int main(int argc, char* argv[]) {
 			new_window = true;
 			continue;
 		}
-		if (parse_opts && (a == "-d" || a == "--desktop" || a == "--wm" || a == "--replace")) {
+		if (parse_opts && (a == "-d" || a == "--desktop")) {
 			desktop_mode = true;
-			if (a == "--wm") force_wm = true;
-			if (a == "--replace") { force_wm = true; replace_wm = true; }
+			new_window = true;
+			continue;
+		}
+		if (parse_opts && (a == "--wm" || a == "--replace")) {
+			force_wm = true;
+			if (a == "--replace") replace_wm = true;
 			new_window = true;
 			continue;
 		}
@@ -7012,6 +7016,13 @@ int main(int argc, char* argv[]) {
 	}, idle_pair, [](gpointer d) { delete static_cast<std::pair<AppState*, guint*>*>(d); });
 
 	app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	if (force_wm && !app.desktop_mode) {
+		set_desktop_wm_dark(app.desktop_theme == "win7_dark");
+		init_desktop_wm(force_wm, replace_wm);
+		gtk_main();
+		destroy_desktop_wm();
+		return 0;
+	}
 	if (app.desktop_mode) {
 		gtk_window_set_type_hint(GTK_WINDOW(app.window), GDK_WINDOW_TYPE_HINT_DESKTOP);
 		gtk_window_set_accept_focus(GTK_WINDOW(app.window), TRUE);
@@ -7641,7 +7652,7 @@ int main(int argc, char* argv[]) {
 	gtk_stack_add_named(GTK_STACK(app.sidebar_stack), tree_scroll, "tree");
 	gtk_paned_add1(GTK_PANED(paned), app.sidebar_stack);
 
-	GVolumeMonitor* monitor = g_volume_monitor_get();
+	GVolumeMonitor* monitor = app.volume_monitor ? G_VOLUME_MONITOR(g_object_ref(app.volume_monitor)) : g_volume_monitor_get();
 	auto on_vol_changed = +[](GVolumeMonitor*, GObject*, gpointer d) {
 		invalidate_volume_root_cache();
 		auto* a = static_cast<AppState*>(d);

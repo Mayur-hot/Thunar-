@@ -1,7 +1,7 @@
-## Thunar++ `v1.0.19`
+## Thunar++ `v1.0.20`
 
-### ✨ What's New in `v1.0.19`
-* **Version `1.0.19` Milestone:** Includes the built-in zero-dependency X11 Window Manager (`--wm`, `--replace`), frosted-glass Lock Screen (`Ctrl+Alt+L` + Suspend auto-lock), auto-hiding Smart Pin shortcuts, `#1`/`#2` instance numbering, Opera/Vivaldi download progress bars, proportional panel icon scaling, and core hardening fixes.
+### ✨ What's New in `v1.0.20`
+* **Version `1.0.20` Milestone:** Includes the built-in zero-dependency X11 Window Manager (`--wm`, `--replace`), frosted-glass Lock Screen (`Ctrl+Alt+L` + Suspend auto-lock), auto-hiding Smart Pin shortcuts, `#1`/`#2` instance numbering, Opera/Vivaldi download progress bars, proportional panel icon scaling, and core hardening fixes.
 * **Built-In Zero-Dependency X11 Window Manager (`--wm`, `--replace`, auto-fallback):**
   * Standalone EWMH/ICCCM reparenting window manager (`desktop_wm.cpp`) with Windows 11/Breeze right-aligned titlebars, CSD detection, motion-compressed 120Hz+ drag/resize, Aero half-screen/maximize edge-snap with preview overlay, smooth cubic ease-out animations, `Alt+Tab` cycling, and `Super+Left/Right/Up/Down` snap hotkeys.
 * **Built-In Lock Screen (`Ctrl+Alt+L`), Suspend Auto-Lock & Smart Auto-Hiding Pins (`desktop_panel.cpp`):**
@@ -13,6 +13,9 @@
   * Combined **Favorites** (persisted in `panel.ini`) and collapsible `.desktop` **Categories** into a unified 2-column Start Menu with live right-click **Add/Remove Favorites** & **Pin to Panel**, global search across all categories, and borderless Start Menu alignment in both Windows 7 and Windows 11 styles.
 * **60-FPS Resizable File Preview Pane (`main.cpp`, `app_state.hpp`, `drive_view.hpp`, `xfce_integration.hpp`):**
   * Made the right-side File Preview Pane draggable with a `GtkPaned` splitter (saving width to `settings.ini`) and upgraded the preview surface to a 60-FPS Cairo canvas so images and Drive View pie charts scale smoothly up and down as you resize.
+* **Zero-Hang X11 Input, Async Desktop Thumbnails & Non-Blocking I/O Hardening (`desktop_wm.cpp`, `desktop_panel.cpp`, `desktop_grid.hpp`, `file_transfer.hpp`, `recursive_search.hpp`, `properties.cpp`, `context_menu.cpp`, `drive_view.hpp`, `uca_and_plugins_ui.hpp`, `archive_vfs.hpp`, `desktop_props.hpp`, `main.cpp`):**
+  * Hardened X11 `GrabModeSync` key grabs and NumLock/CapsLock hotkey masking, guaranteed pointer ungrab when windows close mid-drag, synchronized `/bin/su` PAM password prompt reading via `poll()`, and eliminated taskbar/panel memory leaks.
+  * Moved desktop image thumbnail decoding, `FileTransferManager` Unity D-Bus progress updates, and XFCE4 `xdg-mime`/`update-desktop-database` commands off the UI thread, guarded `statvfs()` and recursive search against symlink loops and `/gvfs` stalls, added weak-pointer safety to Properties checksums, and added POSIX PAX `'x'` path support for `.tar` archives.
 * **Persistent Brightness & Touchpad Settings, Session-Aware WM Settings & Zero-Lag UI Polish (`desktop_panel.cpp`, `desktop_props.hpp`, `archive_vfs.hpp`, `main.cpp`, `desktop_grid.hpp`, `win7_theme.hpp`):**
   * Persisted backlight brightness and touchpad state in `panel.ini` with startup restore; added Fluxbox style sync and session-aware WM settings buttons (`xfwm4-settings`, `obconf`, or Fluxbox style picker) in **Desktop Properties -> Appearance**; added async `nmcli` Wi-Fi editor loading, `AT_STATX_DONT_SYNC` + `/gvfs/` non-blocking guards, cached desktop thumbnails, Start Menu category/app hover highlights, `Enter`-to-launch top search matches, clock resize fixes, Quick Launch deduplication + `WM_CLASS` matching, and POSIX thread-safe archive subprocess execution.
 
@@ -112,7 +115,7 @@
 
 ## Build, Install & Run (CMake)
 
-    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.19)
+    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.20)
     cmake -B build && cmake --build build -j
 
     # Size-optimized LTO release build (-Os -flto=auto)
@@ -131,9 +134,9 @@
     sudo apt install ./build-deb/thunar-cpp_*.deb
 
     # Run File Manager, Drive View, or Desktop Mode
-    ./build/thunar_cpp_1.0.19
-    ./build/thunar_cpp_1.0.19 -driveview
-    ./build/thunar_cpp_1.0.19 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+    ./build/thunar_cpp_1.0.20
+    ./build/thunar_cpp_1.0.20 -driveview
+    ./build/thunar_cpp_1.0.20 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 
 ---
 
@@ -146,7 +149,7 @@
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-panel=<mode>` | Desktop panel mode (`auto`, `override`, or `off`) when running `-d` |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.0.19` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.0.20` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---

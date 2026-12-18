@@ -419,6 +419,12 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 		GtkWidget* sha256_entry = nullptr;
 		GtkWidget* calc_btn = nullptr;
 		guint poll_id = 0;
+		~HashCalcState() {
+			if (md5_entry) g_object_remove_weak_pointer(G_OBJECT(md5_entry), reinterpret_cast<gpointer*>(&md5_entry));
+			if (sha1_entry) g_object_remove_weak_pointer(G_OBJECT(sha1_entry), reinterpret_cast<gpointer*>(&sha1_entry));
+			if (sha256_entry) g_object_remove_weak_pointer(G_OBJECT(sha256_entry), reinterpret_cast<gpointer*>(&sha256_entry));
+			if (calc_btn) g_object_remove_weak_pointer(G_OBJECT(calc_btn), reinterpret_cast<gpointer*>(&calc_btn));
+		}
 	};
 	auto hash_state = std::make_shared<HashCalcState>();
 	hash_state->filepath = filepath;
@@ -456,6 +462,10 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 		hash_state->sha256_entry = add_hash_row(2, "SHA-256:");
 
 		hash_state->calc_btn = gtk_button_new_with_label("Calculate Checksums");
+		g_object_add_weak_pointer(G_OBJECT(hash_state->md5_entry), reinterpret_cast<gpointer*>(&hash_state->md5_entry));
+		g_object_add_weak_pointer(G_OBJECT(hash_state->sha1_entry), reinterpret_cast<gpointer*>(&hash_state->sha1_entry));
+		g_object_add_weak_pointer(G_OBJECT(hash_state->sha256_entry), reinterpret_cast<gpointer*>(&hash_state->sha256_entry));
+		g_object_add_weak_pointer(G_OBJECT(hash_state->calc_btn), reinterpret_cast<gpointer*>(&hash_state->calc_btn));
 		gtk_grid_attach(GTK_GRID(hgrid), hash_state->calc_btn, 1, 3, 2, 1);
 
 		auto* h_holder = new std::shared_ptr<HashCalcState>(hash_state);
@@ -506,7 +516,7 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 			auto* poll_hs = new std::shared_ptr<HashCalcState>(hs);
 			hs->poll_id = g_timeout_add_full(G_PRIORITY_DEFAULT, 80, +[](gpointer pd) -> gboolean {
 				auto& st = *static_cast<std::shared_ptr<HashCalcState>*>(pd);
-				if (st->cancel.load() || !GTK_IS_ENTRY(st->md5_entry)) { st->poll_id = 0; return G_SOURCE_REMOVE; }
+				if (st->cancel.load() || !st->md5_entry || !st->sha1_entry || !st->sha256_entry) { st->poll_id = 0; return G_SOURCE_REMOVE; }
 				if (!st->done.load()) return G_SOURCE_CONTINUE;
 				{
 					std::lock_guard<std::mutex> lk(st->mtx);
@@ -514,7 +524,7 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 					gtk_entry_set_text(GTK_ENTRY(st->sha1_entry), st->sha1.c_str());
 					gtk_entry_set_text(GTK_ENTRY(st->sha256_entry), st->sha256.c_str());
 				}
-				gtk_button_set_label(GTK_BUTTON(st->calc_btn), "Done");
+				if (st->calc_btn) gtk_button_set_label(GTK_BUTTON(st->calc_btn), "Done");
 				st->poll_id = 0;
 				return G_SOURCE_REMOVE;
 			}, poll_hs, [](gpointer pd) { delete static_cast<std::shared_ptr<HashCalcState>*>(pd); });

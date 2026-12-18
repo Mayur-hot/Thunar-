@@ -206,6 +206,13 @@ inline bool read_tar_entries(const std::string& arc_path, std::vector<ArchiveEnt
 			std::string extra(blocks * 512, '\0');
 			if (gzread(gz, extra.data(), extra.size()) != int(extra.size())) break;
 			if (typeflag == 'L') pax_path = extra.substr(0, std::min<size_t>(sz, extra.size())).c_str();
+			else if (typeflag == 'x') {
+				size_t kp = extra.find(" path=");
+				if (kp != std::string::npos) {
+					size_t nl = extra.find('\n', kp + 6);
+					if (nl != std::string::npos) pax_path = extra.substr(kp + 6, nl - (kp + 6));
+				}
+			}
 			continue;
 		}
 		std::string name;

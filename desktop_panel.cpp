@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <pty.h>
+#include <poll.h>
 #include <atomic>
 #include <thread>
 #include <dirent.h>
@@ -154,7 +155,7 @@ void DesktopPanelConfig::save() const {
 static void stop_external_panels() {
 	if (!is_external_panel_running()) return;
 	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"),
-		const_cast<gchar*>("pkill -x 'xfce4-panel|lxpanel|tint2|polybar|fbpanel|mate-panel|plank|wingpanel' >/dev/null 2>&1 || true"), nullptr };
+		const_cast<gchar*>("pkill -x '^(xfce4-panel|lxpanel|tint2|polybar|fbpanel|mate-panel|plank|wingpanel)$' >/dev/null 2>&1 || true"), nullptr };
 	g_spawn_sync(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
 	g_usleep(120000);
 }
@@ -501,6 +502,11 @@ static void x11_activate_or_min_window(Window target) {
 	if (cur_act == target && !is_hid) {
 		XIconifyWindow(dpy, target, DefaultScreen(dpy));
 	} else {
+		Atom a_wd = XInternAtom(dpy, "_NET_WM_DESKTOP", False);
+		if (XGetWindowProperty(dpy, target, a_wd, 0, 1, False, XA_CARDINAL, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
+			unsigned long wd = n ? *reinterpret_cast<unsigned long*>(dt) : 0xFFFFFFFFUL; XFree(dt); dt = nullptr;
+			if (wd != 0xFFFFFFFFUL) { XEvent dev{}; dev.xclient.type=ClientMessage; dev.xclient.window=root; dev.xclient.message_type=XInternAtom(dpy,"_NET_CURRENT_DESKTOP",False); dev.xclient.format=32; dev.xclient.data.l[0]=wd; dev.xclient.data.l[1]=CurrentTime; XSendEvent(dpy,root,False,SubstructureRedirectMask|SubstructureNotifyMask,&dev); }
+		}
 		XEvent ev{};
 		ev.xclient.type = ClientMessage;
 		ev.xclient.window = target;
@@ -777,10 +783,11 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 				for (unsigned long k = 0; k < tn; ++k) if (sts[k] == a_skip) skip = true;
 				XFree(tdata);
 			}
+			bool other_desk = false;
 			if (!skip && XGetWindowProperty(dpy, w, a_wm_d, 0, 1, False, XA_CARDINAL, &actual, &fmt, &tn, &after, &tdata) == Success && tdata) {
 				if (tn > 0) {
 					unsigned long wd = *reinterpret_cast<unsigned long*>(tdata);
-					if (wd != 0xFFFFFFFFUL && wd != cur_desk) skip = true;
+					if (wd != 0xFFFFFFFFUL && wd != cur_desk) other_desk = true;
 				}
 				XFree(tdata);
 			}
@@ -801,9 +808,13 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 				}
 				XFree(cdata);
 			}
-			items.push_back({w, std::move(title), std::move(wcls)});
+			pr->all_tracked_wins.push_back({w, title, wcls});
+			if (!other_desk) items.push_back({w, std::move(title), std::move(wcls)});
 		}
 		XFree(data);
+		pr->last_active_win = active_w;
+		pr->all_tracked_wins.clear();
+		for (const auto& t : items) pr->all_tracked_wins.push_back({t.w, t.title, t.wm_class});
 		std::unordered_set<Window> alive_wins;
 		for (const auto& it : items) alive_wins.insert(it.w);
 		pr->task_order.erase(std::remove_if(pr->task_order.begin(), pr->task_order.end(), [&](Window w) { return !alive_wins.count(w); }), pr->task_order.end());
@@ -940,6 +951,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 			})), nullptr);
 			struct TaskData { Window w; std::string wm_class; };
 			auto* td = new TaskData{w, kv.wm_class};
+			g_object_set_data_full(G_OBJECT(btn), "task_data", td, [](gpointer d) { delete static_cast<TaskData*>(d); });
 			g_signal_connect(btn, "button-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventButton* ev, gpointer d) -> gboolean {
 				auto* t = static_cast<TaskData*>(d);
 				if (ev->type == GDK_BUTTON_PRESS && ev->button == 2) {
@@ -1021,11 +1033,9 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 				}
 				return FALSE;
 			})), td);
-			g_signal_connect_data(btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
-				auto* t = static_cast<TaskData*>(d);
-				
-				x11_activate_or_min_window(t->w);
-			})), td, [](gpointer d, GClosure*) { delete static_cast<TaskData*>(d); }, static_cast<GConnectFlags>(0));
+			g_signal_connect(btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+				x11_activate_or_min_window(static_cast<TaskData*>(d)->w);
+			})), td);
 			static const GtkTargetEntry task_dnd[] = {{ const_cast<gchar*>("tpp-task-btn"), GTK_TARGET_SAME_APP, 1 }};
 			gtk_drag_source_set(btn, GDK_BUTTON1_MASK, task_dnd, 1, GDK_ACTION_MOVE);
 			gtk_drag_source_set_icon_name(btn, (!kv.wm_class.empty() && gtk_icon_theme_has_icon(itheme, kv.wm_class.c_str())) ? kv.wm_class.c_str() : "application-x-executable");
@@ -1326,7 +1336,14 @@ static bool verify_linux_user_password(const std::string& pw) {
 		execl("/bin/su", "su", "-c", "true", u, nullptr);
 		_exit(127);
 	}
-	usleep(120000);
+	struct pollfd pfd{mfd, POLLIN, 0};
+	char pbuf[128];
+	for (int w_ms = 0; w_ms < 800; w_ms += 40) {
+		if (poll(&pfd, 1, 40) > 0 && (pfd.revents & POLLIN)) {
+			ssize_t nr = read(mfd, pbuf, sizeof(pbuf) - 1);
+			if (nr > 0) { pbuf[nr] = '\0'; if (std::strchr(pbuf, ':')) break; }
+		}
+	}
 	std::string line = pw + "\n";
 	ssize_t w = write(mfd, line.data(), line.size());
 	(void)w;
@@ -1525,10 +1542,14 @@ static void show_desktop_lock_screen() {
 		for (GtkWidget* s : *v) if (GTK_IS_WIDGET(s)) gtk_widget_destroy(s);
 		delete v;
 	});
-	if (GdkWindow* gw = gtk_widget_get_window(win); gw && gd) {
-		if (GdkSeat* seat = gdk_display_get_default_seat(gd))
-			gdk_seat_grab(seat, gw, GDK_SEAT_CAPABILITY_ALL, TRUE, nullptr, nullptr, nullptr, nullptr);
-	}
+	g_signal_connect(win, "map-event", G_CALLBACK((+[](GtkWidget* w, GdkEvent*, gpointer) -> gboolean {
+		GdkDisplay* d = gdk_display_get_default();
+		if (GdkWindow* gw = gtk_widget_get_window(w); gw && d) {
+			if (GdkSeat* seat = gdk_display_get_default_seat(d))
+				gdk_seat_grab(seat, gw, GDK_SEAT_CAPABILITY_ALL, FALSE, nullptr, nullptr, nullptr, nullptr);
+		}
+		return FALSE;
+	})), nullptr);
 }
 
 static std::string detect_session_logout_cmd() {
@@ -2023,15 +2044,7 @@ static int query_brightness_percent(std::string* out_dev = nullptr, uint64_t* ou
 		if (out_max) *out_max = cached_max;
 		return std::clamp(static_cast<int>((cur * 100ULL + cached_max / 2) / cached_max), 5, 100);
 	}
-	if (g_cached_xr_br >= 0) return g_cached_xr_br;
-	gchar* out = nullptr;
-	if (g_spawn_command_line_sync("timeout 0.3 xrandr --verbose 2>/dev/null | awk '/Brightness:/{print $2; exit}'", &out, nullptr, nullptr, nullptr) && out) {
-		double b = 1.0;
-		if (std::sscanf(out, "%lf", &b) == 1 && b > 0.01 && b <= 1.05) {
-			g_cached_xr_br = std::clamp(static_cast<int>(b * 100.0 + 0.5), 5, 100);
-		}
-	}
-	g_free(out);
+	if (g_cached_xr_br < 0) g_cached_xr_br = 100;
 	return g_cached_xr_br;
 }
 
@@ -2228,13 +2241,14 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 	if (!pr || !pr->start_btn || !pr->start_pop) return GDK_FILTER_CONTINUE;
 	if (ev->type == KeyPress) {
 		KeySym ks = XLookupKeysym(&ev->xkey, 0);
-		if ((ks == XK_l || ks == XK_L) && (ev->xkey.state & ControlMask) && (ev->xkey.state & Mod1Mask)) {
+		unsigned int st = ev->xkey.state & ~(LockMask | Mod2Mask);
+		if ((ks == XK_l || ks == XK_L) && (st & ControlMask) && (st & Mod1Mask)) {
 			XAllowEvents(ev->xkey.display, AsyncKeyboard, ev->xkey.time);
 			g_idle_add(+[](gpointer) -> gboolean { show_desktop_lock_screen(); return G_SOURCE_REMOVE; }, nullptr);
 			return GDK_FILTER_REMOVE;
 		}
 		if (ks == XK_Print) {
-			bool alt_held = (ev->xkey.state & Mod1Mask) != 0;
+			bool alt_held = (st & Mod1Mask) != 0;
 			XAllowEvents(ev->xkey.display, AsyncKeyboard, ev->xkey.time);
 			g_idle_add(+[](gpointer d) -> gboolean {
 				take_desktop_screenshot(GPOINTER_TO_INT(d) != 0);
@@ -2244,10 +2258,11 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 		}
 		if (ks == XK_Super_L || ks == XK_Super_R) {
 			pr->super_armed = true;
-		} else {
+			XAllowEvents(ev->xkey.display, ReplayKeyboard, ev->xkey.time);
+		} else if (pr->super_armed) {
 			pr->super_armed = false;
+			XAllowEvents(ev->xkey.display, ReplayKeyboard, ev->xkey.time);
 		}
-		XAllowEvents(ev->xkey.display, ReplayKeyboard, ev->xkey.time);
 	} else if (ev->type == PropertyNotify) {
 		static Atom a_cur = None, a_act = None, a_list = None;
 		if (a_cur == None) {
@@ -3467,8 +3482,7 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode) {
 		time_t now_t = time(nullptr); struct tm cur_tm{}; localtime_r(&now_t, &cur_tm);
 		if (p->clock_lbl && cur_tm.tm_min != p->last_clock_min) { p->last_clock_min = cur_tm.tm_min; gtk_widget_queue_draw(p->clock_lbl); }
 		static int slow_sync = 0;
-		if (++slow_sync >= 5) { slow_sync = 0; refresh_window_buttons(p); }
-		update_battery_button(p);
+		if (++slow_sync >= 5) { slow_sync = 0; refresh_window_buttons(p); update_battery_button(p); }
 		update_network_button(p);
 		update_sysmon_label(p);
 		return G_SOURCE_CONTINUE;

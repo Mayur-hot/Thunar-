@@ -2,6 +2,9 @@
 #include <fstream>
 #include <filesystem>
 #include <unistd.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <cstdio>
 #include <string>
 #include <vector>
 #include <gtk/gtk.h>
@@ -347,16 +350,26 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			const char* dsk = std::getenv("DESKTOP_SESSION");
 			std::string env = to_lower(std::string(xdg ? xdg : "") + " " + (dsk ? dsk : ""));
 			std::unordered_set<std::string> procs;
-			std::error_code pec;
-			for (const auto& de : fs::directory_iterator("/proc", fs::directory_options::skip_permission_denied, pec)) {
-				std::string fn = de.path().filename().string();
-				if (fn.empty() || fn[0] < '0' || fn[0] > '9') continue;
-				std::ifstream cf(de.path() / "comm");
-				std::string c;
-				if (std::getline(cf, c)) {
-					while (!c.empty() && (c.back() == '\n' || c.back() == '\r')) c.pop_back();
-					procs.insert(std::move(c));
+			if (DIR* dp = opendir("/proc")) {
+				int dfd = dirfd(dp);
+				struct dirent* de = nullptr;
+				char pbuf[64], cbuf[64];
+				while ((de = readdir(dp)) != nullptr) {
+					const char* fn = de->d_name;
+					if (fn[0] < '0' || fn[0] > '9') continue;
+					std::snprintf(pbuf, sizeof(pbuf), "%s/comm", fn);
+					int fd = openat(dfd, pbuf, O_RDONLY | O_CLOEXEC);
+					if (fd >= 0) {
+						ssize_t r = read(fd, cbuf, sizeof(cbuf) - 1);
+						close(fd);
+						if (r > 0) {
+							while (r > 0 && (cbuf[r - 1] == '\n' || cbuf[r - 1] == '\r')) --r;
+							cbuf[r] = '\0';
+							procs.insert(cbuf);
+						}
+					}
 				}
+				closedir(dp);
 			}
 			if (env.find("xfce") != std::string::npos || procs.count("xfce4-session")) return "XFCE";
 			if (env.find("lxde") != std::string::npos || procs.count("lxsession")) return "LXDE";
@@ -795,13 +808,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			auto* m = static_cast<MenuActionData*>(d);
 			do_paste(m->app);
 		})), act, "edit-paste-symbolic");
-		bool can_paste = !app->clipboard_paths.empty();
-		if (!can_paste) {
-			GtkClipboard* sys_cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
-			can_paste = gtk_clipboard_wait_is_uris_available(sys_cb) ||
-				gtk_clipboard_wait_is_target_available(sys_cb, gdk_atom_intern_static_string("x-special/gnome-copied-files"));
-		}
-		gtk_widget_set_sensitive(paste_item, can_paste);
+		gtk_widget_set_sensitive(paste_item, TRUE);
 
 
 		add_menu_item(menu, "Select by Pattern... (Ctrl+S)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {

@@ -535,7 +535,7 @@ static void uninstall_desktop_launcher() {
 	fs::remove(fs::path(home) / ".local/share/xfce4/helpers/thunar-cpp.desktop", ec);
 	std::string apps_str = apps_dir.string();
 	gchar* upd_argv[] = { const_cast<gchar*>("update-desktop-database"), const_cast<gchar*>(apps_str.c_str()), nullptr };
-	g_spawn_sync(nullptr, upd_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+	g_spawn_async(nullptr, upd_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr);
 }
 
 static bool install_desktop_launcher() {
@@ -590,7 +590,7 @@ static bool install_desktop_launcher() {
 
 	std::string apps_str = apps_dir.string();
 	gchar* upd_argv[] = { const_cast<gchar*>("update-desktop-database"), const_cast<gchar*>(apps_str.c_str()), nullptr };
-	g_spawn_sync(nullptr, upd_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+	g_spawn_async(nullptr, upd_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr);
 	return true;
 }
 
@@ -668,10 +668,10 @@ static void set_xfce_default_file_manager(bool use_cpp) {
 	if (use_cpp) {
 		install_desktop_launcher();
 		gchar* xm_argv[] = { const_cast<gchar*>("xdg-mime"), const_cast<gchar*>("default"), const_cast<gchar*>("thunar-cpp.desktop"), const_cast<gchar*>("inode/directory"), nullptr };
-		g_spawn_sync(nullptr, xm_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+		g_spawn_async(nullptr, xm_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr);
 
 		gchar* gio_argv[] = { const_cast<gchar*>("gio"), const_cast<gchar*>("mime"), const_cast<gchar*>("inode/directory"), const_cast<gchar*>("thunar-cpp.desktop"), nullptr };
-		g_spawn_sync(nullptr, gio_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+		g_spawn_async(nullptr, gio_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr);
 
 		fs::path xfce_cfg = fs::path(home) / ".config/xfce4";
 		fs::create_directories(xfce_cfg, ec);
@@ -696,10 +696,10 @@ static void set_xfce_default_file_manager(bool use_cpp) {
 		for (const auto& l : lines) out << l << "\n";
 	} else {
 		gchar* xm_argv[] = { const_cast<gchar*>("xdg-mime"), const_cast<gchar*>("default"), const_cast<gchar*>("thunar.desktop"), const_cast<gchar*>("inode/directory"), nullptr };
-		g_spawn_sync(nullptr, xm_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+		g_spawn_async(nullptr, xm_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr);
 
 		gchar* gio_argv[] = { const_cast<gchar*>("gio"), const_cast<gchar*>("mime"), const_cast<gchar*>("inode/directory"), const_cast<gchar*>("thunar.desktop"), nullptr };
-		g_spawn_sync(nullptr, gio_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+		g_spawn_async(nullptr, gio_argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr);
 
 		fs::path helpers = fs::path(home) / ".config/xfce4/helpers.rc";
 		if (fs::exists(helpers, ec)) {
@@ -860,7 +860,7 @@ inline GtkWidget* build_help_tab_widget() {
 	gtk_text_view_set_top_margin(GTK_TEXT_VIEW(ft), 10);
 	gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(ft), 10);
 	gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(ft)),
-		"Thunar++ (thunar-cpp v1.0.18) — Fast C++17 / GTK3 / GIO File & Desktop Manager\n\n"
+		"Thunar++ (thunar-cpp v1.0.20) — Fast C++17 / GTK3 / GIO File & Desktop Manager\n\n"
 		"• Views & Viewport-Lazy Thumbnails:\n"
 		"  Icon View, Details View (with toggleable Type, Date Created, Permissions & Owner columns), and Compact List View with unified zoom and D-Bus tumblerd thumbnail batching.\n\n"
 		"• Windows 7 Drive & NTFS Partition View (-driveview / computer:///):\n"
@@ -881,7 +881,7 @@ inline GtkWidget* build_help_tab_widget() {
 	GtkWidget* ab = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
 	gtk_container_set_border_width(GTK_CONTAINER(ab), 24);
 	GtkWidget* tl = gtk_label_new(nullptr);
-	gtk_label_set_markup(GTK_LABEL(tl), "<span size='xx-large' weight='bold'>Thunar++ (v1.0.18)</span>");
+	gtk_label_set_markup(GTK_LABEL(tl), "<span size='xx-large' weight='bold'>Thunar++ (v1.0.20)</span>");
 	GtkWidget* sub = gtk_label_new("Lightweight C++17 / GTK3 / GIO File Manager & Desktop Icon Manager for XFCE4");
 	gtk_label_set_line_wrap(GTK_LABEL(sub), TRUE);
 	GtkWidget* au = gtk_label_new(nullptr);

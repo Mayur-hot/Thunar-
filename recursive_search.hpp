@@ -82,7 +82,7 @@ public:
 					visited_dirs.insert({root_st.st_dev, root_st.st_ino});
 				}
 
-				auto opts = fs::directory_options::skip_permission_denied | fs::directory_options::follow_directory_symlink;
+				auto opts = fs::directory_options::skip_permission_denied;
 				auto it = fs::recursive_directory_iterator(root_dir, opts, ec);
 				if (ec) it = fs::recursive_directory_iterator();
 				int err_streak = 0;
@@ -96,7 +96,7 @@ public:
 					if (gen_ptr->load() != my_gen) return;
 
 					std::string full_s = it->path().string();
-					if (full_s == "/proc" || full_s == "/sys" || full_s == "/dev" || full_s == "/run") {
+					if (full_s == "/proc" || full_s == "/sys" || full_s == "/dev" || full_s == "/run" || full_s.find("/gvfs") != std::string::npos) {
 						it.disable_recursion_pending();
 						continue;
 					}
@@ -109,7 +109,7 @@ public:
 
 					struct statx stx{};
 					unsigned int req_mask = STATX_BASIC_STATS | (date_mode == 2 ? STATX_BTIME : 0);
-					if (statx(AT_FDCWD, full_s.c_str(), 0, req_mask, &stx) != 0) continue;
+					if (statx(AT_FDCWD, full_s.c_str(), AT_SYMLINK_NOFOLLOW | AT_STATX_DONT_SYNC, req_mask, &stx) != 0) continue;
 					bool is_d = S_ISDIR(stx.stx_mode);
 					dev_t fdev = makedev(stx.stx_dev_major, stx.stx_dev_minor);
 					if (is_d && !visited_dirs.insert({fdev, static_cast<ino_t>(stx.stx_ino)}).second) {

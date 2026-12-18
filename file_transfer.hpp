@@ -214,8 +214,18 @@ private:
 		if (visible && std::abs(cl - last_dbus_prog_) < 0.01) return;
 		last_dbus_prog_ = visible ? cl : -1.0;
 		std::lock_guard<std::mutex> dlk(dbus_mtx_);
-		if (!dbus_conn_) dbus_conn_ = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
-		if (!dbus_conn_) return;
+		if (!dbus_conn_) {
+			static std::atomic<bool> bus_init{false};
+			if (!bus_init.exchange(true)) {
+				g_bus_get(G_BUS_TYPE_SESSION, nullptr, +[](GObject*, GAsyncResult* r, gpointer d) {
+					auto* self = static_cast<FileTransferManager*>(d);
+					if (!self->alive_->load()) return;
+					GDBusConnection* c = g_bus_get_finish(r, nullptr);
+					if (c) { std::lock_guard<std::mutex> lk(self->dbus_mtx_); self->dbus_conn_ = c; }
+				}, this);
+			}
+			return;
+		}
 		GVariantBuilder b;
 		g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
 		g_variant_builder_add(&b, "{sv}", "progress", g_variant_new_double(cl));
@@ -223,7 +233,6 @@ private:
 		g_dbus_connection_emit_signal(dbus_conn_, nullptr, "/com/canonical/unity/launcherentry/thunar_cpp",
 			"com.canonical.Unity.LauncherEntry", "Update",
 			g_variant_new("(sa{sv})", "application://thunar-cpp.desktop", &b), nullptr);
-		if (!visible) g_dbus_connection_flush_sync(dbus_conn_, nullptr, nullptr);
 	}
 
 	struct UiSnapshot {
@@ -338,7 +347,7 @@ private:
 					self->ensure_dialog(self->pending_parent_);
 				} else {
 					self->emit_unity_progress(0.0, false);
-					if (self->dbus_conn_) g_dbus_connection_flush_sync(self->dbus_conn_, nullptr, nullptr);
+					
 					if (self->on_batch_finished) self->on_batch_finished();
 				}
 				return G_SOURCE_REMOVE;
@@ -494,7 +503,7 @@ private:
 			}
 			ui_timer_ = 0;
 			emit_unity_progress(0.0, false);
-			if (dbus_conn_) g_dbus_connection_flush_sync(dbus_conn_, nullptr, nullptr);
+			
 			if (on_batch_finished) on_batch_finished();
 			return G_SOURCE_REMOVE;
 		}
