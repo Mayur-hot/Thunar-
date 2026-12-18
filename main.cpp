@@ -4175,16 +4175,16 @@ static void on_tab_close_this(GtkMenuItem*, gpointer d) {
 static void on_tab_close_all(GtkMenuItem*, gpointer d) {
 	auto* td = static_cast<TabHeaderData*>(d);
 	AppState* app = td->app;
-	GtkWidget* nb = gtk_widget_get_parent(td->page_widget);
+	GtkWidget* nb = td->page_widget ? gtk_widget_get_parent(td->page_widget) : nullptr;
 	if (!nb || !GTK_IS_NOTEBOOK(nb)) nb = app->notebook;
 	int i = 0;
-	while (i < gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb))) {
+	while (app->window && GTK_IS_NOTEBOOK(nb) && i < gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb))) {
 		GtkWidget* pg = gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), i);
 		auto* tc = static_cast<TabContext*>(g_object_get_data(G_OBJECT(pg), "tab_ctx"));
 		if (tc && tc->pinned) { ++i; continue; }
 		int before = gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb));
 		close_tab_widget(app, pg);
-		if (!app->window || gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb)) >= before) ++i;
+		if (!app->window || !GTK_IS_NOTEBOOK(nb) || gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb)) >= before) ++i;
 	}
 }
 
@@ -4192,7 +4192,7 @@ static void on_tab_close_others(GtkMenuItem*, gpointer d) {
 	auto* td = static_cast<TabHeaderData*>(d);
 	AppState* app = td->app;
 	GtkWidget* keep = td->page_widget;
-	GtkWidget* nb = gtk_widget_get_parent(keep);
+	GtkWidget* nb = keep ? gtk_widget_get_parent(keep) : nullptr;
 	if (!nb || !GTK_IS_NOTEBOOK(nb)) nb = app->notebook;
 	int i = 0;
 	while (i < gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb))) {
@@ -4222,13 +4222,16 @@ static gboolean on_tab_header_button_press(GtkWidget*, GdkEventButton* event, gp
 		})), td, "view-pin-symbolic");
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 		for (const auto& gc : std::vector<std::pair<const char*, const char*>>{{"Group: Blue","blue"},{"Group: Green","green"},{"Group: Orange","orange"},{"Group: Purple","purple"},{"Group: Red","red"},{"Group: None",""}}) {
-			auto* gd = new std::pair<TabHeaderData*, std::string>(td, gc.second);
+			struct GrpCtx { AppState* app; GtkWidget* pg; std::string col; };
+			auto* gd = new GrpCtx{td->app, td->page_widget, gc.second};
 			GtkWidget* gi = add_menu_item(menu, gc.first, nullptr, nullptr, nullptr);
 			g_signal_connect_data(gi, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
-				auto* x = static_cast<std::pair<TabHeaderData*, std::string>*>(p);
-				if (auto* tc = static_cast<TabContext*>(g_object_get_data(G_OBJECT(x->first->page_widget), "tab_ctx"))) tc->group_color = x->second;
-				rebuild_titlebar_tabs(x->first->app);
-			})), gd, [](gpointer p, GClosure*) { delete static_cast<std::pair<TabHeaderData*, std::string>*>(p); }, static_cast<GConnectFlags>(0));
+				auto* x = static_cast<GrpCtx*>(p);
+				if (GTK_IS_WIDGET(x->pg)) {
+					if (auto* tc = static_cast<TabContext*>(g_object_get_data(G_OBJECT(x->pg), "tab_ctx"))) tc->group_color = x->col;
+				}
+				rebuild_titlebar_tabs(x->app);
+			})), gd, [](gpointer p, GClosure*) { delete static_cast<GrpCtx*>(p); }, static_cast<GConnectFlags>(0));
 		}
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 		add_menu_item(menu, "Close", G_CALLBACK(on_tab_close_this), td, "window-close-symbolic");

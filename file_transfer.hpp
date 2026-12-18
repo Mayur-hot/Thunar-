@@ -171,7 +171,10 @@ public:
 		if (ui_timer_ != 0) { g_source_remove(ui_timer_); ui_timer_ = 0; }
 		if (dialog_) { gtk_widget_destroy(dialog_); dialog_ = nullptr; }
 		if (worker_.joinable()) worker_.join();
-		if (dbus_conn_) { g_object_unref(dbus_conn_); dbus_conn_ = nullptr; }
+		{
+			std::lock_guard<std::mutex> dlk(dbus_mtx_);
+			if (dbus_conn_) { g_object_unref(dbus_conn_); dbus_conn_ = nullptr; }
+		}
 	}
 
 private:
@@ -201,6 +204,7 @@ private:
 	GtkWidget* queue_box_ = nullptr;
 	std::vector<std::pair<uint64_t, std::string>> rendered_queue_;
 	guint ui_timer_ = 0;
+	std::mutex dbus_mtx_;
 	GDBusConnection* dbus_conn_ = nullptr;
 	double last_dbus_prog_ = -1.0;
 
@@ -209,6 +213,7 @@ private:
 		double cl = std::clamp(frac, 0.0, 1.0);
 		if (visible && std::abs(cl - last_dbus_prog_) < 0.01) return;
 		last_dbus_prog_ = visible ? cl : -1.0;
+		std::lock_guard<std::mutex> dlk(dbus_mtx_);
 		if (!dbus_conn_) dbus_conn_ = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
 		if (!dbus_conn_) return;
 		GVariantBuilder b;

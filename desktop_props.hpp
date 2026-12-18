@@ -722,7 +722,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		}
 
 		bool res_changed = (!out_name.empty() && !new_mode.empty() && !prev_mode.empty() && new_mode != prev_mode);
-		apply_display_res_and_dpi(res_changed ? out_name : "", res_changed ? new_mode : "", dpi_val);
+		bool dpi_changed = (dpi_val != query_current_dpi());
+		apply_display_res_and_dpi(res_changed ? out_name : "", res_changed ? new_mode : "", dpi_changed ? dpi_val : 0);
 
 		if (res_changed) {
 			GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(btn));

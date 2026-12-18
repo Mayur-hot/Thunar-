@@ -285,11 +285,11 @@ void show_compress_dialog_win(AppState* app, GtkWindow* parent, GtkStatusbar* st
 				items_arg += " " + shell_quote_arg(same_parent ? fs::path(p_item).filename().string() : p_item);
 			}
 			std::string cmd;
-			if (ext == ".zip") cmd = (same_parent ? "zip -r " : "zip -rj ") + q_out + items_arg;
-			else if (ext == ".tar.gz") cmd = "tar -czf " + q_out + items_arg;
-			else if (ext == ".tar.xz") cmd = "tar -cJf " + q_out + items_arg;
-			else if (ext == ".rar") cmd = (same_parent ? "rar a -r " : "rar a -r -ep1 ") + q_out + items_arg;
-			else cmd = "7z a " + q_out + items_arg;
+			if (ext == ".zip") cmd = (same_parent ? "zip -r " : "zip -rj ") + q_out + " --" + items_arg;
+			else if (ext == ".tar.gz") cmd = "tar -czf " + q_out + " --" + items_arg;
+			else if (ext == ".tar.xz") cmd = "tar -cJf " + q_out + " --" + items_arg;
+			else if (ext == ".rar") cmd = (same_parent ? "rar a -r " : "rar a -r -ep1 ") + q_out + " --" + items_arg;
+			else cmd = "7z a " + q_out + " --" + items_arg;
 
 			spawn_archive_cmd(app, statusbar, status_ctx, parent_dir.string(), cmd,
 			                  "Compressing to " + stem + ext + "...",
@@ -329,8 +329,9 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		})), nullptr, "document-open-symbolic");
 		add_menu_item(menu, "Empty Trash", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
-			AppState* ap = m->app;
-			g_idle_add(+[](gpointer ptr) -> gboolean { empty_trash_bin(static_cast<AppState*>(ptr)); return G_SOURCE_REMOVE; }, ap);
+			auto* wp = new std::pair<AppState*, GtkWidget*>(m->app, m->app ? m->app->window : nullptr);
+			if (wp->second) g_object_add_weak_pointer(G_OBJECT(wp->second), reinterpret_cast<gpointer*>(&wp->second));
+			g_idle_add(+[](gpointer ptr) -> gboolean { std::unique_ptr<std::pair<AppState*, GtkWidget*>> h(static_cast<std::pair<AppState*, GtkWidget*>*>(ptr)); if (h->second) { g_object_remove_weak_pointer(G_OBJECT(h->second), reinterpret_cast<gpointer*>(&h->second)); if (h->first && h->first->window == h->second) empty_trash_bin(h->first); } return G_SOURCE_REMOVE; }, wp);
 		})), act, "user-trash-symbolic");
 		gtk_widget_show_all(menu);
 		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
@@ -515,8 +516,9 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		}
 		add_menu_item(menu, "Empty Trash", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
-			AppState* ap = m->app;
-			g_idle_add(+[](gpointer ptr) -> gboolean { empty_trash_bin(static_cast<AppState*>(ptr)); return G_SOURCE_REMOVE; }, ap);
+			auto* wp = new std::pair<AppState*, GtkWidget*>(m->app, m->app ? m->app->window : nullptr);
+			if (wp->second) g_object_add_weak_pointer(G_OBJECT(wp->second), reinterpret_cast<gpointer*>(&wp->second));
+			g_idle_add(+[](gpointer ptr) -> gboolean { std::unique_ptr<std::pair<AppState*, GtkWidget*>> h(static_cast<std::pair<AppState*, GtkWidget*>*>(ptr)); if (h->second) { g_object_remove_weak_pointer(G_OBJECT(h->second), reinterpret_cast<gpointer*>(&h->second)); if (h->first && h->first->window == h->second) empty_trash_bin(h->first); } return G_SOURCE_REMOVE; }, wp);
 		})), act, "user-trash-symbolic");
 		gtk_widget_show_all(menu);
 		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
