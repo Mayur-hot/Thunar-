@@ -1,8 +1,10 @@
 ## Thunar++ `v1.0.18`
 
 ### ✨ What's New in `v1.0.18`
+* **Built-In Zero-Dependency X11 Window Manager (`--wm`, `--replace`, auto-fallback):**
+  * Standalone EWMH/ICCCM reparenting window manager (`desktop_wm.cpp`) with Windows 11/Breeze right-aligned titlebars, CSD detection, motion-compressed 120Hz+ drag/resize, Aero half-screen/maximize edge-snap with preview overlay, smooth cubic ease-out animations, `Alt+Tab` cycling, and `Super+Left/Right/Up/Down` snap hotkeys.
 * **Built-In Lock Screen (`Ctrl+Alt+L`), Suspend Auto-Lock & Smart Auto-Hiding Pins (`desktop_panel.cpp`):**
-  * Added a zero-dependency fullscreen GTK3/X11 Lock Screen (`unix_chkpwd` password check, live clock, darkened wallpaper backdrop, and X11 seat grab) accessible via **`Ctrl+Alt+L`**, the Power menu, Start Menu, and Leave Session dialog, plus automatic locking right before **Suspend**.
+  * Added a zero-dependency fullscreen GTK3/X11 Lock Screen (`PTY /bin/su PAM` password check, live clock, darkened wallpaper backdrop, and X11 seat grab) accessible via **`Ctrl+Alt+L`**, the Power menu, Start Menu, and Leave Session dialog, plus automatic locking right before **Suspend**.
   * Pinned panel shortcuts now auto-hide while the app is open (with OSD pin/unpin toasts and `StartupWMClass` matching), multiple open windows are numbered `#1`, `#2`, ..., all panel/tray icons scale proportionally with panel row size, and Opera/Vivaldi downloads show live taskbar progress bars.
 * **Screenshot Panel Plugin, Global `PrintScreen` Hotkey & Floating Thumbnail Toast (`desktop_panel.cpp`):**
   * Added a built-in **Screenshot Tool** plugin to the desktop panel (`camera-photo-symbolic`) and global **`PrintScreen`** (full screen) / **`Alt+PrintScreen`** (active window) hotkeys that save timestamped PNGs to `~/Pictures/Screenshot/`, copy to the clipboard, and display a floating notification toast with **Open Image** and **Open Folder** buttons.
@@ -171,6 +173,7 @@
 
 | `PrintScreen` / `Alt+PrintScreen` | Capture full screen or active window PNG to `~/Pictures/Screenshot/` (Desktop Mode) |
 | `Ctrl+Alt+L` | Lock desktop screen with password prompt (Desktop Mode) |
+| `Super+Left` / `Right` / `Up` / `Down` | Aero half-screen snap, maximize, or restore active window (Built-in WM) |
 
 ---
 
