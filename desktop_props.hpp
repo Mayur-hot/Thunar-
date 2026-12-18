@@ -18,7 +18,6 @@
 #include <atomic>
 #include "app_state.hpp"
 #include "win7_theme.hpp"
-#include "desktop_wm.hpp"
 
 namespace fs = std::filesystem;
 
@@ -77,16 +76,21 @@ inline std::vector<XrandrOutputInfo> query_xrandr_outputs() {
 	return out_list;
 }
 
-inline int query_current_dpi() {
+inline double query_current_dpi() {
+	if (GtkSettings* gs = gtk_settings_get_default()) {
+		gint xft = 0;
+		g_object_get(gs, "gtk-xft-dpi", &xft, nullptr);
+		if (xft > 0) return static_cast<double>(xft) / 1024.0;
+	}
 	GdkScreen* scr = gdk_screen_get_default();
 	if (scr) {
 		double r = gdk_screen_get_resolution(scr);
-		if (r > 0.0) return static_cast<int>(r + 0.5);
+		if (r > 0.0) return r;
 	}
-	return 96;
+	return 96.0;
 }
 
-inline void apply_display_res_and_dpi(const std::string& output_name, const std::string& mode, int dpi) {
+inline void apply_display_res_and_dpi(const std::string& output_name, const std::string& mode, double dpi) {
 	if (!output_name.empty() && !mode.empty()) {
 		gchar* argv[] = {
 			const_cast<gchar*>("xrandr"),
@@ -98,17 +102,25 @@ inline void apply_display_res_and_dpi(const std::string& output_name, const std:
 		             static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
 		             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
 	}
-	if (dpi >= 48 && dpi <= 480) {
-		std::string dpi_s = std::to_string(dpi);
+	if (dpi >= 48.0 && dpi <= 480.0) {
+		int xft_dpi = static_cast<int>(dpi * 1024.0 + 0.5);
+		if (GtkSettings* gs = gtk_settings_get_default())
+			g_object_set(gs, "gtk-xft-dpi", xft_dpi, nullptr);
+		if (GdkScreen* scr = gdk_screen_get_default())
+			gdk_screen_set_resolution(scr, dpi);
+		char dpi_buf[32];
+		std::snprintf(dpi_buf, sizeof(dpi_buf), "%.2f", dpi);
 		gchar* xr_argv[] = {
 			const_cast<gchar*>("xrandr"),
-			const_cast<gchar*>("--dpi"), const_cast<gchar*>(dpi_s.c_str()),
+			const_cast<gchar*>("--dpi"), dpi_buf,
 			nullptr
 		};
-		g_spawn_sync(nullptr, xr_argv, nullptr,
-		             static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
-		             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
-
+		g_spawn_async(nullptr, xr_argv, nullptr,
+		              static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
+		              nullptr, nullptr, nullptr, nullptr);
+		std::string xf_cmd = std::string("xfconf-query -c xsettings -p /Xft/DPI -s ") + dpi_buf + " 2>/dev/null || true";
+		gchar* xf_argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(xf_cmd.c_str()), nullptr };
+		g_spawn_async(nullptr, xf_argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
 	}
 }
 
@@ -235,7 +247,6 @@ inline bool theme_has_wm_decor(const std::string& name, const char* subdir) {
 }
 
 inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fallback = false) {
-	set_desktop_wm_dark(dark_fallback || preferred.find("dark") != std::string::npos || preferred.find("Dark") != std::string::npos);
 	std::string wm_thm;
 	if (theme_has_wm_decor(preferred, "xfwm4")) wm_thm = preferred;
 	else {
@@ -676,13 +687,14 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	}
 
 	struct DispCtx {
+		AppState* app;
 		std::vector<XrandrOutputInfo> outputs;
 		GtkWidget* out_cb;
 		GtkWidget* res_cb;
 		GtkWidget* dpi_spin;
 		bool alive = true;
 	};
-	auto dctx = std::make_shared<DispCtx>(DispCtx{std::move(outputs), out_combo, res_combo, nullptr, true});
+	auto dctx = std::make_shared<DispCtx>(DispCtx{app, std::move(outputs), out_combo, res_combo, nullptr, true});
 
 	g_signal_connect(out_combo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
 		auto* c = static_cast<DispCtx*>(d);
@@ -700,8 +712,9 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		}
 	}), dctx.get());
 
-	GtkWidget* dpi_spin = gtk_spin_button_new_with_range(48, 384, 6);
-	gtk_spin_button_set_value(GTK_SPIN_BUTTON(dpi_spin), query_current_dpi());
+	GtkWidget* dpi_spin = gtk_spin_button_new_with_range(48.0, 384.0, 0.5);
+	gtk_spin_button_set_digits(GTK_SPIN_BUTTON(dpi_spin), 2);
+	gtk_spin_button_set_value(GTK_SPIN_BUTTON(dpi_spin), (app->desktop_dpi >= 48.0) ? app->desktop_dpi : query_current_dpi());
 	dctx->dpi_spin = dpi_spin;
 
 	GtkWidget* apply_disp_btn = gtk_button_new_with_label("Apply Resolution & DPI");
@@ -717,20 +730,29 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		g_free(out_raw);
 		g_free(res_raw);
 
-		int dpi_val = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(c->dpi_spin));
+		double dpi_val = gtk_spin_button_get_value(GTK_SPIN_BUTTON(c->dpi_spin));
 		std::string prev_mode;
 		if (out_idx >= 0 && out_idx < static_cast<int>(c->outputs.size())) {
 			prev_mode = c->outputs[out_idx].current_mode;
 		}
 
 		bool res_changed = (!out_name.empty() && !new_mode.empty() && !prev_mode.empty() && new_mode != prev_mode);
-		bool dpi_changed = (dpi_val != query_current_dpi());
-		apply_display_res_and_dpi(res_changed ? out_name : "", res_changed ? new_mode : "", dpi_changed ? dpi_val : 0);
+		bool dpi_changed = (std::abs(dpi_val - query_current_dpi()) > 0.05);
+		apply_display_res_and_dpi(res_changed ? out_name : "", res_changed ? new_mode : "", dpi_changed ? dpi_val : 0.0);
+		if (dpi_changed && c->app) {
+			c->app->desktop_dpi = dpi_val;
+			persist_desktop_prefs_and_refresh(c->app);
+		}
 
 		if (res_changed) {
 			GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(btn));
 			GtkWindow* pwin = GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr;
-			confirm_resolution_change(pwin, out_name, prev_mode, new_mode, [c, out_idx, prev_mode, new_mode](bool kept) {
+			confirm_resolution_change(pwin, out_name, prev_mode, new_mode, [c, out_idx, out_name, prev_mode, new_mode](bool kept) {
+				if (kept && c && c->app) {
+					c->app->desktop_output = out_name;
+					c->app->desktop_res_mode = new_mode;
+					persist_desktop_prefs_and_refresh(c->app);
+				}
 				if (!c || !c->alive || !GTK_IS_COMBO_BOX_TEXT(c->res_cb)) return;
 				if (out_idx >= 0 && out_idx < static_cast<int>(c->outputs.size())) {
 					if (kept) {
@@ -753,8 +775,23 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_grid_attach(GTK_GRID(disp_grid), out_combo, 1, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(disp_grid), gtk_label_new("Screen Resolution:"), 0, 1, 1, 1);
 	gtk_grid_attach(GTK_GRID(disp_grid), res_combo, 1, 1, 1, 1);
+	GtkWidget* dpi_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	GtkWidget* dpi_def_btn = gtk_button_new_with_label("Default (96)");
+	auto* dctx_def = new std::shared_ptr<DispCtx>(dctx);
+	g_signal_connect_data(dpi_def_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+		auto c = *static_cast<std::shared_ptr<DispCtx>*>(d);
+		if (!c || !c->alive) return;
+		gtk_spin_button_set_value(GTK_SPIN_BUTTON(c->dpi_spin), 96.0);
+		apply_display_res_and_dpi("", "", 96.0);
+		if (c->app) {
+			c->app->desktop_dpi = 96.0;
+			persist_desktop_prefs_and_refresh(c->app);
+		}
+	}), dctx_def, [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<DispCtx>*>(d); }, static_cast<GConnectFlags>(0));
+	gtk_box_pack_start(GTK_BOX(dpi_box), dpi_spin, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(dpi_box), dpi_def_btn, FALSE, FALSE, 0);
 	gtk_grid_attach(GTK_GRID(disp_grid), gtk_label_new("Font / UI DPI (Default 96):"), 0, 2, 1, 1);
-	gtk_grid_attach(GTK_GRID(disp_grid), dpi_spin, 1, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(disp_grid), dpi_box, 1, 2, 1, 1);
 	gtk_grid_attach(GTK_GRID(disp_grid), apply_disp_btn, 1, 3, 1, 1);
 
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), bg_vbox, gtk_label_new("Backgrounds"));

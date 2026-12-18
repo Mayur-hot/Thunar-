@@ -33,12 +33,12 @@ namespace fs = std::filesystem;
 #include "win7_theme.hpp"
 #include "desktop_grid.hpp"
 #include "desktop_panel.hpp"
-#include "desktop_wm.hpp"
 #include "drive_view.hpp"
 #include "archive_vfs.hpp"
 #include "deb_installer.hpp"
 
 GIcon* create_file_gicon(const std::string& full_path, const std::string& filename);
+void apply_display_res_and_dpi(const std::string& output_name, const std::string& mode, double dpi);
 
 static void sync_active_view_model(TabContext* tab);
 static void set_active_pane(AppState* app, GtkWidget* nb_widget, GtkWidget* explicit_page = nullptr);
@@ -4667,6 +4667,9 @@ static void save_desktop_prefs(AppState* app) {
 	out << "show_trash=" << (app->desktop_show_trash ? "true" : "false") << "\n";
 	out << "show_mounted=" << (app->desktop_show_mounted ? "true" : "false") << "\n";
 	out << "show_unmounted=" << (app->desktop_show_unmounted ? "true" : "false") << "\n";
+	if (!app->desktop_output.empty()) out << "display_output=" << app->desktop_output << "\n";
+	if (!app->desktop_res_mode.empty()) out << "display_mode=" << app->desktop_res_mode << "\n";
+	if (app->desktop_dpi >= 48.0 && app->desktop_dpi <= 480.0) out << "display_dpi=" << app->desktop_dpi << "\n";
 }
 
 void load_desktop_prefs(AppState* app) {
@@ -4697,6 +4700,13 @@ void load_desktop_prefs(AppState* app) {
 			app->desktop_show_mounted = (line.substr(13) == "true");
 		} else if (line.rfind("show_unmounted=", 0) == 0) {
 			app->desktop_show_unmounted = (line.substr(15) == "true");
+		} else if (line.rfind("display_output=", 0) == 0) {
+			app->desktop_output = line.substr(15);
+		} else if (line.rfind("display_mode=", 0) == 0) {
+			app->desktop_res_mode = line.substr(13);
+		} else if (line.rfind("display_dpi=", 0) == 0) {
+			double dv = std::atof(line.substr(12).c_str());
+			if (dv >= 48.0 && dv <= 480.0) app->desktop_dpi = dv;
 		}
 	}
 }
@@ -6903,7 +6913,7 @@ void persist_desktop_prefs_and_refresh(AppState* app) {
 int main(int argc, char* argv[]) {
 	std::vector<std::string> cli_paths;
 	bool new_window = false;
-	bool desktop_mode = false, force_wm = false, replace_wm = false;
+	bool desktop_mode = false;
 	bool drive_view_mode = false;
 	std::string cli_wallpaper;
 	std::string cli_panel_mode;
@@ -6923,7 +6933,6 @@ int main(int argc, char* argv[]) {
 		if (parse_opts && (a == "--help" || a == "-h")) {
 			std::printf("Usage: %s [OPTION...] [--] [PATH|URI...]\n"
 			            "  -d, --desktop     Manage desktop icons (~/Desktop)\n"
-            "  --wm, --replace   Start or replace active X11 window manager\n"
 			            "  -driveview        Open in Windows 7 Drive & Partition View\n"
 			            "  -w, --wallpaper   Set wallpaper image in desktop mode\n"
 			            "  -panel=<mode>     Desktop panel mode: auto, override, off\n"
@@ -6938,12 +6947,6 @@ int main(int argc, char* argv[]) {
 		}
 		if (parse_opts && (a == "-d" || a == "--desktop")) {
 			desktop_mode = true;
-			new_window = true;
-			continue;
-		}
-		if (parse_opts && (a == "--wm" || a == "--replace")) {
-			force_wm = true;
-			if (a == "--replace") replace_wm = true;
 			new_window = true;
 			continue;
 		}
@@ -7016,14 +7019,10 @@ int main(int argc, char* argv[]) {
 	}, idle_pair, [](gpointer d) { delete static_cast<std::pair<AppState*, guint*>*>(d); });
 
 	app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	if (force_wm && !app.desktop_mode) {
-		set_desktop_wm_dark(app.desktop_theme == "win7_dark");
-		init_desktop_wm(force_wm, replace_wm);
-		gtk_main();
-		destroy_desktop_wm();
-		return 0;
-	}
 	if (app.desktop_mode) {
+		if ((!app.desktop_output.empty() && !app.desktop_res_mode.empty()) || (app.desktop_dpi >= 48.0 && app.desktop_dpi <= 480.0)) {
+			apply_display_res_and_dpi(app.desktop_output, app.desktop_res_mode, app.desktop_dpi);
+		}
 		gtk_window_set_type_hint(GTK_WINDOW(app.window), GDK_WINDOW_TYPE_HINT_DESKTOP);
 		gtk_window_set_accept_focus(GTK_WINDOW(app.window), TRUE);
 		gtk_window_set_decorated(GTK_WINDOW(app.window), FALSE);
@@ -8171,7 +8170,6 @@ int main(int argc, char* argv[]) {
 
 		set_desktop_wallpaper_live(&app, app.desktop_wallpaper);
 		if (g_win7_desk) g_win7_desk->reload();
-		init_desktop_wm(force_wm, replace_wm);
 		init_desktop_panel(&app, cli_panel_mode);
 
 		GFile* dgf = g_file_new_for_path(app.desktop_dir.c_str());
@@ -8198,7 +8196,6 @@ int main(int argc, char* argv[]) {
 	if (monitor) { g_signal_handlers_disconnect_by_data(monitor, &app); g_object_unref(monitor); monitor = nullptr; app.volume_monitor = nullptr; }
 	if (startup_idle_id != 0) g_source_remove(startup_idle_id);
 	destroy_desktop_panel();
-	destroy_desktop_wm();
 	app.search_engine.cancel();
 	app.transfer_mgr.on_batch_finished = nullptr;
 	if (single_app) g_object_unref(single_app);

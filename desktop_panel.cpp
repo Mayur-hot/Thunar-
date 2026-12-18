@@ -1096,7 +1096,9 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 				XChangeProperty(dp, tw, XInternAtom(dp, "_NET_WM_ICON_GEOMETRY", False), XA_CARDINAL, 32, PropModeReplace, reinterpret_cast<unsigned char*>(geom), 4);
 				gdk_x11_display_error_trap_pop_ignored(g);
 			})), nullptr);
-			gtk_box_pack_start(GTK_BOX(pr->task_box), btn, TRUE, TRUE, 1);
+			bool stretch_btn = false;
+			if (!vert) gtk_widget_set_size_request(btn, 165, -1);
+			gtk_box_pack_start(GTK_BOX(pr->task_box), btn, stretch_btn, stretch_btn, 1);
 		}
 
 	}
@@ -1403,8 +1405,8 @@ static void show_desktop_lock_screen() {
 		cairo_paint(cr);
 		return FALSE;
 	})), nullptr);
-	GtkWidget* card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-	gtk_container_set_border_width(GTK_CONTAINER(card), 22);
+	GtkWidget* card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+	gtk_container_set_border_width(GTK_CONTAINER(card), 38);
 	gtk_widget_set_app_paintable(card, TRUE);
 	g_signal_connect(card, "draw", G_CALLBACK((+[](GtkWidget* w, cairo_t* cr, gpointer) -> gboolean {
 		double aw = gtk_widget_get_allocated_width(w), ah = gtk_widget_get_allocated_height(w), r = 16.0;
@@ -1417,7 +1419,7 @@ static void show_desktop_lock_screen() {
 	})), nullptr);
 	gtk_widget_set_halign(card, GTK_ALIGN_CENTER);
 	gtk_widget_set_valign(card, GTK_ALIGN_CENTER);
-	gtk_widget_set_size_request(card, 320, -1);
+	gtk_widget_set_size_request(card, 380, -1);
 	GtkWidget* clk = gtk_label_new(nullptr);
 	GtkWidget* av = gtk_drawing_area_new();
 	gtk_widget_set_size_request(av, 84, 84);
@@ -1452,10 +1454,28 @@ static void show_desktop_lock_screen() {
 		}
 	})), nullptr);
 	GtkWidget* st_lbl = gtk_label_new("");
-	GtkWidget* brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_widget_set_size_request(pw_ent, -1, 38);
+	gtk_widget_set_margin_start(pw_ent, 16);
+	gtk_widget_set_margin_end(pw_ent, 16);
+	gtk_style_context_add_class(gtk_widget_get_style_context(pw_ent), "tpp-lock-entry");
+	static bool lock_css_added = false;
+	if (!lock_css_added) {
+		lock_css_added = true;
+		GtkCssProvider* lcss = gtk_css_provider_new();
+		gtk_css_provider_load_from_data(lcss, "entry.tpp-lock-entry { padding-left: 10px; padding-right: 8px; }", -1, nullptr);
+		gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(lcss), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+		g_object_unref(lcss);
+	}
+	GtkWidget* brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+	gtk_widget_set_margin_top(brow, 14);
+	gtk_widget_set_margin_bottom(brow, 16);
+	gtk_widget_set_margin_start(brow, 16);
+	gtk_widget_set_margin_end(brow, 16);
 	GtkWidget* unl_b = gtk_button_new_with_label("Unlock");
+	gtk_widget_set_size_request(unl_b, 110, 34);
 	gtk_style_context_add_class(gtk_widget_get_style_context(unl_b), "suggested-action");
 	GtkWidget* lo_b = gtk_button_new_with_label("Log Out...");
+	gtk_widget_set_size_request(lo_b, 100, 34);
 	gtk_box_pack_start(GTK_BOX(brow), lo_b, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(brow), unl_b, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(card), clk, FALSE, FALSE, 4);
@@ -1543,25 +1563,53 @@ static void show_desktop_lock_screen() {
 		delete v;
 	});
 	g_signal_connect(win, "map-event", G_CALLBACK((+[](GtkWidget* w, GdkEvent*, gpointer) -> gboolean {
-		GdkDisplay* d = gdk_display_get_default();
-		if (GdkWindow* gw = gtk_widget_get_window(w); gw && d) {
-			if (GdkSeat* seat = gdk_display_get_default_seat(d))
-				gdk_seat_grab(seat, gw, GDK_SEAT_CAPABILITY_ALL, FALSE, nullptr, nullptr, nullptr, nullptr);
-		}
+		auto grab_fn = +[](gpointer ptr) -> gboolean {
+			GtkWidget* lw = GTK_WIDGET(ptr);
+			if (!g_lock_win || lw != g_lock_win || !GTK_IS_WIDGET(lw)) return G_SOURCE_REMOVE;
+			GdkDisplay* d = gdk_display_get_default();
+			GdkWindow* gw = gtk_widget_get_window(lw);
+			if (gw && d) {
+				if (GdkSeat* seat = gdk_display_get_default_seat(d)) {
+					GdkGrabStatus st = gdk_seat_grab(seat, gw, GDK_SEAT_CAPABILITY_ALL, TRUE, nullptr, nullptr, nullptr, nullptr);
+					if (st != GDK_GRAB_SUCCESS) return G_SOURCE_CONTINUE;
+				}
+			}
+			return G_SOURCE_REMOVE;
+		};
+		if (grab_fn(w) == G_SOURCE_CONTINUE) g_timeout_add(40, grab_fn, w);
 		return FALSE;
 	})), nullptr);
 }
 
 static std::string detect_session_logout_cmd() {
-	const char* xdg = std::getenv("XDG_CURRENT_DESKTOP");
-	const char* dsk = std::getenv("DESKTOP_SESSION");
-	std::string env = to_lower(std::string(xdg ? xdg : "") + " " + (dsk ? dsk : ""));
-	if (env.find("xfce") != std::string::npos) return "xfce4-session-logout --logout";
-	if (env.find("lxde") != std::string::npos) return "lxsession-logout";
-	if (env.find("openbox") != std::string::npos) return "openbox --exit";
-	if (env.find("fluxbox") != std::string::npos) return "fluxbox-remote exit || pkill -TERM -x fluxbox";
-	if (env.find("mate") != std::string::npos) return "mate-session-save --logout";
-	if (env.find("i3") != std::string::npos) return "i3-msg exit";
+	std::unordered_set<std::string> procs;
+	if (DIR* dp = opendir("/proc")) {
+		int dfd = dirfd(dp);
+		struct dirent* de = nullptr;
+		char pbuf[64], cbuf[64];
+		while ((de = readdir(dp)) != nullptr) {
+			const char* fn = de->d_name;
+			if (fn[0] < '0' || fn[0] > '9') continue;
+			std::snprintf(pbuf, sizeof(pbuf), "%s/comm", fn);
+			int fd = openat(dfd, pbuf, O_RDONLY | O_CLOEXEC);
+			if (fd >= 0) {
+				ssize_t r = read(fd, cbuf, sizeof(cbuf) - 1);
+				close(fd);
+				if (r > 0) {
+					while (r > 0 && (cbuf[r - 1] == '\n' || cbuf[r - 1] == '\r')) --r;
+					cbuf[r] = '\0';
+					procs.insert(cbuf);
+				}
+			}
+		}
+		closedir(dp);
+	}
+	if (procs.count("xfce4-session")) return "xfce4-session-logout --logout";
+	if (procs.count("lxsession")) return "lxsession-logout";
+	if (procs.count("mate-session")) return "mate-session-save --logout";
+	if (procs.count("openbox")) return "openbox --exit || loginctl terminate-session \"$XDG_SESSION_ID\"";
+	if (procs.count("fluxbox")) return "fluxbox-remote exit || pkill -TERM -x fluxbox";
+	if (procs.count("i3")) return "i3-msg exit";
 	return "openbox --exit 2>/dev/null || xfce4-session-logout --logout 2>/dev/null || loginctl terminate-session \"$XDG_SESSION_ID\"";
 }
 
@@ -2140,6 +2188,18 @@ static void update_network_button(PanelRuntime* pr) {
 	}
 	std::string tip; { std::lock_guard<std::mutex> lk(g_net_mtx); tip = g_net_tip; }
 	gtk_widget_set_tooltip_text(pr->net_btn, tip.c_str());
+	static int prev_st = -1;
+	static std::string prev_tip;
+	if (prev_st == -1) {
+		prev_st = st;
+		prev_tip = tip;
+	} else if (st != prev_st || (st == 1 && tip.substr(0, tip.rfind('(')) != prev_tip.substr(0, prev_tip.rfind('(')))) {
+		prev_st = st;
+		prev_tip = tip;
+		if (pr->app) show_desktop_osd(pr->app, tip);
+	} else {
+		prev_tip = tip;
+	}
 }
 
 static void update_battery_button(PanelRuntime* pr) {
@@ -2171,6 +2231,15 @@ static void update_battery_button(PanelRuntime* pr) {
 			{ GtkWidget* img = gtk_image_new_from_icon_name("ac-adapter-symbolic", GTK_ICON_SIZE_MENU); gtk_image_set_pixel_size(GTK_IMAGE(img), std::clamp(pr->cfg.size - 14, 16, 40)); gtk_button_set_image(GTK_BUTTON(pr->bat_btn), img); }
 		}
 		gtk_button_set_label(GTK_BUTTON(pr->bat_btn), pr->cfg.show_battery_pct ? "AC" : "");
+		if (pr->cfg.show_battery_pct) {
+			int pt = std::clamp((pr->cfg.size - 12) * 55 / 100, 9, 22);
+			char mk[64]; std::snprintf(mk, sizeof(mk), "<span size='%dpt' weight='bold'>AC</span>", pt);
+			if (GtkWidget* lbl = gtk_bin_get_child(GTK_BIN(pr->bat_btn)); lbl && GTK_IS_CONTAINER(lbl)) {
+				GList* ch = gtk_container_get_children(GTK_CONTAINER(lbl));
+				for (GList* l = ch; l; l = l->next) if (GTK_IS_LABEL(l->data)) gtk_label_set_markup(GTK_LABEL(l->data), mk);
+				g_list_free(ch);
+			}
+		}
 		gtk_widget_set_tooltip_text(pr->bat_btn, "Power: AC / Desktop");
 		return;
 	}
@@ -2186,6 +2255,15 @@ static void update_battery_button(PanelRuntime* pr) {
 		g_object_set_data(G_OBJECT(pr->bat_btn), "last_bat_state", GINT_TO_POINTER(packed));
 		std::string pct_s = std::to_string(cap) + "%";
 		gtk_button_set_label(GTK_BUTTON(pr->bat_btn), pr->cfg.show_battery_pct ? pct_s.c_str() : "");
+		if (pr->cfg.show_battery_pct) {
+			int pt = std::clamp((pr->cfg.size - 12) * 55 / 100, 9, 22);
+			char mk[64]; std::snprintf(mk, sizeof(mk), "<span size='%dpt' weight='bold'>%d%%</span>", pt, cap);
+			if (GtkWidget* lbl = gtk_bin_get_child(GTK_BIN(pr->bat_btn)); lbl && GTK_IS_CONTAINER(lbl)) {
+				GList* ch = gtk_container_get_children(GTK_CONTAINER(lbl));
+				for (GList* l = ch; l; l = l->next) if (GTK_IS_LABEL(l->data)) gtk_label_set_markup(GTK_LABEL(l->data), mk);
+				g_list_free(ch);
+			}
+		}
 		std::string tip = "Battery: " + pct_s + (charging ? " (Charging)" : "");
 		gtk_widget_set_tooltip_text(pr->bat_btn, tip.c_str());
 	}
@@ -2836,7 +2914,8 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			GtkWidget* tsc = gtk_scrolled_window_new(nullptr, nullptr);
 			gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(tsc), GTK_POLICY_EXTERNAL, GTK_POLICY_EXTERNAL);
 			gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(tsc), pr->cfg.win11_style);
-			gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(tsc), 0);
+			gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(tsc), GTK_SHADOW_NONE);
+			gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(tsc), 8);
 			if (pr->cfg.win11_style) gtk_scrolled_window_set_max_content_width(GTK_SCROLLED_WINDOW(tsc), 460);
 			gtk_widget_add_events(tsc, GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
 			g_signal_connect(tsc, "scroll-event", G_CALLBACK((+[](GtkWidget* sw, GdkEventScroll* ev, gpointer) -> gboolean {
@@ -2847,13 +2926,13 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				gtk_adjustment_set_value(ha, std::clamp(gtk_adjustment_get_value(ha) + d, 0.0, std::max(0.0, gtk_adjustment_get_upper(ha) - gtk_adjustment_get_page_size(ha))));
 				return TRUE;
 			})), nullptr);
+			gtk_widget_set_hexpand(tsc, !pr->cfg.win11_style && !vert);
 			gtk_container_add(GTK_CONTAINER(tsc), pr->task_box);
 			gtk_box_pack_start(GTK_BOX(pr->box), tsc, !pr->cfg.win11_style, !pr->cfg.win11_style, 0);
 			refresh_window_buttons(pr, true);
 		} else if (item.id == "separator") {
 			GtkWidget* sep = gtk_separator_new(vert ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL);
-			bool exp_sep = !pr->cfg.win11_style;
-			gtk_box_pack_start(GTK_BOX(pr->box), sep, exp_sep, exp_sep, 4);
+			gtk_box_pack_start(GTK_BOX(pr->box), sep, FALSE, FALSE, 4);
 		} else if (item.id == "workspace") {
 			pr->ws_box = gtk_grid_new();
 			gtk_grid_set_row_spacing(GTK_GRID(pr->ws_box), 1);
@@ -2939,6 +3018,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					g_free(qs);
 					gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 					g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+					if (g_panel && g_panel->app) show_desktop_osd(g_panel->app, std::string("Connecting to ") + ssid + "...");
 				} else {
 					show_wifi_connection_editor(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr, ssid, false);
 				}
@@ -3275,7 +3355,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			double dw0 = static_cast<int>(dh0 * 0.56 + 0.5);
 			double gap0 = std::max(3.0, dw0 * 0.28);
 			int base_w = static_cast<int>(4.0 + (dw0 + gap0) * 2.0 + gap0 * 1.5 + (dw0 + gap0) * 2.0 + gap0 * 0.5 + (pr->cfg.clock_24h ? 0.0 : (dw0 + gap0 * 1.5)) + 8.0);
-			int date_extra_w = static_cast<int>(dh0 * 4.8 + 16.0);
+			int date_extra_w = static_cast<int>(dh0 * 3.4 + 8.0);
 			gtk_widget_set_size_request(da, vert ? pr->cfg.size - 4 : (pr->cfg.show_date ? base_w + date_extra_w : base_w), vert ? (pr->cfg.show_date ? 58 : 44) : ch);
 			g_signal_connect(da, "draw", G_CALLBACK((+[](GtkWidget* w, cairo_t* cr, gpointer dptr) -> gboolean {
 				auto* p = static_cast<PanelRuntime*>(dptr);
@@ -3304,7 +3384,8 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					draw_dig(ox, oy, 8, 14, d[0], !is24 && d[0] == 0); draw_dig(ox+11, oy, 8, 14, d[1], false);
 					draw_dig(ox, oy+18, 8, 14, d[2], false); draw_dig(ox+11, oy+18, 8, 14, d[3], false);
 				} else {
-					double dh = std::clamp(ah - 2.0, 16.0, 46.0), dw = static_cast<int>(dh * 0.56 + 0.5), gap = std::max(3.0, dw * 0.28);
+					int psz = p ? p->cfg.size : 34;
+					double dh = std::clamp(static_cast<double>(psz - 6), 16.0, 46.0), dw = static_cast<int>(dh * 0.56 + 0.5), gap = std::max(3.0, dw * 0.28);
 					oy = std::max(1.0, (ah - dh) * 0.5);
 					double x = ox;
 					draw_dig(x, oy, dw, dh, d[0], !is24 && d[0] == 0); x += dw + gap;
@@ -3329,8 +3410,10 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 						cairo_text_extents(cr, dbuf, &ext);
 						double ty = oy + (dh - ext.height) * 0.5 - ext.y_bearing;
 						int need_w = static_cast<int>(text_x + ext.x_advance + 6.0);
-						if (need_w > gtk_widget_get_allocated_width(w))
-							gtk_widget_set_size_request(w, need_w, gtk_widget_get_allocated_height(w));
+						int cur_w = 0, cur_h = 0;
+						gtk_widget_get_size_request(w, &cur_w, &cur_h);
+						if (std::abs(need_w - cur_w) > 2 && need_w < 320)
+							gtk_widget_set_size_request(w, need_w, cur_h > 0 ? cur_h : (psz - 4));
 						cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, 0.92);
 						cairo_move_to(cr, text_x, ty); cairo_show_text(cr, dbuf);
 					}
@@ -3361,10 +3444,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 	gtk_widget_show_all(pr->win);
 	apply_panel_geometry(pr);
 	if (preserved_tray) {
-		gtk_widget_destroy(preserved_tray);
 		g_object_unref(preserved_tray);
-	} else if (pr->tray_box) {
-		g_object_unref(pr->tray_box);
 	}
 }
 

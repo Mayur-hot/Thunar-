@@ -74,6 +74,9 @@ struct AppState {
 	std::string desktop_align = "left";
 	std::string desktop_theme = "system";
 	std::string desktop_dir;
+	std::string desktop_output;
+	std::string desktop_res_mode;
+	double desktop_dpi = 0.0;
 	bool desktop_show_computer = true;
 	bool desktop_show_user = true;
 	bool desktop_show_trash = true;

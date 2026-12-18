@@ -26,7 +26,7 @@ pkg_check_modules(DEPS REQUIRED IMPORTED_TARGET thunarx-3 gtk+-3.0 gio-2.0 gmodu
 pkg_get_variable(THUNARX_EXTDIR thunarx-3 extensionsdir)
 
 file(GLOB SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
-set(TARGET_NAME "thunar_cpp_${PROJECT_VERSION}")
+set(TARGET_NAME "thunar_cpp")
 add_executable(${TARGET_NAME} ${SOURCES})
 
 target_compile_options(${TARGET_NAME} PRIVATE
@@ -67,6 +67,31 @@ set(CPACK_PACKAGE_CONTACT "Mayur-hot <https://github.com>")
 set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "openbox, obconf")
 set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gvfs, x11-xserver-utils, p7zip-full, unzip")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/postinst" "#!/bin/sh
+set -e
+if [ \"$1\" = \"configure\" ] && [ -d /etc/xdg/openbox ]; then
+    AUTOSTART=/etc/xdg/openbox/autostart
+    touch \"$AUTOSTART\"
+    if ! grep -qF \"thunar-cpp -d\" \"$AUTOSTART\"; then
+        printf '\n# Start Thunar++ Desktop & Panel in Openbox\n(command -v thunar-cpp >/dev/null 2>&1 && thunar-cpp -d) &\n' >> \"$AUTOSTART\"
+    fi
+fi
+exit 0
+")
+file(CHMOD "${CMAKE_CURRENT_BINARY_DIR}/postinst" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/prerm" "#!/bin/sh
+set -e
+if [ \"$1\" = \"remove\" ] && [ -f /etc/xdg/openbox/autostart ]; then
+    sed -i '/# Start Thunar++ Desktop & Panel in Openbox/d;/thunar-cpp -d/d' /etc/xdg/openbox/autostart
+fi
+exit 0
+")
+file(CHMOD "${CMAKE_CURRENT_BINARY_DIR}/prerm" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+
+set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA "${CMAKE_CURRENT_BINARY_DIR}/postinst;${CMAKE_CURRENT_BINARY_DIR}/prerm")
 include(CPack)

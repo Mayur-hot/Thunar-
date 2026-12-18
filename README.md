@@ -1,9 +1,10 @@
 ## Thunar++ `v1.0.20`
 
 ### ✨ What's New in `v1.0.20`
-* **Version `1.0.20` Milestone:** Includes the built-in zero-dependency X11 Window Manager (`--wm`, `--replace`), frosted-glass Lock Screen (`Ctrl+Alt+L` + Suspend auto-lock), auto-hiding Smart Pin shortcuts, `#1`/`#2` instance numbering, Opera/Vivaldi download progress bars, proportional panel icon scaling, and core hardening fixes.
-* **Built-In Zero-Dependency X11 Window Manager (`--wm`, `--replace`, auto-fallback):**
-  * Standalone EWMH/ICCCM reparenting window manager (`desktop_wm.cpp`) with Windows 11/Breeze right-aligned titlebars, CSD detection, motion-compressed 120Hz+ drag/resize, Aero half-screen/maximize edge-snap with preview overlay, smooth cubic ease-out animations, `Alt+Tab` cycling, and `Super+Left/Right/Up/Down` snap hotkeys.
+* **Persistent Display Resolution, Live Fractional DPI & Openbox Packaging (`desktop_props.hpp`, `desktop_panel.cpp`, `main.cpp`, `CMakeLists.txt`):**
+  * Saved screen resolution and fractional DPI (`0.5` step + **Default (96)** button) to `desktop.ini` with live `gtk-xft-dpi` / `xrandr` / `xsettings` updates and automatic `-d` startup restore.
+  * Fixed Lock Screen mouse click handling when triggered from Start/Power menus with refined card spacing, scaled panel battery percentage font with panel row size, trimmed trailing clock date padding, fixed Windows 7 taskbar button widths, and added Desktop OSD network status notifications.
+  * Fixed Openbox session logout via `/proc` detection, standardized the compiled binary name to `thunar_cpp`, and configured CPack `.deb` packages to depend on `openbox` & `obconf` and auto-register `thunar-cpp -d` in `/etc/xdg/openbox/autostart`.* **Version `1.0.20` Milestone:** Includes frosted-glass Lock Screen (`Ctrl+Alt+L` + Suspend auto-lock), auto-hiding Smart Pin shortcuts, `#1`/`#2` instance numbering, Opera/Vivaldi download progress bars, proportional panel icon scaling, and core hardening fixes.
 * **Built-In Lock Screen (`Ctrl+Alt+L`), Suspend Auto-Lock & Smart Auto-Hiding Pins (`desktop_panel.cpp`):**
   * Added a zero-dependency fullscreen GTK3/X11 Lock Screen (`PTY /bin/su PAM` password check, live clock, darkened wallpaper backdrop, and X11 seat grab) accessible via **`Ctrl+Alt+L`**, the Power menu, Start Menu, and Leave Session dialog, plus automatic locking right before **Suspend**.
   * Pinned panel shortcuts now auto-hide while the app is open (with OSD pin/unpin toasts and `StartupWMClass` matching), multiple open windows are numbered `#1`, `#2`, ..., all panel/tray icons scale proportionally with panel row size, and Opera/Vivaldi downloads show live taskbar progress bars.
@@ -13,7 +14,7 @@
   * Combined **Favorites** (persisted in `panel.ini`) and collapsible `.desktop` **Categories** into a unified 2-column Start Menu with live right-click **Add/Remove Favorites** & **Pin to Panel**, global search across all categories, and borderless Start Menu alignment in both Windows 7 and Windows 11 styles.
 * **60-FPS Resizable File Preview Pane (`main.cpp`, `app_state.hpp`, `drive_view.hpp`, `xfce_integration.hpp`):**
   * Made the right-side File Preview Pane draggable with a `GtkPaned` splitter (saving width to `settings.ini`) and upgraded the preview surface to a 60-FPS Cairo canvas so images and Drive View pie charts scale smoothly up and down as you resize.
-* **Zero-Hang X11 Input, Async Desktop Thumbnails & Non-Blocking I/O Hardening (`desktop_wm.cpp`, `desktop_panel.cpp`, `desktop_grid.hpp`, `file_transfer.hpp`, `recursive_search.hpp`, `properties.cpp`, `context_menu.cpp`, `drive_view.hpp`, `uca_and_plugins_ui.hpp`, `archive_vfs.hpp`, `desktop_props.hpp`, `main.cpp`):**
+* **Zero-Hang X11 Input, Async Desktop Thumbnails & Non-Blocking I/O Hardening (`desktop_panel.cpp`, `desktop_grid.hpp`, `file_transfer.hpp`, `recursive_search.hpp`, `properties.cpp`, `context_menu.cpp`, `drive_view.hpp`, `uca_and_plugins_ui.hpp`, `archive_vfs.hpp`, `desktop_props.hpp`, `main.cpp`):**
   * Hardened X11 `GrabModeSync` key grabs and NumLock/CapsLock hotkey masking, guaranteed pointer ungrab when windows close mid-drag, synchronized `/bin/su` PAM password prompt reading via `poll()`, and eliminated taskbar/panel memory leaks.
   * Moved desktop image thumbnail decoding, `FileTransferManager` Unity D-Bus progress updates, and XFCE4 `xdg-mime`/`update-desktop-database` commands off the UI thread, guarded `statvfs()` and recursive search against symlink loops and `/gvfs` stalls, added weak-pointer safety to Properties checksums, and added POSIX PAX `'x'` path support for `.tar` archives.
 * **Persistent Brightness & Touchpad Settings, Session-Aware WM Settings & Zero-Lag UI Polish (`desktop_panel.cpp`, `desktop_props.hpp`, `archive_vfs.hpp`, `main.cpp`, `desktop_grid.hpp`, `win7_theme.hpp`):**
@@ -115,7 +116,7 @@
 
 ## Build, Install & Run (CMake)
 
-    # Fast parallel Release build (-O2, produces build/thunar_cpp_1.0.20)
+    # Fast parallel Release build (-O2, produces build/thunar_cpp)
     cmake -B build && cmake --build build -j
 
     # Size-optimized LTO release build (-Os -flto=auto)
@@ -134,9 +135,9 @@
     sudo apt install ./build-deb/thunar-cpp_*.deb
 
     # Run File Manager, Drive View, or Desktop Mode
-    ./build/thunar_cpp_1.0.20
-    ./build/thunar_cpp_1.0.20 -driveview
-    ./build/thunar_cpp_1.0.20 -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+    ./build/thunar_cpp
+    ./build/thunar_cpp -driveview
+    ./build/thunar_cpp -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 
 ---
 
@@ -177,7 +178,6 @@
 
 | `PrintScreen` / `Alt+PrintScreen` | Capture full screen or active window PNG to `~/Pictures/Screenshot/` (Desktop Mode) |
 | `Ctrl+Alt+L` | Lock desktop screen with password prompt (Desktop Mode) |
-| `Super+Left` / `Right` / `Up` / `Down` | Aero half-screen snap, maximize, or restore active window (Built-in WM) |
 
 ---
 
