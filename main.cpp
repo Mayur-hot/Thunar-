@@ -33,6 +33,7 @@ namespace fs = std::filesystem;
 #include "win7_theme.hpp"
 #include "desktop_grid.hpp"
 #include "desktop_panel.hpp"
+#include "desktop_wm.hpp"
 #include "drive_view.hpp"
 #include "archive_vfs.hpp"
 #include "deb_installer.hpp"
@@ -6903,7 +6904,7 @@ void persist_desktop_prefs_and_refresh(AppState* app) {
 int main(int argc, char* argv[]) {
 	std::vector<std::string> cli_paths;
 	bool new_window = false;
-	bool desktop_mode = false;
+	bool desktop_mode = false, force_wm = false, replace_wm = false;
 	bool drive_view_mode = false;
 	std::string cli_wallpaper;
 	std::string cli_panel_mode;
@@ -6935,8 +6936,10 @@ int main(int argc, char* argv[]) {
 			new_window = true;
 			continue;
 		}
-		if (parse_opts && (a == "-d" || a == "--desktop")) {
+		if (parse_opts && (a == "-d" || a == "--desktop" || a == "--wm" || a == "--replace")) {
 			desktop_mode = true;
+			if (a == "--wm") force_wm = true;
+			if (a == "--replace") { force_wm = true; replace_wm = true; }
 			new_window = true;
 			continue;
 		}
@@ -8157,6 +8160,7 @@ int main(int argc, char* argv[]) {
 
 		set_desktop_wallpaper_live(&app, app.desktop_wallpaper);
 		if (g_win7_desk) g_win7_desk->reload();
+		init_desktop_wm(force_wm, replace_wm);
 		init_desktop_panel(&app, cli_panel_mode);
 
 		GFile* dgf = g_file_new_for_path(app.desktop_dir.c_str());
@@ -8183,6 +8187,7 @@ int main(int argc, char* argv[]) {
 	if (monitor) { g_signal_handlers_disconnect_by_data(monitor, &app); g_object_unref(monitor); monitor = nullptr; app.volume_monitor = nullptr; }
 	if (startup_idle_id != 0) g_source_remove(startup_idle_id);
 	destroy_desktop_panel();
+	destroy_desktop_wm();
 	app.search_engine.cancel();
 	app.transfer_mgr.on_batch_finished = nullptr;
 	if (single_app) g_object_unref(single_app);
