@@ -39,6 +39,8 @@ namespace fs = std::filesystem;
 
 GIcon* create_file_gicon(const std::string& full_path, const std::string& filename);
 void apply_display_res_and_dpi(const std::string& output_name, const std::string& mode, double dpi);
+void persist_desktop_prefs_and_refresh(AppState* app);
+void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std::string& ico_thm, const std::string& cur_thm, bool dark_pref);
 
 static void sync_active_view_model(TabContext* tab);
 static void set_active_pane(AppState* app, GtkWidget* nb_widget, GtkWidget* explicit_page = nullptr);
@@ -1702,6 +1704,14 @@ static void populate_archive_directory(AppState* app, TabContext* tab, const std
 void populate_directory(AppState* app, TabContext* tab, const std::string& path) {
 	if (path == "computer:///") {
 		tab->current_path = "computer:///";
+		if (app && app->window) {
+			if (GdkWindow* gw = gtk_widget_get_window(app->window); gw && GDK_IS_X11_WINDOW(gw)) {
+				Display* dp = GDK_WINDOW_XDISPLAY(gw);
+				XChangeProperty(dp, GDK_WINDOW_XID(gw), XInternAtom(dp, "_TPP_LAUNCH_URI", False),
+				                XInternAtom(dp, "UTF8_STRING", False), 8, PropModeReplace,
+				                reinterpret_cast<const unsigned char*>("computer:///"), 12);
+			}
+		}
 		if (tab->drive_scroll) {
 			gtk_container_remove(GTK_CONTAINER(tab->stack), tab->drive_scroll);
 			tab->drive_scroll = nullptr;
@@ -2833,7 +2843,7 @@ void change_zoom(AppState* app, int delta) {
 	int next_size = (delta == 0) ? 48 : std::clamp(app->config.icon_size + delta, 24, 256);
 	app->config.icon_size = next_size;
 	if (app->desktop_mode && g_win7_desk) {
-		g_win7_desk->reload();
+		persist_desktop_prefs_and_refresh(app);
 		show_desktop_osd(app, "Icon Size: " + std::to_string(next_size) + "px");
 		return;
 	}
@@ -4662,6 +4672,7 @@ static void save_desktop_prefs(AppState* app) {
 	out << "wp_mode=" << app->desktop_wp_mode << "\n";
 	out << "align=" << app->desktop_align << "\n";
 	out << "theme=" << app->desktop_theme << "\n";
+	if (!app->desktop_cursor_theme.empty()) out << "cursor_theme=" << app->desktop_cursor_theme << "\n";
 	out << "show_computer=" << (app->desktop_show_computer ? "true" : "false") << "\n";
 	out << "show_user=" << (app->desktop_show_user ? "true" : "false") << "\n";
 	out << "show_trash=" << (app->desktop_show_trash ? "true" : "false") << "\n";
@@ -4670,6 +4681,7 @@ static void save_desktop_prefs(AppState* app) {
 	if (!app->desktop_output.empty()) out << "display_output=" << app->desktop_output << "\n";
 	if (!app->desktop_res_mode.empty()) out << "display_mode=" << app->desktop_res_mode << "\n";
 	if (app->desktop_dpi >= 48.0 && app->desktop_dpi <= 480.0) out << "display_dpi=" << app->desktop_dpi << "\n";
+	out << "icon_size=" << app->config.icon_size << "\n";
 }
 
 void load_desktop_prefs(AppState* app) {
@@ -4687,6 +4699,8 @@ void load_desktop_prefs(AppState* app) {
 		} else if (line.rfind("align=", 0) == 0) {
 			std::string al = line.substr(6);
 			if (al == "left" || al == "top" || al == "right") app->desktop_align = al;
+		} else if (line.rfind("cursor_theme=", 0) == 0) {
+			app->desktop_cursor_theme = line.substr(13);
 		} else if (line.rfind("theme=", 0) == 0) {
 			std::string th = line.substr(6);
 			if (th == "win7" || th == "win7_dark" || th == "system") app->desktop_theme = th;
@@ -4704,6 +4718,9 @@ void load_desktop_prefs(AppState* app) {
 			app->desktop_output = line.substr(15);
 		} else if (line.rfind("display_mode=", 0) == 0) {
 			app->desktop_res_mode = line.substr(13);
+		} else if (line.rfind("icon_size=", 0) == 0) {
+			int iv = std::atoi(line.substr(10).c_str());
+			if (iv >= 24 && iv <= 256) app->config.icon_size = iv;
 		} else if (line.rfind("display_dpi=", 0) == 0) {
 			double dv = std::atof(line.substr(12).c_str());
 			if (dv >= 48.0 && dv <= 480.0) app->desktop_dpi = dv;
@@ -6901,7 +6918,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.20"
+#define THUNAR_CPP_VERSION "1.0.21"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -7020,6 +7037,7 @@ int main(int argc, char* argv[]) {
 
 	app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	if (app.desktop_mode) {
+		if (!app.desktop_cursor_theme.empty()) save_and_apply_gtk_appearance("", "", app.desktop_cursor_theme, false);
 		if ((!app.desktop_output.empty() && !app.desktop_res_mode.empty()) || (app.desktop_dpi >= 48.0 && app.desktop_dpi <= 480.0)) {
 			apply_display_res_and_dpi(app.desktop_output, app.desktop_res_mode, app.desktop_dpi);
 		}
@@ -8078,6 +8096,16 @@ int main(int argc, char* argv[]) {
 		}
 		g_signal_connect(single_app, "open", G_CALLBACK((+[](GApplication*, GFile** files, gint n_files, const gchar*, gpointer d) {
 			auto* a = static_cast<AppState*>(d);
+			if (a->desktop_mode) {
+				for (gint i = 0; i < n_files; ++i) {
+					char* lp = g_file_get_path(files[i]);
+					char* uri = lp ? nullptr : g_file_get_uri(files[i]);
+					std::string tgt = lp ? lp : (uri ? uri : "");
+					g_free(lp); g_free(uri);
+					if (!tgt.empty()) open_new_window_for_path(tgt);
+				}
+				return;
+			}
 			for (gint i = 0; i < n_files; ++i) {
 				char* lp = g_file_get_path(files[i]);
 				char* uri = lp ? nullptr : g_file_get_uri(files[i]);
@@ -8140,6 +8168,14 @@ int main(int argc, char* argv[]) {
 
 	apply_win7_or_system_theme(app.desktop_theme, app.desktop_mode);
 	gtk_widget_show_all(app.window);
+	if (drive_view_mode && app.window) {
+		if (GdkWindow* gw = gtk_widget_get_window(app.window); gw && GDK_IS_X11_WINDOW(gw)) {
+			Display* dp = GDK_WINDOW_XDISPLAY(gw);
+			XChangeProperty(dp, GDK_WINDOW_XID(gw), XInternAtom(dp, "_TPP_LAUNCH_URI", False),
+			                XInternAtom(dp, "UTF8_STRING", False), 8, PropModeReplace,
+			                reinterpret_cast<const unsigned char*>("computer:///"), 12);
+		}
+	}
 	if (app.preview_text_scroll) gtk_widget_hide(app.preview_text_scroll);
 	if (!app.desktop_mode) {
 		apply_side_pane_mode(&app, app.config.side_pane_mode, false);

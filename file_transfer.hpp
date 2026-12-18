@@ -230,7 +230,7 @@ private:
 		g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
 		g_variant_builder_add(&b, "{sv}", "progress", g_variant_new_double(cl));
 		g_variant_builder_add(&b, "{sv}", "progress-visible", g_variant_new_boolean(visible ? TRUE : FALSE));
-		g_dbus_connection_emit_signal(dbus_conn_, nullptr, "/com/canonical/unity/launcherentry/thunar_cpp",
+		g_dbus_connection_emit_signal(dbus_conn_, nullptr, "/com/canonical/unity/launcherentry/thunarcpp",
 			"com.canonical.Unity.LauncherEntry", "Update",
 			g_variant_new("(sa{sv})", "application://thunar-cpp.desktop", &b), nullptr);
 	}

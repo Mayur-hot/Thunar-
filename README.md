@@ -1,10 +1,18 @@
-## Thunar++ `v1.0.20`
+## Thunar++ `v1.0.21`
 
-### ✨ What's New in `v1.0.20`
+### ✨ What's New in `v1.0.21`
+* **System-Wide Openbox DPI, Scale Presets & Proportional Desktop Icon Scaling (`desktop_props.hpp`, `desktop_grid.hpp`, `main.cpp`):**
+  * Persisted `gtk-xft-dpi` to `~/.config/gtk-3.0/settings.ini` and merged `Xft.dpi` into X11 `xrdb` + `xrandr --dpi` + `openbox --reconfigure` so terminals (`xfce4-terminal`) and all X11/GTK3 apps scale immediately in Openbox.
+  * Added a **Scale Preset** dropdown (`100%` to `200%` + `Custom`) synced with the fractional DPI spinner, proportional DPI scaling for desktop icons and grid cells, a **Desktop Icon Size** selector (`36px`–`96px`) in **General Settings**, and `Ctrl+Wheel` zoom persistence in `desktop.ini`.
+* **Smart Computer vs. Home Panel Pinning, 7-Segment LED Battery & Clock Tooltip (`desktop_panel.cpp`, `main.cpp`):**
+  * Distinguished **Computer Drive View** (`_TPP_LAUNCH_URI=computer:///` with `computer` PC icon and `-driveview` launch) from **Home / Thunar++** (`-n`) when pinning from the taskbar, and eliminated the 2-second pin/unpin auto-hide flicker.
+  * Upgraded the panel battery percentage to a vertically centered **7-segment LED** Cairo readout (`85%` / `100%` / `AC`), added a full date & time tooltip on the LED clock, persisted and restored the active **Mouse Cursor Theme** (`~/.icons/default/index.theme` + `xrdb` + `Default` option), and standardized binary/package naming to `thunarcpp`.
+
+### ✨ Previously in `v1.0.20`
 * **Persistent Display Resolution, Live Fractional DPI & Openbox Packaging (`desktop_props.hpp`, `desktop_panel.cpp`, `main.cpp`, `CMakeLists.txt`):**
   * Saved screen resolution and fractional DPI (`0.5` step + **Default (96)** button) to `desktop.ini` with live `gtk-xft-dpi` / `xrandr` / `xsettings` updates and automatic `-d` startup restore.
   * Fixed Lock Screen mouse click handling when triggered from Start/Power menus with refined card spacing, scaled panel battery percentage font with panel row size, trimmed trailing clock date padding, fixed Windows 7 taskbar button widths, and added Desktop OSD network status notifications.
-  * Fixed Openbox session logout via `/proc` detection, standardized the compiled binary name to `thunar_cpp`, and configured CPack `.deb` packages to depend on `openbox` & `obconf` and auto-register `thunar-cpp -d` in `/etc/xdg/openbox/autostart`.* **Version `1.0.20` Milestone:** Includes frosted-glass Lock Screen (`Ctrl+Alt+L` + Suspend auto-lock), auto-hiding Smart Pin shortcuts, `#1`/`#2` instance numbering, Opera/Vivaldi download progress bars, proportional panel icon scaling, and core hardening fixes.
+  * Fixed Openbox session logout via `/proc` detection, standardized the compiled binary name to `thunarcpp`, and configured CPack `.deb` packages to depend on `openbox` & `obconf` and auto-register `thunarcpp -d` in `/etc/xdg/openbox/autostart`.* **Version `1.0.21` Milestone:** Includes frosted-glass Lock Screen (`Ctrl+Alt+L` + Suspend auto-lock), auto-hiding Smart Pin shortcuts, `#1`/`#2` instance numbering, Opera/Vivaldi download progress bars, proportional panel icon scaling, and core hardening fixes.
 * **Built-In Lock Screen (`Ctrl+Alt+L`), Suspend Auto-Lock & Smart Auto-Hiding Pins (`desktop_panel.cpp`):**
   * Added a zero-dependency fullscreen GTK3/X11 Lock Screen (`PTY /bin/su PAM` password check, live clock, darkened wallpaper backdrop, and X11 seat grab) accessible via **`Ctrl+Alt+L`**, the Power menu, Start Menu, and Leave Session dialog, plus automatic locking right before **Suspend**.
   * Pinned panel shortcuts now auto-hide while the app is open (with OSD pin/unpin toasts and `StartupWMClass` matching), multiple open windows are numbered `#1`, `#2`, ..., all panel/tray icons scale proportionally with panel row size, and Opera/Vivaldi downloads show live taskbar progress bars.
@@ -116,7 +124,7 @@
 
 ## Build, Install & Run (CMake)
 
-    # Fast parallel Release build (-O2, produces build/thunar_cpp)
+    # Fast parallel Release build (-O2, produces build/thunarcpp)
     cmake -B build && cmake --build build -j
 
     # Size-optimized LTO release build (-Os -flto=auto)
@@ -132,12 +140,12 @@
     cmake -B build-deb -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr
     cmake --build build-deb -j
     cpack --config build-deb/CPackConfig.cmake -B build-deb
-    sudo apt install ./build-deb/thunar-cpp_*.deb
+    sudo apt install ./build-deb/thunarcpp_*.deb
 
     # Run File Manager, Drive View, or Desktop Mode
-    ./build/thunar_cpp
-    ./build/thunar_cpp -driveview
-    ./build/thunar_cpp -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
+    ./build/thunarcpp
+    ./build/thunarcpp -driveview
+    ./build/thunarcpp -d --wallpaper=/usr/share/backgrounds/warty-final-ubuntu.png
 
 ---
 
@@ -150,7 +158,7 @@
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-panel=<mode>` | Desktop panel mode (`auto`, `override`, or `off`) when running `-d` |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.0.20` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.0.21` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---

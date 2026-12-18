@@ -146,9 +146,12 @@ struct Win7DesktopGrid {
 	}
 
 	void compute_grid_metrics() {
-		int ico = app ? app->config.icon_size : 48;
-		cell_w = std::max(88, ico + 54);
-		cell_h = std::max(114, ico + 84);
+		double dpi = (app && app->desktop_dpi >= 48.0) ? app->desktop_dpi : 96.0;
+		double sc = std::clamp(dpi / 96.0, 0.75, 2.5);
+		int base_ico = app ? app->config.icon_size : 48;
+		int ico = std::clamp(static_cast<int>(base_ico * sc + 0.5), 24, 256);
+		cell_w = std::max(static_cast<int>(88 * sc), ico + static_cast<int>(54 * sc + 0.5));
+		cell_h = std::max(static_cast<int>(114 * sc), ico + static_cast<int>(84 * sc + 0.5));
 		int h = (scroll ? gtk_widget_get_allocated_height(scroll) : 0);
 		if (h <= 100 && app && app->window) h = gtk_widget_get_allocated_height(app->window);
 		if (h <= 100) {
@@ -418,7 +421,8 @@ inline void Win7DesktopGrid::reload() {
 	compute_grid_metrics();
 
 	GtkIconTheme* theme = gtk_icon_theme_get_default();
-	int ico_sz = app->config.icon_size;
+	double _dpi = (app && app->desktop_dpi >= 48.0) ? app->desktop_dpi : 96.0;
+	int ico_sz = std::clamp(static_cast<int>(app->config.icon_size * std::clamp(_dpi / 96.0, 0.75, 2.5) + 0.5), 24, 256);
 
 	auto load_ico = [&](GIcon* gi) -> GdkPixbuf* {
 		GdkPixbuf* pb = nullptr;

@@ -104,14 +104,15 @@ void DesktopPanelConfig::load() {
 	}
 	if (quick_apps.empty()) {
 		quick_apps = {
-			"Thunar++;system-file-manager;thunar-cpp",
+			"Thunar++;system-file-manager;thunarcpp",
 			"Terminal;utilities-terminal;xfce4-terminal || x-terminal-emulator",
 			"Web Browser;web-browser;x-www-browser"
 		};
 	} else {
 		std::vector<std::string> dedup;
 		std::unordered_set<std::string> seen_q;
-		for (const auto& qa : quick_apps) {
+		for (auto qa : quick_apps) {
+			if (qa.find("thunarcpp") != std::string::npos || qa.find("thunarcpp") != std::string::npos || qa.find("thunar-cpp") != std::string::npos) qa = "Thunar++;system-file-manager;thunarcpp";
 			size_t t1 = qa.find(';'), t2 = (t1 == std::string::npos) ? std::string::npos : qa.find(';', t1 + 1);
 			std::string key = (t2 != std::string::npos) ? (to_lower(qa.substr(0, t1)) + "|" + to_lower(qa.substr(t2 + 1))) : to_lower(qa);
 			if (seen_q.insert(key).second) dedup.push_back(qa);
@@ -291,6 +292,7 @@ struct PanelRuntime {
 	GtkWidget* quick_box = nullptr;
 	GtkWidget* task_box = nullptr;
 	GtkWidget* tray_box = nullptr;
+	GtkWidget* clock_btn = nullptr;
 	GtkWidget* clock_lbl = nullptr;
 	GtkWidget* vol_btn = nullptr;
 	GtkWidget* bat_btn = nullptr;
@@ -587,7 +589,7 @@ static bool pin_matches_wm_class(const char* qcmd, const char* qname, const char
 		return k.size() >= 4 && (wcls.find(k) != std::string::npos || (wcls.size() >= 4 && k.find(wcls) != std::string::npos));
 	};
 	bool is_tpp = (cmd_k.find("thunar") != std::string::npos &&
-		(wcls.find("thunar cpp") != std::string::npos || wcls == "thunar"));
+		(wcls.find("thunarcpp") != std::string::npos || wcls.find("thunar cpp") != std::string::npos || wcls == "thunar"));
 	bool is_web = (cmd_k.find("browser") != std::string::npos || name_k == "web browser") &&
 		(wcls.find("firefox") != std::string::npos || wcls.find("chrom") != std::string::npos ||
 		 wcls.find("brave") != std::string::npos || wcls.find("edge") != std::string::npos ||
@@ -601,8 +603,11 @@ static bool pin_matches_wm_class(const char* qcmd, const char* qname, const char
 static std::vector<PanelRuntime::TrackedWin> find_running_windows_for_pin(PanelRuntime* pr, const char* qcmd, const char* qname, const char* qicon) {
 	std::vector<PanelRuntime::TrackedWin> out;
 	if (!pr) return out;
+	bool want_dv = (qcmd && std::strstr(qcmd, "-driveview") != nullptr);
 	for (const auto& tw : pr->all_tracked_wins) {
-		if (pin_matches_wm_class(qcmd, qname, qicon, tw.wm_class)) out.push_back(tw);
+		if (!pin_matches_wm_class(qcmd, qname, qicon, tw.wm_class)) continue;
+		if (tw.wm_class.find("thunar") != std::string::npos && want_dv != (tw.title.rfind("Computer", 0) == 0)) continue;
+		out.push_back(tw);
 	}
 	return out;
 }
@@ -1000,12 +1005,25 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 					add_w("Minimize", 1); add_w("Maximize / Restore", 2); add_w("Always on Top", 3);
 					if (g_panel && !t->wm_class.empty()) {
 						std::string spec;
-						for (const auto& ap : load_installed_apps()) {
-							if ((!ap.wm_class.empty() && norm_app_token(ap.wm_class) == norm_app_token(t->wm_class)) || to_lower(ap.exec).find(t->wm_class) != std::string::npos || to_lower(ap.icon).find(t->wm_class) != std::string::npos || to_lower(ap.name) == t->wm_class) {
-								spec = ap.name + ";" + ap.icon + ";" + ap.exec; break;
+						bool is_comp_win = false;
+						if (GdkDisplay* gd = gdk_display_get_default(); gd && GDK_IS_X11_DISPLAY(gd)) {
+							Display* dp = gdk_x11_display_get_xdisplay(gd);
+							Atom act; int fmt; unsigned long nn, af; unsigned char* dt = nullptr;
+							if (XGetWindowProperty(dp, t->w, XInternAtom(dp, "_TPP_LAUNCH_URI", False), 0, 64, False, AnyPropertyType, &act, &fmt, &nn, &af, &dt) == Success && dt) {
+								if (nn > 0 && std::strncmp(reinterpret_cast<char*>(dt), "computer:///", 12) == 0) is_comp_win = true;
+								XFree(dt);
 							}
 						}
-						if (spec.empty()) spec = t->wm_class + ";" + t->wm_class + ";" + t->wm_class;
+						if (t->wm_class.find("thunar") != std::string::npos) {
+							spec = is_comp_win ? "Computer;computer;thunarcpp -driveview" : "Thunar++;system-file-manager;thunarcpp";
+						} else {
+							for (const auto& ap : load_installed_apps()) {
+								if ((!ap.wm_class.empty() && norm_app_token(ap.wm_class) == norm_app_token(t->wm_class)) || to_lower(ap.exec).find(t->wm_class) != std::string::npos || to_lower(ap.icon).find(t->wm_class) != std::string::npos || to_lower(ap.name) == t->wm_class) {
+									spec = ap.name + ";" + ap.icon + ";" + ap.exec; break;
+								}
+							}
+							if (spec.empty()) spec = t->wm_class + ";" + t->wm_class + ";" + t->wm_class;
+						}
 						auto& qa = g_panel->cfg.quick_apps;
 						bool pinned = (std::find(qa.begin(), qa.end(), spec) != qa.end());
 						GtkWidget* pit = gtk_menu_item_new_with_label(pinned ? "Unpin from Panel" : "Pin to Panel");
@@ -2224,49 +2242,26 @@ static void update_battery_button(PanelRuntime* pr) {
 		std::string st;
 		if (std::getline(sf, st) && st.find("Charging") != std::string::npos) charging = true;
 	}
-	gtk_button_set_always_show_image(GTK_BUTTON(pr->bat_btn), TRUE);
-	if (cap < 0) {
-		if (g_strcmp0(static_cast<const char*>(g_object_get_data(G_OBJECT(pr->bat_btn), "last_ico")), "ac-adapter-symbolic") != 0) {
-			g_object_set_data(G_OBJECT(pr->bat_btn), "last_ico", const_cast<char*>("ac-adapter-symbolic"));
-			{ GtkWidget* img = gtk_image_new_from_icon_name("ac-adapter-symbolic", GTK_ICON_SIZE_MENU); gtk_image_set_pixel_size(GTK_IMAGE(img), std::clamp(pr->cfg.size - 14, 16, 40)); gtk_button_set_image(GTK_BUTTON(pr->bat_btn), img); }
-		}
-		gtk_button_set_label(GTK_BUTTON(pr->bat_btn), pr->cfg.show_battery_pct ? "AC" : "");
-		if (pr->cfg.show_battery_pct) {
-			int pt = std::clamp((pr->cfg.size - 12) * 55 / 100, 9, 22);
-			char mk[64]; std::snprintf(mk, sizeof(mk), "<span size='%dpt' weight='bold'>AC</span>", pt);
-			if (GtkWidget* lbl = gtk_bin_get_child(GTK_BIN(pr->bat_btn)); lbl && GTK_IS_CONTAINER(lbl)) {
-				GList* ch = gtk_container_get_children(GTK_CONTAINER(lbl));
-				for (GList* l = ch; l; l = l->next) if (GTK_IS_LABEL(l->data)) gtk_label_set_markup(GTK_LABEL(l->data), mk);
-				g_list_free(ch);
-			}
-		}
-		gtk_widget_set_tooltip_text(pr->bat_btn, "Power: AC / Desktop");
-		return;
+	GtkWidget* bimg = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(pr->bat_btn), "bat_img"));
+	GtkWidget* bled = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(pr->bat_btn), "bat_led"));
+	if (!bimg || !bled) return;
+	int isz = std::clamp(pr->cfg.size - 14, 16, 40);
+	const char* ico = (cap < 0) ? "ac-adapter-symbolic" : (charging ? "battery-full-charging-symbolic"
+		: (cap >= 80 ? "battery-full-symbolic" : (cap >= 40 ? "battery-good-symbolic" : (cap >= 15 ? "battery-low-symbolic" : "battery-caution-symbolic"))));
+	gtk_image_set_from_icon_name(GTK_IMAGE(bimg), ico, GTK_ICON_SIZE_MENU);
+	gtk_image_set_pixel_size(GTK_IMAGE(bimg), isz);
+	gtk_widget_set_visible(bled, pr->cfg.show_battery_pct);
+	if (pr->cfg.show_battery_pct) {
+		double dh = std::clamp((pr->cfg.size - 10) * 0.62, 13.0, 30.0);
+		double dw = std::max(7.0, static_cast<double>(static_cast<int>(dh * 0.54 + 0.5))), gap = std::max(2.5, dw * 0.28);
+		int digs = (cap < 0) ? 2 : (cap >= 100 ? 3 : (cap >= 10 ? 2 : 1));
+		int need_w = static_cast<int>(4.0 + digs * (dw + gap) + (cap < 0 ? 0.0 : dh * 0.52));
+		gtk_widget_set_size_request(bled, need_w, std::max(16, pr->cfg.size - 6));
+		g_object_set_data(G_OBJECT(bled), "bat_cap", GINT_TO_POINTER(cap));
+		gtk_widget_queue_draw(bled);
 	}
-	const char* ico = charging ? "battery-full-charging-symbolic"
-		: (cap >= 80 ? "battery-full-symbolic" : (cap >= 40 ? "battery-good-symbolic" : (cap >= 15 ? "battery-low-symbolic" : "battery-caution-symbolic")));
-	if (g_strcmp0(static_cast<const char*>(g_object_get_data(G_OBJECT(pr->bat_btn), "last_ico")), ico) != 0) {
-		g_object_set_data(G_OBJECT(pr->bat_btn), "last_ico", const_cast<char*>(ico));
-		{ GtkWidget* img = gtk_image_new_from_icon_name(ico, GTK_ICON_SIZE_MENU); gtk_image_set_pixel_size(GTK_IMAGE(img), std::clamp(pr->cfg.size - 14, 16, 40)); gtk_button_set_image(GTK_BUTTON(pr->bat_btn), img); }
-	}
-	int packed = (cap << 2) | (charging ? 2 : 0) | (pr->cfg.show_battery_pct ? 1 : 0);
-	int prev_packed = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(pr->bat_btn), "last_bat_state"));
-	if (packed != prev_packed) {
-		g_object_set_data(G_OBJECT(pr->bat_btn), "last_bat_state", GINT_TO_POINTER(packed));
-		std::string pct_s = std::to_string(cap) + "%";
-		gtk_button_set_label(GTK_BUTTON(pr->bat_btn), pr->cfg.show_battery_pct ? pct_s.c_str() : "");
-		if (pr->cfg.show_battery_pct) {
-			int pt = std::clamp((pr->cfg.size - 12) * 55 / 100, 9, 22);
-			char mk[64]; std::snprintf(mk, sizeof(mk), "<span size='%dpt' weight='bold'>%d%%</span>", pt, cap);
-			if (GtkWidget* lbl = gtk_bin_get_child(GTK_BIN(pr->bat_btn)); lbl && GTK_IS_CONTAINER(lbl)) {
-				GList* ch = gtk_container_get_children(GTK_CONTAINER(lbl));
-				for (GList* l = ch; l; l = l->next) if (GTK_IS_LABEL(l->data)) gtk_label_set_markup(GTK_LABEL(l->data), mk);
-				g_list_free(ch);
-			}
-		}
-		std::string tip = "Battery: " + pct_s + (charging ? " (Charging)" : "");
-		gtk_widget_set_tooltip_text(pr->bat_btn, tip.c_str());
-	}
+	std::string tip = (cap < 0) ? "Power: AC / Desktop" : ("Battery: " + std::to_string(cap) + "%" + (charging ? " (Charging)" : ""));
+	gtk_widget_set_tooltip_text(pr->bat_btn, tip.c_str());
 }
 
 static void configure_tray_socket(GtkWidget* sock, int tsz) {
@@ -2751,7 +2746,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 		gtk_style_context_add_class(wsc, "w11-panel");
 		if (!vert) gtk_box_pack_start(GTK_BOX(pr->box), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), TRUE, TRUE, 0);
 	} else gtk_style_context_remove_class(wsc, "w11-panel");
-	pr->last_clock_min = -1; pr->start_btn = nullptr; pr->start_pop = nullptr; pr->quick_box = nullptr; pr->task_box = nullptr; pr->tray_box = nullptr; pr->clock_lbl = nullptr; pr->vol_btn = nullptr; pr->bat_btn = nullptr; pr->net_btn = nullptr; pr->ws_box = nullptr; pr->sysmon_lbl = nullptr; pr->last_task_sig.clear();
+	pr->last_clock_min = -1; pr->start_btn = nullptr; pr->start_pop = nullptr; pr->quick_box = nullptr; pr->task_box = nullptr; pr->tray_box = nullptr; pr->clock_btn = nullptr; pr->clock_lbl = nullptr; pr->vol_btn = nullptr; pr->bat_btn = nullptr; pr->net_btn = nullptr; pr->ws_box = nullptr; pr->sysmon_lbl = nullptr; pr->last_task_sig.clear();
 
 	for (const auto& item : pr->cfg.plugins) {
 		if (!item.enabled) continue;
@@ -2870,7 +2865,16 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 						GtkWidget* m = gtk_menu_new(); g_object_ref_sink(m);
 						g_signal_connect(m, "deactivate", G_CALLBACK((+[](GtkMenuShell* ms, gpointer) { g_idle_add(+[](gpointer x)->gboolean{ g_object_unref(x); return G_SOURCE_REMOVE; }, ms); })), nullptr);
 						GtkWidget* oit = gtk_menu_item_new_with_label((std::string("Open New ") + (qn && *qn ? qn : "Window")).c_str());
-						g_signal_connect_data(oit, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) { std::string cmd = *static_cast<std::string*>(p); if (cmd == "thunar-cpp") { char self_exe[4096] = {0}; ssize_t len = readlink("/proc/self/exe", self_exe, sizeof(self_exe) - 1); if (len > 0) { self_exe[len] = '\0'; cmd = std::string("\"") + self_exe + "\""; } } spawn_detached_cmd(cmd); })), new std::string(qc ? qc : ""), [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
+						g_signal_connect_data(oit, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
+							std::string cmd = *static_cast<std::string*>(p);
+							if (cmd.find("thunarcpp") != std::string::npos || cmd.find("thunar-cpp") != std::string::npos) {
+								bool is_dv = (cmd.find("-driveview") != std::string::npos);
+								char self_exe[4096] = {0};
+								ssize_t len = readlink("/proc/self/exe", self_exe, sizeof(self_exe) - 1);
+								if (len > 0) { self_exe[len] = '\0'; cmd = std::string("\"") + self_exe + (is_dv ? "\" -driveview" : "\" -n"); }
+							}
+							spawn_detached_cmd(cmd);
+						})), new std::string(qc ? qc : ""), [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
 						gtk_menu_shell_append(GTK_MENU_SHELL(m), oit); gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
 						GtkWidget* uit = gtk_menu_item_new_with_label("Unpin from Panel");
 						g_signal_connect_data(uit, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) { std::string sp = *static_cast<std::string*>(p); if (!g_panel) return; auto& qa = g_panel->cfg.quick_apps; auto it = std::find(qa.begin(), qa.end(), sp); if (it != qa.end()) { qa.erase(it); g_panel->cfg.save(); close_active_panel_popup(); g_idle_add(+[](gpointer)->gboolean{ if(g_panel) rebuild_panel_widgets(g_panel); return G_SOURCE_REMOVE; }, nullptr); } })), new std::string(qs ? qs : ""), [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
@@ -2882,10 +2886,11 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					const char* c = static_cast<const char*>(g_object_get_data(G_OBJECT(btn), "qcmd"));
 					if (!c || !*c) return;
 					std::string cmd(c);
-					if (cmd == "thunar-cpp") {
+					if (cmd.find("thunarcpp") != std::string::npos || cmd.find("thunar-cpp") != std::string::npos) {
+						bool is_dv = (cmd.find("-driveview") != std::string::npos);
 						char self_exe[4096] = {0};
 						ssize_t len = readlink("/proc/self/exe", self_exe, sizeof(self_exe) - 1);
-						if (len > 0) { self_exe[len] = '\0'; cmd = std::string("\"") + self_exe + "\""; }
+						if (len > 0) { self_exe[len] = '\0'; cmd = std::string("\"") + self_exe + (is_dv ? "\" -driveview" : "\" -n"); }
 					}
 					spawn_detached_cmd(cmd);
 				};
@@ -3213,6 +3218,49 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 		} else if (item.id == "battery") {
 			pr->bat_btn = gtk_button_new();
 			gtk_button_set_relief(GTK_BUTTON(pr->bat_btn), GTK_RELIEF_NONE);
+			gtk_widget_set_valign(pr->bat_btn, GTK_ALIGN_CENTER);
+			GtkWidget* bhb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+			gtk_widget_set_valign(bhb, GTK_ALIGN_CENTER);
+			GtkWidget* bimg = gtk_image_new_from_icon_name("battery-full-symbolic", GTK_ICON_SIZE_MENU);
+			GtkWidget* bled = gtk_drawing_area_new();
+			gtk_widget_set_valign(bimg, GTK_ALIGN_CENTER);
+			gtk_widget_set_valign(bled, GTK_ALIGN_CENTER);
+			g_signal_connect(bled, "draw", G_CALLBACK((+[](GtkWidget* w, cairo_t* cr, gpointer dptr) -> gboolean {
+				auto* p = static_cast<PanelRuntime*>(dptr);
+				int cap = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "bat_cap"));
+				static const uint8_t segs[12] = {0x3F,0x06,0x5B,0x4F,0x66,0x6D,0x7D,0x07,0x7F,0x6F,0x77,0x39};
+				GdkRGBA fg{0.9, 0.95, 1.0, 1.0};
+				gtk_style_context_lookup_color(gtk_widget_get_style_context(w), "theme_fg_color", &fg);
+				int psz = p ? p->cfg.size : 34;
+				double dh = std::clamp((psz - 10) * 0.62, 13.0, 30.0);
+				double dw = std::max(7.0, static_cast<double>(static_cast<int>(dh * 0.54 + 0.5))), gap = std::max(2.5, dw * 0.28);
+				double oy = std::max(1.0, (gtk_widget_get_allocated_height(w) - dh) * 0.5);
+				auto draw_dig = [&](double x, int val) {
+					uint8_t m = segs[val]; double t = std::max(1.6, dh * 0.12), h2 = dh * 0.5;
+					double r[7][4] = {{x+t,oy,dw-2*t,t},{x+dw-t,oy+t,t,h2-1.5*t},{x+dw-t,oy+h2+0.5*t,t,h2-1.5*t},
+						{x+t,oy+dh-t,dw-2*t,t},{x,oy+h2+0.5*t,t,h2-1.5*t},{x,oy+t,t,h2-1.5*t},{x+t,oy+h2-0.5*t,dw-2*t,t}};
+					for (int k = 0; k < 7; ++k) {
+						cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, (m & (1 << k)) ? 0.95 : 0.12);
+						cairo_rectangle(cr, r[k][0], r[k][1], r[k][2], r[k][3]); cairo_fill(cr);
+					}
+				};
+				double x = 2.0;
+				if (cap < 0) { draw_dig(x, 10); x += dw + gap; draw_dig(x, 11); return FALSE; }
+				if (cap >= 100) { draw_dig(x, 1); x += dw + gap; draw_dig(x, 0); x += dw + gap; draw_dig(x, 0); x += dw + gap; }
+				else { if (cap >= 10) { draw_dig(x, cap / 10); x += dw + gap; } draw_dig(x, cap % 10); x += dw + gap; }
+				double pw = std::max(6.0, dh * 0.48), rad = std::max(1.3, dh * 0.08);
+				cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, 0.95);
+				cairo_arc(cr, x + rad, oy + rad + 1.0, rad, 0, 6.283);
+				cairo_arc(cr, x + pw - rad, oy + dh - rad - 1.0, rad, 0, 6.283); cairo_fill(cr);
+				cairo_set_line_width(cr, std::max(1.5, dh * 0.10));
+				cairo_move_to(cr, x + pw - 1.0, oy + 1.0); cairo_line_to(cr, x + 1.0, oy + dh - 1.0); cairo_stroke(cr);
+				return FALSE;
+			})), pr);
+			gtk_box_pack_start(GTK_BOX(bhb), bimg, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(bhb), bled, FALSE, FALSE, 0);
+			gtk_container_add(GTK_CONTAINER(pr->bat_btn), bhb);
+			g_object_set_data(G_OBJECT(pr->bat_btn), "bat_img", bimg);
+			g_object_set_data(G_OBJECT(pr->bat_btn), "bat_led", bled);
 			GtkWidget* pvb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 			gtk_container_set_border_width(GTK_CONTAINER(pvb), 10);
 			GtkWidget* br_hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -3347,6 +3395,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_box_pack_start(GTK_BOX(pr->box), sb, FALSE, FALSE, 0);
 		} else if (item.id == "clock") {
 			GtkWidget* cb = gtk_button_new();
+			pr->clock_btn = cb;
 			gtk_button_set_relief(GTK_BUTTON(cb), GTK_RELIEF_NONE);
 			gtk_style_context_add_class(gtk_widget_get_style_context(cb), "tpp-clock-btn");
 			GtkWidget* da = gtk_drawing_area_new();
@@ -3441,7 +3490,14 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 	if (pr->cfg.win11_style && !vert) {
 		gtk_box_pack_start(GTK_BOX(pr->box), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), TRUE, TRUE, 0);
 	}
+	if (pr->clock_btn) {
+		time_t nt = time(nullptr); struct tm tb{}; localtime_r(&nt, &tb);
+		char tip_buf[128];
+		std::strftime(tip_buf, sizeof(tip_buf), pr->cfg.clock_24h ? "%A, %d %B %Y  •  %H:%M" : "%A, %d %B %Y  •  %I:%M %p", &tb);
+		gtk_widget_set_tooltip_text(pr->clock_btn, tip_buf);
+	}
 	gtk_widget_show_all(pr->win);
+	refresh_window_buttons(pr, true);
 	apply_panel_geometry(pr);
 	if (preserved_tray) {
 		g_object_unref(preserved_tray);
@@ -3560,7 +3616,15 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode) {
 		auto* p = static_cast<PanelRuntime*>(d);
 		if (!p->win) return G_SOURCE_REMOVE;
 		time_t now_t = time(nullptr); struct tm cur_tm{}; localtime_r(&now_t, &cur_tm);
-		if (p->clock_lbl && cur_tm.tm_min != p->last_clock_min) { p->last_clock_min = cur_tm.tm_min; gtk_widget_queue_draw(p->clock_lbl); }
+		if (p->clock_lbl && cur_tm.tm_min != p->last_clock_min) {
+			p->last_clock_min = cur_tm.tm_min;
+			gtk_widget_queue_draw(p->clock_lbl);
+			if (p->clock_btn) {
+				char tip_buf[128];
+				std::strftime(tip_buf, sizeof(tip_buf), p->cfg.clock_24h ? "%A, %d %B %Y  •  %H:%M" : "%A, %d %B %Y  •  %I:%M %p", &cur_tm);
+				gtk_widget_set_tooltip_text(p->clock_btn, tip_buf);
+			}
+		}
 		static int slow_sync = 0;
 		if (++slow_sync >= 5) { slow_sync = 0; refresh_window_buttons(p); update_battery_button(p); }
 		update_network_button(p);

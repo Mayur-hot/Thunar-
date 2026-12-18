@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(thunar_cpp VERSION 1.0.20 LANGUAGES CXX)
+project(thunarcpp VERSION 1.0.21 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -26,7 +26,7 @@ pkg_check_modules(DEPS REQUIRED IMPORTED_TARGET thunarx-3 gtk+-3.0 gio-2.0 gmodu
 pkg_get_variable(THUNARX_EXTDIR thunarx-3 extensionsdir)
 
 file(GLOB SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
-set(TARGET_NAME "thunar_cpp")
+set(TARGET_NAME "thunarcpp")
 add_executable(${TARGET_NAME} ${SOURCES})
 
 target_compile_options(${TARGET_NAME} PRIVATE
@@ -60,7 +60,7 @@ configure_file(thunar-cpp.desktop.in ${CMAKE_CURRENT_BINARY_DIR}/thunar-cpp.desk
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/thunar-cpp.desktop DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/applications)
 
 set(CPACK_GENERATOR "DEB")
-set(CPACK_PACKAGE_NAME "thunar-cpp")
+set(CPACK_PACKAGE_NAME "thunarcpp")
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Fast C++17 / GTK3 File Manager & Desktop Icon Manager for XFCE4")
 set(CPACK_PACKAGE_CONTACT "Mayur-hot <https://github.com>")
@@ -76,8 +76,8 @@ set -e
 if [ \"$1\" = \"configure\" ] && [ -d /etc/xdg/openbox ]; then
     AUTOSTART=/etc/xdg/openbox/autostart
     touch \"$AUTOSTART\"
-    if ! grep -qF \"thunar-cpp -d\" \"$AUTOSTART\"; then
-        printf '\n# Start Thunar++ Desktop & Panel in Openbox\n(command -v thunar-cpp >/dev/null 2>&1 && thunar-cpp -d) &\n' >> \"$AUTOSTART\"
+    if ! grep -qF \"thunarcpp -d\" \"$AUTOSTART\"; then
+        printf '\n# Start Thunar++ Desktop & Panel in Openbox\n(command -v thunar-cpp >/dev/null 2>&1 && thunarcpp -d) &\n' >> \"$AUTOSTART\"
     fi
 fi
 exit 0
@@ -87,7 +87,7 @@ file(CHMOD "${CMAKE_CURRENT_BINARY_DIR}/postinst" PERMISSIONS OWNER_READ OWNER_W
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/prerm" "#!/bin/sh
 set -e
 if [ \"$1\" = \"remove\" ] && [ -f /etc/xdg/openbox/autostart ]; then
-    sed -i '/# Start Thunar++ Desktop & Panel in Openbox/d;/thunar-cpp -d/d' /etc/xdg/openbox/autostart
+    sed -i '/# Start Thunar++ Desktop & Panel in Openbox/d;/thunarcpp -d/d' /etc/xdg/openbox/autostart
 fi
 exit 0
 ")

@@ -108,19 +108,31 @@ inline void apply_display_res_and_dpi(const std::string& output_name, const std:
 			g_object_set(gs, "gtk-xft-dpi", xft_dpi, nullptr);
 		if (GdkScreen* scr = gdk_screen_get_default())
 			gdk_screen_set_resolution(scr, dpi);
+		fs::path ini = fs::path(g_get_user_config_dir()) / "gtk-3.0/settings.ini";
+		std::error_code ec; fs::create_directories(ini.parent_path(), ec);
+		std::vector<std::string> lns;
+		if (std::ifstream in{ini}) {
+			std::string ln;
+			while (std::getline(in, ln)) {
+				while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+				if (ln == "[Settings]" || ln.rfind("gtk-xft-dpi=", 0) == 0 || ln.empty()) continue;
+				lns.push_back(ln);
+			}
+		}
+		fs::path tmp = ini.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+		if (std::ofstream out{tmp}) {
+			out << "[Settings]\ngtk-xft-dpi=" << xft_dpi << "\n";
+			for (const auto& l : lns) out << l << "\n";
+			out.close(); fs::rename(tmp, ini, ec); if (ec) fs::remove(tmp, ec);
+		}
 		char dpi_buf[32];
 		std::snprintf(dpi_buf, sizeof(dpi_buf), "%.2f", dpi);
-		gchar* xr_argv[] = {
-			const_cast<gchar*>("xrandr"),
-			const_cast<gchar*>("--dpi"), dpi_buf,
-			nullptr
-		};
-		g_spawn_async(nullptr, xr_argv, nullptr,
-		              static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
-		              nullptr, nullptr, nullptr, nullptr);
-		std::string xf_cmd = std::string("xfconf-query -c xsettings -p /Xft/DPI -s ") + dpi_buf + " 2>/dev/null || true";
-		gchar* xf_argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(xf_cmd.c_str()), nullptr };
-		g_spawn_async(nullptr, xf_argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+		std::string dcmd = std::string("xrandr --dpi ") + dpi_buf + " 2>/dev/null; "
+		                 + "printf 'Xft.dpi: %s\n' " + dpi_buf + " | xrdb -merge 2>/dev/null; "
+		                 + "xfconf-query -c xsettings -p /Xft/DPI -s " + dpi_buf + " 2>/dev/null; "
+		                 + "pgrep -x openbox >/dev/null 2>&1 && openbox --reconfigure 2>/dev/null || true";
+		gchar* d_argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(dcmd.c_str()), nullptr };
+		g_spawn_async(nullptr, d_argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
 	}
 }
 
@@ -190,7 +202,7 @@ inline void confirm_resolution_change(
 
 	bool kept = (resp == GTK_RESPONSE_ACCEPT);
 	if (!kept && !prev_mode.empty()) {
-		apply_display_res_and_dpi(output_name, prev_mode, 0);
+		apply_display_res_and_dpi(output_name, prev_mode, query_current_dpi());
 	}
 	if (on_done) on_done(kept);
 }
@@ -233,6 +245,7 @@ inline AppearanceLists scan_system_appearance() {
 		std::sort(v.begin(), v.end(), [](const std::string& a, const std::string& b) { return g_ascii_strcasecmp(a.c_str(), b.c_str()) < 0; });
 	};
 	ci_sort(out.gtk_themes); ci_sort(out.icon_themes); ci_sort(out.cursor_themes);
+	out.cursor_themes.insert(out.cursor_themes.begin(), "Default");
 	return out;
 }
 
@@ -320,8 +333,25 @@ inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std:
 	if (GtkSettings* gs = gtk_settings_get_default()) {
 		if (!gtk_thm.empty()) g_object_set(gs, "gtk-theme-name", gtk_thm.c_str(), nullptr);
 		if (!ico_thm.empty()) g_object_set(gs, "gtk-icon-theme-name", ico_thm.c_str(), nullptr);
-		if (!cur_thm.empty()) g_object_set(gs, "gtk-cursor-theme-name", cur_thm.c_str(), nullptr);
+		if (!cur_thm.empty()) g_object_set(gs, "gtk-cursor-theme-name", (cur_thm == "Default" ? "" : cur_thm.c_str()), nullptr);
 		g_object_set(gs, "gtk-application-prefer-dark-theme", dark_pref ? TRUE : FALSE, nullptr);
+	}
+	if (!cur_thm.empty()) {
+		if (const char* hm = std::getenv("HOME")) {
+			std::error_code cec;
+			fs::path def_dir = fs::path(hm) / ".icons/default";
+			fs::path def_idx = def_dir / "index.theme";
+			if (cur_thm == "Default") {
+				fs::remove(def_idx, cec);
+			} else {
+				fs::create_directories(def_dir, cec);
+				fs::path tmp_idx = def_idx.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+				if (std::ofstream out{tmp_idx}) {
+					out << "[Icon Theme]\nName=Default\nComment=Default Cursor Theme\nInherits=" << cur_thm << "\n";
+					out.close(); fs::rename(tmp_idx, def_idx, cec); if (cec) fs::remove(tmp_idx, cec);
+				}
+			}
+		}
 	}
 	fs::path ini = fs::path(g_get_user_config_dir()) / "gtk-3.0/settings.ini";
 	std::error_code ec; fs::create_directories(ini.parent_path(), ec);
@@ -347,7 +377,11 @@ inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std:
 	gchar *qg = g_shell_quote(gtk_thm.c_str()), *qi = g_shell_quote(ico_thm.c_str()), *qc = g_shell_quote(cur_thm.c_str());
 	std::string xcmd = std::string("xfconf-query -c xsettings -p /Net/ThemeName -s ") + qg + " 2>/dev/null; "
 	                 + "xfconf-query -c xsettings -p /Net/IconThemeName -s " + qi + " 2>/dev/null; "
-	                 + "xfconf-query -c xsettings -p /Gtk/CursorThemeName -s " + qc + " 2>/dev/null || true";
+	                 + "xfconf-query -c xsettings -p /Gtk/CursorThemeName -s " + qc + " 2>/dev/null; "
+	                 + "gsettings set org.gnome.desktop.interface cursor-theme " + qc + " 2>/dev/null; "
+	                 + "printf 'Xcursor.theme: %s\n' " + qc + " | xrdb -merge 2>/dev/null; "
+	                 + "XCURSOR_THEME=" + std::string(qc) + " xsetroot -cursor_name left_ptr 2>/dev/null; "
+	                 + "pgrep -x openbox >/dev/null 2>&1 && openbox --reconfigure 2>/dev/null || true";
 	g_free(qg); g_free(qi); g_free(qc);
 	gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(xcmd.c_str()), nullptr };
 	g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
@@ -403,6 +437,28 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	add_icon_toggle("Trash", &app->desktop_show_trash);
 	add_icon_toggle("Mounted Volumes", &app->desktop_show_mounted);
 	add_icon_toggle("Unmounted Volumes", &app->desktop_show_unmounted);
+
+	gtk_box_pack_start(GTK_BOX(gen_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+	GtkWidget* ico_sz_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	gtk_box_pack_start(GTK_BOX(ico_sz_row), gtk_label_new("Desktop Icon Size:"), FALSE, FALSE, 0);
+	GtkWidget* isz_cb = gtk_combo_box_text_new();
+	const int isz_vals[] = {36, 48, 64, 80, 96};
+	const char* isz_lbls[] = {"Small (36px)", "Medium (48px - Default)", "Large (64px)", "Extra Large (80px)", "Huge (96px)", "Custom"};
+	for (const char* l : isz_lbls) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(isz_cb), l);
+	int active_isz = 5;
+	for (int i = 0; i < 5; ++i) if (app->config.icon_size == isz_vals[i]) { active_isz = i; break; }
+	gtk_combo_box_set_active(GTK_COMBO_BOX(isz_cb), active_isz);
+	g_signal_connect(isz_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		const int vals[] = {36, 48, 64, 80, 96};
+		int i = gtk_combo_box_get_active(cb);
+		if (i >= 0 && i < 5 && a->config.icon_size != vals[i]) {
+			a->config.icon_size = vals[i];
+			persist_desktop_prefs_and_refresh(a);
+		}
+	})), app);
+	gtk_box_pack_start(GTK_BOX(ico_sz_row), isz_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(gen_vbox), ico_sz_row, FALSE, FALSE, 0);
 
 
 
@@ -691,10 +747,12 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		std::vector<XrandrOutputInfo> outputs;
 		GtkWidget* out_cb;
 		GtkWidget* res_cb;
+		GtkWidget* scale_cb;
 		GtkWidget* dpi_spin;
+		bool syncing = false;
 		bool alive = true;
 	};
-	auto dctx = std::make_shared<DispCtx>(DispCtx{app, std::move(outputs), out_combo, res_combo, nullptr, true});
+	auto dctx = std::make_shared<DispCtx>(DispCtx{app, std::move(outputs), out_combo, res_combo, nullptr, nullptr, false, true});
 
 	g_signal_connect(out_combo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
 		auto* c = static_cast<DispCtx*>(d);
@@ -739,7 +797,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		bool res_changed = (!out_name.empty() && !new_mode.empty() && !prev_mode.empty() && new_mode != prev_mode);
 		bool dpi_changed = (std::abs(dpi_val - query_current_dpi()) > 0.05);
 		apply_display_res_and_dpi(res_changed ? out_name : "", res_changed ? new_mode : "", dpi_changed ? dpi_val : 0.0);
-		if (dpi_changed && c->app) {
+		if (c->app) {
 			c->app->desktop_dpi = dpi_val;
 			persist_desktop_prefs_and_refresh(c->app);
 		}
@@ -790,13 +848,51 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	}), dctx_def, [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<DispCtx>*>(d); }, static_cast<GConnectFlags>(0));
 	gtk_box_pack_start(GTK_BOX(dpi_box), dpi_spin, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(dpi_box), dpi_def_btn, FALSE, FALSE, 0);
-	gtk_grid_attach(GTK_GRID(disp_grid), gtk_label_new("Font / UI DPI (Default 96):"), 0, 2, 1, 1);
-	gtk_grid_attach(GTK_GRID(disp_grid), dpi_box, 1, 2, 1, 1);
-	gtk_grid_attach(GTK_GRID(disp_grid), apply_disp_btn, 1, 3, 1, 1);
+	GtkWidget* scale_cb = gtk_combo_box_text_new();
+	const double preset_dpis[] = {96.0, 120.0, 144.0, 168.0, 192.0};
+	const char* preset_lbls[] = {"100% (96 DPI)", "125% (120 DPI)", "150% (144 DPI)", "175% (168 DPI)", "200% (192 DPI)", "Custom"};
+	for (const char* pl : preset_lbls) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(scale_cb), pl);
+	dctx->scale_cb = scale_cb;
+	auto sync_scale_from_dpi = [](DispCtx* c, double v) {
+		if (!c || c->syncing || !GTK_IS_COMBO_BOX(c->scale_cb)) return;
+		c->syncing = true;
+		const double vals[] = {96.0, 120.0, 144.0, 168.0, 192.0};
+		int idx = 5;
+		for (int i = 0; i < 5; ++i) if (std::abs(v - vals[i]) < 0.1) { idx = i; break; }
+		gtk_combo_box_set_active(GTK_COMBO_BOX(c->scale_cb), idx);
+		c->syncing = false;
+	};
+	sync_scale_from_dpi(dctx.get(), gtk_spin_button_get_value(GTK_SPIN_BUTTON(dpi_spin)));
+	g_signal_connect(scale_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* c = static_cast<DispCtx*>(d);
+		if (!c || !c->alive || c->syncing) return;
+		const double vals[] = {96.0, 120.0, 144.0, 168.0, 192.0};
+		int i = gtk_combo_box_get_active(cb);
+		if (i >= 0 && i < 5) {
+			c->syncing = true;
+			gtk_spin_button_set_value(GTK_SPIN_BUTTON(c->dpi_spin), vals[i]);
+			c->syncing = false;
+		}
+	})), dctx.get());
+	g_signal_connect(dpi_spin, "value-changed", G_CALLBACK((+[](GtkSpinButton* sb, gpointer d) {
+		auto* c = static_cast<DispCtx*>(d);
+		if (!c || !c->alive || c->syncing || !GTK_IS_COMBO_BOX(c->scale_cb)) return;
+		c->syncing = true;
+		double v = gtk_spin_button_get_value(sb);
+		const double vals[] = {96.0, 120.0, 144.0, 168.0, 192.0};
+		int idx = 5;
+		for (int i = 0; i < 5; ++i) if (std::abs(v - vals[i]) < 0.1) { idx = i; break; }
+		gtk_combo_box_set_active(GTK_COMBO_BOX(c->scale_cb), idx);
+		c->syncing = false;
+	})), dctx.get());
+	(void)preset_dpis;
+	gtk_grid_attach(GTK_GRID(disp_grid), gtk_label_new("Scale Preset:"), 0, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(disp_grid), scale_cb, 1, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(disp_grid), gtk_label_new("Font / UI DPI (Default 96):"), 0, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(disp_grid), dpi_box, 1, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(disp_grid), apply_disp_btn, 1, 4, 1, 1);
 
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), bg_vbox, gtk_label_new("Backgrounds"));
-	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), disp_grid, gtk_label_new("Display"));
-	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), gen_vbox, gtk_label_new("General Settings"));
 
 	// Tab 4: Appearance (LXAppearance-style GTK3 Theme, Icon Theme & Cursor)
 	GtkWidget* app_grid = gtk_grid_new();
@@ -844,6 +940,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		gchar* ct = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(c->ccb));
 		bool dk = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->dk));
 		save_and_apply_gtk_appearance(gt ? gt : "", it ? it : "", ct ? ct : "", dk);
+		if (c->app && ct) c->app->desktop_cursor_theme = ct;
 		apply_wm_decoration_theme(gt ? gt : "", dk);
 		if (c->app && c->app->desktop_theme != "system") {
 			apply_win7_or_system_theme(c->app->desktop_theme, c->app->desktop_mode);
@@ -991,6 +1088,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		gtk_grid_attach(GTK_GRID(app_grid), fb_btn, 1, wm_row++, 1, 1);
 	}
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), app_grid, gtk_label_new("Appearance"));
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), gen_vbox, gtk_label_new("General Settings"));
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), disp_grid, gtk_label_new("Display"));
 
 	// Bottom Close button
 	GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);

@@ -73,6 +73,7 @@ struct AppState {
 	std::string desktop_wp_mode = "fit"; // "center", "stretch", "fit"
 	std::string desktop_align = "left";
 	std::string desktop_theme = "system";
+	std::string desktop_cursor_theme;
 	std::string desktop_dir;
 	std::string desktop_output;
 	std::string desktop_res_mode;
