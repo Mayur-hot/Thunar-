@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <pty.h>
 #include <atomic>
 #include <thread>
 #include <dirent.h>
@@ -1317,27 +1318,30 @@ static bool verify_linux_user_password(const std::string& pw) {
 	if (pw.empty()) return false;
 	const char* u = g_get_user_name();
 	if (!u || !*u) return false;
-	std::string bin = fs::exists("/sbin/unix_chkpwd") ? "/sbin/unix_chkpwd"
-	                : (fs::exists("/usr/sbin/unix_chkpwd") ? "/usr/sbin/unix_chkpwd" : "");
-	if (bin.empty()) return false;
-	int pfd[2];
-	if (pipe2(pfd, O_CLOEXEC) != 0) return false;
-	pid_t pid = fork();
-	if (pid < 0) { close(pfd[0]); close(pfd[1]); return false; }
+	int mfd = -1;
+	pid_t pid = forkpty(&mfd, nullptr, nullptr, nullptr);
+	if (pid < 0) return false;
 	if (pid == 0) {
-		dup2(pfd[0], STDIN_FILENO);
-		int dn = open("/dev/null", O_WRONLY);
-		if (dn >= 0) { dup2(dn, STDOUT_FILENO); dup2(dn, STDERR_FILENO); if (dn > 2) close(dn); }
-		close(pfd[0]); close(pfd[1]);
-		execl(bin.c_str(), bin.c_str(), u, "nullok", nullptr);
+		setenv("LC_ALL", "C", 1);
+		execl("/bin/su", "su", "-c", "true", u, nullptr);
 		_exit(127);
 	}
-	close(pfd[0]);
-	ssize_t w = write(pfd[1], pw.data(), pw.size());
+	usleep(120000);
+	std::string line = pw + "\n";
+	ssize_t w = write(mfd, line.data(), line.size());
 	(void)w;
-	close(pfd[1]);
 	int st = 0;
-	while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+	fcntl(mfd, F_SETFL, O_NONBLOCK);
+	char drain[256];
+	for (int i = 0; i < 40; ++i) {
+		while (read(mfd, drain, sizeof(drain)) > 0) {}
+		pid_t r = waitpid(pid, &st, WNOHANG);
+		if (r == pid) break;
+		usleep(50000);
+	}
+	explicit_bzero(line.data(), line.size());
+	if (waitpid(pid, &st, WNOHANG) != pid) { kill(pid, SIGKILL); waitpid(pid, &st, 0); }
+	close(mfd);
 	return WIFEXITED(st) && WEXITSTATUS(st) == 0;
 }
 
@@ -1383,12 +1387,38 @@ static void show_desktop_lock_screen() {
 		return FALSE;
 	})), nullptr);
 	GtkWidget* card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+	gtk_container_set_border_width(GTK_CONTAINER(card), 22);
+	gtk_widget_set_app_paintable(card, TRUE);
+	g_signal_connect(card, "draw", G_CALLBACK((+[](GtkWidget* w, cairo_t* cr, gpointer) -> gboolean {
+		double aw = gtk_widget_get_allocated_width(w), ah = gtk_widget_get_allocated_height(w), r = 16.0;
+		cairo_save(cr); cairo_new_sub_path(cr);
+		cairo_arc(cr, aw - r, r, r, -1.5708, 0.0); cairo_arc(cr, aw - r, ah - r, r, 0.0, 1.5708);
+		cairo_arc(cr, r, ah - r, r, 1.5708, 3.1416); cairo_arc(cr, r, r, r, 3.1416, 4.7124);
+		cairo_close_path(cr); cairo_set_source_rgba(cr, 0.07, 0.10, 0.16, 0.78); cairo_fill_preserve(cr);
+		cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.22); cairo_set_line_width(cr, 1.2); cairo_stroke(cr);
+		cairo_restore(cr); return FALSE;
+	})), nullptr);
 	gtk_widget_set_halign(card, GTK_ALIGN_CENTER);
 	gtk_widget_set_valign(card, GTK_ALIGN_CENTER);
 	gtk_widget_set_size_request(card, 320, -1);
 	GtkWidget* clk = gtk_label_new(nullptr);
-	GtkWidget* av = gtk_image_new_from_icon_name("avatar-default-symbolic", GTK_ICON_SIZE_DIALOG);
-	gtk_image_set_pixel_size(GTK_IMAGE(av), 64);
+	GtkWidget* av = gtk_drawing_area_new();
+	gtk_widget_set_size_request(av, 84, 84);
+	gtk_widget_set_halign(av, GTK_ALIGN_CENTER);
+	const char* hm_env = std::getenv("HOME");
+	std::string face_p = hm_env ? (std::string(hm_env) + "/.face") : "";
+	GdkPixbuf* face_pb = (!face_p.empty() && fs::exists(face_p)) ? gdk_pixbuf_new_from_file_at_scale(face_p.c_str(), 80, 80, FALSE, nullptr) : nullptr;
+	if (!face_pb) face_pb = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "avatar-default-symbolic", 52, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
+	g_object_set_data_full(G_OBJECT(av), "face_pb", face_pb, [](gpointer p){ if (p) g_object_unref(p); });
+	g_signal_connect(av, "draw", G_CALLBACK((+[](GtkWidget* w, cairo_t* cr, gpointer) -> gboolean {
+		GdkPixbuf* pb = static_cast<GdkPixbuf*>(g_object_get_data(G_OBJECT(w), "face_pb"));
+		cairo_save(cr); cairo_arc(cr, 42, 42, 38, 0, 6.2832);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.14); cairo_fill_preserve(cr); cairo_clip(cr);
+		if (pb) { gdk_cairo_set_source_pixbuf(cr, pb, 42 - gdk_pixbuf_get_width(pb)/2, 42 - gdk_pixbuf_get_height(pb)/2); cairo_paint(cr); }
+		cairo_restore(cr); cairo_arc(cr, 42, 42, 38, 0, 6.2832);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.45); cairo_set_line_width(cr, 1.8); cairo_stroke(cr);
+		return FALSE;
+	})), nullptr);
 	GtkWidget* ulbl = gtk_label_new(nullptr);
 	gchar* uesc = g_markup_escape_text(g_get_real_name(), -1);
 	gchar* umk = g_strdup_printf("<span size='x-large' weight='bold' foreground='#ffffff'>%s</span>", uesc);
@@ -1396,6 +1426,14 @@ static void show_desktop_lock_screen() {
 	GtkWidget* pw_ent = gtk_entry_new();
 	gtk_entry_set_visibility(GTK_ENTRY(pw_ent), FALSE);
 	gtk_entry_set_placeholder_text(GTK_ENTRY(pw_ent), "Enter Password to Unlock...");
+	gtk_entry_set_icon_from_icon_name(GTK_ENTRY(pw_ent), GTK_ENTRY_ICON_SECONDARY, "view-reveal-symbolic");
+	g_signal_connect(pw_ent, "icon-press", G_CALLBACK((+[](GtkEntry* e, GtkEntryIconPosition pos, GdkEvent*, gpointer) {
+		if (pos == GTK_ENTRY_ICON_SECONDARY) {
+			bool vis = !gtk_entry_get_visibility(e);
+			gtk_entry_set_visibility(e, vis);
+			gtk_entry_set_icon_from_icon_name(e, GTK_ENTRY_ICON_SECONDARY, vis ? "view-conceal-symbolic" : "view-reveal-symbolic");
+		}
+	})), nullptr);
 	GtkWidget* st_lbl = gtk_label_new("");
 	GtkWidget* brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	GtkWidget* unl_b = gtk_button_new_with_label("Unlock");
@@ -1419,6 +1457,13 @@ static void show_desktop_lock_screen() {
 		char buf[96]; std::strftime(buf, sizeof(buf), "<span size='xx-large' weight='bold' foreground='#ffffff'>%I:%M %p</span>\n<span foreground='#cbd5e1'>%A, %d %B %Y</span>", &tb);
 		gtk_label_set_markup(GTK_LABEL(c->clk), buf);
 		gtk_label_set_justify(GTK_LABEL(c->clk), GTK_JUSTIFY_CENTER);
+		if (!c->busy && GTK_IS_LABEL(c->st)) {
+			GdkKeymap* km = gdk_keymap_get_for_display(gdk_display_get_default());
+			bool caps = km && gdk_keymap_get_caps_lock_state(km);
+			const char* cur_t = gtk_label_get_text(GTK_LABEL(c->st));
+			if (caps && (!cur_t || !*cur_t)) gtk_label_set_markup(GTK_LABEL(c->st), "<span foreground='#fde047'>Caps Lock is ON</span>");
+			else if (!caps && cur_t && std::strstr(cur_t, "Caps Lock")) gtk_label_set_text(GTK_LABEL(c->st), "");
+		}
 		return G_SOURCE_CONTINUE;
 	};
 	upd_clk(lc);
@@ -1465,6 +1510,21 @@ static void show_desktop_lock_screen() {
 	gtk_widget_show_all(win);
 	gtk_window_present(GTK_WINDOW(win));
 	gtk_widget_grab_focus(pw_ent);
+	std::vector<GtkWidget*> shields;
+	for (int mi = 0; gd && mi < gdk_display_get_n_monitors(gd); ++mi) {
+		GdkMonitor* m2 = gdk_display_get_monitor(gd, mi);
+		if (!m2 || m2 == gdk_display_get_primary_monitor(gd)) continue;
+		GdkRectangle r2{}; gdk_monitor_get_geometry(m2, &r2);
+		GtkWidget* sw = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+		gtk_window_set_decorated(GTK_WINDOW(sw), FALSE); gtk_window_set_keep_above(GTK_WINDOW(sw), TRUE);
+		gtk_window_set_default_size(GTK_WINDOW(sw), r2.width, r2.height); gtk_window_move(GTK_WINDOW(sw), r2.x, r2.y);
+		gtk_widget_show_all(sw); shields.push_back(sw);
+	}
+	g_object_set_data_full(G_OBJECT(win), "shields", new std::vector<GtkWidget*>(std::move(shields)), [](gpointer p){
+		auto* v = static_cast<std::vector<GtkWidget*>*>(p);
+		for (GtkWidget* s : *v) if (GTK_IS_WIDGET(s)) gtk_widget_destroy(s);
+		delete v;
+	});
 	if (GdkWindow* gw = gtk_widget_get_window(win); gw && gd) {
 		if (GdkSeat* seat = gdk_display_get_default_seat(gd))
 			gdk_seat_grab(seat, gw, GDK_SEAT_CAPABILITY_ALL, TRUE, nullptr, nullptr, nullptr, nullptr);
