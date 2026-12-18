@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include <gtk/gtk.h>
+#include "app_state.hpp"
 #include "desktop_props.hpp"
 #include "desktop_panel.hpp"
 #include "archive_vfs.hpp"
@@ -346,6 +347,8 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		})), nullptr, "computer-symbolic");
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 		auto detect_sess = []() -> std::string {
+			static std::string cached_sess;
+			if (!cached_sess.empty()) return cached_sess;
 			const char* xdg = std::getenv("XDG_CURRENT_DESKTOP");
 			const char* dsk = std::getenv("DESKTOP_SESSION");
 			std::string env = to_lower(std::string(xdg ? xdg : "") + " " + (dsk ? dsk : ""));
@@ -371,13 +374,13 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 				}
 				closedir(dp);
 			}
-			if (env.find("xfce") != std::string::npos || procs.count("xfce4-session")) return "XFCE";
-			if (env.find("lxde") != std::string::npos || procs.count("lxsession")) return "LXDE";
-			if (env.find("openbox") != std::string::npos || procs.count("openbox")) return "Openbox";
-			if (env.find("fluxbox") != std::string::npos || procs.count("fluxbox")) return "Fluxbox";
-			if (env.find("mate") != std::string::npos || procs.count("mate-session")) return "MATE";
-			if (env.find("i3") != std::string::npos || procs.count("i3")) return "i3";
-			return "Session";
+			if (env.find("xfce") != std::string::npos || procs.count("xfce4-session")) return cached_sess = "XFCE";
+			if (env.find("lxde") != std::string::npos || procs.count("lxsession")) return cached_sess = "LXDE";
+			if (env.find("openbox") != std::string::npos || procs.count("openbox")) return cached_sess = "Openbox";
+			if (env.find("fluxbox") != std::string::npos || procs.count("fluxbox")) return cached_sess = "Fluxbox";
+			if (env.find("mate") != std::string::npos || procs.count("mate-session")) return cached_sess = "MATE";
+			if (env.find("i3") != std::string::npos || procs.count("i3")) return cached_sess = "i3";
+			return cached_sess = "Session";
 		};
 		std::string sess_name = detect_sess();
 		std::string lo_lbl = "Logout (" + sess_name + ")...";
@@ -698,6 +701,13 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			})), act, "package-x-generic-symbolic");
 		}
 
+		bool can_ren = true;
+		for (const auto& fp : filepaths) {
+			if (fp == "/" || fp == "trash:///" || fp == "computer:///" || fp.rfind("unmounted://", 0) == 0 || fp.rfind("archive://", 0) == 0) {
+				can_ren = false; break;
+			}
+		}
+		if (can_ren) {
 		std::string ren_lbl = multi ? ("Bulk Rename (" + std::to_string(filepaths.size()) + " items)...") : "Rename...";
 		add_menu_item(menu, ren_lbl.c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
@@ -707,6 +717,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 				app_open_bulk_rename(m->app, m->paths);
 			}
 		})), act, "document-edit-symbolic");
+		}
 
 		bool all_can_trash = true;
 		for (const auto& fp : filepaths) {

@@ -138,7 +138,7 @@ static void refresh_bulk_preview(BulkRenameCtx* ctx) {
 	}
 }
 
-static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::string>& paths, ThunarxHost* host) {
+static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::string>& paths, ThunarxHost* host, std::vector<std::pair<std::string, std::string>>* out_renamed = nullptr) {
 	if (paths.empty()) return false;
 
 	GtkWidget* dialog = gtk_dialog_new_with_buttons(
@@ -330,7 +330,7 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 			if (dst_st.type() == fs::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) {
 				ec.clear();
 				fs::rename(item.tmp, item.final_dst, ec);
-				if (!ec) did_rename = true;
+				if (!ec) { did_rename = true; if (out_renamed) out_renamed->emplace_back(item.orig.string(), item.final_dst.string()); }
 				else { ec.clear(); fs::rename(item.tmp, item.orig, ec); }
 			} else {
 				ec.clear();
@@ -343,6 +343,7 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 		g_signal_handlers_disconnect_by_data(ren, ctx);
 		GtkWidget* par = gtk_widget_get_parent(GTK_WIDGET(ren));
 		if (par) gtk_container_remove(GTK_CONTAINER(par), GTK_WIDGET(ren));
+		g_object_unref(ren);
 	}
 
 	gtk_widget_destroy(dialog);

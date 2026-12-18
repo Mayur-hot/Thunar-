@@ -1,6 +1,11 @@
-## Thunar++ `v1.0.21`
+## Thunar++ `v1.0.22`
 
-### ✨ What's New in `v1.0.21`
+### ✨ What's New in `v1.0.22`
+* **Built-In Root Authentication, Custom Quick Launch Icon Gallery & Opera Progress Bars (`desktop_panel.cpp`):** Native GTK3 password prompt for Start Menu `pkexec`/`gksudo`/`sudo` apps (with automatic `NOPASSWD` bypass, `xhost` X11 forwarding, and 15-minute RAM-only session caching), right-click **Edit Shortcut...** on pinned panel apps with a searchable **Icon Gallery...** and thumbnail file browser, `_NET_WM_PID` external app pinning, **Lock Screen** placed above **Log Out...**, and `0%`–`99%` Opera download progress bars.
+* **Openbox / Fluxbox Panel, Workspace Spinner & Cursor Theme Sync (`desktop_panel.cpp`, `desktop_props.hpp`, `desktop_grid.hpp`):** Live **Workspaces (1–8)** creation/deletion in **Panel Preferences**, Fluxbox/Openbox `USPosition` dock positioning, panel-inset desktop icon layout, low/high/low resolution wallpaper & OSD clamping, instant cursor theme switching (`Default` + custom themes), and system tray overlap fixes.
+* **File Manager, Drive View & Archive VFS Fixes (`main.cpp`, `bulk_rename.hpp`, `file_transfer.hpp`, `drive_view.hpp`, `archive_vfs.hpp`, `properties.cpp`):** Overwrite guard on single rename, Details View **Type** column sorting, multi-tab zoom sync, per-file conflict prompts on folder merge, all-filesystem Drive View (`ext4`/`exFAT`/`FAT32`/`Btrfs`/`XFS`/`NTFS`), and `.tar.xz`/`.tar.bz2`/`.tar.zst` + PAX `'x'` archive fixes.
+
+### ✨ Previously in `v1.0.21`
 * **System-Wide Openbox DPI, Scale Presets & Proportional Desktop Icon Scaling (`desktop_props.hpp`, `desktop_grid.hpp`, `main.cpp`):**
   * Persisted `gtk-xft-dpi` to `~/.config/gtk-3.0/settings.ini` and merged `Xft.dpi` into X11 `xrdb` + `xrandr --dpi` + `openbox --reconfigure` so terminals (`xfce4-terminal`) and all X11/GTK3 apps scale immediately in Openbox.
   * Added a **Scale Preset** dropdown (`100%` to `200%` + `Custom`) synced with the fractional DPI spinner, proportional DPI scaling for desktop icons and grid cells, a **Desktop Icon Size** selector (`36px`–`96px`) in **General Settings**, and `Ctrl+Wheel` zoom persistence in `desktop.ini`.
@@ -158,7 +163,7 @@
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-panel=<mode>` | Desktop panel mode (`auto`, `override`, or `off`) when running `-d` |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.0.21` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.0.22` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---

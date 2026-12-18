@@ -422,7 +422,7 @@ inline bool read_deb_entries(const std::string& arc_path, std::vector<ArchiveEnt
 
 inline bool read_ext_tar_entries(const std::string& arc_path, std::vector<ArchiveEntry>& out) {
 	std::vector<uint8_t> raw;
-	if (!spawn_argv_capture({"tar", "-tvf", arc_path, "--"}, raw)) return false;
+	if (!spawn_argv_capture({"tar", "-tv", "--file=" + arc_path}, raw)) return false;
 	std::string txt(reinterpret_cast<const char*>(raw.data()), raw.size());
 	size_t pos = 0;
 	while (pos <= txt.size()) {
@@ -568,7 +568,7 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 			return spawn_argv_capture({"/bin/sh", "-c", cmd}, out_bytes);
 		}
 		std::vector<uint8_t> mraw;
-		if (!spawn_argv_capture({"ar", "t", arc_path}, mraw)) { g_free(qa); g_free(qs1); g_free(qs2); return false; }
+		if (!spawn_argv_capture({"ar", "t", "--", arc_path}, mraw)) { g_free(qa); g_free(qs1); g_free(qs2); return false; }
 		std::string mtxt(reinterpret_cast<const char*>(mraw.data()), mraw.size()), member;
 		size_t p = 0;
 		while (p <= mtxt.size()) {
@@ -597,7 +597,7 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 		std::string pw = get_archive_password(arc_path); std::string pflag = "-p" + (pw.empty() ? "-" : pw);
 		if (has_cli("unrar") && spawn_argv_capture({"unrar", "p", "-inul", pflag, "--", arc_path, inner_target}, out_bytes)) return true;
 		if (has_cli("rar") && spawn_argv_capture({"rar", "p", "-inul", pflag, "--", arc_path, inner_target}, out_bytes)) return true;
-		if (has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", pflag, arc_path, inner_target}, out_bytes)) return true;
+		if (has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", pflag, "--", arc_path, inner_target}, out_bytes)) return true;
 		return false;
 	}
 	if (str_ends(low, ".zip")) {
@@ -651,6 +651,13 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 			std::string extra(blocks * 512, '\0');
 			if (gzread(gz, extra.data(), extra.size()) != int(extra.size())) break;
 			if (tf == 'L') pax_path = extra.substr(0, std::min<size_t>(sz, extra.size())).c_str();
+			else if (tf == 'x') {
+				size_t kp = extra.find(" path=");
+				if (kp != std::string::npos) {
+					size_t nl = extra.find('\n', kp + 6);
+					if (nl != std::string::npos) pax_path = extra.substr(kp + 6, nl - (kp + 6));
+				}
+			}
 			continue;
 		}
 		std::string name;

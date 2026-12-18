@@ -128,18 +128,23 @@ inline std::vector<DriveTileEntry> collect_win7_drives(GVolumeMonitor* shared_vm
 		if (mpath == "/") { if (mnt) g_object_unref(mnt); continue; }
 
 		std::string fst = !dev.empty() ? get_dev_fstype_fast(dev, fstypes) : "";
-		bool is_ntfs = (fst == "ntfs" || fst == "ntfs3" || fst == "fuseblk");
-		if (!is_ntfs) { if (mnt) g_object_unref(mnt); continue; }
+		bool is_real_fs = (!fst.empty() && fst != "swap" && fst != "squashfs" && fst != "iso9660" &&
+		                   dev.rfind("/dev/loop", 0) != 0 && dev.rfind("/dev/zram", 0) != 0);
+		if (!is_real_fs) { if (mnt) g_object_unref(mnt); continue; }
 
 		char* vn = g_volume_get_name(vol);
 		std::string base_lbl = (vn && *vn) ? vn : "Local Disk";
 		g_free(vn);
 
+		std::string disp_fs = (fst == "ntfs" || fst == "ntfs3" || fst == "fuseblk") ? "NTFS"
+		                    : (fst == "vfat" ? "FAT32" : fst);
+		if (disp_fs == fst) for (char& c : disp_fs) c = static_cast<char>(g_ascii_toupper(c));
+
 		DriveTileEntry d;
 		d.display_name = base_lbl;
 		d.mount_path = mpath;
 		d.device_path = dev;
-		d.fs_type = "NTFS";
+		d.fs_type = disp_fs;
 		d.is_mounted = !mpath.empty();
 		GDrive* drv = g_volume_get_drive(vol);
 		d.is_removable = drv ? g_drive_is_removable(drv) : false;
@@ -286,7 +291,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 	gtk_container_set_border_width(GTK_CONTAINER(outer), 18);
 
 	GtkWidget* hdr = gtk_label_new(nullptr);
-	gtk_label_set_markup(GTK_LABEL(hdr), "<span size='large' weight='bold'>Hard Disk Drives &amp; NTFS Partitions</span>");
+	gtk_label_set_markup(GTK_LABEL(hdr), "<span size='large' weight='bold'>Hard Disk Drives &amp; Devices</span>");
 	gtk_widget_set_halign(hdr, GTK_ALIGN_START);
 	gtk_box_pack_start(GTK_BOX(outer), hdr, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(outer), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
@@ -384,7 +389,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 			gtk_widget_set_opacity(sub, 0.80);
 			gtk_box_pack_start(GTK_BOX(vbox), sub, FALSE, FALSE, 0);
 		} else {
-			GtkWidget* sub = gtk_label_new("NTFS Partition • Double-click to mount");
+			GtkWidget* sub = gtk_label_new((d.fs_type + " Partition • Double-click to mount").c_str());
 			gtk_widget_set_halign(sub, GTK_ALIGN_START);
 			gtk_widget_set_opacity(sub, 0.70);
 			gtk_box_pack_start(GTK_BOX(vbox), sub, FALSE, FALSE, 0);

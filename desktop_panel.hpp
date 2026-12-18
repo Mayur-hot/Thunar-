@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "app_state.hpp"
+struct AppState;
 
 struct PanelPluginItem {
 	std::string id;      // "whisker", "show_desktop", "window_buttons", "separator", "systray", "volume", "battery", "clock"
@@ -35,5 +36,6 @@ struct DesktopPanelConfig {
 bool is_external_panel_running();
 void init_desktop_panel(AppState* app, const std::string& cli_panel_mode = "");
 void destroy_desktop_panel();
+void get_desktop_panel_insets(int* top, int* bottom, int* left, int* right);
 void show_panel_preferences_dialog(AppState* app);
 void show_desktop_logout_dialog(GtkWindow* parent);

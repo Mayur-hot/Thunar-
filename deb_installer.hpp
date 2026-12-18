@@ -123,7 +123,8 @@ inline void show_deb_install_dialog(GtkWindow* parent, const std::string& deb_pa
 			return G_SOURCE_CONTINUE;
 		}, c.get());
 
-		const gchar* argv[] = {"pkexec", "apt-get", "install", "-y", "--allow-downgrades", c->deb.c_str(), nullptr};
+		std::string deb_arg = (!c->deb.empty() && c->deb[0] == '/') ? c->deb : ("./" + c->deb);
+		const gchar* argv[] = {"pkexec", "apt-get", "install", "-y", "--allow-downgrades", "--", deb_arg.c_str(), nullptr};
 		GError* err = nullptr;
 		GSubprocess* sp = g_subprocess_newv(argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE), &err);
 		if (!sp) {

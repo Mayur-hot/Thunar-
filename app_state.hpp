@@ -36,7 +36,8 @@ enum class SortField {
 	NAME,
 	SIZE,
 	MODIFIED,
-	CREATED
+	CREATED,
+	TYPE
 };
 
 struct TabContext;
@@ -70,7 +71,7 @@ struct AppState {
 	bool desktop_manual_sort = false;
 	GVolumeMonitor* volume_monitor = nullptr;
 	std::string desktop_wallpaper;
-	std::string desktop_wp_mode = "fit"; // "center", "stretch", "fit"
+	std::string desktop_wp_mode = "fit";
 	std::string desktop_align = "left";
 	std::string desktop_theme = "system";
 	std::string desktop_cursor_theme;
@@ -95,7 +96,6 @@ struct AppState {
 	GtkWidget* preview_revealer = nullptr;
 	GtkWidget* preview_btn = nullptr;
 	std::string current_preview_path;
-	guint preview_resize_timer = 0;
 	GtkWidget* pane_radio_places = nullptr;
 	GtkWidget* pane_radio_tree = nullptr;
 	GtkWidget* pane_radio_hidden = nullptr;
@@ -181,7 +181,6 @@ struct AppState {
 		GtkListStore* store = nullptr;
 	};
 	std::list<DirCacheEntry> dir_cache;
-
 };
 
 struct RubberBandState {
@@ -221,23 +220,11 @@ struct TabContext {
 	std::unordered_map<std::string, double> last_scroll_by_path;
 	uint64_t id = 0;
 	bool pinned = false;
-	std::string group_color; // "blue", "green", "orange", "purple", "red", or ""
+	std::string group_color;
 	std::vector<std::pair<std::vector<std::string>, std::vector<std::string>>> span_history;
 	RubberBandState rb;
 };
 
-struct MenuActionData {
-	AppState* app;
-	std::vector<std::string> paths;
-};
-
-struct CrumbData {
-	AppState* app;
-	std::string path;
-};
-
-struct TabHeaderData {
-	AppState* app;
-	GtkWidget* page_widget;
-};
-
+struct MenuActionData { AppState* app; std::vector<std::string> paths; };
+struct CrumbData { AppState* app; std::string path; };
+struct TabHeaderData { AppState* app; GtkWidget* page_widget; };

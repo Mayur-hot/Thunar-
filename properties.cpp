@@ -109,10 +109,21 @@ static bool query_clean_statvfs(const std::string& path, struct statvfs& vfs) {
 	return (real_tot > 0 && real_tot < (64ULL << 40));
 }
 
+struct DevInoKey {
+	uint64_t dev;
+	uint64_t ino;
+	bool operator==(const DevInoKey& o) const { return dev == o.dev && ino == o.ino; }
+};
+struct DevInoKeyHash {
+	size_t operator()(const DevInoKey& k) const {
+		return std::hash<uint64_t>{}(k.dev) ^ (std::hash<uint64_t>{}(k.ino) * 11400714819323198485ULL);
+	}
+};
+
 static void fast_scan_dir_posix(const std::string& root, std::atomic<bool>& cancel,
                                 std::atomic<uintmax_t>& bytes, std::atomic<uintmax_t>* items) {
-	std::unordered_set<uint64_t> seen;
-	std::unordered_set<uint64_t> seen_dirs;
+	std::unordered_set<DevInoKey, DevInoKeyHash> seen;
+	std::unordered_set<DevInoKey, DevInoKeyHash> seen_dirs;
 	std::vector<std::string> stack{root};
 	while (!stack.empty() && !cancel.load()) {
 		std::string cur = std::move(stack.back());
@@ -135,11 +146,11 @@ static void fast_scan_dir_posix(const std::string& root, std::atomic<bool>& canc
 			if (items) items->fetch_add(1);
 			uint64_t dev_id = (static_cast<uint64_t>(stx.stx_dev_major) << 32) | static_cast<uint64_t>(stx.stx_dev_minor);
 			if (S_ISDIR(stx.stx_mode)) {
-				uint64_t dkey = dev_id ^ static_cast<uint64_t>(stx.stx_ino);
+				DevInoKey dkey{dev_id, static_cast<uint64_t>(stx.stx_ino)};
 				if (seen_dirs.insert(dkey).second)
 					stack.push_back(cur == "/" ? (std::string("/") + nm) : (cur + "/" + nm));
 			} else if (S_ISREG(stx.stx_mode)) {
-				uint64_t key = dev_id ^ static_cast<uint64_t>(stx.stx_ino);
+				DevInoKey key{dev_id, static_cast<uint64_t>(stx.stx_ino)};
 				if (stx.stx_nlink <= 1 || seen.insert(key).second) bytes.fetch_add(static_cast<uintmax_t>(stx.stx_size));
 			}
 		}

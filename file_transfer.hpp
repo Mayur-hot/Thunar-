@@ -209,11 +209,11 @@ private:
 	double last_dbus_prog_ = -1.0;
 
 	void emit_unity_progress(double frac, bool visible) {
+		std::lock_guard<std::mutex> dlk(dbus_mtx_);
 		if (!visible && last_dbus_prog_ < 0.0) return;
 		double cl = std::clamp(frac, 0.0, 1.0);
 		if (visible && std::abs(cl - last_dbus_prog_) < 0.01) return;
 		last_dbus_prog_ = visible ? cl : -1.0;
-		std::lock_guard<std::mutex> dlk(dbus_mtx_);
 		if (!dbus_conn_) {
 			static std::atomic<bool> bus_init{false};
 			if (!bus_init.exchange(true)) {
@@ -729,8 +729,6 @@ private:
 					}
 				}
 
-				bool existed_before = (!ec && dst_st.type() != fs::file_type::not_found);
-				bool merge_overwrite_children = (root_resolved && existed_before);
 				if (st.type() == fs::file_type::directory) {
 					items.push_back({src, root_dst, 0, true, root_resolved});
 					auto opts = fs::directory_options::skip_permission_denied;
@@ -745,7 +743,7 @@ private:
 						bool is_reg = (!ec && sub_st.type() == fs::file_type::regular);
 						uintmax_t fsz = is_reg ? it->file_size(ec) : 0;
 						if (ec) { fsz = 0; ec.clear(); }
-						items.push_back({it->path(), dst_p, fsz, is_d, merge_overwrite_children});
+						items.push_back({it->path(), dst_p, fsz, is_d, false});
 						total_b += fsz;
 					}
 				} else {
@@ -788,6 +786,8 @@ private:
 
 				if (item.is_dir) {
 					fs::create_directories(item.dst, ec);
+					std::lock_guard<std::mutex> lk(mtx_);
+					snap_.done_files = i + 1;
 					continue;
 				}
 
@@ -893,13 +893,14 @@ private:
 					}
 					auto chunk_t0 = std::chrono::steady_clock::now();
 					ssize_t got = read(in_fd, buffer.data(), max_read);
-					if (got < 0) { read_err = true; break; }
+					if (got < 0) { if (errno == EINTR) continue; read_err = true; break; }
 					if (got == 0) break;
 					if (got > 0) {
 						ssize_t off = 0;
 						while (off < got) {
 							ssize_t w = write(out_fd, buffer.data() + off, static_cast<size_t>(got - off));
-							if (w <= 0) { file_aborted = true; break; }
+							if (w < 0) { if (errno == EINTR) continue; file_aborted = true; break; }
+							if (w == 0) { file_aborted = true; break; }
 							off += w;
 						}
 						if (file_aborted) break;

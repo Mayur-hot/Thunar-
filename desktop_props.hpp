@@ -21,6 +21,7 @@
 
 namespace fs = std::filesystem;
 
+struct AppState;
 void set_desktop_wallpaper_live(AppState* app, const std::string& img_path);
 void set_desktop_wallpaper_mode_live(AppState* app, const std::string& mode);
 void load_desktop_prefs(AppState* app);
@@ -128,7 +129,7 @@ inline void apply_display_res_and_dpi(const std::string& output_name, const std:
 		char dpi_buf[32];
 		std::snprintf(dpi_buf, sizeof(dpi_buf), "%.2f", dpi);
 		std::string dcmd = std::string("xrandr --dpi ") + dpi_buf + " 2>/dev/null; "
-		                 + "printf 'Xft.dpi: %s\n' " + dpi_buf + " | xrdb -merge 2>/dev/null; "
+		                 + "printf 'Xft.dpi: %s\\n' " + dpi_buf + " | xrdb -merge 2>/dev/null; "
 		                 + "xfconf-query -c xsettings -p /Xft/DPI -s " + dpi_buf + " 2>/dev/null; "
 		                 + "pgrep -x openbox >/dev/null 2>&1 && openbox --reconfigure 2>/dev/null || true";
 		gchar* d_argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(dcmd.c_str()), nullptr };
@@ -214,6 +215,9 @@ struct AppearanceLists {
 };
 
 inline AppearanceLists scan_system_appearance() {
+	static bool cached = false;
+	static AppearanceLists cached_out;
+	if (cached) return cached_out;
 	AppearanceLists out;
 	std::unordered_set<std::string> seen_g, seen_i, seen_c;
 	const char* hm = std::getenv("HOME");
@@ -246,7 +250,9 @@ inline AppearanceLists scan_system_appearance() {
 	};
 	ci_sort(out.gtk_themes); ci_sort(out.icon_themes); ci_sort(out.cursor_themes);
 	out.cursor_themes.insert(out.cursor_themes.begin(), "Default");
-	return out;
+	cached_out = out;
+	cached = true;
+	return cached_out;
 }
 
 inline bool theme_has_wm_decor(const std::string& name, const char* subdir) {
@@ -336,19 +342,25 @@ inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std:
 		if (!cur_thm.empty()) g_object_set(gs, "gtk-cursor-theme-name", (cur_thm == "Default" ? "" : cur_thm.c_str()), nullptr);
 		g_object_set(gs, "gtk-application-prefer-dark-theme", dark_pref ? TRUE : FALSE, nullptr);
 	}
+	std::string eff_cur = (cur_thm == "Default") ? "Adwaita" : cur_thm;
 	if (!cur_thm.empty()) {
 		if (const char* hm = std::getenv("HOME")) {
 			std::error_code cec;
 			fs::path def_dir = fs::path(hm) / ".icons/default";
 			fs::path def_idx = def_dir / "index.theme";
+			fs::path loc_dir = fs::path(hm) / ".local/share/icons/default";
 			if (cur_thm == "Default") {
 				fs::remove(def_idx, cec);
+				fs::remove(loc_dir / "index.theme", cec);
 			} else {
-				fs::create_directories(def_dir, cec);
-				fs::path tmp_idx = def_idx.string() + ".tmp." + std::to_string(g_get_monotonic_time());
-				if (std::ofstream out{tmp_idx}) {
-					out << "[Icon Theme]\nName=Default\nComment=Default Cursor Theme\nInherits=" << cur_thm << "\n";
-					out.close(); fs::rename(tmp_idx, def_idx, cec); if (cec) fs::remove(tmp_idx, cec);
+				for (const auto& d : {def_dir, loc_dir}) {
+					fs::create_directories(d, cec);
+					fs::path idx = d / "index.theme";
+					fs::path tmp_idx = idx.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+					if (std::ofstream out{tmp_idx}) {
+						out << "[Icon Theme]\nName=Default\nComment=Default Cursor Theme\nInherits=" << cur_thm << "\n";
+						out.close(); fs::rename(tmp_idx, idx, cec); if (cec) fs::remove(tmp_idx, cec);
+					}
 				}
 			}
 		}
@@ -374,14 +386,14 @@ inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std:
 		for (const auto& l : lines) out << l << "\n";
 		out.close(); fs::rename(tmp, ini, ec); if (ec) fs::remove(tmp, ec);
 	}
-	gchar *qg = g_shell_quote(gtk_thm.c_str()), *qi = g_shell_quote(ico_thm.c_str()), *qc = g_shell_quote(cur_thm.c_str());
+	gchar *qg = g_shell_quote(gtk_thm.c_str()), *qi = g_shell_quote(ico_thm.c_str()), *qc = g_shell_quote(eff_cur.c_str());
 	std::string xcmd = std::string("xfconf-query -c xsettings -p /Net/ThemeName -s ") + qg + " 2>/dev/null; "
 	                 + "xfconf-query -c xsettings -p /Net/IconThemeName -s " + qi + " 2>/dev/null; "
 	                 + "xfconf-query -c xsettings -p /Gtk/CursorThemeName -s " + qc + " 2>/dev/null; "
 	                 + "gsettings set org.gnome.desktop.interface cursor-theme " + qc + " 2>/dev/null; "
-	                 + "printf 'Xcursor.theme: %s\n' " + qc + " | xrdb -merge 2>/dev/null; "
+	                 + "printf 'Xcursor.theme: %s\\n' " + qc + " | xrdb -merge 2>/dev/null; "
 	                 + "XCURSOR_THEME=" + std::string(qc) + " xsetroot -cursor_name left_ptr 2>/dev/null; "
-	                 + "pgrep -x openbox >/dev/null 2>&1 && openbox --reconfigure 2>/dev/null || true";
+	                 + "pgrep -x openbox >/dev/null 2>&1 && openbox --restart 2>/dev/null || true";
 	g_free(qg); g_free(qi); g_free(qc);
 	gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(xcmd.c_str()), nullptr };
 	g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
@@ -849,7 +861,6 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_box_pack_start(GTK_BOX(dpi_box), dpi_spin, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(dpi_box), dpi_def_btn, FALSE, FALSE, 0);
 	GtkWidget* scale_cb = gtk_combo_box_text_new();
-	const double preset_dpis[] = {96.0, 120.0, 144.0, 168.0, 192.0};
 	const char* preset_lbls[] = {"100% (96 DPI)", "125% (120 DPI)", "150% (144 DPI)", "175% (168 DPI)", "200% (192 DPI)", "Custom"};
 	for (const char* pl : preset_lbls) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(scale_cb), pl);
 	dctx->scale_cb = scale_cb;
@@ -885,7 +896,6 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		gtk_combo_box_set_active(GTK_COMBO_BOX(c->scale_cb), idx);
 		c->syncing = false;
 	})), dctx.get());
-	(void)preset_dpis;
 	gtk_grid_attach(GTK_GRID(disp_grid), gtk_label_new("Scale Preset:"), 0, 2, 1, 1);
 	gtk_grid_attach(GTK_GRID(disp_grid), scale_cb, 1, 2, 1, 1);
 	gtk_grid_attach(GTK_GRID(disp_grid), gtk_label_new("Font / UI DPI (Default 96):"), 0, 3, 1, 1);
@@ -994,7 +1004,9 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_grid_attach(GTK_GRID(app_grid), gtk_label_new("Mouse Cursor Theme:"), 0, 4, 1, 1);
 	gtk_grid_attach(GTK_GRID(app_grid), cur_cb, 1, 4, 1, 1);
 	gtk_grid_attach(GTK_GRID(app_grid), dark_chk, 1, 5, 1, 1);
-	bool is_xfce = false, is_openbox = false, is_fluxbox = false;
+	static bool wm_probed = false, is_xfce = false, is_openbox = false, is_fluxbox = false;
+	if (!wm_probed) {
+	wm_probed = true;
 	if (DIR* dp = opendir("/proc")) {
 		int dfd = dirfd(dp);
 		struct dirent* de = nullptr;
@@ -1017,6 +1029,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			}
 		}
 		closedir(dp);
+	}
 	}
 	int wm_row = 6;
 	if (is_xfce) {

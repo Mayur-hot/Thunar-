@@ -13,6 +13,7 @@
 #include <thread>
 #include <memory>
 #include "app_state.hpp"
+void get_desktop_panel_insets(int* top, int* bottom, int* left, int* right);
 
 namespace fs = std::filesystem;
 
@@ -61,6 +62,7 @@ struct Win7DesktopGrid {
 
 	bool rb_active = false;
 	bool reloading = false;
+	uint64_t reload_gen = 0;
 	double rb_x0 = 0, rb_y0 = 0, rb_x1 = 0, rb_y1 = 0;
 
 	static fs::path grid_ini_path() {
@@ -152,32 +154,39 @@ struct Win7DesktopGrid {
 		int ico = std::clamp(static_cast<int>(base_ico * sc + 0.5), 24, 256);
 		cell_w = std::max(static_cast<int>(88 * sc), ico + static_cast<int>(54 * sc + 0.5));
 		cell_h = std::max(static_cast<int>(114 * sc), ico + static_cast<int>(84 * sc + 0.5));
+		int pt = 0, pb = 0, pl = 0, pr = 0;
+		get_desktop_panel_insets(&pt, &pb, &pl, &pr);
 		int h = (scroll ? gtk_widget_get_allocated_height(scroll) : 0);
 		if (h <= 100 && app && app->window) h = gtk_widget_get_allocated_height(app->window);
 		if (h <= 100) {
 			GdkDisplay* disp = gdk_display_get_default();
 			GdkMonitor* mon = disp ? gdk_display_get_primary_monitor(disp) : nullptr;
 			if (!mon && disp && gdk_display_get_n_monitors(disp) > 0) mon = gdk_display_get_monitor(disp, 0);
-			GdkRectangle wa{0, 0, 1024, 768};
-			if (mon) gdk_monitor_get_workarea(mon, &wa);
-			h = wa.height;
+			GdkRectangle mg{0, 0, 1024, 768};
+			if (mon) gdk_monitor_get_geometry(mon, &mg);
+			h = mg.height;
 		}
-		max_rows = std::max(1, (h - pad_y - 18) / cell_h);
+		int usable_h = std::max(cell_h, h - pt - pb);
+		max_rows = std::max(1, (usable_h - pad_y * 2) / cell_h);
 	}
 
 	std::pair<int, int> cell_to_pixel(int col, int row) const {
+		int pt = 0, pb = 0, pl = 0, pr = 0;
+		get_desktop_panel_insets(&pt, &pb, &pl, &pr);
 		int avail_w = (scroll ? gtk_widget_get_allocated_width(scroll) : 0);
 		if (avail_w <= 100 && app && app->window) avail_w = gtk_widget_get_allocated_width(app->window);
 		if (avail_w <= 100) avail_w = 1024;
+		int x0 = pad_x + pl, y0 = pad_y + pt;
+		int usable_w = std::max(cell_w, avail_w - pl - pr);
 		if (app && app->desktop_align == "right") {
-			return {std::max(pad_x, avail_w - pad_x - (col + 1) * cell_w), pad_y + row * cell_h};
+			return {std::max(x0, avail_w - pr - pad_x - (col + 1) * cell_w), y0 + row * cell_h};
 		}
 		if (app && app->desktop_align == "top") {
-			int max_cols = std::max(1, (avail_w - pad_x * 2) / cell_w);
+			int max_cols = std::max(1, (usable_w - pad_x * 2) / cell_w);
 			int idx = col * max_rows + row;
-			return {pad_x + (idx % max_cols) * cell_w, pad_y + (idx / max_cols) * cell_h};
+			return {x0 + (idx % max_cols) * cell_w, y0 + (idx / max_cols) * cell_h};
 		}
-		return {pad_x + col * cell_w, pad_y + row * cell_h};
+		return {x0 + col * cell_w, y0 + row * cell_h};
 	}
 
 	int compute_max_cols() const {
@@ -415,6 +424,7 @@ inline void win7_desk_trash_with_confirm(AppState* app, const std::vector<std::s
 inline void Win7DesktopGrid::reload() {
 	if (!app || !fixed || reloading) return;
 	reloading = true;
+	uint64_t cur_gen = ++reload_gen;
 	drop_active = false;
 	drop_into_folder = false;
 	clear_items();
@@ -513,7 +523,7 @@ inline void Win7DesktopGrid::reload() {
 			bool is_lnk = S_ISLNK(lst.st_mode);
 			bool is_d = S_ISDIR(lst.st_mode);
 			if (is_lnk) { struct stat st{}; if (stat(de.path().c_str(), &st) == 0) is_d = S_ISDIR(st.st_mode); }
-			dentries.push_back({de.path(), std::move(fn), is_d, is_lnk});
+			dentries.push_back(DeskRawEntry{de.path(), std::move(fn), is_d, is_lnk});
 		}
 		std::sort(dentries.begin(), dentries.end(), [](const DeskRawEntry& a, const DeskRawEntry& b) {
 			if (a.is_dir != b.is_dir) return a.is_dir > b.is_dir;
@@ -542,18 +552,18 @@ inline void Win7DesktopGrid::reload() {
 						std::error_code sz_ec;
 						auto fsz = fs::file_size(de.path, sz_ec);
 						if (!sz_ec && fsz <= (8ULL << 20)) {
-							struct DeskThumbJob { std::string path; int sz; GdkPixbuf* pb = nullptr; };
-							auto* job = new DeskThumbJob{fp, ico_sz, nullptr};
+							struct DeskThumbJob { std::string path; int sz; uint64_t gen; GdkPixbuf* pb = nullptr; };
+							auto* job = new DeskThumbJob{fp, ico_sz, cur_gen, nullptr};
 							std::thread([job]() {
 								job->pb = gdk_pixbuf_new_from_file_at_scale(job->path.c_str(), job->sz, job->sz, TRUE, nullptr);
 								g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
 									std::unique_ptr<DeskThumbJob> h(static_cast<DeskThumbJob*>(d));
-									if (h->pb && g_win7_desk) {
+									if (h->pb && g_win7_desk && !g_win7_desk->reloading && g_win7_desk->reload_gen == h->gen) {
 										for (auto& it : g_win7_desk->items) {
-											if (it.path == h->path && it.event_box) {
+											if (it.path == h->path && it.event_box && GTK_IS_WIDGET(it.event_box)) {
 												if (it.pixbuf) g_object_unref(it.pixbuf);
 												it.pixbuf = GDK_PIXBUF(g_object_ref(h->pb));
-												if (GtkWidget* vb = gtk_bin_get_child(GTK_BIN(it.event_box))) {
+												if (GtkWidget* vb = gtk_bin_get_child(GTK_BIN(it.event_box)); vb && GTK_IS_CONTAINER(vb)) {
 													GList* ch = gtk_container_get_children(GTK_CONTAINER(vb));
 													if (ch && GTK_IS_IMAGE(ch->data)) gtk_image_set_from_pixbuf(GTK_IMAGE(ch->data), h->pb);
 													g_list_free(ch);
@@ -801,6 +811,12 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 		int width = gtk_widget_get_allocated_width(w);
 		int height = gtk_widget_get_allocated_height(w);
 		if (width <= 0 || height <= 0) return FALSE;
+		int scr_w = width, scr_h = height;
+		if (GdkDisplay* gd0 = gdk_display_get_default()) {
+			GdkMonitor* mn0 = gdk_display_get_primary_monitor(gd0);
+			if (!mn0 && gdk_display_get_n_monitors(gd0) > 0) mn0 = gdk_display_get_monitor(gd0, 0);
+			if (mn0) { GdkRectangle r0{}; gdk_monitor_get_geometry(mn0, &r0); if (r0.width > 0 && r0.height > 0) { scr_w = r0.width; scr_h = r0.height; } }
+		}
 
 		cairo_save(cr);
 		cairo_set_source_rgb(cr, 0.11, 0.14, 0.19);
@@ -808,28 +824,28 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 
 		static std::string last_mode;
 		if (a && a->desktop_wp_raw) {
-			if (!a->desktop_wp_scaled || a->desktop_wp_w != width || a->desktop_wp_h != height || last_mode != a->desktop_wp_mode) {
+			if (!a->desktop_wp_scaled || a->desktop_wp_w != scr_w || a->desktop_wp_h != scr_h || last_mode != a->desktop_wp_mode) {
 				if (a->desktop_wp_scaled) { g_object_unref(a->desktop_wp_scaled); a->desktop_wp_scaled = nullptr; }
 				int sw = std::max(1, gdk_pixbuf_get_width(a->desktop_wp_raw));
 				int sh = std::max(1, gdk_pixbuf_get_height(a->desktop_wp_raw));
 				if (a->desktop_wp_mode == "center") {
 					a->desktop_wp_scaled = GDK_PIXBUF(g_object_ref(a->desktop_wp_raw));
 				} else if (a->desktop_wp_mode == "stretch") {
-					a->desktop_wp_scaled = gdk_pixbuf_scale_simple(a->desktop_wp_raw, width, height, GDK_INTERP_BILINEAR);
+					a->desktop_wp_scaled = gdk_pixbuf_scale_simple(a->desktop_wp_raw, scr_w, scr_h, GDK_INTERP_BILINEAR);
 				} else {
-					double sc = std::min(static_cast<double>(width) / sw, static_cast<double>(height) / sh);
+					double sc = std::min(static_cast<double>(scr_w) / sw, static_cast<double>(scr_h) / sh);
 					int nw = std::max(1, static_cast<int>(sw * sc + 0.5));
 					int nh = std::max(1, static_cast<int>(sh * sc + 0.5));
 					a->desktop_wp_scaled = gdk_pixbuf_scale_simple(a->desktop_wp_raw, nw, nh, GDK_INTERP_BILINEAR);
 				}
-				a->desktop_wp_w = width;
-				a->desktop_wp_h = height;
+				a->desktop_wp_w = scr_w;
+				a->desktop_wp_h = scr_h;
 				last_mode = a->desktop_wp_mode;
 			}
 			if (a->desktop_wp_scaled) {
 				int pw = gdk_pixbuf_get_width(a->desktop_wp_scaled);
 				int ph = gdk_pixbuf_get_height(a->desktop_wp_scaled);
-				gdk_cairo_set_source_pixbuf(cr, a->desktop_wp_scaled, (width - pw) / 2, (height - ph) / 2);
+				gdk_cairo_set_source_pixbuf(cr, a->desktop_wp_scaled, (scr_w - pw) / 2, (scr_h - ph) / 2);
 				cairo_paint(cr);
 			}
 		}
@@ -889,7 +905,16 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 					if (dock_h > 0) bottom_margin = dock_h + 18.0;
 				}
 			}
-			double bx = (width - bw) * 0.5, by = std::max(16.0, height - bh - bottom_margin);
+			int vis_w = std::min(scr_w, g->scroll ? gtk_widget_get_allocated_width(g->scroll) : scr_w);
+			int vis_h = std::min(scr_h, g->scroll ? gtk_widget_get_allocated_height(g->scroll) : scr_h);
+			if (vis_w <= 50) vis_w = scr_w;
+			if (vis_h <= 50) vis_h = scr_h;
+			GtkAdjustment* ha = g->scroll ? gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(g->scroll)) : nullptr;
+			GtkAdjustment* va = g->scroll ? gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(g->scroll)) : nullptr;
+			double sx = ha ? gtk_adjustment_get_value(ha) : 0.0;
+			double sy = va ? gtk_adjustment_get_value(va) : 0.0;
+			double bx = sx + std::max(8.0, (vis_w - bw) * 0.5);
+			double by = sy + std::max(16.0, vis_h - bh - bottom_margin);
 			double r = bh * 0.5;
 			cairo_new_sub_path(cr);
 			cairo_arc(cr, bx + bw - r, by + r, r, -1.5708, 0.0);
