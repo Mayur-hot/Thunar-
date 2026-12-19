@@ -2634,6 +2634,16 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 			g_idle_add(+[](gpointer) -> gboolean { show_desktop_lock_screen(); return G_SOURCE_REMOVE; }, nullptr);
 			return GDK_FILTER_REMOVE;
 		}
+		if ((ks == XK_e || ks == XK_E) && (st & Mod4Mask) && !(st & (ControlMask | Mod1Mask))) {
+			pr->super_armed = false;
+			XAllowEvents(ev->xkey.display, AsyncKeyboard, ev->xkey.time);
+			g_idle_add(+[](gpointer) -> gboolean {
+				const char* hm = std::getenv("HOME");
+				open_new_window_for_path((hm && *hm) ? hm : "/");
+				return G_SOURCE_REMOVE;
+			}, nullptr);
+			return GDK_FILTER_REMOVE;
+		}
 		if (ks == XK_Print) {
 			bool alt_held = (st & Mod1Mask) != 0;
 			XAllowEvents(ev->xkey.display, AsyncKeyboard, ev->xkey.time);
@@ -2717,6 +2727,7 @@ static void setup_super_keygrab(PanelRuntime* pr, bool enable) {
 	KeyCode kc_r = XKeysymToKeycode(dpy, XK_Super_R);
 	KeyCode kc_pr = XKeysymToKeycode(dpy, XK_Print);
 	KeyCode kc_lk = XKeysymToKeycode(dpy, XK_l);
+	KeyCode kc_e = XKeysymToKeycode(dpy, XK_e);
 	unsigned int masks[8] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask, Mod1Mask, Mod1Mask | LockMask, Mod1Mask | Mod2Mask, Mod1Mask | LockMask | Mod2Mask};
 	if (enable) {
 		XSelectInput(dpy, root, KeyPressMask | KeyReleaseMask | PropertyChangeMask);
@@ -2727,6 +2738,7 @@ static void setup_super_keygrab(PanelRuntime* pr, bool enable) {
 		for (unsigned int m : masks) {
 			if (kc_pr) XGrabKey(dpy, kc_pr, m, root, True, GrabModeSync, GrabModeAsync);
 			if (kc_lk) XGrabKey(dpy, kc_lk, m | ControlMask | Mod1Mask, root, True, GrabModeSync, GrabModeAsync);
+			if (kc_e && !(m & Mod1Mask)) XGrabKey(dpy, kc_e, m | Mod4Mask, root, True, GrabModeSync, GrabModeAsync);
 		}
 		if (groot) gdk_window_add_filter(groot, x11_root_super_filter, pr);
 	} else {
@@ -2738,6 +2750,7 @@ static void setup_super_keygrab(PanelRuntime* pr, bool enable) {
 		for (unsigned int m : masks) {
 			if (kc_pr) XUngrabKey(dpy, kc_pr, m, root);
 			if (kc_lk) XUngrabKey(dpy, kc_lk, m | ControlMask | Mod1Mask, root);
+			if (kc_e && !(m & Mod1Mask)) XUngrabKey(dpy, kc_e, m | Mod4Mask, root);
 		}
 	}
 	XSync(dpy, False);

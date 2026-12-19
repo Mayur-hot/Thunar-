@@ -5,7 +5,7 @@
 * **Built-In Root Auth for `.deb` Installer, Auto Sleep, Presentation Mode & Browser Sleep Inhibit:** Uses Thunar++'s native GTK3 password dialog for `.deb` installations and `pkexec` Start Menu apps (`USER=root`, `HOME=/root`); adds RAM-only **Presentation Mode**, **Auto Sleep (5–60 min)** with proportional `xset dpms` screen-off, and D-Bus `ScreenSaver` / `PowerManagement.Inhibit` support for Opera/browsers.
 * **Panel Right-Click Menu, Start Menu Arrow Navigation & Computer/Home Default Pins:** Adds `Task Manager (lxtask)`, `Show Desktop`, `Desktop Properties...`, and `Panel Preferences...` to the panel right-click menu, pins **Computer** & **Home** by default, and supports Up/Down arrow navigation in Start Menu search.
 * **Computer View Sorting, DPI-Scaled Pie Charts & File Type Polish:** Sorts drives by Name/Size in `computer:///`, scales Drive View pie charts and desktop icons cleanly with DPI, preserves `obconf` Openbox titlebar themes and Preview Pane width, adds **Side Pane (Create Bookmark)** to **Send To**, makes Settings tables resizable, and displays human-readable file types and broken links.
-* **Reserved Partition Filtering, Reliable `Super` Key & Sleep-Inhibit Power UI:** Hides EFI, MSR, and reserved FAT32/recovery partitions from Computer, Desktop, and Sidebar while pinning `Linux /` first; fixes Windows (`Super`) key Start Menu toggling across Desktop and open windows; enables **Auto Sleep** by default; and displays a compact **Sleep Inhibited By:** list with clean app names in the Power popup and OSD notifications.
+* **Reserved Partition Filtering, Reliable `Super` Key & Sleep-Inhibit Power UI:** Hides EFI, MSR, and reserved FAT32/recovery partitions from Computer, Desktop, and Sidebar while pinning `Linux /` first; fixes Windows (`Super`) key Start Menu toggling across Desktop and open windows and adds `Super+E` to open File Manager (`Home`); enables **Auto Sleep** by default; and displays a compact **Sleep Inhibited By:** list with clean app names in the Power popup and OSD notifications.
 
 ### ✨ Previously in `v1.0.23`
 * **Disk-Friendly RAM-First Settings Engine:** Coalesces dirty config/session edits (`settings.ini`, `session.ini`, `folder_prefs.ini`, `panel.ini`, `desktop.ini`, `desktop_grid.ini`) in RAM with a 60-second queued disk flush and content-diff `atomic_write_file()` skipping, plus clean `SIGTERM`/`SIGINT` exit flushes.
@@ -202,6 +202,7 @@
 | `Type Any Characters` | Instant type-ahead jump-to-file (`Esc` or 1.2s timeout resets) |
 
 | `PrintScreen` / `Alt+PrintScreen` | Capture full screen or active window PNG to `~/Pictures/Screenshot/` (Desktop Mode) |
+| `Super+E` | Open File Manager (`Home`) globally (Desktop Mode) |
 | `Ctrl+Alt+L` | Lock desktop screen with password prompt (Desktop Mode) |
 
 ---
