@@ -7,6 +7,9 @@
 #include <sstream>
 #include <memory>
 #include <functional>
+#include <cstring>
+#include "desktop_panel.hpp"
+bool prompt_root_auth_password(GtkWindow* parent, const std::string& command_desc, std::string& out_pass);
 
 namespace fs = std::filesystem;
 
@@ -124,17 +127,34 @@ inline void show_deb_install_dialog(GtkWindow* parent, const std::string& deb_pa
 		}, c.get());
 
 		std::string deb_arg = (!c->deb.empty() && c->deb[0] == '/') ? c->deb : ("./" + c->deb);
-		const gchar* argv[] = {"pkexec", "apt-get", "install", "-y", "--allow-downgrades", "--", deb_arg.c_str(), nullptr};
-		GError* err = nullptr;
-		GSubprocess* sp = g_subprocess_newv(argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE), &err);
-		if (!sp) {
+		std::string pass;
+		if (!prompt_root_auth_password(GTK_WINDOW(c->dlg), "apt-get install " + fs::path(deb_arg).filename().string(), pass)) {
 			if (c->pulse_id) { g_source_remove(c->pulse_id); c->pulse_id = 0; }
-			gtk_label_set_text(GTK_LABEL(c->status), err ? err->message : "Failed to start pkexec");
+			gtk_label_set_text(GTK_LABEL(c->status), "Authentication cancelled.");
+			gtk_progress_bar_set_text(GTK_PROGRESS_BAR(c->pbar), "Idle");
+			gtk_widget_set_sensitive(c->inst_btn, TRUE);
+			gtk_widget_set_sensitive(c->close_btn, TRUE);
+			return;
+		}
+		const gchar* argv[] = {"sudo", "-u", "root", "-S", "-p", "", "apt-get", "install", "-y", "--allow-downgrades", "--", deb_arg.c_str(), nullptr};
+		GError* err = nullptr;
+		GSubprocess* sp = g_subprocess_newv(argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE), &err);
+		if (!sp) {
+			explicit_bzero(pass.data(), pass.size());
+			if (c->pulse_id) { g_source_remove(c->pulse_id); c->pulse_id = 0; }
+			gtk_label_set_text(GTK_LABEL(c->status), err ? err->message : "Failed to start sudo");
 			if (err) g_error_free(err);
 			gtk_widget_set_sensitive(c->inst_btn, TRUE);
 			gtk_widget_set_sensitive(c->close_btn, TRUE);
 			return;
 		}
+		if (GOutputStream* sin = g_subprocess_get_stdin_pipe(sp)) {
+			std::string pw_line = pass + "\n";
+			g_output_stream_write_all(sin, pw_line.data(), pw_line.size(), nullptr, nullptr, nullptr);
+			g_output_stream_close(sin, nullptr, nullptr);
+			explicit_bzero(pw_line.data(), pw_line.size());
+		}
+		explicit_bzero(pass.data(), pass.size());
 		GDataInputStream* dis = g_data_input_stream_new(g_subprocess_get_stdout_pipe(sp));
 		g_object_set_data_full(G_OBJECT(dis), "ctx", new std::shared_ptr<DebInstallCtx>(c),
 		                       [](gpointer p) { delete static_cast<std::shared_ptr<DebInstallCtx>*>(p); });

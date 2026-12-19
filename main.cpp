@@ -25,6 +25,7 @@
 #include <pwd.h>
 #include <grp.h>
 #include <csignal>
+#include <glib-unix.h>
 #include "metadata.hpp"
 #include "bulk_rename.hpp"
 
@@ -42,6 +43,7 @@ GIcon* create_file_gicon(const std::string& full_path, const std::string& filena
 void apply_display_res_and_dpi(const std::string& output_name, const std::string& mode, double dpi);
 void persist_desktop_prefs_and_refresh(AppState* app);
 void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std::string& ico_thm, const std::string& cur_thm, bool dark_pref);
+void apply_wm_decoration_theme(const std::string& preferred, bool dark_fallback = false);
 
 static void sync_active_view_model(TabContext* tab);
 static void set_active_pane(AppState* app, GtkWidget* nb_widget, GtkWidget* explicit_page = nullptr);
@@ -50,6 +52,7 @@ static void rebuild_titlebar_tabs(AppState* app, TabContext* explicit_active = n
 static std::vector<std::string> get_selected_paths(TabContext* tab);
 static void restore_selected_paths(AppState* app, TabContext* tab, const std::vector<std::string>& paths, bool scroll_to_first = true);
 static void apply_details_column_visibility(AppState* app, TabContext* tab);
+static void update_preview_pane(AppState* app, const std::string& filepath);
 
 std::string make_icon_label(const std::string& name, int wrap_px) {
 	int cols = std::max(9, (wrap_px - 8) / 8);
@@ -614,8 +617,9 @@ void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, 
 bool can_trash_path(const std::string& path);
 
 std::string detect_file_content_type_fd(int dir_fd, const std::string& full_path, const std::string& filename, bool check_magic = true, bool known_reg = false) {
-	if ((filename.size() >= 3 && filename.substr(filename.size() - 3) == ".sh") ||
-	    (filename.size() >= 5 && filename.substr(filename.size() - 5) == ".bash")) {
+	std::string low_fn = to_lower(filename);
+	if ((low_fn.size() >= 3 && low_fn.compare(low_fn.size() - 3, 3, ".sh") == 0) ||
+	    (low_fn.size() >= 5 && low_fn.compare(low_fn.size() - 5, 5, ".bash") == 0)) {
 		return "application/x-shellscript";
 	}
 	gboolean uncertain = FALSE;
@@ -1597,27 +1601,22 @@ static void update_filter_banner(AppState* app) {
 	}
 }
 
-static GtkWidget* g_arc_banner = nullptr;
-static GtkWidget* g_arc_banner_lbl = nullptr;
-static GtkWidget* g_arc_install_btn = nullptr;
-static std::string g_arc_banner_file;
-
-static void update_archive_banner(const std::string& path) {
-	if (!g_arc_banner || !g_arc_banner_lbl) return;
+static void update_archive_banner(AppState* app, const std::string& path) {
+	if (!app || !app->arc_banner || !app->arc_banner_lbl) return;
 	if (!archive_vfs::is_archive_uri(path)) {
-		g_arc_banner_file.clear();
-		gtk_widget_set_no_show_all(g_arc_banner, TRUE);
-		gtk_widget_hide(g_arc_banner);
+		app->arc_banner_file.clear();
+		gtk_widget_set_no_show_all(app->arc_banner, TRUE);
+		gtk_widget_hide(app->arc_banner);
 		return;
 	}
 	auto [arc_f, inner] = archive_vfs::split_archive_uri(path);
-	g_arc_banner_file = arc_f;
+	app->arc_banner_file = arc_f;
 	bool wr = archive_vfs::is_writable_archive(arc_f);
 	std::string msg = std::string(wr ? "Writable Archive: " : "Read-Only Archive: ") + fs::path(arc_f).filename().string();
-	gtk_label_set_text(GTK_LABEL(g_arc_banner_lbl), msg.c_str());
-	gtk_widget_set_no_show_all(g_arc_banner, FALSE);
-	gtk_widget_show_all(g_arc_banner);
-	if (g_arc_install_btn) gtk_widget_set_visible(g_arc_install_btn, to_lower(fs::path(arc_f).extension().string()) == ".deb");
+	gtk_label_set_text(GTK_LABEL(app->arc_banner_lbl), msg.c_str());
+	gtk_widget_set_no_show_all(app->arc_banner, FALSE);
+	gtk_widget_show_all(app->arc_banner);
+	if (app->arc_install_btn) gtk_widget_set_visible(app->arc_install_btn, to_lower(fs::path(arc_f).extension().string()) == ".deb");
 }
 
 void open_archive_entry_external(AppState* app, TabContext* tab, const std::string& uri) {
@@ -1695,7 +1694,7 @@ static void populate_archive_directory(AppState* app, TabContext* tab, const std
 	tab->current_path = uri;
 	if (tab == get_active_tab(app)) {
 		update_addressbar(app, uri);
-		update_archive_banner(uri);
+		update_archive_banner(app, uri);
 		sync_sidebar_selection(app, fs::path(arc_file).parent_path().string());
 	}
 	std::vector<ArchiveEntry> cached_items;
@@ -1755,13 +1754,16 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		gtk_stack_set_visible_child(GTK_STACK(tab->stack), tab->drive_scroll);
 		gtk_widget_hide(tab->empty_box);
 		if (tab == get_active_tab(app)) {
+			if (app->view_menu_btn) gtk_widget_set_sensitive(app->view_menu_btn, FALSE);
 			update_addressbar(app, "Computer");
-			update_archive_banner("computer:///");
+			update_archive_banner(app, "computer:///");
 			sync_sidebar_selection(app, "computer:///");
+			update_preview_pane(app, "");
 		}
 		rebuild_titlebar_tabs(app);
 		return;
 	}
+	if (tab == get_active_tab(app) && app->view_menu_btn) gtk_widget_set_sensitive(app->view_menu_btn, TRUE);
 	if (tab->drive_scroll) {
 		gtk_container_remove(GTK_CONTAINER(tab->stack), tab->drive_scroll);
 		tab->drive_scroll = nullptr;
@@ -1773,7 +1775,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 			attach_directory_monitor(app, tab, path);
 		}
 		populate_trash_directory(app, tab);
-		if (tab == get_active_tab(app)) { update_archive_banner(path); sync_sidebar_selection(app, path); }
+		if (tab == get_active_tab(app)) { update_archive_banner(app, path); sync_sidebar_selection(app, path); }
 		update_trash_sidebar_icon(app, true);
 		return;
 	}
@@ -1816,7 +1818,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	}
 	if (tab == get_active_tab(app)) {
 		update_addressbar(app, path);
-		update_archive_banner(path);
+		update_archive_banner(app, path);
 		sync_sidebar_selection(app, path);
 		sync_preview_trash_state(app);
 	}
@@ -1999,8 +2001,20 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 				g_free(ckey);
 			}
 		}
-		size_t edot = name.rfind('.');
-		std::string tstr = is_d ? "Folder" : ((edot != std::string::npos && edot > 0) ? to_lower(name.substr(edot)) : std::string());
+		std::string tstr = is_d ? "Folder" : std::string();
+		if (!is_d) {
+			std::string nl = to_lower(name);
+			for (const char* ce : {".tar.gz",".tar.xz",".tar.bz2",".tar.zst"}) {
+				size_t cl = std::strlen(ce);
+				if (nl.size() > cl && nl.compare(nl.size()-cl, cl, ce) == 0) {
+					tstr = ce; break;
+				}
+			}
+			if (tstr.empty()) {
+				size_t edot = nl.rfind('.');
+				if (edot != std::string::npos && edot > 0) tstr = nl.substr(edot);
+			}
+		}
 		entries.push_back({full_s.empty() ? (base_slash + name) : std::move(full_s), std::move(name), std::move(nlow), std::move(skey), std::move(tstr), is_d, sz_ok, sz, mt_sec, bt, md, stx.stx_uid, stx.stx_gid, has_st});
 	}
 
@@ -2074,6 +2088,15 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	                       path == "/proc" || path.rfind("/proc/", 0) == 0 ||
 	                       path == "/sys" || path.rfind("/sys/", 0) == 0);
 	std::unordered_map<std::string, std::string> ext_ctype_cache;
+	static std::unordered_map<std::string, std::string> ctype_desc_cache;
+	auto get_type_desc = [&](const std::string& ct) -> const std::string& {
+		auto dit = ctype_desc_cache.find(ct);
+		if (dit != ctype_desc_cache.end()) return dit->second;
+		gchar* d = g_content_type_get_description(ct.c_str());
+		std::string res = (d && *d) ? d : ct;
+		g_free(d);
+		return ctype_desc_cache.emplace(ct, std::move(res)).first->second;
+	};
 
 	for (const auto& item : entries) {
 		const std::string& name = item.name;
@@ -2085,18 +2108,30 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		bool no_ext = (dot_pos == std::string::npos || dot_pos == 0);
 		bool can_exec = (!is_virtual_dir && is_reg && no_ext && (item.mode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0);
 		std::string ctype;
-		if (is_dir) ctype = "inode/directory";
-		else if (item.has_stat && (S_ISCHR(item.mode) || S_ISBLK(item.mode) || S_ISFIFO(item.mode) || S_ISSOCK(item.mode)))
-			ctype = "application/octet-stream";
-		else if (!can_exec && !no_ext) {
-			std::string ext_k = to_lower(name.substr(dot_pos));
-			auto ecit = ext_ctype_cache.find(ext_k);
-			if (ecit != ext_ctype_cache.end()) ctype = ecit->second;
-			else {
-				ctype = detect_file_content_type_fd(dir_fd, full_p, name, false, is_reg);
-				ext_ctype_cache.emplace(std::move(ext_k), ctype);
+		bool broken_link = false;
+		if (is_sym) {
+			struct stat tst{};
+			int rc = (dir_fd >= 0) ? fstatat(dir_fd, name.c_str(), &tst, 0)
+			                       : stat(full_p.c_str(), &tst);
+			if (rc != 0) { ctype = "inode/x-corruptedsymlink"; broken_link = true; }
+		}
+		if (!broken_link) {
+			if (is_dir) ctype = "inode/directory";
+			else if (item.has_stat && (S_ISCHR(item.mode) || S_ISBLK(item.mode) ||
+			         S_ISFIFO(item.mode) || S_ISSOCK(item.mode)))
+				ctype = "application/octet-stream";
+			else if (!can_exec && !item.type_str.empty()) {
+				auto ecit = ext_ctype_cache.find(item.type_str);
+				if (ecit != ext_ctype_cache.end()) ctype = ecit->second;
+				else {
+					ctype = detect_file_content_type_fd(dir_fd, full_p, name, false, is_reg);
+					ext_ctype_cache.emplace(item.type_str, ctype);
+				}
+			} else {
+				bool sniff = !is_virtual_dir && is_reg;
+				ctype = detect_file_content_type_fd(dir_fd, full_p, name, sniff, is_reg);
 			}
-		} else ctype = detect_file_content_type_fd(dir_fd, full_p, name, can_exec, is_reg);
+		}
 		auto cached_pair = get_cached_icons(ctype);
 		GdkPixbuf* pix = cached_pair.first;
 		GdkPixbuf* small_pix = cached_pair.second;
@@ -2120,7 +2155,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 			         tm_res.tm_year + 1900, tm_res.tm_mon + 1, tm_res.tm_mday, tm_res.tm_hour, tm_res.tm_min);
 		}
 
-		std::string type_str = is_dir ? "Folder" : ctype;
+		std::string type_str = broken_link ? "Broken Link" : (is_dir ? "Folder" : get_type_desc(ctype));
 		std::string created_str = "--";
 		if (app->config.col_show_created && item.btime > 0) {
 			time_t ct = static_cast<time_t>(item.btime);
@@ -3300,6 +3335,7 @@ void set_preview_icon(AppState* app, const char* icon_name) {
 	}
 }
 
+
 static void set_preview_gicon(AppState* app, GIcon* gi) {
 	if (!app || !gi) { set_preview_icon(app, "text-x-generic"); return; }
 	GtkIconInfo* info = gtk_icon_theme_lookup_by_gicon(gtk_icon_theme_get_default(), gi, 64, GTK_ICON_LOOKUP_USE_BUILTIN);
@@ -4072,11 +4108,12 @@ static void set_active_pane(AppState* app, GtkWidget* nb_widget, GtkWidget* expl
 		? static_cast<TabContext*>(g_object_get_data(G_OBJECT(explicit_page), "tab_ctx"))
 		: get_tab_for_notebook(GTK_NOTEBOOK(nb_widget));
 	rebuild_titlebar_tabs(app, t);
+	if (app->view_menu_btn) gtk_widget_set_sensitive(app->view_menu_btn, !(t && t->current_path == "computer:///"));
 	sync_nav_buttons(app);
 	sync_preview_trash_state(app);
 	update_sel_span_sensitivity(app, t);
 	if (t) update_selection_statusbar(app, t);
-	update_archive_banner(t ? t->current_path : "");
+	update_archive_banner(app, t ? t->current_path : "");
 	if (t && !t->current_path.empty()) {
 		update_addressbar(app, t->current_path == "trash:///" ? "Trash" : t->current_path);
 		sync_sidebar_selection(app, t->current_path);
@@ -4783,8 +4820,12 @@ static void save_desktop_prefs(AppState* app) {
 	out << "wallpaper=" << app->desktop_wallpaper << "\n"
 	    << "wp_mode=" << app->desktop_wp_mode << "\n"
 	    << "align=" << app->desktop_align << "\n"
-	    << "theme=" << app->desktop_theme << "\n";
+	    << "theme=" << app->desktop_theme << "\n"
+	    << "prefer_dark=" << (app->desktop_prefer_dark ? "true" : "false") << "\n";
 	if (!app->desktop_cursor_theme.empty()) out << "cursor_theme=" << app->desktop_cursor_theme << "\n";
+	if (!app->desktop_ob_theme.empty()) out << "openbox_theme=" << app->desktop_ob_theme << "\n";
+	if (!app->desktop_gtk_theme.empty()) out << "gtk_theme=" << app->desktop_gtk_theme << "\n";
+	if (!app->desktop_icon_theme.empty()) out << "icon_theme=" << app->desktop_icon_theme << "\n";
 	out << "show_computer=" << (app->desktop_show_computer ? "true" : "false") << "\n"
 	    << "show_user=" << (app->desktop_show_user ? "true" : "false") << "\n"
 	    << "show_trash=" << (app->desktop_show_trash ? "true" : "false") << "\n"
@@ -4795,13 +4836,11 @@ static void save_desktop_prefs(AppState* app) {
 	if (app->desktop_dpi >= 48.0 && app->desktop_dpi <= 480.0) out << "display_dpi=" << app->desktop_dpi << "\n";
 	out << "icon_size=" << app->config.icon_size << "\n";
 	desktop_prefs_disk_file().queue(ThunarConfig::get_ini_path().parent_path() / "desktop.ini", out.str());
+	desktop_prefs_disk_file().flush_now();
 }
 
 void load_desktop_prefs(AppState* app) {
 	if (!app) return;
-	static bool loaded_once = false;
-	if (loaded_once) return;
-	loaded_once = true;
 	fs::path cfg = ThunarConfig::get_ini_path().parent_path() / "desktop.ini";
 	std::ifstream in(cfg);
 	std::string line;
@@ -4817,9 +4856,17 @@ void load_desktop_prefs(AppState* app) {
 			if (al == "left" || al == "top" || al == "right") app->desktop_align = al;
 		} else if (line.rfind("cursor_theme=", 0) == 0) {
 			app->desktop_cursor_theme = line.substr(13);
+		} else if (line.rfind("openbox_theme=", 0) == 0) {
+			app->desktop_ob_theme = line.substr(14);
+		} else if (line.rfind("gtk_theme=", 0) == 0) {
+			app->desktop_gtk_theme = line.substr(10);
+		} else if (line.rfind("icon_theme=", 0) == 0) {
+			app->desktop_icon_theme = line.substr(11);
 		} else if (line.rfind("theme=", 0) == 0) {
 			std::string th = line.substr(6);
 			if (th == "win7" || th == "win7_dark" || th == "system") app->desktop_theme = th;
+		} else if (line.rfind("prefer_dark=", 0) == 0) {
+			app->desktop_prefer_dark = (line.substr(12) == "true");
 		} else if (line.rfind("show_computer=", 0) == 0) {
 			app->desktop_show_computer = (line.substr(14) == "true");
 		} else if (line.rfind("show_user=", 0) == 0) {
@@ -5657,7 +5704,16 @@ void refresh_sidebar(AppState* app) {
 	gtk_widget_show_all(app->sidebar_list);
 }
 
+static AppState* g_primary_app = nullptr;
+static void build_fm_window_ui(AppState& app, bool drive_view_mode,
+                               const std::string& cli_wallpaper, const std::string& cli_panel_mode);
+static void spawn_inproc_fm_window(AppState* base_app, const std::string& target_dir);
+
 void open_new_window_for_path(const std::string& target_dir) {
+	if (g_primary_app && g_primary_app->desktop_mode) {
+		spawn_inproc_fm_window(g_primary_app, target_dir);
+		return;
+	}
 	char exe_path[4096] = {0};
 	ssize_t len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
 	if (len <= 0) return;
@@ -5669,6 +5725,61 @@ void open_new_window_for_path(const std::string& target_dir) {
 	}
 	gchar* argv_spawn[] = { exe_path, const_cast<gchar*>("-n"), const_cast<gchar*>(target_dir.c_str()), nullptr };
 	g_spawn_async(nullptr, argv_spawn, nullptr, G_SPAWN_DEFAULT, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
+}
+
+static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer data);
+static gboolean on_window_button_press(GtkWidget*, GdkEventButton* event, gpointer data);
+static void cleanup_fm_app_state(AppState* a) {
+	if (!a) return;
+	if (a->trash_mon) { g_file_monitor_cancel(a->trash_mon); g_object_unref(a->trash_mon); a->trash_mon = nullptr; }
+	a->search_engine.cancel();
+	a->transfer_mgr.on_batch_finished = nullptr;
+	if (a->thumb_refresh_timer != 0) { g_source_remove(a->thumb_refresh_timer); a->thumb_refresh_timer = 0; }
+	if (a->typeahead_timer != 0) { g_source_remove(a->typeahead_timer); a->typeahead_timer = 0; }
+	if (a->search_debounce_timer != 0) { g_source_remove(a->search_debounce_timer); a->search_debounce_timer = 0; }
+	if (a->sel_span_status_timer != 0) { g_source_remove(a->sel_span_status_timer); a->sel_span_status_timer = 0; }
+	cancel_slow_rename(a);
+	if (a->dir_tree_store) { g_object_unref(a->dir_tree_store); a->dir_tree_store = nullptr; }
+	a->config.dir_cache_max = 0;
+	trim_dir_cache(a);
+	clear_app_icon_cache(a);
+	if (a->preview_raw_pixbuf) { g_object_unref(a->preview_raw_pixbuf); a->preview_raw_pixbuf = nullptr; }
+	if (a->volume_monitor) { g_object_unref(a->volume_monitor); a->volume_monitor = nullptr; }
+}
+
+static void spawn_inproc_fm_window(AppState* base_app, const std::string& target_dir) {
+	if (!base_app) return;
+	auto* fm = new AppState();
+	fm->desktop_mode = false;
+	fm->volume_monitor = base_app->volume_monitor ? G_VOLUME_MONITOR(g_object_ref(base_app->volume_monitor)) : g_volume_monitor_get();
+	fm->config.load();
+	fm->default_view_mode = fm->config.view_mode;
+	load_folder_prefs(fm);
+	load_desktop_prefs(fm);
+	fm->desktop_theme = base_app->desktop_theme;
+	fm->desktop_prefer_dark = base_app->desktop_prefer_dark;
+	fm->transfer_mgr.debug_throttle_kbps = fm->config.debug_copy_throttle ? fm->config.debug_copy_kbps : 0;
+	fm->bookmark_mgr.load();
+	fm->plugin_cfg.load();
+	fm->uca_mgr.load();
+	fm->sendto_mgr.load();
+	build_fm_window_ui(*fm, target_dir == "computer:///", "", "");
+	fm->transfer_mgr.on_batch_finished = [fm]() {
+		if (!fm || !fm->window) return;
+		TabContext* t1 = get_tab_for_notebook(GTK_NOTEBOOK(fm->notebook));
+		if (t1) { invalidate_dir_cache_for_path(fm, t1->current_path); populate_directory(fm, t1, t1->current_path); }
+		TabContext* t2 = get_tab_for_notebook(GTK_NOTEBOOK(fm->secondary_notebook));
+		if (t2) { invalidate_dir_cache_for_path(fm, t2->current_path); populate_directory(fm, t2, t2->current_path); }
+	};
+	fm->thunarx_host.load_directory(detect_thunarx_extensions_dir(), fm->plugin_cfg.disabled_plugins);
+	create_new_tab(fm, target_dir);
+	gtk_widget_show_all(fm->window);
+	if (fm->preview_text_scroll) gtk_widget_hide(fm->preview_text_scroll);
+	apply_side_pane_mode(fm, fm->config.side_pane_mode, false);
+	if (fm->config.show_preview_pane) toggle_preview_pane(fm, true, false);
+	refresh_sidebar(fm);
+	sync_sidebar_selection(fm, target_dir);
+	gtk_window_present(GTK_WINDOW(fm->window));
 }
 
 void open_new_window(AppState* app) {
@@ -7012,7 +7123,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.23"
+#define THUNAR_CPP_VERSION "1.0.24"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -7021,130 +7132,13 @@ void persist_desktop_prefs_and_refresh(AppState* app) {
 	app_refresh_active_dir(app);
 }
 
-int main(int argc, char* argv[]) {
-	std::vector<std::string> cli_paths;
-	bool new_window = false;
-	bool desktop_mode = false;
-	bool drive_view_mode = false;
-	std::string cli_wallpaper;
-	std::string cli_panel_mode;
-	bool parse_opts = true;
-	for (int i = 1; i < argc; ++i) {
-		std::string a = argv[i];
-		if (parse_opts && a == "--") { parse_opts = false; continue; }
-		if (parse_opts && (a == "-driveview" || a == "--driveview")) {
-			drive_view_mode = true;
-			new_window = true;
-			continue;
-		}
-		if (parse_opts && (a == "--version" || a == "-V")) {
-			std::printf("Thunar++ %s\n", THUNAR_CPP_VERSION);
-			return 0;
-		}
-		if (parse_opts && (a == "--help" || a == "-h")) {
-			std::printf("Usage: %s [OPTION...] [--] [PATH|URI...]\n"
-			            "  -d, --desktop     Manage desktop icons (~/Desktop)\n"
-			            "  -driveview        Open in Windows 7 Drive & Partition View\n"
-			            "  -w, --wallpaper   Set wallpaper image in desktop mode\n"
-			            "  -panel=<mode>     Desktop panel mode: auto, override, off\n"
-			            "  -h, --help        Show help\n"
-			            "  -n, --new-window  Open in a new window\n"
-			            "  -V, --version     Show version\n", argv[0]);
-			return 0;
-		}
-		if (parse_opts && (a == "-n" || a == "--new-window")) {
-			new_window = true;
-			continue;
-		}
-		if (parse_opts && (a == "-d" || a == "--desktop")) {
-			desktop_mode = true;
-			new_window = true;
-			continue;
-		}
-		if (parse_opts && (a == "-w" || a == "--wallpaper") && i + 1 < argc) {
-			cli_wallpaper = argv[++i];
-			continue;
-		}
-		if (parse_opts && a.rfind("--wallpaper=", 0) == 0) {
-			cli_wallpaper = a.substr(12);
-			continue;
-		}
-		if (parse_opts && (a == "-panel" || a == "--panel")) {
-			cli_panel_mode = "override";
-			continue;
-		}
-		if (parse_opts && (a.rfind("-panel=", 0) == 0 || a.rfind("--panel=", 0) == 0)) {
-			cli_panel_mode = a.substr(a.find('=') + 1);
-			continue;
-		}
-		if (parse_opts && a.size() > 1 && a[0] == '-') {
-			std::fprintf(stderr, "Unknown option: %s\n", a.c_str());
-			return 2;
-		}
-		cli_paths.push_back(std::move(a));
-	}
-	int gtk_argc = 1;
-	char* gtk_argv_buf[] = { argv[0], nullptr };
-	char** gtk_argv = gtk_argv_buf;
-	gtk_init(&gtk_argc, &gtk_argv);
-	auto flush_all_on_sig = +[](int sig) {
-		DebouncedDiskFile::flush_all();
-		std::_Exit(128 + sig);
-	};
-	std::signal(SIGTERM, flush_all_on_sig);
-	std::signal(SIGINT, flush_all_on_sig);
-
-	AppState app;
-	app.desktop_mode = desktop_mode;
-	if (desktop_mode) {
-		const char* xdg_cur = std::getenv("XDG_CURRENT_DESKTOP");
-		if (!xdg_cur || !*xdg_cur) setenv("XDG_CURRENT_DESKTOP", "XFCE:Unity", 1);
-		else if (std::strstr(xdg_cur, "Unity") == nullptr) {
-			std::string merged = std::string(xdg_cur) + ":Unity";
-			setenv("XDG_CURRENT_DESKTOP", merged.c_str(), 1);
-		}
-		g_spawn_command_line_async("dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP", nullptr);
-	}
-	app.volume_monitor = g_volume_monitor_get();
-	app.transfer_mgr.on_batch_finished = [&app]() {
-		if (app.desktop_mode && g_win7_desk) { g_win7_desk->reload(); return; }
-		TabContext* t1 = get_tab_for_notebook(GTK_NOTEBOOK(app.notebook));
-		if (t1) { invalidate_dir_cache_for_path(&app, t1->current_path); populate_directory(&app, t1, t1->current_path); }
-		TabContext* t2 = get_tab_for_notebook(GTK_NOTEBOOK(app.secondary_notebook));
-		if (t2) { invalidate_dir_cache_for_path(&app, t2->current_path); populate_directory(&app, t2, t2->current_path); }
-	};
-	app.config.load();
-	if (GtkIconTheme* def_theme = gtk_icon_theme_get_default()) {
-		g_signal_connect_swapped(def_theme, "changed", G_CALLBACK(clear_app_icon_cache), &app);
-	}
-	app.default_view_mode = app.config.view_mode;
-	load_folder_prefs(&app);
-	load_desktop_prefs(&app);
-	app.transfer_mgr.debug_throttle_kbps = app.config.debug_copy_throttle ? app.config.debug_copy_kbps : 0;
-	app.bookmark_mgr.load();
-	app.plugin_cfg.load();
-	app.uca_mgr.load();
-	app.sendto_mgr.load();
-	guint startup_idle_id = 0;
-	auto* idle_pair = new std::pair<AppState*, guint*>(&app, &startup_idle_id);
-	startup_idle_id = g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, +[](gpointer d) -> gboolean {
-		auto* pr = static_cast<std::pair<AppState*, guint*>*>(d);
-		*(pr->second) = 0;
-		auto* a = pr->first;
-		if (!a || !a->window) return G_SOURCE_REMOVE;
-		if (!a->desktop_mode && a->sidebar_list) {
-			refresh_sidebar(a);
-			if (TabContext* t = get_active_tab(a)) sync_sidebar_selection(a, t->current_path);
-		}
-		a->thunarx_host.load_directory(detect_thunarx_extensions_dir(), a->plugin_cfg.disabled_plugins);
-		return G_SOURCE_REMOVE;
-	}, idle_pair, [](gpointer d) { delete static_cast<std::pair<AppState*, guint*>*>(d); });
-
+static void build_fm_window_ui(AppState& app, bool, const std::string&, const std::string&) {
 	app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	if (app.desktop_mode) {
 		gboolean saved_dk = FALSE;
 		if (GtkSettings* gs = gtk_settings_get_default()) g_object_get(gs, "gtk-application-prefer-dark-theme", &saved_dk, nullptr);
 		if (!app.desktop_cursor_theme.empty()) save_and_apply_gtk_appearance("", "", app.desktop_cursor_theme, saved_dk != FALSE);
+		if (!app.desktop_ob_theme.empty()) apply_wm_decoration_theme(app.desktop_ob_theme, saved_dk != FALSE);
 		if ((!app.desktop_output.empty() && !app.desktop_res_mode.empty()) || (app.desktop_dpi >= 48.0 && app.desktop_dpi <= 480.0)) {
 			apply_display_res_and_dpi(app.desktop_output, app.desktop_res_mode, app.desktop_dpi);
 		}
@@ -7259,10 +7253,19 @@ int main(int argc, char* argv[]) {
 		a->sel_span_btn = nullptr;
 		a->statusbar = nullptr;
 		a->preview_revealer = nullptr;
-		g_arc_banner = nullptr;
-		g_arc_banner_lbl = nullptr;
-		g_arc_install_btn = nullptr;
-		gtk_main_quit();
+		a->arc_banner = nullptr;
+		a->arc_banner_lbl = nullptr;
+		a->arc_install_btn = nullptr;
+		if (a == g_primary_app) {
+			if (gtk_main_level() > 0) gtk_main_quit();
+		} else {
+			g_idle_add(+[](gpointer ptr) -> gboolean {
+				auto* st = static_cast<AppState*>(ptr);
+				cleanup_fm_app_state(st);
+				delete st;
+				return G_SOURCE_REMOVE;
+			}, a);
+		}
 	})), &app);
 	g_signal_connect(app.window, "button-press-event", G_CALLBACK(on_window_button_press), &app);
 	g_signal_connect(app.window, "key-press-event", G_CALLBACK(on_window_key_press), &app);
@@ -7493,6 +7496,7 @@ int main(int argc, char* argv[]) {
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(tb_scroll), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
 	gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(tb_scroll), 240);
 	gtk_container_add(GTK_CONTAINER(tb_scroll), toolbar);
+	g_object_set_data(G_OBJECT(app.window), "tb_scroll", tb_scroll);
 	gtk_box_pack_start(GTK_BOX(vbox), tb_scroll, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 0);
 
@@ -7518,51 +7522,51 @@ int main(int argc, char* argv[]) {
 	gtk_widget_set_no_show_all(app.filter_banner, TRUE);
 	gtk_box_pack_start(GTK_BOX(vbox), app.filter_banner, FALSE, FALSE, 0);
 
-	g_arc_banner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	gtk_style_context_add_class(gtk_widget_get_style_context(g_arc_banner), "info");
-	gtk_widget_set_margin_start(g_arc_banner, 8);
-	gtk_widget_set_margin_end(g_arc_banner, 8);
-	gtk_widget_set_margin_top(g_arc_banner, 4);
-	gtk_widget_set_margin_bottom(g_arc_banner, 4);
-	g_arc_banner_lbl = gtk_label_new("");
-	gtk_widget_set_halign(g_arc_banner_lbl, GTK_ALIGN_START);
-	gtk_label_set_ellipsize(GTK_LABEL(g_arc_banner_lbl), PANGO_ELLIPSIZE_END);
+	app.arc_banner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_style_context_add_class(gtk_widget_get_style_context(app.arc_banner), "info");
+	gtk_widget_set_margin_start(app.arc_banner, 8);
+	gtk_widget_set_margin_end(app.arc_banner, 8);
+	gtk_widget_set_margin_top(app.arc_banner, 4);
+	gtk_widget_set_margin_bottom(app.arc_banner, 4);
+	app.arc_banner_lbl = gtk_label_new("");
+	gtk_widget_set_halign(app.arc_banner_lbl, GTK_ALIGN_START);
+	gtk_label_set_ellipsize(GTK_LABEL(app.arc_banner_lbl), PANGO_ELLIPSIZE_END);
 	GtkWidget* arc_ext_btn = gtk_button_new_with_label("Extract All...");
 	gtk_button_set_image(GTK_BUTTON(arc_ext_btn), gtk_image_new_from_icon_name("package-x-generic-symbolic", GTK_ICON_SIZE_MENU));
 	gtk_button_set_always_show_image(GTK_BUTTON(arc_ext_btn), TRUE);
 	g_signal_connect(arc_ext_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
-		if (!g_arc_banner_file.empty()) show_extract_to_dialog_win(a, GTK_WINDOW(a->window), GTK_STATUSBAR(a->statusbar), a->status_ctx, g_arc_banner_file);
+		if (!a->arc_banner_file.empty()) show_extract_to_dialog_win(a, GTK_WINDOW(a->window), GTK_STATUSBAR(a->statusbar), a->status_ctx, a->arc_banner_file);
 	})), &app);
-	gtk_box_pack_start(GTK_BOX(g_arc_banner), gtk_image_new_from_icon_name("dialog-information-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(g_arc_banner), g_arc_banner_lbl, TRUE, TRUE, 0);
-	g_arc_install_btn = gtk_button_new_with_label("Install Package...");
-	gtk_button_set_image(GTK_BUTTON(g_arc_install_btn), gtk_image_new_from_icon_name("system-software-install-symbolic", GTK_ICON_SIZE_MENU));
-	gtk_button_set_always_show_image(GTK_BUTTON(g_arc_install_btn), TRUE);
-	g_signal_connect(g_arc_install_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+	gtk_box_pack_start(GTK_BOX(app.arc_banner), gtk_image_new_from_icon_name("dialog-information-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(app.arc_banner), app.arc_banner_lbl, TRUE, TRUE, 0);
+	app.arc_install_btn = gtk_button_new_with_label("Install Package...");
+	gtk_button_set_image(GTK_BUTTON(app.arc_install_btn), gtk_image_new_from_icon_name("system-software-install-symbolic", GTK_ICON_SIZE_MENU));
+	gtk_button_set_always_show_image(GTK_BUTTON(app.arc_install_btn), TRUE);
+	g_signal_connect(app.arc_install_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
-		if (!g_arc_banner_file.empty()) show_deb_install_dialog(GTK_WINDOW(a->window), g_arc_banner_file);
+		if (!a->arc_banner_file.empty()) show_deb_install_dialog(GTK_WINDOW(a->window), a->arc_banner_file);
 	})), &app);
-	gtk_box_pack_end(GTK_BOX(g_arc_banner), g_arc_install_btn, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(app.arc_banner), app.arc_install_btn, FALSE, FALSE, 0);
 	GtkWidget* arc_pw_btn = gtk_button_new_with_label("Password...");
 	g_signal_connect(arc_pw_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
-		if (g_arc_banner_file.empty()) return;
+		if (a->arc_banner_file.empty()) return;
 		GtkWidget* dlg = gtk_dialog_new_with_buttons("Archive Password", GTK_WINDOW(a->window), GTK_DIALOG_MODAL, "_Cancel", GTK_RESPONSE_CANCEL, "_Unlock", GTK_RESPONSE_ACCEPT, nullptr);
 		GtkWidget* ent = gtk_entry_new(); gtk_entry_set_visibility(GTK_ENTRY(ent), FALSE);
 		gtk_entry_set_placeholder_text(GTK_ENTRY(ent), "Enter archive password...");
 		gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), ent); gtk_widget_show_all(dlg);
 		if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
-			archive_vfs::set_archive_password(g_arc_banner_file, gtk_entry_get_text(GTK_ENTRY(ent)));
-			archive_vfs::invalidate_archive_cache(g_arc_banner_file);
+			archive_vfs::set_archive_password(a->arc_banner_file, gtk_entry_get_text(GTK_ENTRY(ent)));
+			archive_vfs::invalidate_archive_cache(a->arc_banner_file);
 			app_refresh_active_dir(a);
 		}
 		gtk_widget_destroy(dlg);
 	})), &app);
-	gtk_box_pack_end(GTK_BOX(g_arc_banner), arc_pw_btn, FALSE, FALSE, 0);
-	gtk_box_pack_end(GTK_BOX(g_arc_banner), arc_ext_btn, FALSE, FALSE, 0);
-	gtk_widget_set_no_show_all(g_arc_banner, TRUE);
-	gtk_box_pack_start(GTK_BOX(vbox), g_arc_banner, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(app.arc_banner), arc_pw_btn, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(app.arc_banner), arc_ext_btn, FALSE, FALSE, 0);
+	gtk_widget_set_no_show_all(app.arc_banner, TRUE);
+	gtk_box_pack_start(GTK_BOX(vbox), app.arc_banner, FALSE, FALSE, 0);
 
 	app.search_bar = gtk_revealer_new();
 	gtk_revealer_set_transition_type(GTK_REVEALER(app.search_bar), GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN);
@@ -7764,7 +7768,8 @@ int main(int argc, char* argv[]) {
 	gtk_stack_add_named(GTK_STACK(app.sidebar_stack), tree_scroll, "tree");
 	gtk_paned_add1(GTK_PANED(paned), app.sidebar_stack);
 
-	GVolumeMonitor* monitor = app.volume_monitor ? G_VOLUME_MONITOR(g_object_ref(app.volume_monitor)) : g_volume_monitor_get();
+	if (!app.volume_monitor) app.volume_monitor = g_volume_monitor_get();
+	GVolumeMonitor* monitor = app.volume_monitor;
 	auto on_vol_changed = +[](GVolumeMonitor*, GObject*, gpointer d) {
 		invalidate_volume_root_cache();
 		auto* a = static_cast<AppState*>(d);
@@ -7779,16 +7784,15 @@ int main(int argc, char* argv[]) {
 	g_signal_connect(monitor, "volume-added", G_CALLBACK(on_vol_changed), &app);
 	g_signal_connect(monitor, "volume-removed", G_CALLBACK(on_vol_changed), &app);
 
-	GFileMonitor* tmon = nullptr;
 	{
 		std::error_code ec;
 		fs::path tf = fs::path(g_get_user_data_dir()) / "Trash/files";
 		fs::create_directories(tf, ec);
 		GFile* tgf = g_file_new_for_path(tf.c_str());
-		tmon = g_file_monitor_directory(tgf, G_FILE_MONITOR_NONE, nullptr, nullptr);
+		app.trash_mon = g_file_monitor_directory(tgf, G_FILE_MONITOR_NONE, nullptr, nullptr);
 		g_object_unref(tgf);
-		if (tmon) {
-			g_signal_connect(tmon, "changed", G_CALLBACK((+[](GFileMonitor*, GFile*, GFile*, GFileMonitorEvent, gpointer d) {
+		if (app.trash_mon) {
+			g_signal_connect(app.trash_mon, "changed", G_CALLBACK((+[](GFileMonitor*, GFile*, GFile*, GFileMonitorEvent, gpointer d) {
 				auto* a = static_cast<AppState*>(d);
 				if (!a || !a->window) return;
 				update_trash_sidebar_icon(a);
@@ -7894,7 +7898,8 @@ int main(int argc, char* argv[]) {
 		if (pb) {
 			int pw = std::max(1, gdk_pixbuf_get_width(pb));
 			int ph = std::max(1, gdk_pixbuf_get_height(pb));
-			double sc = std::min(1.0, std::min(static_cast<double>(aw) / pw, static_cast<double>(ah) / ph));
+			double max_sc = (pw <= 64 && ph <= 64) ? 1.0 : 2.0;
+			double sc = std::min(max_sc, std::min(static_cast<double>(aw) / pw, static_cast<double>(ah) / ph));
 			double dw = pw * sc, dh = ph * sc;
 			cairo_save(cr);
 			cairo_translate(cr, (aw - dw) * 0.5, (ah - dh) * 0.5);
@@ -7947,13 +7952,35 @@ int main(int argc, char* argv[]) {
 	gtk_widget_set_size_request(app.preview_revealer, 180, -1);
 	g_signal_connect(app.right_paned, "map", G_CALLBACK((+[](GtkWidget* rp, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
-		int w = gtk_widget_get_allocated_width(rp);
-		if (w > 300) gtk_paned_set_position(GTK_PANED(rp), std::max(200, w - a->config.preview_width));
+		auto* pair = new std::pair<AppState*, GtkWidget*>(a, rp);
+		g_idle_add(+[](gpointer ptr) -> gboolean {
+			std::unique_ptr<std::pair<AppState*, GtkWidget*>> h(static_cast<std::pair<AppState*, GtkWidget*>*>(ptr));
+			if (h->first && h->first->window && GTK_IS_PANED(h->second)) {
+				int w = gtk_widget_get_allocated_width(h->second);
+				if (w > 300) gtk_paned_set_position(GTK_PANED(h->second), std::max(200, w - h->first->config.preview_width));
+			}
+			return G_SOURCE_REMOVE;
+		}, pair);
+	})), &app);
+	g_signal_connect(app.right_paned, "notify::position", G_CALLBACK((+[](GObject* obj, GParamSpec*, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		if (!a || !a->preview_revealer || !gtk_widget_get_mapped(a->preview_revealer) ||
+		    !gtk_revealer_get_reveal_child(GTK_REVEALER(a->preview_revealer))) return;
+		int rw = gtk_widget_get_allocated_width(GTK_WIDGET(obj));
+		int pos = gtk_paned_get_position(GTK_PANED(obj));
+		if (rw > 300 && pos > 150 && rw - pos >= 180) {
+			int nw = std::clamp(rw - pos, 180, 1200);
+			if (a->config.preview_width != nw) {
+				a->config.preview_width = nw;
+				if (g_primary_app) g_primary_app->config.preview_width = nw;
+				ThunarConfig::set_ini_int("/last-preview-width", nw);
+				ThunarConfig::flush_ini_now();
+			}
+		}
 	})), &app);
 	g_signal_connect(app.preview_revealer, "size-allocate", G_CALLBACK((+[](GtkWidget*, GdkRectangle* alloc, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		if (!a || !alloc || alloc->width < 160 || !gtk_revealer_get_reveal_child(GTK_REVEALER(a->preview_revealer))) return;
-		a->config.preview_width = std::clamp(alloc->width, 180, 1200);
 		if (a->preview_raw_pixbuf && a->preview_image) {
 			int pw = std::max(1, gdk_pixbuf_get_width(a->preview_raw_pixbuf));
 			int ph = std::max(1, gdk_pixbuf_get_height(a->preview_raw_pixbuf));
@@ -7964,6 +7991,7 @@ int main(int argc, char* argv[]) {
 		}
 	})), &app);
 	GtkWidget* body_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	g_object_set_data(G_OBJECT(app.window), "body_hbox", body_hbox);
 	gtk_box_pack_start(GTK_BOX(body_hbox), app.right_paned, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox), body_hbox, TRUE, TRUE, 0);
 	app.term_revealer = gtk_revealer_new();
@@ -8111,6 +8139,131 @@ int main(int argc, char* argv[]) {
 	gtk_widget_add_events(app.sidebar_list, GDK_BUTTON_PRESS_MASK);
 	g_signal_connect(app.sidebar_list, "button-press-event", G_CALLBACK(on_sidebar_list_button_press), &app);
 
+}
+
+int main(int argc, char* argv[]) {
+	std::vector<std::string> cli_paths;
+	bool new_window = false;
+	bool desktop_mode = false;
+	bool drive_view_mode = false;
+	std::string cli_wallpaper;
+	std::string cli_panel_mode;
+	bool parse_opts = true;
+	for (int i = 1; i < argc; ++i) {
+		std::string a = argv[i];
+		if (parse_opts && a == "--") { parse_opts = false; continue; }
+		if (parse_opts && (a == "-driveview" || a == "--driveview")) {
+			drive_view_mode = true;
+			new_window = true;
+			continue;
+		}
+		if (parse_opts && (a == "--version" || a == "-V")) {
+			std::printf("Thunar++ %s\n", THUNAR_CPP_VERSION);
+			return 0;
+		}
+		if (parse_opts && (a == "--help" || a == "-h")) {
+			std::printf("Usage: %s [OPTION...] [--] [PATH|URI...]\n"
+			            "  -d, --desktop     Manage desktop icons (~/Desktop)\n"
+			            "  -driveview        Open in Windows 7 Drive & Partition View\n"
+			            "  -w, --wallpaper   Set wallpaper image in desktop mode\n"
+			            "  -panel=<mode>     Desktop panel mode: auto, override, off\n"
+			            "  -h, --help        Show help\n"
+			            "  -n, --new-window  Open in a new window\n"
+			            "  -V, --version     Show version\n", argv[0]);
+			return 0;
+		}
+		if (parse_opts && (a == "-n" || a == "--new-window")) {
+			new_window = true;
+			continue;
+		}
+		if (parse_opts && (a == "-d" || a == "--desktop")) {
+			desktop_mode = true;
+			new_window = true;
+			continue;
+		}
+		if (parse_opts && (a == "-w" || a == "--wallpaper") && i + 1 < argc) {
+			cli_wallpaper = argv[++i];
+			continue;
+		}
+		if (parse_opts && a.rfind("--wallpaper=", 0) == 0) {
+			cli_wallpaper = a.substr(12);
+			continue;
+		}
+		if (parse_opts && (a == "-panel" || a == "--panel")) {
+			cli_panel_mode = "override";
+			continue;
+		}
+		if (parse_opts && (a.rfind("-panel=", 0) == 0 || a.rfind("--panel=", 0) == 0)) {
+			cli_panel_mode = a.substr(a.find('=') + 1);
+			continue;
+		}
+		if (parse_opts && a.size() > 1 && a[0] == '-') {
+			std::fprintf(stderr, "Unknown option: %s\n", a.c_str());
+			return 2;
+		}
+		cli_paths.push_back(std::move(a));
+	}
+	int gtk_argc = 1;
+	char* gtk_argv_buf[] = { argv[0], nullptr };
+	char** gtk_argv = gtk_argv_buf;
+	gtk_init(&gtk_argc, &gtk_argv);
+	auto on_unix_sig = +[](gpointer) -> gboolean {
+		DebouncedDiskFile::flush_all();
+		if (gtk_main_level() > 0) gtk_main_quit();
+		return G_SOURCE_REMOVE;
+	};
+	g_unix_signal_add(SIGTERM, on_unix_sig, nullptr);
+	g_unix_signal_add(SIGINT, on_unix_sig, nullptr);
+
+	AppState app;
+	g_primary_app = &app;
+	app.desktop_mode = desktop_mode;
+	if (desktop_mode) {
+		const char* xdg_cur = std::getenv("XDG_CURRENT_DESKTOP");
+		if (!xdg_cur || !*xdg_cur) setenv("XDG_CURRENT_DESKTOP", "XFCE:Unity", 1);
+		else if (std::strstr(xdg_cur, "Unity") == nullptr) {
+			std::string merged = std::string(xdg_cur) + ":Unity";
+			setenv("XDG_CURRENT_DESKTOP", merged.c_str(), 1);
+		}
+		g_spawn_command_line_async("dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP", nullptr);
+	}
+	app.volume_monitor = g_volume_monitor_get();
+	app.transfer_mgr.on_batch_finished = [&app]() {
+		if (app.desktop_mode && g_win7_desk) { g_win7_desk->reload(); return; }
+		TabContext* t1 = get_tab_for_notebook(GTK_NOTEBOOK(app.notebook));
+		if (t1) { invalidate_dir_cache_for_path(&app, t1->current_path); populate_directory(&app, t1, t1->current_path); }
+		TabContext* t2 = get_tab_for_notebook(GTK_NOTEBOOK(app.secondary_notebook));
+		if (t2) { invalidate_dir_cache_for_path(&app, t2->current_path); populate_directory(&app, t2, t2->current_path); }
+	};
+	app.config.load();
+	if (GtkIconTheme* def_theme = gtk_icon_theme_get_default()) {
+		g_signal_connect_swapped(def_theme, "changed", G_CALLBACK(clear_app_icon_cache), &app);
+	}
+	app.default_view_mode = app.config.view_mode;
+	load_folder_prefs(&app);
+	load_desktop_prefs(&app);
+	app.transfer_mgr.debug_throttle_kbps = app.config.debug_copy_throttle ? app.config.debug_copy_kbps : 0;
+	app.bookmark_mgr.load();
+	app.plugin_cfg.load();
+	app.uca_mgr.load();
+	app.sendto_mgr.load();
+	guint startup_idle_id = 0;
+	auto* idle_pair = new std::pair<AppState*, guint*>(&app, &startup_idle_id);
+	startup_idle_id = g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, +[](gpointer d) -> gboolean {
+		auto* pr = static_cast<std::pair<AppState*, guint*>*>(d);
+		*(pr->second) = 0;
+		auto* a = pr->first;
+		if (!a || !a->window) return G_SOURCE_REMOVE;
+		if (!a->desktop_mode && a->sidebar_list) {
+			refresh_sidebar(a);
+			if (TabContext* t = get_active_tab(a)) sync_sidebar_selection(a, t->current_path);
+		}
+		a->thunarx_host.load_directory(detect_thunarx_extensions_dir(), a->plugin_cfg.disabled_plugins);
+		return G_SOURCE_REMOVE;
+	}, idle_pair, [](gpointer d) { delete static_cast<std::pair<AppState*, guint*>*>(d); });
+
+	if (desktop_mode) load_desktop_prefs(&app);
+	build_fm_window_ui(app, drive_view_mode, cli_wallpaper, cli_panel_mode);
 	GCancellable* dbus_cancel = g_cancellable_new();
 	guint thumb_sub_id = 0;
 	struct DbusInitCtx { AppState* app; guint* sub_id; };
@@ -8181,7 +8334,15 @@ int main(int argc, char* argv[]) {
 	}
 	if (open_targets.empty()) open_targets.push_back({fallback_dir, ""});
 	GApplication* single_app = nullptr;
-	if (!new_window) {
+	GApplication* desk_guard = nullptr;
+	if (desktop_mode) {
+		desk_guard = g_application_new("org.thunarcpp.Desktop", G_APPLICATION_FLAGS_NONE);
+		if (g_application_register(desk_guard, nullptr, nullptr) && g_application_get_is_remote(desk_guard)) {
+			g_object_unref(desk_guard);
+			return 0;
+		}
+	}
+	if (!new_window || desktop_mode) {
 		single_app = g_application_new("org.thunarcpp.FileManager", G_APPLICATION_HANDLES_OPEN);
 		if (g_application_register(single_app, nullptr, nullptr) && g_application_get_is_remote(single_app)) {
 			std::vector<GFile*> files;
@@ -8268,6 +8429,37 @@ int main(int argc, char* argv[]) {
 		}
 	}
 
+	if (GtkSettings* gs = gtk_settings_get_default()) {
+		fs::path gini = fs::path(g_get_user_config_dir()) / "gtk-3.0/settings.ini";
+		std::ifstream gin(gini); std::string gln;
+		auto trim_s = [](std::string s) {
+			while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t')) s.pop_back();
+			size_t b = s.find_first_not_of(" \t");
+			return (b == std::string::npos) ? std::string() : s.substr(b);
+		};
+		if (!app.desktop_gtk_theme.empty()) g_object_set(gs, "gtk-theme-name", app.desktop_gtk_theme.c_str(), nullptr);
+		if (!app.desktop_icon_theme.empty()) g_object_set(gs, "gtk-icon-theme-name", app.desktop_icon_theme.c_str(), nullptr);
+		while (std::getline(gin, gln)) {
+			gln = trim_s(gln);
+			size_t eq = gln.find('=');
+			if (eq == std::string::npos) continue;
+			std::string k = trim_s(gln.substr(0, eq));
+			std::string v = trim_s(gln.substr(eq + 1));
+			if (k == "gtk-theme-name" && !v.empty())
+				g_object_set(gs, "gtk-theme-name", v.c_str(), nullptr);
+			else if (k == "gtk-icon-theme-name" && !v.empty())
+				g_object_set(gs, "gtk-icon-theme-name", v.c_str(), nullptr);
+			else if (k == "gtk-application-prefer-dark-theme" && (v == "1" || v == "true" || v == "TRUE"))
+				app.desktop_prefer_dark = true;
+		}
+		gboolean pref_dk = FALSE;
+		g_object_get(gs, "gtk-application-prefer-dark-theme", &pref_dk, nullptr);
+		bool want_dk = app.desktop_prefer_dark || (pref_dk != FALSE);
+		if (want_dk) {
+			g_object_set(gs, "gtk-application-prefer-dark-theme", TRUE, nullptr);
+			if (app.desktop_theme == "win7") app.desktop_theme = "win7_dark";
+		}
+	}
 	apply_win7_or_system_theme(app.desktop_theme, app.desktop_mode);
 	gtk_widget_show_all(app.window);
 	if (drive_view_mode && app.window) {
@@ -8297,7 +8489,9 @@ int main(int argc, char* argv[]) {
 		gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
 			GTK_STYLE_PROVIDER(dcss), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 		g_object_unref(dcss);
-		gtk_widget_hide(tb_scroll);
+		if (auto* tbs = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(app.window), "tb_scroll")))
+			gtk_widget_hide(tbs);
+		GtkWidget* body_hbox = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(app.window), "body_hbox"));
 		gtk_widget_hide(app.right_paned);
 		gtk_widget_hide(app.preview_revealer);
 		gtk_widget_hide(app.statusbar);
@@ -8328,14 +8522,29 @@ int main(int argc, char* argv[]) {
 		}
 	}
 	gtk_main();
+	g_primary_app = nullptr;
+	if (app.window && GTK_IS_WIDGET(app.window)) {
+		gtk_widget_destroy(app.window);
+		app.window = nullptr;
+	}
 	if (desk_mon_timer != 0) { g_source_remove(desk_mon_timer); desk_mon_timer = 0; }
 	if (desk_mon) { g_signal_handlers_disconnect_by_data(desk_mon, &desk_mon_timer); g_file_monitor_cancel(desk_mon); g_object_unref(desk_mon); desk_mon = nullptr; }
-	if (tmon) { g_signal_handlers_disconnect_by_data(tmon, &app); g_file_monitor_cancel(tmon); g_object_unref(tmon); tmon = nullptr; }
-	if (monitor) { g_signal_handlers_disconnect_by_data(monitor, &app); g_object_unref(monitor); monitor = nullptr; app.volume_monitor = nullptr; }
+	if (app.trash_mon) {
+		g_signal_handlers_disconnect_by_data(app.trash_mon, &app);
+		g_file_monitor_cancel(app.trash_mon);
+		g_object_unref(app.trash_mon);
+		app.trash_mon = nullptr;
+	}
+	if (app.volume_monitor) {
+		g_signal_handlers_disconnect_by_data(app.volume_monitor, &app);
+		g_object_unref(app.volume_monitor);
+		app.volume_monitor = nullptr;
+	}
 	if (startup_idle_id != 0) g_source_remove(startup_idle_id);
 	destroy_desktop_panel();
 	app.search_engine.cancel();
 	app.transfer_mgr.on_batch_finished = nullptr;
+	if (desk_guard) g_object_unref(desk_guard);
 	if (single_app) g_object_unref(single_app);
 	if (app.thumb_refresh_timer != 0) { g_source_remove(app.thumb_refresh_timer); app.thumb_refresh_timer = 0; }
 	if (app.typeahead_timer != 0) { g_source_remove(app.typeahead_timer); app.typeahead_timer = 0; }

@@ -632,13 +632,31 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			GtkWidget* sendto_root = add_menu_item(menu, "Send To", nullptr, nullptr, "document-send-symbolic");
 			gtk_menu_item_set_submenu(GTK_MENU_ITEM(sendto_root), sendto_sub);
 
+			bool has_any_dir = false;
+			for (const auto& fp : filepaths) {
+				std::error_code dec;
+				if (fs::is_directory(fp, dec)) { has_any_dir = true; break; }
+			}
 			struct SendToClickData { AppState* app; SendToTarget target; std::vector<std::string> paths; };
 			for (const auto& st_item : app->sendto_mgr.items) {
+				if (st_item.kind == "bookmark" && !has_any_dir) continue;
 				GtkWidget* sitem = add_menu_item(sendto_sub, st_item.name.c_str(), nullptr, nullptr,
 					st_item.icon.empty() ? nullptr : st_item.icon.c_str());
 				auto* sdata = new SendToClickData{app, st_item, filepaths};
 				g_signal_connect_data(sitem, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 					auto* sd = static_cast<SendToClickData*>(d);
+					if (sd->target.kind == "bookmark") {
+						size_t added = 0;
+						for (const auto& p : sd->paths) if (sd->app->bookmark_mgr.add_bookmark(p)) ++added;
+						refresh_sidebar(sd->app);
+						if (TabContext* t = get_active_tab(sd->app)) sync_sidebar_selection(sd->app, t->current_path);
+						if (sd->app->statusbar) {
+							gtk_statusbar_pop(GTK_STATUSBAR(sd->app->statusbar), sd->app->status_ctx);
+							std::string msg = added > 0 ? ("Added " + std::to_string(added) + " folder(s) to Side Pane bookmarks") : "Folder already in Side Pane bookmarks";
+							gtk_statusbar_push(GTK_STATUSBAR(sd->app->statusbar), sd->app->status_ctx, msg.c_str());
+						}
+						return;
+					}
 					SendToManager::execute_target(
 						GTK_WINDOW(sd->app->window),
 						sd->target,

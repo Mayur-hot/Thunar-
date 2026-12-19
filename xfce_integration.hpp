@@ -23,7 +23,7 @@ inline std::unordered_set<std::string> scan_running_proc_comms() {
 	if (!dp) return procs;
 	int dfd = dirfd(dp);
 	struct dirent* de = nullptr;
-	char pbuf[64], cbuf[64];
+	char pbuf[300], cbuf[64];
 	while ((de = readdir(dp)) != nullptr) {
 		const char* fn = de->d_name;
 		if (fn[0] < '0' || fn[0] > '9') continue;
@@ -77,9 +77,13 @@ struct DebouncedDiskFile {
 	guint tid = 0;
 	bool dirty = false;
 
+	~DebouncedDiskFile() {
+		auto& r = registry();
+		r.erase(std::remove(r.begin(), r.end(), this), r.end());
+	}
 	static std::vector<DebouncedDiskFile*>& registry() {
-		static std::vector<DebouncedDiskFile*> r;
-		return r;
+		static auto* r = new std::vector<DebouncedDiskFile*>();
+		return *r;
 	}
 	static void flush_all() {
 		for (auto* f : registry()) f->flush_now();
@@ -98,7 +102,7 @@ struct DebouncedDiskFile {
 		if (!reg_done) { reg_done = true; std::atexit(flush_all); }
 		if (std::find(registry().begin(), registry().end(), this) == registry().end()) registry().push_back(this);
 		if (tid != 0) g_source_remove(tid);
-		tid = g_timeout_add_seconds(60, +[](gpointer p) -> gboolean {
+		tid = g_timeout_add_seconds(2, +[](gpointer p) -> gboolean {
 			auto* self = static_cast<DebouncedDiskFile*>(p);
 			self->tid = 0; self->flush_now(); return G_SOURCE_REMOVE;
 		}, this);
@@ -188,6 +192,16 @@ struct ThunarConfig {
 		auto& kv = mem_ini_cache();
 		auto it = kv.find(prop);
 		if (it != kv.end() && it->second == val) return;
+		{
+			std::ifstream in(get_ini_path());
+			std::string line;
+			while (std::getline(in, line)) {
+				while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+				if (line.empty() || line[0] == '#' || line[0] == '[') continue;
+				size_t eq = line.find('=');
+				if (eq != std::string::npos) kv[line.substr(0, eq)] = line.substr(eq + 1);
+			}
+		}
 		kv[prop] = val;
 		std::vector<std::string> keys; keys.reserve(kv.size());
 		for (const auto& e : kv) keys.push_back(e.first);

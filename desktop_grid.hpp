@@ -52,7 +52,7 @@ struct Win7DesktopGrid {
 	int max_rows = 6;
 	int last_alloc_h = 0;
 	guint resize_idle_id = 0;
-	std::string osd_text;
+	GtkWidget* osd_win = nullptr;
 	guint osd_timer_id = 0;
 
 	bool drop_active = false;
@@ -297,16 +297,55 @@ struct Win7DesktopGrid {
 	}
 
 	void show_osd(const std::string& msg) {
-		osd_text = msg;
-		if (osd_timer_id != 0) g_source_remove(osd_timer_id);
+		if (osd_timer_id != 0) { g_source_remove(osd_timer_id); osd_timer_id = 0; }
+		if (osd_win && GTK_IS_WIDGET(osd_win)) { gtk_widget_destroy(osd_win); osd_win = nullptr; }
+		osd_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+		gtk_window_set_decorated(GTK_WINDOW(osd_win), FALSE);
+		gtk_window_set_skip_taskbar_hint(GTK_WINDOW(osd_win), TRUE);
+		gtk_window_set_skip_pager_hint(GTK_WINDOW(osd_win), TRUE);
+		gtk_window_set_type_hint(GTK_WINDOW(osd_win), GDK_WINDOW_TYPE_HINT_NOTIFICATION);
+		gtk_window_set_keep_above(GTK_WINDOW(osd_win), TRUE);
+		gtk_window_set_accept_focus(GTK_WINDOW(osd_win), FALSE);
+		gtk_widget_set_app_paintable(osd_win, TRUE);
+		if (GdkScreen* scr = gtk_widget_get_screen(osd_win))
+			if (GdkVisual* rgba = gdk_screen_get_rgba_visual(scr)) gtk_widget_set_visual(osd_win, rgba);
+		GtkWidget* lbl = gtk_label_new(nullptr);
+		gchar* esc = g_markup_escape_text(msg.c_str(), -1);
+		gchar* mk = g_strdup_printf("<span foreground='#ffffff' weight='bold'>%s</span>", esc);
+		gtk_label_set_markup(GTK_LABEL(lbl), mk);
+		g_free(esc); g_free(mk);
+		gtk_widget_set_margin_start(lbl, 18); gtk_widget_set_margin_end(lbl, 18);
+		gtk_widget_set_margin_top(lbl, 9); gtk_widget_set_margin_bottom(lbl, 9);
+		gtk_container_add(GTK_CONTAINER(osd_win), lbl);
+		g_signal_connect(osd_win, "draw", G_CALLBACK((+[](GtkWidget* w, cairo_t* cr, gpointer) -> gboolean {
+			double bw = gtk_widget_get_allocated_width(w), bh = gtk_widget_get_allocated_height(w), r = bh * 0.5;
+			cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+			cairo_set_source_rgba(cr, 0, 0, 0, 0); cairo_paint(cr);
+			cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+			cairo_new_sub_path(cr);
+			cairo_arc(cr, bw - r, r, r, -1.5708, 0.0); cairo_arc(cr, bw - r, bh - r, r, 0.0, 1.5708);
+			cairo_arc(cr, r, bh - r, r, 1.5708, 3.1416); cairo_arc(cr, r, r, r, 3.1416, 4.7124);
+			cairo_close_path(cr);
+			cairo_set_source_rgba(cr, 0.08, 0.11, 0.16, 0.88); cairo_fill_preserve(cr);
+			cairo_set_source_rgba(cr, 0.45, 0.72, 1.0, 0.65); cairo_set_line_width(cr, 1.2); cairo_stroke(cr);
+			return FALSE;
+		})), nullptr);
+		gtk_widget_show_all(osd_win);
+		GdkRectangle mg{0, 0, 1024, 768};
+		if (GdkDisplay* gd = gdk_display_get_default()) {
+			GdkMonitor* mon = gdk_display_get_primary_monitor(gd);
+			if (!mon && gdk_display_get_n_monitors(gd) > 0) mon = gdk_display_get_monitor(gd, 0);
+			if (mon) gdk_monitor_get_geometry(mon, &mg);
+		}
+		int pb = 0; get_desktop_panel_insets(nullptr, &pb, nullptr, nullptr);
+		int ow = 0, oh = 0; gtk_window_get_size(GTK_WINDOW(osd_win), &ow, &oh);
+		gtk_window_move(GTK_WINDOW(osd_win), mg.x + (mg.width - std::max(ow, 120)) / 2, mg.y + mg.height - pb - std::max(oh, 36) - 18);
 		osd_timer_id = g_timeout_add(1800, +[](gpointer ptr) -> gboolean {
 			auto* g = static_cast<Win7DesktopGrid*>(ptr);
 			g->osd_timer_id = 0;
-			g->osd_text.clear();
-			if (g->fixed) gtk_widget_queue_draw(g->fixed);
+			if (g->osd_win && GTK_IS_WIDGET(g->osd_win)) { gtk_widget_destroy(g->osd_win); g->osd_win = nullptr; }
 			return G_SOURCE_REMOVE;
 		}, this);
-		if (fixed) gtk_widget_queue_draw(fixed);
 	}
 
 	void navigate_arrow(int dx, int dy, bool extend_sel) {
@@ -418,10 +457,15 @@ inline void Win7DesktopGrid::reload() {
 
 	auto load_ico = [&](GIcon* gi) -> GdkPixbuf* {
 		GdkPixbuf* pb = nullptr;
-		GtkIconInfo* info = gtk_icon_theme_lookup_by_gicon(theme, gi, ico_sz, GTK_ICON_LOOKUP_USE_BUILTIN);
+		GtkIconInfo* info = gtk_icon_theme_lookup_by_gicon(theme, gi, ico_sz,
+			static_cast<GtkIconLookupFlags>(GTK_ICON_LOOKUP_USE_BUILTIN | GTK_ICON_LOOKUP_FORCE_SIZE));
 		if (info) {
 			pb = gtk_icon_info_load_icon(info, nullptr);
 			g_object_unref(info);
+		}
+		if (pb && (gdk_pixbuf_get_width(pb) != ico_sz || gdk_pixbuf_get_height(pb) != ico_sz)) {
+			GdkPixbuf* scaled = gdk_pixbuf_scale_simple(pb, ico_sz, ico_sz, GDK_INTERP_BILINEAR);
+			if (scaled) { g_object_unref(pb); pb = scaled; }
 		}
 		g_object_unref(gi);
 		return pb;
@@ -880,48 +924,6 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 				cairo_stroke(cr);
 			}
 		}
-		if (!g->osd_text.empty()) {
-			PangoLayout* pl = gtk_widget_create_pango_layout(w, g->osd_text.c_str());
-			int tw = 0, th = 0;
-			pango_layout_get_pixel_size(pl, &tw, &th);
-			double bw = tw + 28.0, bh = th + 14.0;
-			double bottom_margin = 56.0;
-			if (GdkDisplay* gd = gdk_display_get_default()) {
-				if (GdkMonitor* mon = gdk_display_get_primary_monitor(gd)) {
-					GdkRectangle mg{}, wa{};
-					gdk_monitor_get_geometry(mon, &mg);
-					gdk_monitor_get_workarea(mon, &wa);
-					int dock_h = (mg.y + mg.height) - (wa.y + wa.height);
-					if (dock_h > 0) bottom_margin = dock_h + 18.0;
-				}
-			}
-			int vis_w = std::min(scr_w, g->scroll ? gtk_widget_get_allocated_width(g->scroll) : scr_w);
-			int vis_h = std::min(scr_h, g->scroll ? gtk_widget_get_allocated_height(g->scroll) : scr_h);
-			if (vis_w <= 50) vis_w = scr_w;
-			if (vis_h <= 50) vis_h = scr_h;
-			GtkAdjustment* ha = g->scroll ? gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(g->scroll)) : nullptr;
-			GtkAdjustment* va = g->scroll ? gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(g->scroll)) : nullptr;
-			double sx = ha ? gtk_adjustment_get_value(ha) : 0.0;
-			double sy = va ? gtk_adjustment_get_value(va) : 0.0;
-			double bx = sx + std::max(8.0, (vis_w - bw) * 0.5);
-			double by = sy + std::max(16.0, vis_h - bh - bottom_margin);
-			double r = bh * 0.5;
-			cairo_new_sub_path(cr);
-			cairo_arc(cr, bx + bw - r, by + r, r, -1.5708, 0.0);
-			cairo_arc(cr, bx + bw - r, by + bh - r, r, 0.0, 1.5708);
-			cairo_arc(cr, bx + r, by + bh - r, r, 1.5708, 3.1416);
-			cairo_arc(cr, bx + r, by + r, r, 3.1416, 4.7124);
-			cairo_close_path(cr);
-			cairo_set_source_rgba(cr, 0.08, 0.11, 0.16, 0.84);
-			cairo_fill_preserve(cr);
-			cairo_set_source_rgba(cr, 0.45, 0.72, 1.0, 0.55);
-			cairo_set_line_width(cr, 1.2);
-			cairo_stroke(cr);
-			cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.96);
-			cairo_move_to(cr, bx + 14.0, by + 7.0);
-			pango_cairo_show_layout(cr, pl);
-			g_object_unref(pl);
-		}
 		cairo_restore(cr);
 		return FALSE;
 	})), grid);
@@ -1145,7 +1147,9 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 		auto* g = static_cast<Win7DesktopGrid*>(d);
 		if (g->resize_idle_id != 0) { g_source_remove(g->resize_idle_id); g->resize_idle_id = 0; }
 		if (g->osd_timer_id != 0) { g_source_remove(g->osd_timer_id); g->osd_timer_id = 0; }
+		if (g->osd_win && GTK_IS_WIDGET(g->osd_win)) { gtk_widget_destroy(g->osd_win); g->osd_win = nullptr; }
 		for (auto& it : g->items) { if (it.pixbuf) { g_object_unref(it.pixbuf); it.pixbuf = nullptr; } }
+		g->app = nullptr;
 		if (g_win7_desk == g) g_win7_desk = nullptr;
 		delete g;
 	})), grid);

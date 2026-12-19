@@ -1,6 +1,12 @@
-## Thunar++ `v1.0.23`
+## Thunar++ `v1.0.24`
 
-### ✨ What's New in `v1.0.23`
+### ✨ What's New in `v1.0.24`
+* **Unified Single-Process Desktop & Full In-Process Windows:** All folder, Computer, and Trash windows opened from Desktop Mode (`-d`) run inside the same `thunarcpp` process with full toolbar, sidebar, search, and preview panes, safe `SIGINT`/`SIGTERM` cleanup, and atomic config merging.
+* **Built-In Root Auth for `.deb` Installer, Auto Sleep, Presentation Mode & Browser Sleep Inhibit:** Uses Thunar++'s native GTK3 password dialog for `.deb` installations and `pkexec` Start Menu apps (`USER=root`, `HOME=/root`); adds RAM-only **Presentation Mode**, **Auto Sleep (5–60 min)** with proportional `xset dpms` screen-off, and D-Bus `ScreenSaver` / `PowerManagement.Inhibit` support for Opera/browsers.
+* **Panel Right-Click Menu, Start Menu Arrow Navigation & Computer/Home Default Pins:** Adds `Task Manager (lxtask)`, `Show Desktop`, `Desktop Properties...`, and `Panel Preferences...` to the panel right-click menu, pins **Computer** & **Home** by default, and supports Up/Down arrow navigation in Start Menu search.
+* **Computer View Sorting, DPI-Scaled Pie Charts & File Type Polish:** Sorts drives by Name/Size in `computer:///`, scales Drive View pie charts and desktop icons cleanly with DPI, preserves `obconf` Openbox titlebar themes and Preview Pane width, adds **Side Pane (Create Bookmark)** to **Send To**, makes Settings tables resizable, and displays human-readable file types and broken links.
+
+### ✨ Previously in `v1.0.23`
 * **Disk-Friendly RAM-First Settings Engine:** Coalesces dirty config/session edits (`settings.ini`, `session.ini`, `folder_prefs.ini`, `panel.ini`, `desktop.ini`, `desktop_grid.ini`) in RAM with a 60-second queued disk flush and content-diff `atomic_write_file()` skipping, plus clean `SIGTERM`/`SIGINT` exit flushes.
 * **Universal Taskbar Progress Bars (Active Green, Paused Amber & Infinity Marquee):** Supports `com.canonical.Unity` D-Bus progress across Opera, Opera Developer, Firefox, Chrome, Chromium, Brave, Vivaldi, Edge, and Thunar++ transfers, plus a zero-dependency `~/Downloads` partial-file fallback with live percentage tooltips.
 * **Built-In Audio/Video/EXIF Metadata, Preview Summaries & Openbox Rename Hardening:** Pure-C++17 ID3/FLAC audio tags, MP4/MOV/AVI video dimensions/duration, JPEG EXIF camera/date/ISO, active-folder & multi-selection Preview Pane summaries, Openbox inline/desktop rename fixes, `Prefer Dark Theme` startup persistence, and in-kernel `copy_file_range()` transfers.
@@ -168,7 +174,7 @@
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-panel=<mode>` | Desktop panel mode (`auto`, `override`, or `off`) when running `-d` |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.0.23` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.0.24` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---

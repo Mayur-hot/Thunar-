@@ -101,7 +101,7 @@ inline std::unordered_map<std::string, std::string> read_dev_fstypes() {
 	return out;
 }
 
-inline std::vector<DriveTileEntry> collect_win7_drives(GVolumeMonitor* shared_vmon = nullptr) {
+inline std::vector<DriveTileEntry> collect_win7_drives(GVolumeMonitor* shared_vmon = nullptr, SortField sort_field = SortField::NAME, bool sort_asc = true) {
 	std::vector<DriveTileEntry> result;
 	auto fstypes = read_dev_fstypes();
 
@@ -178,17 +178,39 @@ inline std::vector<DriveTileEntry> collect_win7_drives(GVolumeMonitor* shared_vm
 		}
 		result.push_back(std::move(d));
 	}
+	std::sort(result.begin(), result.end(), [sort_field, sort_asc](const DriveTileEntry& a, const DriveTileEntry& b) {
+		int cmp = 0;
+		if (sort_field == SortField::SIZE) {
+			cmp = (a.total_bytes < b.total_bytes) ? -1 : (a.total_bytes > b.total_bytes ? 1 : 0);
+		}
+		if (cmp == 0) cmp = g_ascii_strcasecmp(a.display_name.c_str(), b.display_name.c_str());
+		return sort_asc ? (cmp < 0) : (cmp > 0);
+	});
 	return result;
 }
 
 
+inline double get_effective_ui_dpi() {
+	if (GtkSettings* gs = gtk_settings_get_default()) {
+		gint xft = 0;
+		g_object_get(gs, "gtk-xft-dpi", &xft, nullptr);
+		if (xft > 0) return static_cast<double>(xft) / 1024.0;
+	}
+	if (GdkScreen* scr = gdk_screen_get_default()) {
+		double r = gdk_screen_get_resolution(scr);
+		if (r > 0.0) return r;
+	}
+	return 96.0;
+}
+
 inline GdkPixbuf* render_drive_pie_pixbuf(uintmax_t used_b, uintmax_t free_b, uintmax_t total_b) {
-	const int W = 210, H = 138;
+	double sc = std::clamp(get_effective_ui_dpi() / 96.0, 1.0, 3.0);
+	const int W = static_cast<int>(220 * sc + 0.5), H = static_cast<int>(142 * sc + 0.5);
 	cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, W, H);
 	cairo_t* cr = cairo_create(surf);
 
 	double frac = (total_b > 0) ? std::clamp(static_cast<double>(used_b) / static_cast<double>(total_b), 0.0, 1.0) : 0.0;
-	const double cx = W * 0.5, cy = 54.0, r = 44.0;
+	const double cx = W * 0.5, cy = 54.0 * sc, r = 44.0 * sc;
 	const double start_a = -M_PI * 0.5;
 	const double used_a = start_a + frac * 2.0 * M_PI;
 
@@ -216,23 +238,24 @@ inline GdkPixbuf* render_drive_pie_pixbuf(uintmax_t used_b, uintmax_t free_b, ui
 	}
 
 	// Legend swatches
-	cairo_rectangle(cr, 16, 112, 10, 10);
+	const double sw = 10.0 * sc, ly = 112.0 * sc, ty = 121.0 * sc;
+	cairo_rectangle(cr, 12.0 * sc, ly, sw, sw);
 	if (frac >= 0.90) cairo_set_source_rgb(cr, 0.85, 0.22, 0.22);
 	else cairo_set_source_rgb(cr, 0.16, 0.49, 0.84);
 	cairo_fill(cr);
 
-	cairo_rectangle(cr, 114, 112, 10, 10);
+	cairo_rectangle(cr, 114.0 * sc, ly, sw, sw);
 	cairo_set_source_rgb(cr, 0.72, 0.34, 0.78);
 	cairo_fill(cr);
 
 	cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-	cairo_set_font_size(cr, 10.5);
+	cairo_set_font_size(cr, 10.5 * sc);
 	cairo_set_source_rgb(cr, 0.45, 0.50, 0.56);
 	std::string u_lbl = "Used: " + fmt_drive_gb(used_b);
 	std::string f_lbl = "Free: " + fmt_drive_gb(free_b);
-	cairo_move_to(cr, 30, 121);
+	cairo_move_to(cr, 25.0 * sc, ty);
 	cairo_show_text(cr, u_lbl.c_str());
-	cairo_move_to(cr, 128, 121);
+	cairo_move_to(cr, 127.0 * sc, ty);
 	cairo_show_text(cr, f_lbl.c_str());
 
 	cairo_destroy(cr);
@@ -357,7 +380,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		}
 		gtk_label_set_text(GTK_LABEL(c->app->preview_meta), meta.str().c_str());
 	};
-	auto drives = collect_win7_drives(app ? app->volume_monitor : nullptr);
+	auto drives = collect_win7_drives(app ? app->volume_monitor : nullptr, app ? app->sort_field : SortField::NAME, app ? app->sort_ascending : true);
 	for (auto& d : drives) {
 		GtkWidget* ebox = gtk_event_box_new();
 		gtk_widget_set_size_request(ebox, 275, 76);

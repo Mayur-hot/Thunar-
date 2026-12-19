@@ -74,7 +74,11 @@ struct AppState {
 	std::string desktop_wp_mode = "fit";
 	std::string desktop_align = "left";
 	std::string desktop_theme = "system";
+	bool desktop_prefer_dark = false;
 	std::string desktop_cursor_theme;
+	std::string desktop_ob_theme;
+	std::string desktop_gtk_theme;
+	std::string desktop_icon_theme;
 	std::string desktop_dir;
 	std::string desktop_output;
 	std::string desktop_res_mode;
@@ -181,6 +185,11 @@ struct AppState {
 		GtkListStore* store = nullptr;
 	};
 	std::list<DirCacheEntry> dir_cache;
+	GtkWidget* arc_banner = nullptr;
+	GtkWidget* arc_banner_lbl = nullptr;
+	GtkWidget* arc_install_btn = nullptr;
+	std::string arc_banner_file;
+	GFileMonitor* trash_mon = nullptr;
 };
 
 struct RubberBandState {

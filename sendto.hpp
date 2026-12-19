@@ -24,6 +24,7 @@ public:
 	static std::vector<SendToTarget> get_defaults() {
 		return {
 			{"Desktop (Create Link)", "user-desktop-symbolic", "desktop_link", ""},
+			{"Side Pane (Create Bookmark)", "bookmark-new-symbolic", "bookmark", ""},
 			{"Bluetooth Device", "bluetooth-symbolic", "bluetooth", ""},
 			{"Mail Recipient", "mail-send-symbolic", "mail", ""}
 		};

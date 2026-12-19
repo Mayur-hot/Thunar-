@@ -721,9 +721,10 @@ static void refresh_sendto_store(SettingsDialogCtx* ctx) {
 	for (size_t i = 0; i < ctx->sendto->items.size(); ++i) {
 		const auto& it = ctx->sendto->items[i];
 		const char* tlbl = (it.kind == "desktop_link") ? "Desktop Link"
+			: ((it.kind == "bookmark") ? "Side Pane Bookmark"
 			: ((it.kind == "bluetooth") ? "Bluetooth"
 			: ((it.kind == "mail") ? "Mail"
-			: ((it.kind == "folder") ? "Folder" : "Command")));
+			: ((it.kind == "folder") ? "Folder" : "Command"))));
 		std::string dlbl = it.target.empty() ? "(Built-in)" : it.target;
 		GtkTreeIter iter;
 		gtk_list_store_append(ctx->sendto_store, &iter);
@@ -749,9 +750,10 @@ static void show_sendto_edit_dialog(SettingsDialogCtx* ctx, int edit_idx) {
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind_combo), "Destination Folder (Copy)");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind_combo), "Custom Command (%F / %f)");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind_combo), "Desktop (Create Link)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind_combo), "Side Pane (Create Bookmark)");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind_combo), "Bluetooth Device");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind_combo), "Mail Recipient");
-	int k_idx = (cur.kind == "command") ? 1 : (cur.kind == "desktop_link") ? 2 : (cur.kind == "bluetooth") ? 3 : (cur.kind == "mail") ? 4 : 0;
+	int k_idx = (cur.kind == "command") ? 1 : (cur.kind == "desktop_link") ? 2 : (cur.kind == "bookmark") ? 3 : (cur.kind == "bluetooth") ? 4 : (cur.kind == "mail") ? 5 : 0;
 	gtk_combo_box_set_active(GTK_COMBO_BOX(kind_combo), k_idx);
 
 	GtkWidget* e_target = gtk_entry_new();
@@ -792,7 +794,7 @@ static void show_sendto_edit_dialog(SettingsDialogCtx* ctx, int edit_idx) {
 		next.icon = gtk_entry_get_text(GTK_ENTRY(e_icon));
 		next.target = gtk_entry_get_text(GTK_ENTRY(e_target));
 		int sk = gtk_combo_box_get_active(GTK_COMBO_BOX(kind_combo));
-		next.kind = (sk == 1) ? "command" : (sk == 2) ? "desktop_link" : (sk == 3) ? "bluetooth" : (sk == 4) ? "mail" : "folder";
+		next.kind = (sk == 1) ? "command" : (sk == 2) ? "desktop_link" : (sk == 3) ? "bookmark" : (sk == 4) ? "bluetooth" : (sk == 5) ? "mail" : "folder";
 		if (next.name.empty() && next.kind == "folder" && !next.target.empty()) next.name = fs::path(next.target).filename().string();
 		if (!next.name.empty()) {
 			if (is_edit) ctx->sendto->items[edit_idx] = std::move(next);
@@ -848,6 +850,9 @@ inline GtkWidget* build_help_tab_widget() {
 	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(tv), -1, "Shortcut", rk, "text", 0, nullptr);
 	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(tv), -1, "Action", gtk_cell_renderer_text_new(), "text", 1, nullptr);
 	GtkWidget* sc_w = gtk_scrolled_window_new(nullptr, nullptr);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc_w), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(sc_w), FALSE);
+	gtk_widget_set_margin_bottom(tv, 18);
 	gtk_container_add(GTK_CONTAINER(sc_w), tv);
 	gtk_notebook_append_page(GTK_NOTEBOOK(nb), sc_w, gtk_label_new("Keyboard Shortcuts"));
 	GtkWidget* ft = gtk_text_view_new();
@@ -859,7 +864,7 @@ inline GtkWidget* build_help_tab_widget() {
 	gtk_text_view_set_top_margin(GTK_TEXT_VIEW(ft), 10);
 	gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(ft), 10);
 	gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(ft)),
-		"Thunar++ (thunar-cpp v1.0.22) — Fast C++17 / GTK3 / GIO File & Desktop Manager\n\n"
+		"Thunar++ (thunar-cpp v1.0.24) — Fast C++17 / GTK3 / GIO File & Desktop Manager\n\n"
 		"• Views & Viewport-Lazy Thumbnails:\n"
 		"  Icon View, Details View (with toggleable Type, Date Created, Permissions & Owner columns), and Compact List View with unified zoom and D-Bus tumblerd thumbnail batching.\n\n"
 		"• Windows 7 Drive & NTFS Partition View (-driveview / computer:///):\n"
@@ -880,7 +885,7 @@ inline GtkWidget* build_help_tab_widget() {
 	GtkWidget* ab = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
 	gtk_container_set_border_width(GTK_CONTAINER(ab), 24);
 	GtkWidget* tl = gtk_label_new(nullptr);
-	gtk_label_set_markup(GTK_LABEL(tl), "<span size='xx-large' weight='bold'>Thunar++ (v1.0.22)</span>");
+	gtk_label_set_markup(GTK_LABEL(tl), "<span size='xx-large' weight='bold'>Thunar++ (v1.0.24)</span>");
 	GtkWidget* sub = gtk_label_new("Lightweight C++17 / GTK3 / GIO File Manager & Desktop Icon Manager for XFCE4");
 	gtk_label_set_line_wrap(GTK_LABEL(sub), TRUE);
 	GtkWidget* au = gtk_label_new(nullptr);
@@ -954,9 +959,16 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 	g_object_unref(sctx->uca_store);
 	GtkCellRenderer* rend = gtk_cell_renderer_text_new();
 	g_object_set(rend, "ellipsize", PANGO_ELLIPSIZE_END, nullptr);
-	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->uca_tree), -1, "Action Name", rend, "text", 0, nullptr);
-	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->uca_tree), -1, "Command", rend, "text", 1, nullptr);
-	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->uca_tree), -1, "Pattern", rend, "text", 2, nullptr);
+	const char* uca_titles[3] = {"Action Name", "Command", "Pattern"};
+	const int uca_widths[3] = {170, 270, 100};
+	for (int c = 0; c < 3; ++c) {
+		GtkTreeViewColumn* col = gtk_tree_view_column_new_with_attributes(uca_titles[c], rend, "text", c, nullptr);
+		gtk_tree_view_column_set_resizable(col, TRUE);
+		gtk_tree_view_column_set_sizing(col, GTK_TREE_VIEW_COLUMN_FIXED);
+		gtk_tree_view_column_set_fixed_width(col, uca_widths[c]);
+		gtk_tree_view_column_set_min_width(col, 60);
+		gtk_tree_view_append_column(GTK_TREE_VIEW(sctx->uca_tree), col);
+	}
 	refresh_uca_store(sctx);
 
 	GtkWidget* uca_scroll = gtk_scrolled_window_new(nullptr, nullptr);
@@ -996,9 +1008,16 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		g_object_unref(sctx->sendto_store);
 		GtkCellRenderer* sr = gtk_cell_renderer_text_new();
 	g_object_set(sr, "ellipsize", PANGO_ELLIPSIZE_END, nullptr);
-		gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->sendto_tree), -1, "Name", sr, "text", 0, nullptr);
-		gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->sendto_tree), -1, "Type", sr, "text", 1, nullptr);
-		gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(sctx->sendto_tree), -1, "Destination / Command", sr, "text", 2, nullptr);
+		const char* st_titles[3] = {"Name", "Type", "Destination / Command"};
+		const int st_widths[3] = {180, 110, 250};
+		for (int c = 0; c < 3; ++c) {
+			GtkTreeViewColumn* col = gtk_tree_view_column_new_with_attributes(st_titles[c], sr, "text", c, nullptr);
+			gtk_tree_view_column_set_resizable(col, TRUE);
+			gtk_tree_view_column_set_sizing(col, GTK_TREE_VIEW_COLUMN_FIXED);
+			gtk_tree_view_column_set_fixed_width(col, st_widths[c]);
+			gtk_tree_view_column_set_min_width(col, 60);
+			gtk_tree_view_append_column(GTK_TREE_VIEW(sctx->sendto_tree), col);
+		}
 		refresh_sendto_store(sctx);
 
 		GtkWidget* st_sc = gtk_scrolled_window_new(nullptr, nullptr);

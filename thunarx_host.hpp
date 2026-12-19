@@ -74,6 +74,7 @@ public:
 		std::error_code ec;
 		if (!fs::exists(dir_path, ec) || !fs::is_directory(dir_path, ec)) return;
 
+		static std::unordered_map<std::string, CppThunarxModule*> global_mods;
 		for (const auto& entry : fs::directory_iterator(dir_path, ec)) {
 			if (entry.path().extension() != ".so") continue;
 			std::string fname = entry.path().filename().string();
@@ -81,13 +82,21 @@ public:
 			if (fname == "thunar-uca.so") continue;
 			if (loaded_so_files.count(fname)) continue;
 
-			auto* mod = static_cast<CppThunarxModule*>(g_object_new(cpp_thunarx_module_get_type(), nullptr));
-			mod->path = entry.path().string();
-			g_type_module_set_name(G_TYPE_MODULE(mod), fname.c_str());
-
-			if (!g_type_module_use(G_TYPE_MODULE(mod))) {
-				g_object_unref(mod);
+			CppThunarxModule* mod = nullptr;
+			auto git = global_mods.find(fname);
+			if (git != global_mods.end()) {
+				mod = git->second;
 			} else {
+				mod = static_cast<CppThunarxModule*>(g_object_new(cpp_thunarx_module_get_type(), nullptr));
+				mod->path = entry.path().string();
+				g_type_module_set_name(G_TYPE_MODULE(mod), fname.c_str());
+				if (!g_type_module_use(G_TYPE_MODULE(mod))) {
+					g_object_unref(mod);
+					continue;
+				}
+				global_mods[fname] = mod;
+			}
+			if (mod) {
 				loaded_modules.push_back(G_TYPE_MODULE(mod));
 				loaded_so_files.insert(fname);
 				const GType* types = nullptr;

@@ -265,6 +265,19 @@ inline bool theme_has_wm_decor(const std::string& name, const char* subdir) {
 	return false;
 }
 
+inline std::string read_openbox_rc_theme() {
+	fs::path rc = fs::path(g_get_user_config_dir()) / "openbox/rc.xml";
+	std::error_code ec;
+	if (fs::is_symlink(rc, ec)) { fs::path c = fs::weakly_canonical(rc, ec); if (!ec && !c.empty()) rc = c; }
+	if (!fs::is_regular_file(rc, ec)) return "";
+	std::ifstream in(rc);
+	std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	size_t tp = xml.find("<theme>");
+	size_t n1 = (tp != std::string::npos) ? xml.find("<name>", tp) : std::string::npos;
+	size_t n2 = (n1 != std::string::npos) ? xml.find("</name>", n1) : std::string::npos;
+	return (n2 != std::string::npos) ? xml.substr(n1 + 6, n2 - (n1 + 6)) : "";
+}
+
 inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fallback = false) {
 	std::string wm_thm;
 	if (theme_has_wm_decor(preferred, "xfwm4")) wm_thm = preferred;
@@ -278,7 +291,7 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 		const char* ob_cands[] = { dark_fallback ? "Nightmare" : "Clearlooks", dark_fallback ? "Onyx-Citrus" : "Onyx", "Syscrash", "Mikachu" };
 		for (const char* c : ob_cands) if (theme_has_wm_decor(c, "openbox-3")) { ob_thm = c; break; }
 	}
-	if (!ob_thm.empty()) {
+	if (!ob_thm.empty() && ob_thm != read_openbox_rc_theme()) {
 		fs::path rc = fs::path(g_get_user_config_dir()) / "openbox/rc.xml";
 		std::error_code ec;
 		if (fs::is_symlink(rc, ec)) { fs::path canon = fs::weakly_canonical(rc, ec); if (!ec && !canon.empty()) rc = canon; }
@@ -306,7 +319,7 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 		if (!ob_thm.empty()) cmd += "pgrep -x openbox >/dev/null 2>&1 && openbox --reconfigure 2>/dev/null; ";
 		cmd += "true";
 		gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
-		g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+		g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 	}
 	const char* hm = std::getenv("HOME");
 	fs::path fb_init = hm ? (fs::path(hm) / ".fluxbox/init") : fs::path();
@@ -949,13 +962,20 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		bool dk = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->dk));
 		save_and_apply_gtk_appearance(gt ? gt : "", it ? it : "", ct ? ct : "", dk);
 		if (c->app && ct) c->app->desktop_cursor_theme = ct;
-		apply_wm_decoration_theme(gt ? gt : "", dk);
-		if (c->app && c->app->desktop_theme != "system") {
+		if (c->app && !c->app->desktop_ob_theme.empty()) apply_wm_decoration_theme(c->app->desktop_ob_theme, dk);
+		else if (!theme_has_wm_decor(read_openbox_rc_theme(), "openbox-3")) apply_wm_decoration_theme(gt ? gt : "", dk);
+		if (c->app) {
+			if (gt && *gt) c->app->desktop_gtk_theme = gt;
+			if (it && *it) c->app->desktop_icon_theme = it;
+			if (ct && *ct) c->app->desktop_cursor_theme = ct;
+			c->app->desktop_prefer_dark = dk;
+			if (dk && c->app->desktop_theme == "win7") c->app->desktop_theme = "win7_dark";
+			else if (!dk && c->app->desktop_theme == "win7_dark") c->app->desktop_theme = "win7";
 			apply_win7_or_system_theme(c->app->desktop_theme, c->app->desktop_mode);
 		}
 		const char* names[4] = {"folder", "user-home", "utilities-terminal", "text-x-generic"};
 		for (int i = 0; i < 4; ++i) gtk_image_set_from_icon_name(GTK_IMAGE(c->imgs[i]), names[i], GTK_ICON_SIZE_DIALOG);
-		if (c->app) persist_desktop_prefs_and_refresh(c->app);
+		if (c->app) { persist_desktop_prefs_and_refresh(c->app); DebouncedDiskFile::flush_all(); }
 		g_free(gt); g_free(it); g_free(ct);
 	};
 	g_signal_connect_swapped(gtk_cb, "changed", G_CALLBACK(on_app_changed), actx);
@@ -978,14 +998,10 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (idx >= 0 && idx < static_cast<int>(list.size())) {
 			a->desktop_theme = list[idx].id;
 			apply_win7_or_system_theme(a->desktop_theme, a->desktop_mode);
-			if (a->desktop_theme == "win7") apply_wm_decoration_theme("Redmond", false);
+			if (!a->desktop_ob_theme.empty()) {
+				apply_wm_decoration_theme(a->desktop_ob_theme, a->desktop_theme == "win7_dark");
+			} else if (a->desktop_theme == "win7") apply_wm_decoration_theme("Redmond", false);
 			else if (a->desktop_theme == "win7_dark") apply_wm_decoration_theme("Arc-Dark", true);
-			else if (GtkSettings* gs = gtk_settings_get_default()) {
-				gchar* gname = nullptr; gboolean gdk = FALSE;
-				g_object_get(gs, "gtk-theme-name", &gname, "gtk-application-prefer-dark-theme", &gdk, nullptr);
-				apply_wm_decoration_theme(gname ? gname : "Adwaita", gdk != FALSE);
-				g_free(gname);
-			}
 			persist_desktop_prefs_and_refresh(a);
 		}
 	}), app);
@@ -1026,10 +1042,22 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (gchar* ob_bin = g_find_program_in_path("obconf")) {
 			g_free(ob_bin);
 			GtkWidget* ob_btn = gtk_button_new_with_label("Openbox Window Borders (obconf)...");
-			g_signal_connect(ob_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
+			g_signal_connect(ob_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+				auto* a = static_cast<AppState*>(d);
+				GPid pid = 0;
 				gchar* av[] = { const_cast<gchar*>("obconf"), nullptr };
-				g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
-			})), nullptr);
+				if (g_spawn_async(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD), nullptr, nullptr, &pid, nullptr)) {
+					g_child_watch_add(pid, +[](GPid p, gint, gpointer ad) {
+						g_spawn_close_pid(p);
+						std::string chosen = read_openbox_rc_theme();
+						if (!chosen.empty() && ad) {
+							auto* ap = static_cast<AppState*>(ad);
+							ap->desktop_ob_theme = chosen;
+							persist_desktop_prefs_and_refresh(ap);
+						}
+					}, a);
+				}
+			})), app);
 			gtk_grid_attach(GTK_GRID(app_grid), ob_btn, 1, wm_row++, 1, 1);
 		}
 	}

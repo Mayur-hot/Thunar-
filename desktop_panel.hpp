@@ -21,7 +21,11 @@ struct DesktopPanelConfig {
 	bool show_battery_pct = false;
 	bool win11_style = false;
 	int brightness_pct = -1;
+	int volume_pct = -1;
+	bool volume_muted = false;
 	bool touchpad_enabled = true;
+	bool auto_sleep_enabled = false;
+	int auto_sleep_mins = 15;
 	std::string start_style = "icon"; // "icon_text", "icon", "text"
 	std::vector<std::string> quick_apps;
 	std::vector<std::string> favorite_apps;
