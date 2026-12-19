@@ -232,3 +232,7 @@ Thunar++ reads existing XFCE4 / GTK3 settings automatically and stores its state
 2. Toggle **Install Application Menu Launcher (`.desktop`)** to add Thunar++ to your application menu.
 3. Toggle **Use Thunar++ as Default XFCE4 File Manager** to register `thunar-cpp.desktop` for `inode/directory` and `xfce4/helpers.rc`.
 4. Toggle **Use Thunar++ as Default XFCE4 Desktop** to replace `xfdesktop` immediately and across XFCE4 logins.
+
+## Media & Rename Updates
+- Embedded `mpv` preview pane (falls back to icons/metadata without `mpv`), sort-aware playlists, auto-selection on prev/next, and external `mpv` handoff.
+- Inline rename error dialogs, `.desktop` `Name=` sync, `.tar.*` selection, and post-rename selection restore.
