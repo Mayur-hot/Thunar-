@@ -320,18 +320,30 @@ struct Win7DesktopGrid {
 		gtk_container_add(GTK_CONTAINER(osd_win), lbl);
 		g_signal_connect(osd_win, "draw", G_CALLBACK((+[](GtkWidget* w, cairo_t* cr, gpointer) -> gboolean {
 			double bw = gtk_widget_get_allocated_width(w), bh = gtk_widget_get_allocated_height(w), r = bh * 0.5;
+			GdkScreen* scr = gtk_widget_get_screen(w);
+			bool comp = (scr && gdk_screen_is_composited(scr));
 			cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-			cairo_set_source_rgba(cr, 0, 0, 0, 0); cairo_paint(cr);
-			cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-			cairo_new_sub_path(cr);
-			cairo_arc(cr, bw - r, r, r, -1.5708, 0.0); cairo_arc(cr, bw - r, bh - r, r, 0.0, 1.5708);
-			cairo_arc(cr, r, bh - r, r, 1.5708, 3.1416); cairo_arc(cr, r, r, r, 3.1416, 4.7124);
-			cairo_close_path(cr);
-			cairo_set_source_rgba(cr, 0.08, 0.11, 0.16, 0.88); cairo_fill_preserve(cr);
-			cairo_set_source_rgba(cr, 0.45, 0.72, 1.0, 0.65); cairo_set_line_width(cr, 1.2); cairo_stroke(cr);
+			if (comp) {
+				cairo_set_source_rgba(cr, 0, 0, 0, 0); cairo_paint(cr);
+				cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+				cairo_new_sub_path(cr);
+				cairo_arc(cr, bw - r, r, r, -1.5708, 0.0); cairo_arc(cr, bw - r, bh - r, r, 0.0, 1.5708);
+				cairo_arc(cr, r, bh - r, r, 1.5708, 3.1416); cairo_arc(cr, r, r, r, 3.1416, 4.7124);
+				cairo_close_path(cr);
+			} else {
+				cairo_rectangle(cr, 0.5, 0.5, bw - 1.0, bh - 1.0);
+			}
+			cairo_set_source_rgba(cr, 0.08, 0.11, 0.16, comp ? 0.90 : 1.0); cairo_fill_preserve(cr);
+			cairo_set_source_rgba(cr, 0.45, 0.72, 1.0, 0.75); cairo_set_line_width(cr, 1.2); cairo_stroke(cr);
 			return FALSE;
 		})), nullptr);
+		gtk_window_set_type_hint(GTK_WINDOW(osd_win), GDK_WINDOW_TYPE_HINT_SPLASHSCREEN);
+		gtk_window_stick(GTK_WINDOW(osd_win));
+		gtk_window_set_gravity(GTK_WINDOW(osd_win), GDK_GRAVITY_STATIC);
 		gtk_widget_show_all(osd_win);
+		int nat_w = 0, nat_h = 0;
+		gtk_widget_get_preferred_width(osd_win, nullptr, &nat_w);
+		gtk_widget_get_preferred_height(osd_win, nullptr, &nat_h);
 		GdkRectangle mg{0, 0, 1024, 768};
 		if (GdkDisplay* gd = gdk_display_get_default()) {
 			GdkMonitor* mon = gdk_display_get_primary_monitor(gd);
@@ -339,8 +351,18 @@ struct Win7DesktopGrid {
 			if (mon) gdk_monitor_get_geometry(mon, &mg);
 		}
 		int pb = 0; get_desktop_panel_insets(nullptr, &pb, nullptr, nullptr);
-		int ow = 0, oh = 0; gtk_window_get_size(GTK_WINDOW(osd_win), &ow, &oh);
-		gtk_window_move(GTK_WINDOW(osd_win), mg.x + (mg.width - std::max(ow, 120)) / 2, mg.y + mg.height - pb - std::max(oh, 36) - 18);
+		int tx = mg.x + (mg.width - std::max(nat_w, 120)) / 2;
+		int ty = mg.y + mg.height - pb - std::max(nat_h, 36) - 24;
+		g_object_set_data(G_OBJECT(osd_win), "osd_tx", GINT_TO_POINTER(tx));
+		g_object_set_data(G_OBJECT(osd_win), "osd_ty", GINT_TO_POINTER(ty));
+		g_signal_connect(osd_win, "map-event", G_CALLBACK((+[](GtkWidget* w, GdkEvent*, gpointer) -> gboolean {
+			int x = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "osd_tx"));
+			int y = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "osd_ty"));
+			gtk_window_move(GTK_WINDOW(w), x, y);
+			if (GdkWindow* gw = gtk_widget_get_window(w)) { gdk_window_move(gw, x, y); gdk_window_raise(gw); }
+			return FALSE;
+		})), nullptr);
+		gtk_window_move(GTK_WINDOW(osd_win), tx, ty);
 		osd_timer_id = g_timeout_add(1800, +[](gpointer ptr) -> gboolean {
 			auto* g = static_cast<Win7DesktopGrid*>(ptr);
 			g->osd_timer_id = 0;
@@ -711,6 +733,8 @@ inline void Win7DesktopGrid::reload() {
 				return TRUE;
 			}
 			if (ev->type == GDK_BUTTON_PRESS) {
+				if (grid->app && grid->app->window) gtk_window_present(GTK_WINDOW(grid->app->window));
+				if (grid->fixed) gtk_widget_grab_focus(grid->fixed);
 				bool ctrl = (ev->state & GDK_CONTROL_MASK) != 0;
 				if (ev->button == 1) {
 					bool was_sole_sel = (!ctrl && grid->selected.size() == 1 && grid->selected.count(path) == 1);

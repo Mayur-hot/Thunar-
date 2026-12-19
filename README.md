@@ -236,3 +236,9 @@ Thunar++ reads existing XFCE4 / GTK3 settings automatically and stores its state
 ## Media & Rename Updates
 - Embedded `mpv` preview pane (falls back to icons/metadata without `mpv`), sort-aware playlists, auto-selection on prev/next, and external `mpv` handoff.
 - Inline rename error dialogs, `.desktop` `Name=` sync, `.tar.*` selection, and post-rename selection restore.
+
+### Recent Updates (v1.0.24)
+- **Embedded `mpv` Preview Pane (`media_preview.hpp`):** Inline X11 `--wid` video/audio playback with seekbar, sort-aware folder playlists, automatic file-view selection on Prev/Next, persistent `/misc-media-autoplay` toggle, external `mpv` handoff, and graceful fallback when `mpv` is absent.
+- **Desktop & Panel Polish:** `systemd-inhibit` + DPMS Presentation Mode lock, `Super`/`Super+E`/`Super+D`/`Ctrl+Alt+D` root keygrabs with automatic Openbox `rc.xml` conflict cleanup, uncomposited XEmbed System Tray visual matching, live `timedatectl` NTP state detection, saved Wi-Fi profile listing, and centered Desktop OSD pill.
+- **File Manager & Drive View:** Native multithreaded image thumbnailing (removing `tumblerd`), centered Preview Pane layout, 2× supersampled Drive View pie chart, guarded single-flight volume mounting, `app://` sidebar application shortcuts, and inline rename error dialogs + `.desktop` `Name=` sync + post-rename selection restore.
+- **Build Workflow:** `RelWithDebInfo` default for fast incremental testing; `MinSizeRel` (`-Os -flto=auto` + strip) for `.deb` packaging.

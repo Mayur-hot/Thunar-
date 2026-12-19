@@ -264,7 +264,7 @@ inline double get_effective_ui_dpi() {
 }
 
 inline GdkPixbuf* render_drive_pie_pixbuf(uintmax_t used_b, uintmax_t free_b, uintmax_t total_b) {
-	double sc = std::clamp(get_effective_ui_dpi() / 96.0, 1.0, 3.0);
+	double sc = std::clamp(get_effective_ui_dpi() / 96.0, 1.0, 3.0) * 2.0;
 	const int W = static_cast<int>(220 * sc + 0.5), H = static_cast<int>(142 * sc + 0.5);
 	cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, W, H);
 	cairo_t* cr = cairo_create(surf);
@@ -340,6 +340,8 @@ inline void defer_navigate_drive(AppState* app, uint64_t tid, const std::string&
 
 inline void mount_and_open_drive_tile(AppState* app, uint64_t tab_id, GVolume* vol) {
 	if (!app || !vol) return;
+	if (g_object_get_data(G_OBJECT(vol), "tpp_mounting")) return;
+	g_object_set_data(G_OBJECT(vol), "tpp_mounting", GINT_TO_POINTER(1));
 	GtkWindow* pwin = (app->window && GTK_IS_WINDOW(app->window)) ? GTK_WINDOW(app->window) : nullptr;
 	GMountOperation* op = gtk_mount_operation_new(pwin);
 	struct MountOpenCtx { AppState* app; GtkWidget* win; uint64_t tid; GVolume* vol; };
@@ -355,14 +357,9 @@ inline void mount_and_open_drive_tile(AppState* app, uint64_t tab_id, GVolume* v
 			if (GMount* mnt = g_volume_get_mount(v)) {
 				GFile* rt = g_mount_get_root(mnt);
 				if (char* mp = rt ? g_file_get_path(rt) : nullptr) {
-					if (wref && c->app && c->app->window == wref) {
+					if (wref && GTK_IS_WINDOW(wref) && c->app && c->app->window == wref) {
 						auto it = c->app->tabs_by_id.find(c->tid);
 						if (c->tid != 0 && it != c->app->tabs_by_id.end()) defer_navigate_drive(c->app, c->tid, mp);
-						else if (c->tid == 0) {
-							for (auto& kv : c->app->tabs_by_id)
-								if (kv.second && kv.second->current_path == "computer:///")
-									defer_navigate_drive(c->app, kv.first, "computer:///");
-						}
 					}
 					g_free(mp);
 				}
@@ -382,6 +379,7 @@ inline void mount_and_open_drive_tile(AppState* app, uint64_t tab_id, GVolume* v
 			}
 			g_error_free(err);
 		}
+		g_object_set_data(G_OBJECT(c->vol), "tpp_mounting", nullptr);
 		g_object_unref(c->vol);
 	}, ctx);
 	g_object_unref(op);
@@ -517,9 +515,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 					gtk_flow_box_select_child(GTK_FLOW_BOX(fb), GTK_FLOW_BOX_CHILD(par));
 			}
 			if (ev->type == GDK_2BUTTON_PRESS && ev->button == 1) {
-				if (!c->mpath.empty()) defer_navigate_drive(c->app, c->tab_id, c->mpath);
-				else if (c->vol) mount_and_open_drive_tile(c->app, c->tab_id, c->vol);
-				return TRUE;
+				return FALSE;
 			}
 			if (ev->type == GDK_BUTTON_PRESS && ev->button == 3) {
 				GtkWidget* menu = create_self_unreffing_menu();
@@ -565,7 +561,8 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		gtk_flow_box_insert(GTK_FLOW_BOX(flow), ebox, -1);
 	}
 
-	g_signal_connect(flow, "selected-children-changed", G_CALLBACK(+[](GtkFlowBox* fb, gpointer d) {
+	gulong sel_hid = g_signal_connect(flow, "selected-children-changed", G_CALLBACK(+[](GtkFlowBox* fb, gpointer d) {
+		if (!gtk_widget_get_mapped(GTK_WIDGET(fb))) return;
 		auto fn = reinterpret_cast<void(*)(TileClickCtx*)>(d);
 		GList* sel = gtk_flow_box_get_selected_children(fb);
 		if (sel) {
@@ -574,6 +571,10 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 			g_list_free(sel);
 		}
 	}), reinterpret_cast<gpointer>(+show_drive_preview));
+	g_signal_connect(flow, "destroy", G_CALLBACK(+[](GtkWidget* w, gpointer d) {
+		gulong id = static_cast<gulong>(reinterpret_cast<uintptr_t>(d));
+		if (g_signal_handler_is_connected(w, id)) g_signal_handler_disconnect(w, id);
+	}), reinterpret_cast<gpointer>(static_cast<uintptr_t>(sel_hid)));
 	g_signal_connect(flow, "child-activated", G_CALLBACK(+[](GtkFlowBox*, GtkFlowBoxChild* child, gpointer) {
 		GtkWidget* eb = gtk_bin_get_child(GTK_BIN(child));
 		auto* c = eb ? static_cast<TileClickCtx*>(g_object_get_data(G_OBJECT(eb), "tctx")) : nullptr;

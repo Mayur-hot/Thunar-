@@ -263,8 +263,10 @@ void DesktopPanelConfig::load() {
 		std::vector<std::string> dedup;
 		std::unordered_set<std::string> seen_q;
 		for (auto qa : quick_apps) {
+			std::string home_bn = fs::path(g_get_home_dir()).filename().string();
+			if (home_bn.empty()) home_bn = "Home";
 			if (qa.find("-driveview") != std::string::npos) qa = "Computer;computer;thunarcpp -driveview";
-			else if (qa.find("thunarcpp") != std::string::npos || qa.find("thunar++") != std::string::npos || qa.find("thunar-cpp") != std::string::npos) qa = "Thunar++;system-file-manager;thunarcpp";
+			else if ((qa.find("thunarcpp") != std::string::npos || qa.find("thunar++") != std::string::npos || qa.find("thunar-cpp") != std::string::npos) && qa.find(' ') == std::string::npos) qa = home_bn + ";system-file-manager;thunarcpp";
 			size_t t1 = qa.find(';'), t2 = (t1 == std::string::npos) ? std::string::npos : qa.find(';', t1 + 1);
 			std::string key = (t2 != std::string::npos) ? (to_lower(qa.substr(0, t1)) + "|" + to_lower(qa.substr(t2 + 1))) : to_lower(qa);
 			if (seen_q.insert(key).second) dedup.push_back(qa);
@@ -764,9 +766,13 @@ static std::vector<PanelRuntime::TrackedWin> find_running_windows_for_pin(PanelR
 	std::vector<PanelRuntime::TrackedWin> out;
 	if (!pr) return out;
 	bool want_dv = (qcmd && std::strstr(qcmd, "-driveview") != nullptr);
+	std::string want_lbl = (qname && *qname && std::strcmp(qname, "Thunar++") != 0) ? to_lower(qname) : "";
 	for (const auto& tw : pr->all_tracked_wins) {
 		if (!pin_matches_wm_class(qcmd, qname, qicon, tw.wm_class)) continue;
-		if (tw.wm_class.find("thunar") != std::string::npos && want_dv != (tw.title.rfind("Computer", 0) == 0)) continue;
+		if (tw.wm_class.find("thunar") != std::string::npos) {
+			if (want_dv != (tw.title.rfind("Computer", 0) == 0)) continue;
+			if (!want_dv && !want_lbl.empty() && to_lower(tw.title).rfind(want_lbl, 0) != 0) continue;
+		}
 		out.push_back(tw);
 	}
 	return out;
@@ -1163,7 +1169,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 			struct TaskData { Window w; std::string wm_class; };
 			auto* td = new TaskData{w, kv.wm_class};
 			g_object_set_data_full(G_OBJECT(btn), "task_data", td, [](gpointer d) { delete static_cast<TaskData*>(d); });
-			g_signal_connect(btn, "button-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventButton* ev, gpointer d) -> gboolean {
+			g_signal_connect(btn, "button-press-event", G_CALLBACK((+[](GtkWidget* bw, GdkEventButton* ev, gpointer d) -> gboolean {
 				auto* t = static_cast<TaskData*>(d);
 				if (ev->type == GDK_BUTTON_PRESS && ev->button == 2) {
 					GdkDisplay* gd = gdk_display_get_default();
@@ -1220,7 +1226,41 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 							}
 						}
 						if (t->wm_class.find("thunar") != std::string::npos) {
-							spec = is_comp_win ? "Computer;computer;thunarcpp -driveview" : "Thunar++;system-file-manager;thunarcpp";
+							std::string raw_uri;
+							if (GdkDisplay* gd = gdk_display_get_default(); gd && GDK_IS_X11_DISPLAY(gd)) {
+								Display* dp = gdk_x11_display_get_xdisplay(gd);
+								Atom act; int fmt; unsigned long nn, af; unsigned char* dt = nullptr;
+								if (XGetWindowProperty(dp, t->w, XInternAtom(dp, "_TPP_LAUNCH_URI", False), 0, 512, False, AnyPropertyType, &act, &fmt, &nn, &af, &dt) == Success && dt) {
+									if (nn > 0) raw_uri.assign(reinterpret_cast<char*>(dt), nn);
+									XFree(dt);
+								}
+							}
+							const char* wt = static_cast<const char*>(g_object_get_data(G_OBJECT(bw), "win_title"));
+							std::string ttl = wt ? wt : "";
+							if (size_t suf = ttl.rfind(" - Thunar++"); suf != std::string::npos) ttl.resize(suf);
+							if (is_comp_win) spec = "Computer;computer;thunarcpp -driveview";
+							else if (!raw_uri.empty() && raw_uri != g_get_home_dir()) {
+								std::string clean_u = raw_uri;
+								while (clean_u.size() > 1 && clean_u.back() == '/') clean_u.pop_back();
+								std::string lbl = (raw_uri == "trash:///") ? "Trash"
+								                : (clean_u == "/" ? "File System" : fs::path(clean_u).filename().string());
+								if (lbl.empty()) lbl = ttl.empty() ? raw_uri : ttl;
+								const char* ico = "folder";
+								if (raw_uri == "trash:///") ico = "user-trash";
+								else if (clean_u == "/") ico = "drive-harddisk";
+								else if (clean_u == g_get_user_special_dir(G_USER_DIRECTORY_DESKTOP)) ico = "user-desktop";
+								else if (clean_u == g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD)) ico = "folder-download";
+								else if (clean_u == g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS)) ico = "folder-documents";
+								else if (clean_u == g_get_user_special_dir(G_USER_DIRECTORY_PICTURES)) ico = "folder-pictures";
+								else if (clean_u == g_get_user_special_dir(G_USER_DIRECTORY_MUSIC)) ico = "folder-music";
+								else if (clean_u == g_get_user_special_dir(G_USER_DIRECTORY_VIDEOS)) ico = "folder-videos";
+								gchar* qu = g_shell_quote(raw_uri.c_str());
+								spec = lbl + ";" + ico + ";thunarcpp " + (qu ? qu : raw_uri);
+								g_free(qu);
+							} else {
+								std::string hbn = fs::path(g_get_home_dir()).filename().string();
+								spec = (hbn.empty() ? "Home" : hbn) + ";system-file-manager;thunarcpp";
+							}
 						} else {
 							std::string proc_bin;
 							if (GdkDisplay* gd = gdk_display_get_default(); gd && GDK_IS_X11_DISPLAY(gd)) {
@@ -1496,7 +1536,13 @@ static void show_datetime_settings_dialog(GtkWindow* parent) {
 	gtk_container_set_border_width(GTK_CONTAINER(box), 12);
 
 	GtkWidget* ntp_chk = gtk_check_button_new_with_label("Automatic Date & Time (NTP Sync)");
-	bool ntp_on = true;
+	bool ntp_on = false;
+	{ gchar* out = nullptr;
+	  if (g_spawn_command_line_sync("timedatectl show -p NTP --value", &out, nullptr, nullptr, nullptr) && out) {
+	      ntp_on = (std::strncmp(out, "yes", 3) == 0);
+	  }
+	  g_free(out);
+	}
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ntp_chk), ntp_on);
 
 	GtkWidget* cal = gtk_calendar_new();
@@ -1562,7 +1608,7 @@ static void show_datetime_settings_dialog(GtkWindow* parent) {
 				gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(h_sp)),
 				gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(m_sp)),
 				gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(s_sp)));
-			return std::string("timedatectl set-ntp false && timedatectl set-time '") + ts + "' || (date -s '" + ts + "' && hwclock -w)";
+			return std::string("(timedatectl set-ntp false 2>/dev/null || true); timedatectl set-time '") + ts + "' 2>/dev/null || (date -s '" + ts + "' && hwclock -w)";
 		}();
 		gchar* qcmd = g_shell_quote(cmd.c_str());
 		spawn_detached_cmd(std::string("pkexec /bin/sh -c ") + qcmd);
@@ -1905,6 +1951,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	gtk_widget_set_size_request(vbox, is11 ? 520 : 450, is11 ? 450 : 390);
 
 	GtkWidget* search = gtk_search_entry_new();
+	gtk_entry_set_alignment(GTK_ENTRY(search), 0.5f);
 	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search apps (Right-click: Favorite / Pin)...");
 	g_signal_connect_swapped(pop, "show", G_CALLBACK(gtk_widget_grab_focus), search);
 
@@ -2513,14 +2560,26 @@ static bool is_sleep_inhibited() {
 	return g_presentation_mode || !g_dbus_inhibits.empty();
 }
 
+static GPid g_inhibit_pid = 0;
 static void apply_auto_sleep_dpms(bool enabled, int sleep_mins) {
 	g_last_x11_active_us = g_get_monotonic_time();
 	int mins = std::clamp(sleep_mins, 5, 60);
 	int scr_sec = std::max(60, (mins / 2) * 60);
-	bool active = enabled && !is_sleep_inhibited();
+	bool inhibited = is_sleep_inhibited();
+	bool active = enabled && !inhibited;
+	if (inhibited && g_inhibit_pid == 0) {
+		gchar* av[] = { const_cast<gchar*>("systemd-inhibit"), const_cast<gchar*>("--what=idle:sleep"),
+		                 const_cast<gchar*>("--who=Thunar++"), const_cast<gchar*>("--why=Presentation Mode"),
+		                 const_cast<gchar*>("--mode=block"), const_cast<gchar*>("sleep"), const_cast<gchar*>("infinity"), nullptr };
+		g_spawn_async(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &g_inhibit_pid, nullptr);
+	} else if (!inhibited && g_inhibit_pid != 0) {
+		kill(g_inhibit_pid, SIGTERM);
+		g_spawn_close_pid(g_inhibit_pid);
+		g_inhibit_pid = 0;
+	}
 	std::string cmd = active
 		? ("xset s " + std::to_string(scr_sec) + " " + std::to_string(scr_sec) + " +dpms dpms " + std::to_string(scr_sec) + " " + std::to_string(scr_sec) + " " + std::to_string(scr_sec) + " 2>/dev/null || true")
-		: "xset s off -dpms 2>/dev/null || true";
+		: "xset s off s noblank -dpms 2>/dev/null || true";
 	spawn_detached_cmd(cmd);
 }
 
@@ -2597,8 +2656,11 @@ static void configure_tray_socket(GtkWidget* sock, int tsz) {
 		gdk_x11_display_error_trap_push(gd);
 		Display* dpy = gdk_x11_display_get_xdisplay(gd);
 		Window xw = GDK_WINDOW_XID(gw);
-		Pixmap pm = XCreatePixmap(dpy, xw, sw, sh, DefaultDepth(dpy, DefaultScreen(dpy)));
-		cairo_surface_t* surf = cairo_xlib_surface_create(dpy, pm, DefaultVisual(dpy, DefaultScreen(dpy)), sw, sh);
+		GdkVisual* gvis = gdk_window_get_visual(gw);
+		int depth = gvis ? gdk_visual_get_depth(gvis) : DefaultDepth(dpy, DefaultScreen(dpy));
+		Visual* xvis = gvis ? gdk_x11_visual_get_xvisual(gvis) : DefaultVisual(dpy, DefaultScreen(dpy));
+		Pixmap pm = XCreatePixmap(dpy, xw, sw, sh, depth);
+		cairo_surface_t* surf = cairo_xlib_surface_create(dpy, pm, xvis, sw, sh);
 		cairo_t* cr = cairo_create(surf);
 		gtk_render_background(gtk_widget_get_style_context(top), cr, -wx, -wy, std::max(sw, gtk_widget_get_allocated_width(top)), th);
 		cairo_destroy(cr);
@@ -2636,12 +2698,16 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 		}
 		if ((ks == XK_e || ks == XK_E) && (st & Mod4Mask) && !(st & (ControlMask | Mod1Mask))) {
 			pr->super_armed = false;
-			XAllowEvents(ev->xkey.display, AsyncKeyboard, ev->xkey.time);
 			g_idle_add(+[](gpointer) -> gboolean {
 				const char* hm = std::getenv("HOME");
 				open_new_window_for_path((hm && *hm) ? hm : "/");
 				return G_SOURCE_REMOVE;
 			}, nullptr);
+			return GDK_FILTER_REMOVE;
+		}
+		if ((ks == XK_d || ks == XK_D) && (((st & Mod4Mask) && !(st & (ControlMask | Mod1Mask))) || ((st & ControlMask) && (st & Mod1Mask) && !(st & Mod4Mask)))) {
+			pr->super_armed = false;
+			g_idle_add(+[](gpointer) -> gboolean { x11_toggle_show_desktop(); return G_SOURCE_REMOVE; }, nullptr);
 			return GDK_FILTER_REMOVE;
 		}
 		if (ks == XK_Print) {
@@ -2656,7 +2722,7 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 		if (ks == XK_Super_L || ks == XK_Super_R) {
 			bool other_mod = (st & (ControlMask | Mod1Mask | ShiftMask)) != 0;
 			pr->super_armed = !other_mod;
-			XAllowEvents(ev->xkey.display, AsyncKeyboard, ev->xkey.time);
+			return GDK_FILTER_REMOVE;
 		} else {
 			pr->super_armed = false;
 			XAllowEvents(ev->xkey.display, ReplayKeyboard, ev->xkey.time);
@@ -2700,12 +2766,11 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 		KeySym ks = XLookupKeysym(&ev->xkey, 0);
 		if ((ks == XK_Super_L || ks == XK_Super_R) && pr->super_armed) {
 			pr->super_armed = false;
-			XAllowEvents(ev->xkey.display, AsyncKeyboard, ev->xkey.time);
 			guint64 now_us = g_get_monotonic_time();
 			if (gtk_widget_get_visible(pr->start_pop)) {
 				pr->start_last_hidden_us = now_us;
 				close_active_panel_popup();
-			} else if (now_us - pr->start_last_hidden_us > 180000ULL) {
+			} else if (now_us - pr->start_last_hidden_us > 120000ULL) {
 				toggle_panel_popup_window(pr->start_btn, pr->start_pop);
 			}
 			return GDK_FILTER_REMOVE;
@@ -2728,29 +2793,63 @@ static void setup_super_keygrab(PanelRuntime* pr, bool enable) {
 	KeyCode kc_pr = XKeysymToKeycode(dpy, XK_Print);
 	KeyCode kc_lk = XKeysymToKeycode(dpy, XK_l);
 	KeyCode kc_e = XKeysymToKeycode(dpy, XK_e);
+	KeyCode kc_d = XKeysymToKeycode(dpy, XK_d);
 	unsigned int masks[8] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask, Mod1Mask, Mod1Mask | LockMask, Mod1Mask | Mod2Mask, Mod1Mask | LockMask | Mod2Mask};
+	unsigned int sup_masks[8] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask, Mod4Mask, Mod4Mask | LockMask, Mod4Mask | Mod2Mask, Mod4Mask | LockMask | Mod2Mask};
 	if (enable) {
+		fs::path ob_rc = fs::path(g_get_user_config_dir()) / "openbox/rc.xml";
+		std::error_code oec;
+		if (fs::is_symlink(ob_rc, oec)) { fs::path c = fs::weakly_canonical(ob_rc, oec); if (!oec && !c.empty()) ob_rc = c; }
+		if (fs::is_regular_file(ob_rc, oec)) {
+			std::ifstream in(ob_rc);
+			std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+			bool dirty = false;
+			for (const char* kb : {"<keybind key=\"W-e\">", "<keybind key=\"W-d\">", "<keybind key=\"C-A-d\">"}) {
+				size_t p1 = 0;
+				while ((p1 = xml.find(kb, p1)) != std::string::npos) {
+					size_t p2 = xml.find("</keybind>", p1);
+					if (p2 == std::string::npos) break;
+					xml.erase(p1, (p2 + 10) - p1);
+					dirty = true;
+				}
+			}
+			if (dirty) {
+				fs::path tmp = ob_rc.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+				if (std::ofstream out{tmp}) { out << xml; out.close(); fs::rename(tmp, ob_rc, oec); if (oec) fs::remove(tmp, oec); }
+				g_spawn_command_line_sync("openbox --reconfigure", nullptr, nullptr, nullptr, nullptr);
+			}
+		}
 		XSelectInput(dpy, root, KeyPressMask | KeyReleaseMask | PropertyChangeMask);
-		for (int i = 0; i < 4; ++i) {
-			if (kc_l) XGrabKey(dpy, kc_l, masks[i], root, True, GrabModeSync, GrabModeAsync);
-			if (kc_r) XGrabKey(dpy, kc_r, masks[i], root, True, GrabModeSync, GrabModeAsync);
+		for (unsigned int sm : sup_masks) {
+			if (kc_l) XGrabKey(dpy, kc_l, sm, root, False, GrabModeAsync, GrabModeAsync);
+			if (kc_r) XGrabKey(dpy, kc_r, sm, root, False, GrabModeAsync, GrabModeAsync);
 		}
 		for (unsigned int m : masks) {
-			if (kc_pr) XGrabKey(dpy, kc_pr, m, root, True, GrabModeSync, GrabModeAsync);
-			if (kc_lk) XGrabKey(dpy, kc_lk, m | ControlMask | Mod1Mask, root, True, GrabModeSync, GrabModeAsync);
-			if (kc_e && !(m & Mod1Mask)) XGrabKey(dpy, kc_e, m | Mod4Mask, root, True, GrabModeSync, GrabModeAsync);
+			if (kc_pr) XGrabKey(dpy, kc_pr, m, root, False, GrabModeSync, GrabModeAsync);
+			if (kc_lk) XGrabKey(dpy, kc_lk, m | ControlMask | Mod1Mask, root, False, GrabModeSync, GrabModeAsync);
+			if (kc_e && !(m & Mod1Mask)) {
+				XGrabKey(dpy, kc_e, m | Mod4Mask, root, False, GrabModeAsync, GrabModeAsync);
+			}
+			if (kc_d && !(m & Mod1Mask)) {
+				XGrabKey(dpy, kc_d, m | Mod4Mask, root, False, GrabModeAsync, GrabModeAsync);
+				XGrabKey(dpy, kc_d, m | ControlMask | Mod1Mask, root, False, GrabModeAsync, GrabModeAsync);
+			}
 		}
 		if (groot) gdk_window_add_filter(groot, x11_root_super_filter, pr);
 	} else {
 		if (groot) gdk_window_remove_filter(groot, x11_root_super_filter, pr);
-		for (int i = 0; i < 4; ++i) {
-			if (kc_l) XUngrabKey(dpy, kc_l, masks[i], root);
-			if (kc_r) XUngrabKey(dpy, kc_r, masks[i], root);
+		for (unsigned int sm : sup_masks) {
+			if (kc_l) XUngrabKey(dpy, kc_l, sm, root);
+			if (kc_r) XUngrabKey(dpy, kc_r, sm, root);
 		}
 		for (unsigned int m : masks) {
 			if (kc_pr) XUngrabKey(dpy, kc_pr, m, root);
 			if (kc_lk) XUngrabKey(dpy, kc_lk, m | ControlMask | Mod1Mask, root);
 			if (kc_e && !(m & Mod1Mask)) XUngrabKey(dpy, kc_e, m | Mod4Mask, root);
+			if (kc_d && !(m & Mod1Mask)) {
+				XUngrabKey(dpy, kc_d, m | Mod4Mask, root);
+				XUngrabKey(dpy, kc_d, m | ControlMask | Mod1Mask, root);
+			}
 		}
 	}
 	XSync(dpy, False);
@@ -3518,8 +3617,13 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					std::string cmd(c);
 					if (cmd.find("thunarcpp") != std::string::npos || cmd.find("thunar-cpp") != std::string::npos) {
 						bool is_dv = (cmd.find("-driveview") != std::string::npos);
+						gchar** av = nullptr; std::string arg_target;
+						if (g_shell_parse_argv(cmd.c_str(), nullptr, &av, nullptr) && av) {
+							for (int k = 1; av[k]; ++k) if (av[k][0] != '-') { arg_target = av[k]; break; }
+							g_strfreev(av);
+						}
 						const char* hm = std::getenv("HOME");
-						open_new_window_for_path(is_dv ? "computer:///" : (hm ? hm : "/"));
+						open_new_window_for_path(is_dv ? "computer:///" : (!arg_target.empty() ? arg_target : (hm ? hm : "/")));
 						return;
 					}
 					spawn_detached_cmd(cmd);
@@ -3758,7 +3862,31 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 								g_object_set_data(G_OBJECT(row), "is_sec", GINT_TO_POINTER(is_sec ? 1 : 0));
 								gtk_list_box_insert(GTK_LIST_BOX(lb), row, -1);
 							}
-							gtk_widget_show_all(lb);
+															for (const auto& sv_ssid : saved_ssids) {
+									if (sv_ssid.empty() || !seen.insert(sv_ssid).second) continue;
+									GtkWidget* row = gtk_list_box_row_new();
+									GtkWidget* rh = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+									gtk_box_pack_start(GTK_BOX(rh), gtk_image_new_from_icon_name("network-wireless-offline-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
+									GtkWidget* lbl = gtk_label_new((sv_ssid + " (Saved)").c_str());
+									gtk_widget_set_opacity(lbl, 0.72);
+									gtk_widget_set_halign(lbl, GTK_ALIGN_START); gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+									gtk_box_pack_start(GTK_BOX(rh), lbl, TRUE, TRUE, 0);
+									GtkWidget* ebtn = gtk_button_new_from_icon_name("emblem-system-symbolic", GTK_ICON_SIZE_MENU);
+									gtk_button_set_relief(GTK_BUTTON(ebtn), GTK_RELIEF_NONE); gtk_widget_set_tooltip_text(ebtn, "Edit or Forget Saved Network...");
+									g_object_set_data_full(G_OBJECT(ebtn), "ssid", g_strdup(sv_ssid.c_str()), g_free);
+									g_object_set_data(G_OBJECT(ebtn), "is_saved", GINT_TO_POINTER(1));
+									g_signal_connect(ebtn, "clicked", G_CALLBACK((+[](GtkButton* eb, gpointer) {
+										const char* s_id = static_cast<const char*>(g_object_get_data(G_OBJECT(eb), "ssid"));
+										close_active_panel_popup();
+										if (s_id) show_wifi_connection_editor(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr, s_id, true);
+									})), nullptr);
+									gtk_box_pack_end(GTK_BOX(rh), ebtn, FALSE, FALSE, 0);
+									gtk_container_add(GTK_CONTAINER(row), rh);
+									g_object_set_data_full(G_OBJECT(row), "ssid", g_strdup(sv_ssid.c_str()), g_free);
+									g_object_set_data(G_OBJECT(row), "is_saved", GINT_TO_POINTER(1));
+									gtk_list_box_insert(GTK_LIST_BOX(lb), row, -1);
+								}
+								gtk_widget_show_all(lb);
 						}
 						return G_SOURCE_REMOVE;
 					}, nr);
@@ -4218,6 +4346,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 }
 
 void init_desktop_panel(AppState* app, const std::string& cli_panel_mode) {
+	if (g_inhibit_pid != 0) { kill(g_inhibit_pid, SIGTERM); g_spawn_close_pid(g_inhibit_pid); g_inhibit_pid = 0; }
 	g_presentation_mode = false;
 	g_dbus_inhibits.clear();
 	if (!app || !app->desktop_mode || g_panel) return;
@@ -4233,7 +4362,11 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode) {
 	g_panel = pr;
 	pr->win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	if (GdkScreen* scr = gtk_widget_get_screen(pr->win)) {
-		if (GdkVisual* rgba = gdk_screen_get_rgba_visual(scr)) gtk_widget_set_visual(pr->win, rgba);
+		if (gdk_screen_is_composited(scr)) {
+			if (GdkVisual* rgba = gdk_screen_get_rgba_visual(scr)) gtk_widget_set_visual(pr->win, rgba);
+		} else if (GdkVisual* sysv = gdk_screen_get_system_visual(scr)) {
+			gtk_widget_set_visual(pr->win, sysv);
+		}
 	}
 
 	gtk_window_set_gravity(GTK_WINDOW(pr->win), GDK_GRAVITY_STATIC);
@@ -4371,6 +4504,8 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode) {
 		update_sysmon_label(p);
 		if (is_sleep_inhibited()) {
 			g_last_x11_active_us = g_get_monotonic_time();
+			static int reset_cnt = 0;
+			if (++reset_cnt >= 15) { reset_cnt = 0; spawn_detached_cmd("xset s reset 2>/dev/null || true"); }
 		} else if (p->cfg.auto_sleep_enabled) {
 			guint64 now_us = g_get_monotonic_time();
 			if (g_last_x11_active_us == 0) g_last_x11_active_us = now_us;

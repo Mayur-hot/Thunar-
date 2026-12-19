@@ -13,6 +13,7 @@
 #include "file_transfer.hpp"
 #include "bookmarks_and_openwith.hpp"
 #include "recursive_search.hpp"
+#include "media_preview.hpp"
 
 enum {
 	COL_PIXBUF,
@@ -111,6 +112,7 @@ struct AppState {
 	GtkWidget* preview_meta = nullptr;
 	GtkWidget* preview_text_scroll = nullptr;
 	GtkWidget* preview_text_view = nullptr;
+	MpvPreviewPlayer media_player;
 	GtkWidget* main_paned = nullptr;
 	GtkWidget* sidebar_stack = nullptr;
 	GtkWidget* sidebar_list = nullptr;
@@ -168,11 +170,9 @@ struct AppState {
 	std::string slow_rename_path;
 	GtkWidget* filter_banner = nullptr;
 	GtkWidget* filter_banner_lbl = nullptr;
-	std::unordered_set<std::string> queued_thumbs;
 	guint thumb_refresh_timer = 0;
 	uint64_t thumb_gen = 0;
 	uint64_t archive_load_gen = 0;
-	GDBusConnection* session_bus = nullptr;
 	std::unordered_map<uint32_t, std::string> uid_cache;
 	std::unordered_map<uint32_t, std::string> gid_cache;
 	int icon_cache_size = 0;

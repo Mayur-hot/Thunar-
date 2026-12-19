@@ -45,6 +45,11 @@ public:
 			std::string uri = (sp == std::string::npos) ? line : line.substr(0, sp);
 			std::string custom_lbl = (sp == std::string::npos) ? "" : line.substr(sp + 1);
 
+			if (uri.rfind("app://", 0) == 0) {
+				std::string lbl = custom_lbl.empty() ? uri.substr(6) : custom_lbl;
+				bookmarks.push_back({lbl, uri});
+				continue;
+			}
 			if (uri.rfind("file://", 0) != 0) { extra_lines.push_back(line); continue; }
 			gchar* local_p = g_filename_from_uri(uri.c_str(), nullptr, nullptr);
 			if (!local_p) { extra_lines.push_back(line); continue; }
@@ -62,6 +67,10 @@ public:
 	void save() const {
 		std::ostringstream out;
 		for (const auto& b : bookmarks) {
+			if (b.path.rfind("app://", 0) == 0) {
+				out << b.path << (b.label.empty() ? "" : (" " + b.label)) << "\n";
+				continue;
+			}
 			gchar* uri = g_filename_to_uri(b.path.c_str(), nullptr, nullptr);
 			if (!uri) continue;
 			std::string default_lbl = fs::path(b.path).filename().string();
@@ -73,6 +82,16 @@ public:
 		}
 		for (const auto& raw : extra_lines) out << raw << "\n";
 		atomic_write_file(get_bookmarks_file(), out.str());
+	}
+
+	bool add_app_bookmark(const std::string& label, const std::string& cmd) {
+		load();
+		if (cmd.empty()) return false;
+		std::string uri = "app://" + cmd;
+		for (const auto& b : bookmarks) if (b.path == uri) return false;
+		bookmarks.push_back({label.empty() ? cmd : label, uri});
+		save();
+		return true;
 	}
 
 	bool add_bookmark(const std::string& raw_path) {

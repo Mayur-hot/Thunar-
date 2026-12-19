@@ -4,7 +4,7 @@ project(thunarcpp VERSION 1.0.24 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE MinSizeRel CACHE STRING "Build type" FORCE)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
 endif()
 
 find_program(CCACHE_PROGRAM ccache)
@@ -32,6 +32,7 @@ add_executable(${TARGET_NAME} ${SOURCES})
 target_compile_options(${TARGET_NAME} PRIVATE
     -Wall -Wextra -pipe -pthread -fno-exceptions -fno-rtti -fno-semantic-interposition -fmerge-all-constants
     -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables
+    $<$<CONFIG:RelWithDebInfo>:-O1 -g0>
     $<$<CONFIG:Release>:-O2 -flto=auto>
     $<$<CONFIG:MinSizeRel>:-Os -flto=auto>
     $<$<CONFIG:Debug>:-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all>

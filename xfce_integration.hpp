@@ -145,6 +145,7 @@ struct ThunarConfig {
 	bool restore_session_tabs = false;
 	bool show_delete_in_context_menu = false;
 	bool show_preview_pane = true;
+	bool media_autoplay = false;
 	int icon_size = 48;
 	std::string view_mode = "icon";
 	std::string side_pane_mode = "places";
@@ -237,6 +238,7 @@ struct ThunarConfig {
 			if (auto v = get_p("/misc-restore-session-tabs"); !v.empty()) restore_session_tabs = (v == "true");
 			if (auto v = get_p("/misc-show-delete-in-context-menu"); !v.empty()) show_delete_in_context_menu = (v == "true");
 			if (auto v = get_p("/misc-show-preview-pane"); !v.empty()) show_preview_pane = (v == "true");
+			if (auto v = get_p("/misc-media-autoplay"); !v.empty()) media_autoplay = (v == "true");
 			auto parse_i = [](const std::string& str, int& out) {
 				int tmp = 0;
 				if (!str.empty() && std::from_chars(str.data(), str.data() + str.size(), tmp).ec == std::errc{}) out = tmp;
