@@ -192,3 +192,213 @@ inline std::string get_audio_duration(const std::string& path) {
 	}
 	return "";
 }
+inline std::string fmt_mmss(uint64_t sec) {
+	std::ostringstream oss;
+	if (sec >= 3600) oss << (sec / 3600) << ":" << std::setw(2) << std::setfill('0') << ((sec % 3600) / 60) << ":" << std::setw(2) << (sec % 60);
+	else oss << (sec / 60) << ":" << std::setw(2) << std::setfill('0') << (sec % 60);
+	return oss.str();
+}
+
+inline std::string get_audio_tags_and_info(const std::string& path) {
+	std::ifstream f(path, std::ios::binary | std::ios::ate);
+	if (!f) return "";
+	std::streamsize fsz = f.tellg();
+	if (fsz < 16) return "";
+	f.seekg(0);
+	unsigned char h[16] = {0};
+	f.read(reinterpret_cast<char*>(h), 16);
+	std::string title, artist, album, dur = get_audio_duration(path);
+	auto trim_z = [](std::string s) {
+		while (!s.empty() && (s.back() == '\0' || s.back() == ' ')) s.pop_back();
+		return s;
+	};
+	if (std::memcmp(h, "fLaC", 4) == 0) {
+		f.seekg(4);
+		bool last = false;
+		while (f && !last) {
+			unsigned char bh[4];
+			if (!f.read(reinterpret_cast<char*>(bh), 4)) break;
+			last = (bh[0] & 0x80) != 0;
+			uint8_t btype = bh[0] & 0x7F;
+			uint32_t blen = (uint32_t(bh[1]) << 16) | (uint32_t(bh[2]) << 8) | bh[3];
+			if (blen > 1048576) break;
+			if (btype == 0 && blen >= 18) {
+				unsigned char si[18]; f.read(reinterpret_cast<char*>(si), 18);
+				uint32_t sr = (uint32_t(si[10]) << 12) | (uint32_t(si[11]) << 4) | (si[12] >> 4);
+				uint64_t ts = (uint64_t(si[13] & 0x0F) << 32) | (uint64_t(si[14]) << 24) | (uint64_t(si[15]) << 16) | (uint64_t(si[16]) << 8) | si[17];
+				if (sr > 0 && ts > 0) dur = fmt_mmss(ts / sr);
+				f.seekg(blen - 18, std::ios::cur);
+			} else if (btype == 4 && blen >= 8) {
+				std::vector<char> vc(blen); f.read(vc.data(), blen);
+				auto r32l = [&](size_t o) { return uint32_t(uint8_t(vc[o])) | (uint32_t(uint8_t(vc[o+1]))<<8) | (uint32_t(uint8_t(vc[o+2]))<<16) | (uint32_t(uint8_t(vc[o+3]))<<24); };
+				size_t p = 4 + r32l(0);
+				if (p + 4 <= blen) {
+					uint32_t cnt = r32l(p); p += 4;
+					for (uint32_t i = 0; i < cnt && p + 4 <= blen; ++i) {
+						uint32_t cl = r32l(p); p += 4;
+						if (p + cl > blen) break;
+						std::string kv(vc.data() + p, cl); p += cl;
+						if (kv.rfind("TITLE=", 0) == 0 || kv.rfind("title=", 0) == 0) title = trim_z(kv.substr(6));
+						else if (kv.rfind("ARTIST=", 0) == 0 || kv.rfind("artist=", 0) == 0) artist = trim_z(kv.substr(7));
+						else if (kv.rfind("ALBUM=", 0) == 0 || kv.rfind("album=", 0) == 0) album = trim_z(kv.substr(6));
+					}
+				}
+			} else f.seekg(blen, std::ios::cur);
+		}
+	} else if (std::memcmp(h, "ID3", 3) == 0 && (h[3] == 3 || h[3] == 4)) {
+		uint32_t tsz = ((h[6]&0x7F)<<21)|((h[7]&0x7F)<<14)|((h[8]&0x7F)<<7)|(h[9]&0x7F);
+		size_t lim = std::min<size_t>(tsz, 65536);
+		std::vector<unsigned char> tb(lim); f.seekg(10); f.read(reinterpret_cast<char*>(tb.data()), lim);
+		for (size_t p = 0; p + 10 <= lim; ) {
+			if (tb[p] == 0) break;
+			std::string fid(reinterpret_cast<char*>(&tb[p]), 4);
+			uint32_t fsz2 = (h[3] == 4) ? (((tb[p+4]&0x7F)<<21)|((tb[p+5]&0x7F)<<14)|((tb[p+6]&0x7F)<<7)|(tb[p+7]&0x7F))
+			                            : ((uint32_t(tb[p+4])<<24)|(uint32_t(tb[p+5])<<16)|(uint32_t(tb[p+6])<<8)|tb[p+7]);
+			p += 10;
+			if (fsz2 == 0 || p + fsz2 > lim) break;
+			if ((fid == "TIT2" || fid == "TPE1" || fid == "TALB") && fsz2 > 1 && (tb[p] == 0 || tb[p] == 3)) {
+				std::string v = trim_z(std::string(reinterpret_cast<char*>(&tb[p+1]), fsz2 - 1));
+				if (fid == "TIT2") title = v; else if (fid == "TPE1") artist = v; else album = v;
+			}
+			p += fsz2;
+		}
+	}
+	std::ostringstream out;
+	if (!dur.empty()) out << "Length: " << dur;
+	if (!title.empty()) out << (out.tellp() > 0 ? "\n" : "") << "Title: " << title;
+	if (!artist.empty()) out << (out.tellp() > 0 ? "\n" : "") << "Artist: " << artist;
+	if (!album.empty()) out << (out.tellp() > 0 ? "\n" : "") << "Album: " << album;
+	return out.str();
+}
+
+inline bool is_supported_video(const std::string& ext) {
+	std::string e = ext;
+	for (char& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+	return (e == ".mp4" || e == ".m4v" || e == ".mov" || e == ".avi" || e == ".mkv" || e == ".webm");
+}
+
+inline std::string get_video_info(const std::string& path) {
+	std::ifstream f(path, std::ios::binary | std::ios::ate);
+	if (!f) return "";
+	uint64_t fsz = static_cast<uint64_t>(f.tellg());
+	if (fsz < 32) return "";
+	f.seekg(0);
+	unsigned char h[12];
+	f.read(reinterpret_cast<char*>(h), 12);
+	auto be32 = [](const unsigned char* p) { return (uint32_t(p[0])<<24)|(uint32_t(p[1])<<16)|(uint32_t(p[2])<<8)|p[3]; };
+	auto le32 = [](const unsigned char* p) { return uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16)|(uint32_t(p[3])<<24); };
+	uint32_t vw = 0, vh = 0;
+	std::string dur;
+	if (std::memcmp(h, "RIFF", 4) == 0 && std::memcmp(h + 8, "AVI ", 4) == 0) {
+		unsigned char b[64]; f.seekg(12); f.read(reinterpret_cast<char*>(b), 64);
+		if (f.gcount() >= 56 && std::memcmp(b + 12, "avih", 4) == 0) {
+			uint32_t us_pf = le32(b + 20), frames = le32(b + 36);
+			vw = le32(b + 52); vh = le32(b + 56);
+			if (us_pf > 0 && frames > 0) dur = fmt_mmss((uint64_t(us_pf) * frames) / 1000000ULL);
+		}
+	} else if (std::memcmp(h + 4, "ftyp", 4) == 0) {
+		uint64_t pos = 0;
+		while (pos + 8 <= fsz) {
+			f.seekg(pos); unsigned char bh[8]; if (!f.read(reinterpret_cast<char*>(bh), 8)) break;
+			uint64_t bsz = be32(bh);
+			if (bsz == 1 && pos + 16 <= fsz) { unsigned char ext8[8]; f.read(reinterpret_cast<char*>(ext8), 8); bsz = (uint64_t(be32(ext8))<<32)|be32(ext8+4); }
+			if (bsz < 8 || pos + bsz > fsz) break;
+			if (std::memcmp(bh + 4, "moov", 4) == 0 && bsz <= (16ULL << 20)) {
+				std::vector<unsigned char> mv(bsz - 8); f.seekg(pos + 8); f.read(reinterpret_cast<char*>(mv.data()), mv.size());
+				for (size_t i = 0; i + 8 <= mv.size(); ) {
+					uint32_t csz = be32(&mv[i]); if (csz < 8 || i + csz > mv.size()) break;
+					if (std::memcmp(&mv[i+4], "mvhd", 4) == 0 && csz >= 28) {
+						uint8_t v = mv[i+8];
+						uint32_t ts = (v == 1 && csz >= 40) ? be32(&mv[i+28]) : be32(&mv[i+20]);
+						uint64_t du = (v == 1 && csz >= 40) ? ((uint64_t(be32(&mv[i+32]))<<32)|be32(&mv[i+36])) : be32(&mv[i+24]);
+						if (ts > 0 && du > 0) dur = fmt_mmss(du / ts);
+					} else if (std::memcmp(&mv[i+4], "trak", 4) == 0) {
+						for (size_t j = i + 8; j + 8 <= i + csz; ) {
+							uint32_t tsz = be32(&mv[j]); if (tsz < 8 || j + tsz > i + csz) break;
+							if (std::memcmp(&mv[j+4], "tkhd", 4) == 0 && tsz >= 84) {
+								uint8_t v = mv[j+8]; size_t wo = (v == 1) ? (j + 92) : (j + 80);
+								if (wo + 8 <= j + tsz) {
+									uint32_t w = be32(&mv[wo]) >> 16, ht = be32(&mv[wo+4]) >> 16;
+									if (w > 0 && ht > 0) { vw = w; vh = ht; }
+								}
+							}
+							j += tsz;
+						}
+					}
+					i += csz;
+				}
+				break;
+			}
+			pos += bsz;
+		}
+	}
+	std::ostringstream out;
+	if (vw > 0 && vh > 0) out << "Resolution: " << vw << "x" << vh;
+	if (!dur.empty()) out << (out.tellp() > 0 ? "\n" : "") << "Length: " << dur;
+	return out.str();
+}
+
+inline std::string get_jpeg_exif_info(const std::string& path) {
+	std::ifstream f(path, std::ios::binary);
+	if (!f) return "";
+	unsigned char soi[2];
+	if (!f.read(reinterpret_cast<char*>(soi), 2) || soi[0] != 0xFF || soi[1] != 0xD8) return "";
+	for (int m = 0; f && m < 64; ++m) {
+		unsigned char b = 0;
+		do { f.read(reinterpret_cast<char*>(&b), 1); } while (f && b != 0xFF);
+		do { f.read(reinterpret_cast<char*>(&b), 1); } while (f && b == 0xFF);
+		if (!f || b == 0xD9 || b == 0xDA) break;
+		unsigned char lb[2]; if (!f.read(reinterpret_cast<char*>(lb), 2)) break;
+		uint16_t len = (uint16_t(lb[0]) << 8) | lb[1];
+		if (len <= 2) break;
+		if (b == 0xE1 && len > 16) {
+			std::vector<unsigned char> ex(len - 2);
+			if (!f.read(reinterpret_cast<char*>(ex.data()), ex.size())) break;
+			if (ex.size() < 14 || std::memcmp(ex.data(), "Exif\0\0", 6) != 0) continue;
+			const unsigned char* tiff = ex.data() + 6;
+			size_t tlen = ex.size() - 6;
+			bool le = (tiff[0] == 'I' && tiff[1] == 'I');
+			if (!le && !(tiff[0] == 'M' && tiff[1] == 'M')) return "";
+			auto r16 = [&](size_t o) -> uint16_t { return le ? (uint16_t(tiff[o])|(uint16_t(tiff[o+1])<<8)) : ((uint16_t(tiff[o])<<8)|tiff[o+1]); };
+			auto r32 = [&](size_t o) -> uint32_t { return le ? (uint32_t(tiff[o])|(uint32_t(tiff[o+1])<<8)|(uint32_t(tiff[o+2])<<16)|(uint32_t(tiff[o+3])<<24))
+			                                                 : ((uint32_t(tiff[o])<<24)|(uint32_t(tiff[o+1])<<16)|(uint32_t(tiff[o+2])<<8)|tiff[o+3]); };
+			std::string make, model, date_taken;
+			uint32_t iso = 0, exif_off = 0;
+			auto read_str = [&](uint32_t cnt, uint32_t voff) -> std::string {
+				size_t off = (cnt <= 4) ? voff : r32(voff);
+				if (off >= tlen) return "";
+				size_t n = std::min<size_t>(cnt, tlen - off);
+				std::string s(reinterpret_cast<const char*>(tiff + off), n);
+				while (!s.empty() && (s.back() == '\0' || s.back() == ' ')) s.pop_back();
+				return s;
+			};
+			auto parse_ifd = [&](uint32_t off) {
+				if (off + 2 > tlen) return;
+				uint16_t n = r16(off);
+				for (uint16_t i = 0; i < n; ++i) {
+					size_t eo = off + 2 + size_t(i) * 12;
+					if (eo + 12 > tlen) break;
+					uint16_t tag = r16(eo), typ = r16(eo + 2);
+					uint32_t cnt = r32(eo + 4);
+					if (tag == 0x010F && typ == 2) make = read_str(cnt, eo + 8);
+					else if (tag == 0x0110 && typ == 2) model = read_str(cnt, eo + 8);
+					else if (tag == 0x9003 && typ == 2) date_taken = read_str(cnt, eo + 8);
+					else if (tag == 0x8827 && typ == 3) iso = r16(eo + 8);
+					else if (tag == 0x8769 && typ == 4) exif_off = r32(eo + 8);
+				}
+			};
+			parse_ifd(r32(4));
+			if (exif_off > 0) parse_ifd(exif_off);
+			std::ostringstream out;
+			if (!model.empty()) {
+				std::string cam = (!make.empty() && model.find(make) == std::string::npos) ? (make + " " + model) : model;
+				out << "Camera: " << cam;
+			}
+			if (!date_taken.empty()) out << (out.tellp() > 0 ? "\n" : "") << "Taken: " << date_taken;
+			if (iso > 0) out << (out.tellp() > 0 ? "\n" : "") << "ISO: " << iso;
+			return out.str();
+		}
+		f.seekg(len - 2, std::ios::cur);
+	}
+	return "";
+}

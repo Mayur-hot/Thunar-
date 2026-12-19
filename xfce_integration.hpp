@@ -4,12 +4,106 @@
 #include <algorithm>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <fstream>
+#include <sstream>
 #include <filesystem>
+#include <cstdio>
 #include <cstdlib>
+#include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <glib.h>
 
 namespace fs = std::filesystem;
+
+inline std::unordered_set<std::string> scan_running_proc_comms() {
+	std::unordered_set<std::string> procs;
+	DIR* dp = opendir("/proc");
+	if (!dp) return procs;
+	int dfd = dirfd(dp);
+	struct dirent* de = nullptr;
+	char pbuf[64], cbuf[64];
+	while ((de = readdir(dp)) != nullptr) {
+		const char* fn = de->d_name;
+		if (fn[0] < '0' || fn[0] > '9') continue;
+		std::snprintf(pbuf, sizeof(pbuf), "%s/comm", fn);
+		int fd = openat(dfd, pbuf, O_RDONLY | O_CLOEXEC);
+		if (fd >= 0) {
+			ssize_t r = read(fd, cbuf, sizeof(cbuf) - 1);
+			close(fd);
+			if (r > 0) {
+				while (r > 0 && (cbuf[r - 1] == '\n' || cbuf[r - 1] == '\r')) --r;
+				cbuf[r] = '\0';
+				procs.insert(cbuf);
+			}
+		}
+	}
+	closedir(dp);
+	return procs;
+}
+
+inline GtkWidget* create_self_unreffing_menu() {
+	GtkWidget* m = gtk_menu_new();
+	g_object_ref_sink(m);
+	g_signal_connect(m, "deactivate", G_CALLBACK(+[](GtkMenuShell* ms, gpointer) {
+		g_idle_add(+[](gpointer x) -> gboolean { g_object_unref(x); return G_SOURCE_REMOVE; }, ms);
+	}), nullptr);
+	return m;
+}
+
+inline bool atomic_write_file(const fs::path& target, const std::string& content) {
+	std::error_code ec;
+	if (fs::is_regular_file(target, ec) && fs::file_size(target, ec) == content.size()) {
+		std::ifstream chk(target, std::ios::binary);
+		std::string existing(content.size(), '\0');
+		if (chk && chk.read(existing.data(), static_cast<std::streamsize>(existing.size())) && existing == content) return true;
+	}
+	fs::create_directories(target.parent_path(), ec);
+	fs::path tmp = target.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+	std::ofstream out(tmp, std::ios::binary);
+	if (!out) return false;
+	out.write(content.data(), static_cast<std::streamsize>(content.size()));
+	out.close();
+	fs::rename(tmp, target, ec);
+	if (ec) { fs::remove(tmp, ec); return false; }
+	return true;
+}
+
+struct DebouncedDiskFile {
+	fs::path path;
+	std::string pending;
+	std::string flushed;
+	guint tid = 0;
+	bool dirty = false;
+
+	static std::vector<DebouncedDiskFile*>& registry() {
+		static std::vector<DebouncedDiskFile*> r;
+		return r;
+	}
+	static void flush_all() {
+		for (auto* f : registry()) f->flush_now();
+	}
+	void flush_now() {
+		if (tid != 0) { g_source_remove(tid); tid = 0; }
+		if (!dirty || pending == flushed) { dirty = false; return; }
+		if (atomic_write_file(path, pending)) { flushed = pending; dirty = false; }
+	}
+	void queue(const fs::path& target, std::string content) {
+		path = target;
+		if (content == flushed && !dirty) return;
+		pending = std::move(content);
+		dirty = true;
+		static bool reg_done = false;
+		if (!reg_done) { reg_done = true; std::atexit(flush_all); }
+		if (std::find(registry().begin(), registry().end(), this) == registry().end()) registry().push_back(this);
+		if (tid != 0) g_source_remove(tid);
+		tid = g_timeout_add_seconds(60, +[](gpointer p) -> gboolean {
+			auto* self = static_cast<DebouncedDiskFile*>(p);
+			self->tid = 0; self->flush_now(); return G_SOURCE_REMOVE;
+		}, this);
+	}
+};
 
 inline std::string shell_quote_arg(const std::string& arg) {
 	gchar* q = g_shell_quote(arg.c_str());
@@ -70,39 +164,37 @@ struct ThunarConfig {
 		return fs::path(home ? home : "/tmp") / ".config/thunar-cpp/settings.ini";
 	}
 
-	static std::unordered_map<std::string, std::string> read_ini_map() {
-		std::unordered_map<std::string, std::string> out;
-		std::ifstream in(get_ini_path());
-		if (!in) return out;
-		std::string line;
-		while (std::getline(in, line)) {
-			while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
-			if (line.empty() || line[0] == '#' || line[0] == '[') continue;
-			size_t eq = line.find('=');
-			if (eq == std::string::npos) continue;
-			out[line.substr(0, eq)] = line.substr(eq + 1);
+	static std::unordered_map<std::string, std::string>& mem_ini_cache() {
+		static std::unordered_map<std::string, std::string> cache;
+		static bool loaded = false;
+		if (!loaded) {
+			loaded = true;
+			std::ifstream in(get_ini_path());
+			std::string line;
+			while (std::getline(in, line)) {
+				while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+				if (line.empty() || line[0] == '#' || line[0] == '[') continue;
+				size_t eq = line.find('=');
+				if (eq != std::string::npos) cache[line.substr(0, eq)] = line.substr(eq + 1);
+			}
 		}
-		return out;
+		return cache;
 	}
+	static DebouncedDiskFile& ini_disk_file() { static DebouncedDiskFile f; return f; }
+	static void flush_ini_now() { ini_disk_file().flush_now(); }
+	static std::unordered_map<std::string, std::string> read_ini_map() { return mem_ini_cache(); }
 
 	static void write_ini_value(const std::string& prop, const std::string& val) {
-		auto kv = read_ini_map();
+		auto& kv = mem_ini_cache();
+		auto it = kv.find(prop);
+		if (it != kv.end() && it->second == val) return;
 		kv[prop] = val;
-		std::vector<std::string> keys;
-		keys.reserve(kv.size());
-		for (const auto& it : kv) keys.push_back(it.first);
+		std::vector<std::string> keys; keys.reserve(kv.size());
+		for (const auto& e : kv) keys.push_back(e.first);
 		std::sort(keys.begin(), keys.end());
-		fs::path ini = get_ini_path();
-		std::error_code ec;
-		fs::create_directories(ini.parent_path(), ec);
-		fs::path tmp = ini.string() + ".tmp." + std::to_string(g_get_monotonic_time());
-		std::ofstream out(tmp);
-		if (!out) return;
-		out << "[thunar]\n";
-		for (const auto& k : keys) out << k << "=" << kv[k] << "\n";
-		out.close();
-		fs::rename(tmp, ini, ec);
-		if (ec) fs::remove(tmp, ec);
+		std::ostringstream out; out << "[thunar]\n";
+		for (const auto& k : keys) out << k << "=" << kv.at(k) << "\n";
+		ini_disk_file().queue(get_ini_path(), out.str());
 	}
 
 	static void set_ini_int(const std::string& prop, int val) {
@@ -165,29 +257,13 @@ struct ThunarConfig {
 			: ((view_mode == "compact") ? "ThunarCompactView" : "ThunarIconView");
 		std::string sp = (side_pane_mode == "tree") ? "ThunarTreeView"
 			: ((side_pane_mode == "hidden") ? "void" : "ThunarShortcutsView");
-		auto kv = read_ini_map();
-		kv["/last-window-width"] = std::to_string(window_width);
-		kv["/last-window-height"] = std::to_string(window_height);
-		kv["/last-window-maximized"] = window_maximized ? "true" : "false";
-		kv["/last-separator-position"] = std::to_string(separator_position);
-		kv["/last-preview-width"] = std::to_string(preview_width);
-		kv["/last-view"] = thunar_v;
-		kv["/last-side-pane"] = sp;
-		std::vector<std::string> keys;
-		keys.reserve(kv.size());
-		for (const auto& it : kv) keys.push_back(it.first);
-		std::sort(keys.begin(), keys.end());
-		fs::path ini = get_ini_path();
-		std::error_code ec;
-		fs::create_directories(ini.parent_path(), ec);
-		fs::path tmp = ini.string() + ".tmp." + std::to_string(g_get_monotonic_time());
-		std::ofstream out(tmp);
-		if (!out) return;
-		out << "[thunar]\n";
-		for (const auto& k : keys) out << k << "=" << kv[k] << "\n";
-		out.close();
-		fs::rename(tmp, ini, ec);
-		if (ec) fs::remove(tmp, ec);
+		write_ini_value("/last-window-width", std::to_string(window_width));
+		write_ini_value("/last-window-height", std::to_string(window_height));
+		write_ini_value("/last-window-maximized", window_maximized ? "true" : "false");
+		write_ini_value("/last-separator-position", std::to_string(separator_position));
+		write_ini_value("/last-preview-width", std::to_string(preview_width));
+		write_ini_value("/last-view", thunar_v);
+		write_ini_value("/last-side-pane", sp);
 	}
 
 	void save_side_pane() const {

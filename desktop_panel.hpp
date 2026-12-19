@@ -31,6 +31,7 @@ struct DesktopPanelConfig {
 	static std::vector<PanelPluginItem> default_plugins();
 	void load();
 	void save() const;
+	static void flush_now();
 };
 
 bool is_external_panel_running();

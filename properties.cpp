@@ -21,6 +21,7 @@
 #include <unistd.h>
 #include <unordered_set>
 #include "metadata.hpp"
+#include "drive_view.hpp"
 
 namespace fs = std::filesystem;
 
@@ -85,29 +86,16 @@ static void apply_permissions_from_ui(PermDialogCtx* ctx) {
 	new_mode |= rw_to_bits(t_rw, S_IROTH, S_IWOTH);
 	if (exec) new_mode |= (S_IXUSR | S_IXGRP | S_IXOTH);
 
-	chmod(ctx->filepath.c_str(), new_mode);
-
-	char mode_str[64];
-	snprintf(mode_str, sizeof(mode_str), "Mode: 0%o", new_mode & 0777);
+	char mode_str[96];
+	if (chmod(ctx->filepath.c_str(), new_mode) == 0) {
+		snprintf(mode_str, sizeof(mode_str), "Mode: 0%o", new_mode & 0777);
+	} else {
+		snprintf(mode_str, sizeof(mode_str), "Mode: 0%o (Permission denied)", st.st_mode & 0777);
+	}
 	gtk_label_set_text(GTK_LABEL(ctx->mode_label), mode_str);
 }
 
-static bool query_clean_statvfs(const std::string& path, struct statvfs& vfs) {
-	if (path.find("/gvfs/") != std::string::npos) return false;
-	if (statvfs(path.c_str(), &vfs) != 0) return false;
-	uintmax_t tot = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
-	if (tot >= (64ULL << 40)) {
-		for (const char* cand : {"/run/initramfs/memory/data", "/lib/live/mount/medium", "/cdrom"}) {
-			struct statvfs cv{};
-			if (statvfs(cand, &cv) == 0 && cv.f_blocks > 0 && (static_cast<uintmax_t>(cv.f_blocks) * cv.f_frsize) < (64ULL << 40)) {
-				vfs = cv;
-				break;
-			}
-		}
-	}
-	uintmax_t real_tot = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
-	return (real_tot > 0 && real_tot < (64ULL << 40));
-}
+
 
 struct DevInoKey {
 	uint64_t dev;
@@ -336,7 +324,7 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 	}
 
 	struct statvfs vfs{};
-	if (query_clean_statvfs(filepath, vfs)) {
+	if (query_real_statvfs(filepath, vfs)) {
 		uintmax_t real_tot = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
 		uintmax_t free_cap = static_cast<uintmax_t>(vfs.f_bavail) * vfs.f_frsize;
 		add_prop_row("Capacity:", format_bytes_human(free_cap) + " free of " + format_bytes_human(real_tot));
@@ -655,7 +643,7 @@ void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const st
 	GtkWidget* size_lbl = add_r("Total Size:", init_size_txt);
 
 	struct statvfs vfs{};
-	if (query_clean_statvfs(paths[0], vfs)) {
+	if (query_real_statvfs(paths[0], vfs)) {
 		uintmax_t total_cap = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
 		uintmax_t free_cap = static_cast<uintmax_t>(vfs.f_bavail) * vfs.f_frsize;
 		add_r("Capacity:", format_bytes_human(free_cap) + " free of " + format_bytes_human(total_cap));
@@ -667,10 +655,14 @@ void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const st
 		std::atomic<uintmax_t> bytes{0};
 		GtkWidget* size_lbl = nullptr;
 		guint poll_id = 0;
+		~MultiPropState() {
+			if (size_lbl) g_object_remove_weak_pointer(G_OBJECT(size_lbl), reinterpret_cast<gpointer*>(&size_lbl));
+		}
 	};
 	auto mp_state = std::make_shared<MultiPropState>();
 	mp_state->bytes.store(init_bytes);
 	mp_state->size_lbl = size_lbl;
+	g_object_add_weak_pointer(G_OBJECT(mp_state->size_lbl), reinterpret_cast<gpointer*>(&mp_state->size_lbl));
 
 	if (!dirs_to_scan.empty()) {
 		std::thread([mp_state, dirs_to_scan]() {

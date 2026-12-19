@@ -312,15 +312,8 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		app->slow_rename_timer = 0;
 		app->slow_rename_path.clear();
 	}
-	GtkWidget* menu = gtk_menu_new();
+	GtkWidget* menu = create_self_unreffing_menu();
 	if (app && app->window) gtk_menu_attach_to_widget(GTK_MENU(menu), app->window, nullptr);
-	g_object_ref_sink(menu);
-	g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkMenuShell* m, gpointer) {
-		g_idle_add(+[](gpointer ptr) -> gboolean {
-			g_object_unref(ptr);
-			return G_SOURCE_REMOVE;
-		}, m);
-	}), nullptr);
 	auto* act = new MenuActionData{app, filepaths};
 	g_object_set_data_full(G_OBJECT(menu), "act_data", act, [](gpointer d) { delete static_cast<MenuActionData*>(d); });
 	bool multi = (filepaths.size() > 1);
@@ -352,28 +345,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			const char* xdg = std::getenv("XDG_CURRENT_DESKTOP");
 			const char* dsk = std::getenv("DESKTOP_SESSION");
 			std::string env = to_lower(std::string(xdg ? xdg : "") + " " + (dsk ? dsk : ""));
-			std::unordered_set<std::string> procs;
-			if (DIR* dp = opendir("/proc")) {
-				int dfd = dirfd(dp);
-				struct dirent* de = nullptr;
-				char pbuf[64], cbuf[64];
-				while ((de = readdir(dp)) != nullptr) {
-					const char* fn = de->d_name;
-					if (fn[0] < '0' || fn[0] > '9') continue;
-					std::snprintf(pbuf, sizeof(pbuf), "%s/comm", fn);
-					int fd = openat(dfd, pbuf, O_RDONLY | O_CLOEXEC);
-					if (fd >= 0) {
-						ssize_t r = read(fd, cbuf, sizeof(cbuf) - 1);
-						close(fd);
-						if (r > 0) {
-							while (r > 0 && (cbuf[r - 1] == '\n' || cbuf[r - 1] == '\r')) --r;
-							cbuf[r] = '\0';
-							procs.insert(cbuf);
-						}
-					}
-				}
-				closedir(dp);
-			}
+			auto procs = scan_running_proc_comms();
 			if (env.find("xfce") != std::string::npos || procs.count("xfce4-session")) return cached_sess = "XFCE";
 			if (env.find("lxde") != std::string::npos || procs.count("lxsession")) return cached_sess = "LXDE";
 			if (env.find("openbox") != std::string::npos || procs.count("openbox")) return cached_sess = "Openbox";
@@ -966,10 +938,16 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 
 	bool show_mi = should_show_menu_icons();
 	bool added_uca_sep = false;
-	auto uca_sel = app->uca_mgr.actions.empty() ? std::vector<UcaManager::SelectionEntry>{} : UcaManager::analyze_selection(filepaths);
+	bool uca_analyzed = false;
+	std::vector<UcaManager::SelectionEntry> uca_sel;
 	for (size_t i = 0; i < app->uca_mgr.actions.size(); ++i) {
 		const auto& uact = app->uca_mgr.actions[i];
-		if (!app->uca_mgr.matches_analyzed(uact, uca_sel, is_background)) continue;
+		if (is_background) {
+			if (!uact.directories) continue;
+		} else {
+			if (!uca_analyzed) { uca_sel = UcaManager::analyze_selection(filepaths); uca_analyzed = true; }
+			if (!app->uca_mgr.matches_analyzed(uact, uca_sel, false)) continue;
+		}
 		if (!added_uca_sep) {
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 			added_uca_sep = true;

@@ -321,11 +321,9 @@ public:
 	}
 
 	void save() const {
-		fs::path p = get_conf_path();
-		std::error_code ec;
-		fs::create_directories(p.parent_path(), ec);
-		std::ofstream out(p);
+		std::ostringstream out;
 		for (const auto& name : disabled_plugins) out << name << "\n";
+		atomic_write_file(get_conf_path(), out.str());
 	}
 
 };
@@ -370,6 +368,7 @@ static void show_uca_edit_dialog(SettingsDialogCtx* ctx, int edit_idx) {
 		is_edit ? "Edit Custom Action (uca.xml)" : "Add Custom Action (uca.xml)",
 		ctx->parent_win,
 		GTK_DIALOG_MODAL, "_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_ACCEPT, nullptr);
+	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
 	GtkWidget* content = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
 
 	GtkWidget* grid = gtk_grid_new();

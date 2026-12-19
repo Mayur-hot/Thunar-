@@ -1,6 +1,11 @@
-## Thunar++ `v1.0.22`
+## Thunar++ `v1.0.23`
 
-### ✨ What's New in `v1.0.22`
+### ✨ What's New in `v1.0.23`
+* **Disk-Friendly RAM-First Settings Engine:** Coalesces dirty config/session edits (`settings.ini`, `session.ini`, `folder_prefs.ini`, `panel.ini`, `desktop.ini`, `desktop_grid.ini`) in RAM with a 60-second queued disk flush and content-diff `atomic_write_file()` skipping, plus clean `SIGTERM`/`SIGINT` exit flushes.
+* **Universal Taskbar Progress Bars (Active Green, Paused Amber & Infinity Marquee):** Supports `com.canonical.Unity` D-Bus progress across Opera, Opera Developer, Firefox, Chrome, Chromium, Brave, Vivaldi, Edge, and Thunar++ transfers, plus a zero-dependency `~/Downloads` partial-file fallback with live percentage tooltips.
+* **Built-In Audio/Video/EXIF Metadata, Preview Summaries & Openbox Rename Hardening:** Pure-C++17 ID3/FLAC audio tags, MP4/MOV/AVI video dimensions/duration, JPEG EXIF camera/date/ISO, active-folder & multi-selection Preview Pane summaries, Openbox inline/desktop rename fixes, `Prefer Dark Theme` startup persistence, and in-kernel `copy_file_range()` transfers.
+
+### ✨ Previously in `v1.0.22`
 * **Built-In Root Authentication, Custom Quick Launch Icon Gallery & Opera Progress Bars (`desktop_panel.cpp`):** Native GTK3 password prompt for Start Menu `pkexec`/`gksudo`/`sudo` apps (with automatic `NOPASSWD` bypass, `xhost` X11 forwarding, and 15-minute RAM-only session caching), right-click **Edit Shortcut...** on pinned panel apps with a searchable **Icon Gallery...** and thumbnail file browser, `_NET_WM_PID` external app pinning, **Lock Screen** placed above **Log Out...**, and `0%`–`99%` Opera download progress bars.
 * **Openbox / Fluxbox Panel, Workspace Spinner & Cursor Theme Sync (`desktop_panel.cpp`, `desktop_props.hpp`, `desktop_grid.hpp`):** Live **Workspaces (1–8)** creation/deletion in **Panel Preferences**, Fluxbox/Openbox `USPosition` dock positioning, panel-inset desktop icon layout, low/high/low resolution wallpaper & OSD clamping, instant cursor theme switching (`Default` + custom themes), and system tray overlap fixes.
 * **File Manager, Drive View & Archive VFS Fixes (`main.cpp`, `bulk_rename.hpp`, `file_transfer.hpp`, `drive_view.hpp`, `archive_vfs.hpp`, `properties.cpp`):** Overwrite guard on single rename, Details View **Type** column sorting, multi-tab zoom sync, per-file conflict prompts on folder merge, all-filesystem Drive View (`ext4`/`exFAT`/`FAT32`/`Btrfs`/`XFS`/`NTFS`), and `.tar.xz`/`.tar.bz2`/`.tar.zst` + PAX `'x'` archive fixes.
@@ -163,7 +168,7 @@
 | `-w`, `--wallpaper <file>` | Set the wallpaper image when starting in Desktop mode |
 | `-panel=<mode>` | Desktop panel mode (`auto`, `override`, or `off`) when running `-d` |
 | `-n`, `--new-window` | Open directories in a new window instead of reusing an existing instance |
-| `-V`, `--version` | Print `Thunar++ 1.0.22` and exit |
+| `-V`, `--version` | Print `Thunar++ 1.0.23` and exit |
 | `-h`, `--help` | Show CLI usage |
 
 ---

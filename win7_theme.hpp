@@ -158,10 +158,14 @@ inline void apply_win7_or_system_theme(const std::string& theme_id, bool = false
 	}
 
 	if (css.empty()) {
+		gboolean cur_dark = orig_dark_pref;
+		gchar* cur_thm = nullptr;
+		g_object_get(settings, "gtk-theme-name", &cur_thm, "gtk-application-prefer-dark-theme", &cur_dark, nullptr);
 		g_object_set(settings,
-			"gtk-theme-name", orig_theme_name ? orig_theme_name : "Adwaita",
-			"gtk-application-prefer-dark-theme", orig_dark_pref,
+			"gtk-theme-name", (cur_thm && *cur_thm) ? cur_thm : (orig_theme_name ? orig_theme_name : "Adwaita"),
+			"gtk-application-prefer-dark-theme", cur_dark,
 			nullptr);
+		g_free(cur_thm);
 		css = "iconview.view:selected, treeview.view:selected { border-radius: 10px; } .tpp-panel list > row:hover, .tpp-panel list > row.tpp-row-hover { background-color: rgba(53, 132, 228, 0.24); border-radius: 4px; }";
 		theme_provider = gtk_css_provider_new();
 		gtk_css_provider_load_from_data(theme_provider, css.c_str(), -1, nullptr);

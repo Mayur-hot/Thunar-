@@ -28,6 +28,7 @@ struct ArchiveEntry {
 	uint64_t comp_size = 0;
 	time_t mtime = 0;
 	uint16_t method = 0;
+	uint16_t gp_flag = 0;
 	uint32_t lhoff = 0;
 };
 
@@ -162,6 +163,7 @@ inline bool read_zip_entries(const std::string& arc_path, std::vector<ArchiveEnt
 	size_t p = 0;
 	for (uint16_t i = 0; i < cnt && p + 46 <= cd_sz; ++i) {
 		if (r32(&cd[p]) != 0x02014b50) break;
+		uint16_t gp_flag = r16(&cd[p + 8]);
 		uint16_t method = r16(&cd[p + 10]);
 		uint32_t dt = r32(&cd[p + 12]);
 		uint32_t csz = r32(&cd[p + 20]);
@@ -175,7 +177,7 @@ inline bool read_zip_entries(const std::string& arc_path, std::vector<ArchiveEnt
 		bool is_d = (!raw.empty() && raw.back() == '/');
 		raw = sanitize_archive_relpath(raw);
 		if (raw.empty()) continue;
-		out.push_back({fs::path(raw).filename().string(), raw, is_d, usz, csz, dos_to_time(dt), method, lhoff});
+		out.push_back({fs::path(raw).filename().string(), raw, is_d, usz, csz, dos_to_time(dt), method, gp_flag, lhoff});
 	}
 	return true;
 }
@@ -423,31 +425,7 @@ inline bool read_deb_entries(const std::string& arc_path, std::vector<ArchiveEnt
 inline bool read_ext_tar_entries(const std::string& arc_path, std::vector<ArchiveEntry>& out) {
 	std::vector<uint8_t> raw;
 	if (!spawn_argv_capture({"tar", "-tv", "--file=" + arc_path}, raw)) return false;
-	std::string txt(reinterpret_cast<const char*>(raw.data()), raw.size());
-	size_t pos = 0;
-	while (pos <= txt.size()) {
-		size_t nl = txt.find('\n', pos);
-		std::string line = (nl == std::string::npos) ? txt.substr(pos) : txt.substr(pos, nl - pos);
-		if (!line.empty() && (line[0] == 'd' || line[0] == '-' || line[0] == 'l' || line[0] == 'h')) {
-			bool is_d = (line[0] == 'd');
-			size_t p = 0; uint64_t sz = 0;
-			for (int col = 0; col < 5 && p != std::string::npos; ++col) {
-				p = line.find_first_not_of(" \t", p);
-				if (col == 2 && p != std::string::npos) sz = std::strtoull(line.c_str() + p, nullptr, 10);
-				if (p != std::string::npos) p = line.find_first_of(" \t", p);
-			}
-			p = (p == std::string::npos) ? std::string::npos : line.find_first_not_of(" \t", p);
-			if (p != std::string::npos) {
-				std::string name = line.substr(p);
-				if (size_t lnk = name.find(" -> "); lnk != std::string::npos) name.resize(lnk);
-				while (!name.empty() && (name.back() == '/' || name.front() == '/')) name.erase(name.front() == '/' ? 0 : name.size() - 1, 1);
-				if (name.rfind("./", 0) == 0) name.erase(0, 2);
-				if (!name.empty() && name != ".") out.push_back({fs::path(name).filename().string(), name, is_d, sz, sz, 0, 0, 0});
-			}
-		}
-		if (nl == std::string::npos) break;
-		pos = nl + 1;
-	}
+	parse_tar_tv_lines(std::string(reinterpret_cast<const char*>(raw.data()), raw.size()), "", out);
 	return true;
 }
 
@@ -619,8 +597,8 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 			std::vector<uint8_t> comp(e.comp_size);
 			if (!comp.empty() && !in.read(reinterpret_cast<char*>(comp.data()), comp.size())) return false;
 			out_bytes.resize(e.size);
-			if (e.method == 0) { out_bytes = std::move(comp); return true; }
-			if (e.method == 8) {
+			if ((e.gp_flag & 1) == 0 && e.method == 0) { out_bytes = std::move(comp); return true; }
+			if ((e.gp_flag & 1) == 0 && e.method == 8) {
 				z_stream zs{};
 				if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) return false;
 				zs.next_in = comp.data(); zs.avail_in = comp.size();
@@ -751,7 +729,7 @@ inline size_t extract_uris_to_dir(
 				fs::create_directories(out_p, ec);
 			} else {
 				std::vector<uint8_t> bytes;
-				bool is_zip = is_zip_arc && (e.method == 0 || e.method == 8);
+				bool is_zip = is_zip_arc && ((e.gp_flag & 1) == 0) && (e.method == 0 || e.method == 8);
 				bool has_data = is_zip ? zin.is_open() : extract_single_entry(arc_f, e.inner_path, bytes);
 				if (has_data) {
 					fs::create_directories(out_p.parent_path(), ec);

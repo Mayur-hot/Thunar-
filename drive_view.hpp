@@ -49,20 +49,26 @@ inline std::string fmt_drive_gb(uintmax_t bytes) {
 	return buf;
 }
 
-inline void fill_statvfs_space(DriveTileEntry& d) {
-	if (!d.is_mounted || d.mount_path.empty() || d.mount_path.find("/gvfs") != std::string::npos) return;
-	struct statvfs vfs{};
-	if (statvfs(d.mount_path.c_str(), &vfs) == 0 && vfs.f_blocks > 0) {
-		uintmax_t tot = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
-		if (d.mount_path == "/" && tot >= (64ULL << 40)) {
-			for (const char* cand : {"/run/initramfs/memory/data", "/lib/live/mount/medium", "/cdrom"}) {
-				struct statvfs cv{};
-				if (statvfs(cand, &cv) == 0 && cv.f_blocks > 0 && (static_cast<uintmax_t>(cv.f_blocks) * cv.f_frsize) < (64ULL << 40)) {
-					vfs = cv;
-					break;
-				}
+inline bool query_real_statvfs(const std::string& path, struct statvfs& vfs) {
+	if (path.empty() || path.find("/gvfs") != std::string::npos) return false;
+	if (statvfs(path.c_str(), &vfs) != 0 || vfs.f_blocks == 0) return false;
+	uintmax_t tot = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
+	if (tot >= (64ULL << 40)) {
+		for (const char* cand : {"/run/initramfs/memory/data", "/lib/live/mount/medium", "/cdrom"}) {
+			struct statvfs cv{};
+			if (statvfs(cand, &cv) == 0 && cv.f_blocks > 0 && (static_cast<uintmax_t>(cv.f_blocks) * cv.f_frsize) < (64ULL << 40)) {
+				vfs = cv;
+				break;
 			}
 		}
+	}
+	uintmax_t real_tot = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
+	return (real_tot > 0 && real_tot < (64ULL << 40));
+}
+
+inline void fill_statvfs_space(DriveTileEntry& d) {
+	struct statvfs vfs{};
+	if (d.is_mounted && query_real_statvfs(d.mount_path, vfs)) {
 		d.total_bytes = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
 		d.free_bytes = static_cast<uintmax_t>(vfs.f_bavail) * vfs.f_frsize;
 	}
@@ -418,8 +424,7 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 				return TRUE;
 			}
 			if (ev->type == GDK_BUTTON_PRESS && ev->button == 3) {
-				GtkWidget* menu = gtk_menu_new();
-				g_object_ref_sink(menu);
+				GtkWidget* menu = create_self_unreffing_menu();
 				auto* mc = new TileClickCtx(*c);
 				if (mc->vol) g_object_ref(mc->vol);
 				g_object_set_data_full(G_OBJECT(menu), "mctx", mc, [](gpointer ptr) {
@@ -427,9 +432,6 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 					if (x->vol) g_object_unref(x->vol);
 					delete x;
 				});
-				g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkMenuShell* m, gpointer) {
-					g_idle_add(+[](gpointer ptr) -> gboolean { g_object_unref(ptr); return G_SOURCE_REMOVE; }, m);
-				}), nullptr);
 				if (!c->mpath.empty()) {
 					add_menu_item(menu, "Open", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 						auto* x = static_cast<TileClickCtx*>(d); defer_navigate_drive(x->app, x->tab_id, x->mpath);

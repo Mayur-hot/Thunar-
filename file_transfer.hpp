@@ -207,13 +207,15 @@ private:
 	std::mutex dbus_mtx_;
 	GDBusConnection* dbus_conn_ = nullptr;
 	double last_dbus_prog_ = -1.0;
+	bool last_dbus_paused_ = false;
 
-	void emit_unity_progress(double frac, bool visible) {
+	void emit_unity_progress(double frac, bool visible, bool is_paused = false) {
 		std::lock_guard<std::mutex> dlk(dbus_mtx_);
 		if (!visible && last_dbus_prog_ < 0.0) return;
 		double cl = std::clamp(frac, 0.0, 1.0);
-		if (visible && std::abs(cl - last_dbus_prog_) < 0.01) return;
+		if (visible && std::abs(cl - last_dbus_prog_) < 0.01 && is_paused == last_dbus_paused_) return;
 		last_dbus_prog_ = visible ? cl : -1.0;
+		last_dbus_paused_ = visible ? is_paused : false;
 		if (!dbus_conn_) {
 			static std::atomic<bool> bus_init{false};
 			if (!bus_init.exchange(true)) {
@@ -230,6 +232,7 @@ private:
 		g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
 		g_variant_builder_add(&b, "{sv}", "progress", g_variant_new_double(cl));
 		g_variant_builder_add(&b, "{sv}", "progress-visible", g_variant_new_boolean(visible ? TRUE : FALSE));
+		g_variant_builder_add(&b, "{sv}", "urgent", g_variant_new_boolean((visible && is_paused) ? TRUE : FALSE));
 		g_dbus_connection_emit_signal(dbus_conn_, nullptr, "/com/canonical/unity/launcherentry/thunarcpp",
 			"com.canonical.Unity.LauncherEntry", "Update",
 			g_variant_new("(sa{sv})", "application://thunar-cpp.desktop", &b), nullptr);
@@ -434,6 +437,11 @@ private:
 				self->paused_.store(next_p);
 			}
 			gtk_button_set_label(GTK_BUTTON(self->pause_btn_), next_p ? "Resume" : "Pause");
+			{
+				std::lock_guard<std::mutex> slk(self->mtx_);
+				double cur_f = (self->snap_.total_bytes > 0) ? (static_cast<double>(self->snap_.done_bytes) / static_cast<double>(self->snap_.total_bytes)) : 0.05;
+				self->emit_unity_progress(cur_f, self->snap_.active, next_p);
+			}
 			self->cv_.notify_all();
 		}), this);
 
@@ -870,6 +878,7 @@ private:
 
 				bool file_aborted = false;
 				bool read_err = false;
+				bool use_cfr = (debug_throttle_kbps.load() <= 0);
 				while (true) {
 					{
 						std::unique_lock<std::mutex> ulk(mtx_);
@@ -892,10 +901,19 @@ private:
 						max_read = std::max<size_t>(1024, std::min<size_t>(max_read, static_cast<size_t>((cap_kbps * 1024) / 10)));
 					}
 					auto chunk_t0 = std::chrono::steady_clock::now();
-					ssize_t got = read(in_fd, buffer.data(), max_read);
-					if (got < 0) { if (errno == EINTR) continue; read_err = true; break; }
-					if (got == 0) break;
-					if (got > 0) {
+					ssize_t got = 0;
+					if (use_cfr && cap_kbps <= 0) {
+						got = copy_file_range(in_fd, nullptr, out_fd, nullptr, 4194304, 0);
+						if (got < 0) {
+							if (errno == EINTR) continue;
+							if (errno == EXDEV || errno == ENOSYS || errno == EOPNOTSUPP || errno == EINVAL) { use_cfr = false; continue; }
+							read_err = true; break;
+						}
+						if (got == 0) break;
+					} else {
+						got = read(in_fd, buffer.data(), max_read);
+						if (got < 0) { if (errno == EINTR) continue; read_err = true; break; }
+						if (got == 0) break;
 						ssize_t off = 0;
 						while (off < got) {
 							ssize_t w = write(out_fd, buffer.data() + off, static_cast<size_t>(got - off));
@@ -903,6 +921,8 @@ private:
 							if (w == 0) { file_aborted = true; break; }
 							off += w;
 						}
+					}
+					if (got > 0) {
 						if (file_aborted) break;
 						if (cap_kbps > 0) {
 							double target_sec = static_cast<double>(got) / (static_cast<double>(cap_kbps) * 1024.0);
@@ -973,6 +993,18 @@ private:
 				}
 			}
 
+			if (!cancelled_ && !shutdown_) {
+				for (auto it = items.rbegin(); it != items.rend(); ++it) {
+					if (it->is_dir) {
+						ec.clear();
+						auto dp = fs::symlink_status(it->src, ec).permissions();
+						if (!ec) fs::permissions(it->dst, dp, fs::perm_options::replace, ec);
+						ec.clear();
+						auto dmt = fs::last_write_time(it->src, ec);
+						if (!ec) fs::last_write_time(it->dst, dmt, ec);
+					}
+				}
+			}
 			// Remove source directories bottom-up ONLY if empty (never deletes skipped files!)
 			if (job.is_move && !cancelled_ && !shutdown_) {
 				for (auto it = items.rbegin(); it != items.rend(); ++it) {

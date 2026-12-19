@@ -75,6 +75,18 @@ static std::string compute_bulk_new_name(BulkRenameCtx* ctx, const fs::path& p, 
 	bool is_dotfile = (!is_dir && full_name.size() > 1 && full_name[0] == '.' && full_name.find('.', 1) == std::string::npos);
 	std::string stem = (is_dir || is_dotfile) ? full_name : p.stem().string();
 	std::string ext = (is_dir || is_dotfile) ? "" : p.extension().string();
+	if (!is_dir && !is_dotfile) {
+		std::string low_fn = full_name;
+		std::transform(low_fn.begin(), low_fn.end(), low_fn.begin(), [](unsigned char c) { return std::tolower(c); });
+		for (const char* cext : {".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst"}) {
+			size_t cl = std::strlen(cext);
+			if (low_fn.size() > cl && low_fn.compare(low_fn.size() - cl, cl, cext) == 0) {
+				stem = full_name.substr(0, full_name.size() - cl);
+				ext = full_name.substr(full_name.size() - cl);
+				break;
+			}
+		}
+	}
 
 	std::string find_s = gtk_entry_get_text(GTK_ENTRY(ctx->search_entry));
 	std::string repl_s = gtk_entry_get_text(GTK_ENTRY(ctx->replace_entry));

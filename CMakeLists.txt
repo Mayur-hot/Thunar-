@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(thunarcpp VERSION 1.0.22 LANGUAGES CXX)
+project(thunarcpp VERSION 1.0.23 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,9 +30,9 @@ set(TARGET_NAME "thunarcpp")
 add_executable(${TARGET_NAME} ${SOURCES})
 
 target_compile_options(${TARGET_NAME} PRIVATE
-    -Wall -Wextra -pipe -pthread -fno-exceptions -fno-rtti
+    -Wall -Wextra -pipe -pthread -fno-exceptions -fno-rtti -fno-semantic-interposition
     -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables
-    $<$<CONFIG:Release>:-O2>
+    $<$<CONFIG:Release>:-O2 -flto=auto>
     $<$<CONFIG:MinSizeRel>:-Os -flto=auto>
     $<$<CONFIG:Debug>:-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all>
 )
@@ -43,7 +43,7 @@ endif()
 target_link_libraries(${TARGET_NAME} PRIVATE PkgConfig::DEPS ZLIB::ZLIB pthread)
 target_link_options(${TARGET_NAME} PRIVATE
     -pthread -Wl,--gc-sections,--as-needed,-O1
-    $<$<CONFIG:MinSizeRel>:-flto=auto>
+    $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-flto=auto>
     $<$<CONFIG:Debug>:-fsanitize=address,undefined>
 )
 

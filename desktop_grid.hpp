@@ -71,7 +71,10 @@ struct Win7DesktopGrid {
 
 	std::unordered_map<std::string, std::pair<int, int>> load_saved_coords() const {
 		std::unordered_map<std::string, std::pair<int, int>> out;
-		std::ifstream in(grid_ini_path());
+		std::istringstream mem_in(grid_disk_file().dirty ? grid_disk_file().pending : std::string());
+		std::ifstream file_in;
+		if (!grid_disk_file().dirty) file_in.open(grid_ini_path());
+		std::istream& in = grid_disk_file().dirty ? static_cast<std::istream&>(mem_in) : static_cast<std::istream&>(file_in);
 		std::string line;
 		while (std::getline(in, line)) {
 			while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
@@ -92,14 +95,7 @@ struct Win7DesktopGrid {
 		bool changed = false;
 		for (const auto& rp : rm_paths) if (merged.erase(rp) > 0) changed = true;
 		if (!changed) return;
-		fs::path p = grid_ini_path();
-		std::error_code ec;
-		fs::create_directories(p.parent_path(), ec);
-		fs::path tmp = p.string() + ".tmp." + std::to_string(g_get_monotonic_time());
-		if (std::ofstream out{tmp}) {
-			for (const auto& kv : merged) out << kv.second.first << "\t" << kv.second.second << "\t" << kv.first << "\n";
-			out.close(); fs::rename(tmp, p, ec); if (ec) fs::remove(tmp, ec);
-		}
+		write_coords_map(merged);
 	}
 
 	void move_coord(const std::string& old_path, const std::string& new_path) {
@@ -116,35 +112,21 @@ struct Win7DesktopGrid {
 				item.row = pos.second;
 			}
 		}
-		fs::path p = grid_ini_path();
-		std::error_code ec;
-		fs::create_directories(p.parent_path(), ec);
-		fs::path tmp = p.string() + ".tmp." + std::to_string(g_get_monotonic_time());
-		if (std::ofstream out{tmp}) {
-			for (const auto& kv : merged) out << kv.second.first << "\t" << kv.second.second << "\t" << kv.first << "\n";
-			out.close(); fs::rename(tmp, p, ec); if (ec) fs::remove(tmp, ec);
-		}
+		write_coords_map(merged);
+	}
+
+	static DebouncedDiskFile& grid_disk_file() { static DebouncedDiskFile f; return f; }
+	static void flush_grid_coords_disk() { grid_disk_file().flush_now(); }
+	static void write_coords_map(const std::unordered_map<std::string, std::pair<int, int>>& merged) {
+		std::ostringstream out;
+		for (const auto& kv : merged) out << kv.second.first << "\t" << kv.second.second << "\t" << kv.first << "\n";
+		grid_disk_file().queue(grid_ini_path(), out.str());
 	}
 
 	void save_coords() const {
 		auto merged = load_saved_coords();
-		for (const auto& it : items) {
-			if (it.col >= 0 && it.row >= 0) {
-				merged[it.path] = {it.col, it.row};
-			}
-		}
-		fs::path p = grid_ini_path();
-		std::error_code ec;
-		fs::create_directories(p.parent_path(), ec);
-		fs::path tmp = p.string() + ".tmp." + std::to_string(g_get_monotonic_time());
-		std::ofstream out(tmp);
-		if (!out) return;
-		for (const auto& kv : merged) {
-			out << kv.second.first << "\t" << kv.second.second << "\t" << kv.first << "\n";
-		}
-		out.close();
-		fs::rename(tmp, p, ec);
-		if (ec) fs::remove(tmp, ec);
+		for (const auto& it : items) if (it.col >= 0 && it.row >= 0) merged[it.path] = {it.col, it.row};
+		write_coords_map(merged);
 	}
 
 	void compute_grid_metrics() {
@@ -756,6 +738,14 @@ inline void Win7DesktopGrid::reload() {
 		})), this);
 		gtk_drag_source_set(ebox, GDK_BUTTON1_MASK, win7_desk_dnd_targets, 1, static_cast<GdkDragAction>(GDK_ACTION_MOVE | GDK_ACTION_COPY));
 		if (it.pixbuf) gtk_drag_source_set_icon_pixbuf(ebox, it.pixbuf);
+		g_signal_connect(ebox, "drag-begin", G_CALLBACK((+[](GtkWidget*, GdkDragContext*, gpointer d) {
+			auto* grid = static_cast<Win7DesktopGrid*>(d);
+			if (grid->app && grid->app->slow_rename_timer != 0) {
+				g_source_remove(grid->app->slow_rename_timer);
+				grid->app->slow_rename_timer = 0;
+				grid->app->slow_rename_path.clear();
+			}
+		})), this);
 		g_signal_connect(ebox, "drag-data-get", G_CALLBACK((+[](GtkWidget* w, GdkDragContext*, GtkSelectionData* sel_data, guint, guint, gpointer d) {
 			auto* grid = static_cast<Win7DesktopGrid*>(d);
 			const char* p = static_cast<const char*>(g_object_get_data(G_OBJECT(w), "item_path"));

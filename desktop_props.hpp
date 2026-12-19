@@ -376,16 +376,14 @@ inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std:
 		if (!ln.empty()) lines.push_back(ln);
 	  }
 	}
-	fs::path tmp = ini.string() + ".tmp." + std::to_string(g_get_monotonic_time());
-	if (std::ofstream out{tmp}) {
-		out << "[Settings]\n";
-		if (!gtk_thm.empty()) out << "gtk-theme-name=" << gtk_thm << "\n";
-		if (!ico_thm.empty()) out << "gtk-icon-theme-name=" << ico_thm << "\n";
-		if (!cur_thm.empty()) out << "gtk-cursor-theme-name=" << cur_thm << "\n";
-		out << "gtk-application-prefer-dark-theme=" << (dark_pref ? "1" : "0") << "\n";
-		for (const auto& l : lines) out << l << "\n";
-		out.close(); fs::rename(tmp, ini, ec); if (ec) fs::remove(tmp, ec);
-	}
+	std::ostringstream out;
+	out << "[Settings]\n";
+	if (!gtk_thm.empty()) out << "gtk-theme-name=" << gtk_thm << "\n";
+	if (!ico_thm.empty()) out << "gtk-icon-theme-name=" << ico_thm << "\n";
+	if (!cur_thm.empty()) out << "gtk-cursor-theme-name=" << cur_thm << "\n";
+	out << "gtk-application-prefer-dark-theme=" << (dark_pref ? "1" : "0") << "\n";
+	for (const auto& l : lines) out << l << "\n";
+	atomic_write_file(ini, out.str());
 	gchar *qg = g_shell_quote(gtk_thm.c_str()), *qi = g_shell_quote(ico_thm.c_str()), *qc = g_shell_quote(eff_cur.c_str());
 	std::string xcmd = std::string("xfconf-query -c xsettings -p /Net/ThemeName -s ") + qg + " 2>/dev/null; "
 	                 + "xfconf-query -c xsettings -p /Net/IconThemeName -s " + qi + " 2>/dev/null; "
@@ -1006,30 +1004,11 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_grid_attach(GTK_GRID(app_grid), dark_chk, 1, 5, 1, 1);
 	static bool wm_probed = false, is_xfce = false, is_openbox = false, is_fluxbox = false;
 	if (!wm_probed) {
-	wm_probed = true;
-	if (DIR* dp = opendir("/proc")) {
-		int dfd = dirfd(dp);
-		struct dirent* de = nullptr;
-		char pbuf[64], cbuf[64];
-		while ((de = readdir(dp)) != nullptr) {
-			const char* fn = de->d_name;
-			if (fn[0] < '0' || fn[0] > '9') continue;
-			std::snprintf(pbuf, sizeof(pbuf), "%s/comm", fn);
-			int fd = openat(dfd, pbuf, O_RDONLY | O_CLOEXEC);
-			if (fd >= 0) {
-				ssize_t r = read(fd, cbuf, sizeof(cbuf) - 1);
-				close(fd);
-				if (r > 0) {
-					while (r > 0 && (cbuf[r - 1] == '\n' || cbuf[r - 1] == '\r')) --r;
-					cbuf[r] = '\0';
-					if (std::strcmp(cbuf, "xfce4-session") == 0 || std::strcmp(cbuf, "xfwm4") == 0) is_xfce = true;
-					else if (std::strcmp(cbuf, "openbox") == 0) is_openbox = true;
-					else if (std::strcmp(cbuf, "fluxbox") == 0) is_fluxbox = true;
-				}
-			}
-		}
-		closedir(dp);
-	}
+		wm_probed = true;
+		auto procs = scan_running_proc_comms();
+		is_xfce = procs.count("xfce4-session") || procs.count("xfwm4");
+		is_openbox = procs.count("openbox") > 0;
+		is_fluxbox = procs.count("fluxbox") > 0;
 	}
 	int wm_row = 6;
 	if (is_xfce) {
