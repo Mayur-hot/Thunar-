@@ -936,6 +936,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 		Window* wins = reinterpret_cast<Window*>(data);
 		struct TaskEntry { Window w; std::string title; std::string wm_class; };
 		std::vector<TaskEntry> items;
+		static std::unordered_map<Window, std::string> wcls_cache;
 		for (unsigned long i = 0; i < n; ++i) {
 			Window w = wins[i];
 			unsigned char* tdata = nullptr; unsigned long tn = 0; bool skip = false;
@@ -965,14 +966,20 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 				XFree(ndata);
 			}
 			std::string wcls;
-			unsigned char* cdata = nullptr;
-			if (XGetWindowProperty(dpy, w, XA_WM_CLASS, 0, 64, False, XA_STRING, &actual, &fmt, &tn, &after, &cdata) == Success && cdata) {
-				if (tn > 0) {
-					const char* s0 = reinterpret_cast<const char*>(cdata);
-					size_t l0 = strnlen(s0, tn);
-					wcls = to_lower((l0 + 1 < tn && s0[l0 + 1]) ? std::string(s0 + l0 + 1, strnlen(s0 + l0 + 1, tn - l0 - 1)) : std::string(s0, l0));
+			if (auto wit = wcls_cache.find(w); wit != wcls_cache.end()) {
+				wcls = wit->second;
+			} else {
+				unsigned char* cdata = nullptr;
+				if (XGetWindowProperty(dpy, w, XA_WM_CLASS, 0, 64, False, XA_STRING, &actual, &fmt, &tn, &after, &cdata) == Success && cdata) {
+					if (tn > 0) {
+						const char* s0 = reinterpret_cast<const char*>(cdata);
+						size_t l0 = strnlen(s0, tn);
+						wcls = to_lower((l0 + 1 < tn && s0[l0 + 1]) ? std::string(s0 + l0 + 1, strnlen(s0 + l0 + 1, tn - l0 - 1)) : std::string(s0, l0));
+					}
+					XFree(cdata);
 				}
-				XFree(cdata);
+				if (wcls_cache.size() > 256) wcls_cache.clear();
+				if (!wcls.empty()) wcls_cache[w] = wcls;
 			}
 			pr->all_tracked_wins.push_back({w, title, wcls});
 			if (!other_desk) items.push_back({w, std::move(title), std::move(wcls)});
@@ -980,13 +987,17 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 		XFree(data);
 		pr->last_active_win = active_w;
 		std::unordered_set<Window> alive_wins;
-		for (const auto& it : items) alive_wins.insert(it.w);
+		for (const auto& it : pr->all_tracked_wins) alive_wins.insert(it.w);
 		pr->task_order.erase(std::remove_if(pr->task_order.begin(), pr->task_order.end(), [&](Window w) { return !alive_wins.count(w); }), pr->task_order.end());
 		for (auto it = g_x11_win_icon_cache.begin(); it != g_x11_win_icon_cache.end(); ) {
 			if (!alive_wins.count(static_cast<Window>(it->first >> 16))) {
 				if (it->second) g_object_unref(it->second);
 				it = g_x11_win_icon_cache.erase(it);
 			} else ++it;
+		}
+		for (auto it = wcls_cache.begin(); it != wcls_cache.end(); ) {
+			if (!alive_wins.count(it->first)) it = wcls_cache.erase(it);
+			else ++it;
 		}
 		for (const auto& it : items) {
 			if (std::find(pr->task_order.begin(), pr->task_order.end(), it.w) == pr->task_order.end()) pr->task_order.push_back(it.w);
@@ -2491,6 +2502,13 @@ struct InhibitEntry { std::string sender; std::string app; std::string reason; }
 static std::unordered_map<uint32_t, InhibitEntry> g_dbus_inhibits;
 static uint32_t g_next_inhibit_cookie = 1;
 
+static std::string format_inhibit_app_name(const std::string& raw_a) {
+	std::string bn = fs::path(raw_a).filename().string();
+	if (bn.empty()) bn = raw_a.empty() ? "Application" : raw_a;
+	bn[0] = static_cast<char>(g_ascii_toupper(bn[0]));
+	return bn;
+}
+
 static bool is_sleep_inhibited() {
 	return g_presentation_mode || !g_dbus_inhibits.empty();
 }
@@ -2626,8 +2644,9 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 			return GDK_FILTER_REMOVE;
 		}
 		if (ks == XK_Super_L || ks == XK_Super_R) {
-			pr->super_armed = true;
-			XAllowEvents(ev->xkey.display, ReplayKeyboard, ev->xkey.time);
+			bool other_mod = (st & (ControlMask | Mod1Mask | ShiftMask)) != 0;
+			pr->super_armed = !other_mod;
+			XAllowEvents(ev->xkey.display, AsyncKeyboard, ev->xkey.time);
 		} else {
 			pr->super_armed = false;
 			XAllowEvents(ev->xkey.display, ReplayKeyboard, ev->xkey.time);
@@ -2671,18 +2690,18 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 		KeySym ks = XLookupKeysym(&ev->xkey, 0);
 		if ((ks == XK_Super_L || ks == XK_Super_R) && pr->super_armed) {
 			pr->super_armed = false;
+			XAllowEvents(ev->xkey.display, AsyncKeyboard, ev->xkey.time);
 			guint64 now_us = g_get_monotonic_time();
 			if (gtk_widget_get_visible(pr->start_pop)) {
 				pr->start_last_hidden_us = now_us;
 				close_active_panel_popup();
-			} else if (now_us - pr->start_last_hidden_us > 250000ULL) {
+			} else if (now_us - pr->start_last_hidden_us > 180000ULL) {
 				toggle_panel_popup_window(pr->start_btn, pr->start_pop);
 			}
+			return GDK_FILTER_REMOVE;
 		}
-		XAllowEvents(ev->xkey.display, ReplayKeyboard, ev->xkey.time);
-	} else if ((ev->type == FocusOut || ev->type == FocusIn) && pr->super_armed) {
 		pr->super_armed = false;
-		XAllowEvents(ev->xfocus.display, ReplayKeyboard, CurrentTime);
+		XAllowEvents(ev->xkey.display, AsyncKeyboard, ev->xkey.time);
 	}
 	return GDK_FILTER_CONTINUE;
 }
@@ -2821,6 +2840,8 @@ static void apply_panel_geometry(PanelRuntime* pr) {
 			else { strut[3] = h; strut[10] = x; strut[11] = x + w - 1; }
 		}
 		XChangeProperty(dpy, xw, a_strut, XA_CARDINAL, 32, PropModeReplace, reinterpret_cast<unsigned char*>(strut), 12);
+		Atom a_strut4 = XInternAtom(dpy, "_NET_WM_STRUT", False);
+		XChangeProperty(dpy, xw, a_strut4, XA_CARDINAL, 32, PropModeReplace, reinterpret_cast<unsigned char*>(strut), 4);
 		unsigned long all_desks = 0xFFFFFFFFUL;
 		Atom a_wmd = XInternAtom(dpy, "_NET_WM_DESKTOP", False);
 		XChangeProperty(dpy, xw, a_wmd, XA_CARDINAL, 32, PropModeReplace, reinterpret_cast<unsigned char*>(&all_desks), 1);
@@ -3952,6 +3973,9 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_box_pack_start(GTK_BOX(slp_row), slp_chk, TRUE, TRUE, 0);
 			gtk_box_pack_end(GTK_BOX(slp_row), slp_spin, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(pvb), slp_row, FALSE, FALSE, 0);
+			GtkWidget* inh_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+			gtk_widget_set_no_show_all(inh_box, TRUE);
+			gtk_box_pack_start(GTK_BOX(pvb), inh_box, FALSE, FALSE, 2);
 			gtk_box_pack_start(GTK_BOX(pvb), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 			auto add_pwr = [&](const char* lbl, int resp_id) {
 				GtkWidget* b = gtk_button_new_with_label(lbl);
@@ -3980,7 +4004,36 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			g_object_set_data(G_OBJECT(bpop), "br_scale", br_sc);
 			g_object_set_data(G_OBJECT(bpop), "br_label", br_lbl);
 			g_object_set_data(G_OBJECT(bpop), "tp_chk", tp_chk);
+			g_object_set_data(G_OBJECT(bpop), "inh_box", inh_box);
 			g_signal_connect(pr->bat_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
+				if (GtkWidget* ib = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "inh_box"))) {
+					GList* ch = gtk_container_get_children(GTK_CONTAINER(ib));
+					for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
+					g_list_free(ch);
+					if (!is_sleep_inhibited()) { gtk_widget_hide(ib); }
+					else {
+						GtkWidget* hdr = gtk_label_new(nullptr);
+						gtk_label_set_markup(GTK_LABEL(hdr), "<small><b>Sleep Inhibited By:</b></small>");
+						gtk_widget_set_halign(hdr, GTK_ALIGN_START);
+						gtk_box_pack_start(GTK_BOX(ib), hdr, FALSE, FALSE, 0);
+						std::unordered_set<std::string> seen_inh;
+						auto add_inh = [&](const std::string& raw_a, const std::string& rsn) {
+							std::string bn = format_inhibit_app_name(raw_a);
+							if (!seen_inh.insert(bn).second) return;
+							std::string txt = "• " + bn + (rsn.empty() ? "" : (" (" + rsn + ")"));
+							GtkWidget* l = gtk_label_new(txt.c_str());
+							gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+							gtk_label_set_max_width_chars(GTK_LABEL(l), 28);
+							gtk_widget_set_halign(l, GTK_ALIGN_START);
+							gtk_widget_set_margin_start(l, 6);
+							gtk_widget_set_tooltip_text(l, (raw_a + (rsn.empty() ? "" : (" — " + rsn))).c_str());
+							gtk_box_pack_start(GTK_BOX(ib), l, FALSE, FALSE, 0);
+						};
+						if (g_presentation_mode) add_inh("Presentation Mode", "Manual");
+						for (const auto& kv : g_dbus_inhibits) add_inh(kv.second.app, kv.second.reason);
+						gtk_widget_show_all(ib);
+					}
+				}
 				if (GtkWidget* tc = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "tp_chk"))) {
 					guint tid = g_signal_lookup("toggled", GTK_TYPE_TOGGLE_BUTTON);
 					g_signal_handlers_block_matched(tc, G_SIGNAL_MATCH_ID, tid, 0, nullptr, nullptr, nullptr);
@@ -4182,7 +4235,7 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode) {
 	if (!panel_css_added) {
 		panel_css_added = true;
 		GtkCssProvider* pcss = gtk_css_provider_new();
-		gtk_css_provider_load_from_data(pcss, ".tpp-panel button.tpp-show-desk { min-width: 4px; min-height: 4px; padding: 0; margin: 0; border-radius: 0; } .tpp-panel button.tpp-clock-btn { padding-top: 0; padding-bottom: 0; } .tpp-panel button.tpp-dnd-guide { border-left: 3px solid #4cc2ff; background-color: rgba(76, 194, 255, 0.24); } .tpp-panel button.tpp-task-btn { border: 1px solid transparent; } .tpp-panel list > row { border-radius: 4px; transition: background-color 80ms ease; } .tpp-panel list > row:hover, .tpp-panel list > row.tpp-row-hover { background-image: none; background-color: rgba(53, 132, 228, 0.28); } .tpp-panel button.tpp-task-active { background-color: rgba(53, 132, 228, 0.22); border-color: rgba(53, 132, 228, 0.65); box-shadow: inset 0 -2px 0 #3584e4; } .tpp-panel button.tpp-ql-running, .tpp-panel button.tpp-ql-running:hover { box-shadow: inset 0 -2px 0 rgba(120, 185, 255, 0.75); } .tpp-panel button.tpp-ql-active, .tpp-panel button.tpp-ql-active:hover { background-color: rgba(53, 132, 228, 0.22); border-color: rgba(53, 132, 228, 0.65); box-shadow: inset 0 -3px 0 #4cc2ff; } .tpp-panel button.tpp-ws-cell, .tpp-panel.w11-panel button.tpp-ws-cell { min-width: 18px; min-height: 12px; padding: 0 4px; margin: 0; font-size: 9.5px; border-radius: 3px; border: 1px solid rgba(128,128,128,0.40); opacity: 0.78; } .tpp-panel button.tpp-ws-cell.tpp-ws-active, .tpp-panel.w11-panel button.tpp-ws-cell.tpp-ws-active { background-image: none; background-color: #1e78d6; color: #ffffff; border-color: #7cc4ff; border-bottom: 2px solid #ffffff; font-weight: bold; opacity: 1.0; }", -1, nullptr);
+		gtk_css_provider_load_from_data(pcss, ".tpp-panel button.tpp-show-desk { min-width: 4px; min-height: 4px; padding: 0; margin: 0; border-radius: 0; } .tpp-panel button.tpp-clock-btn { padding-top: 0; padding-bottom: 0; } .tpp-panel button.tpp-dnd-guide { border-left: 3px solid #4cc2ff; background-color: rgba(76, 194, 255, 0.24); } .tpp-panel button.tpp-task-btn { border: 1px solid transparent; } .tpp-panel list > row { border-radius: 4px; transition: background-color 80ms ease; } .tpp-panel list > row:hover, .tpp-panel list > row.tpp-row-hover { background-image: none; background-color: rgba(53, 132, 228, 0.28); } .tpp-panel button.tpp-task-active { background-color: rgba(53, 132, 228, 0.22); border-color: rgba(53, 132, 228, 0.65); box-shadow: inset 0 -2px 0 #3584e4; } .tpp-panel button.tpp-ws-cell, .tpp-panel.w11-panel button.tpp-ws-cell { min-width: 18px; min-height: 12px; padding: 0 4px; margin: 0; font-size: 9.5px; border-radius: 3px; border: 1px solid rgba(128,128,128,0.40); opacity: 0.78; } .tpp-panel button.tpp-ws-cell.tpp-ws-active, .tpp-panel.w11-panel button.tpp-ws-cell.tpp-ws-active { background-image: none; background-color: #1e78d6; color: #ffffff; border-color: #7cc4ff; border-bottom: 2px solid #ffffff; font-weight: bold; opacity: 1.0; }", -1, nullptr);
 		gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(pcss), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 		g_object_unref(pcss);
 	}
@@ -4509,14 +4562,15 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode) {
 					if (g_strcmp0(method, "Inhibit") == 0) {
 						const gchar *app_n = nullptr, *rsn = nullptr;
 						g_variant_get(params, "(&s&s)", &app_n, &rsn);
-						std::string aname = (app_n && *app_n) ? app_n : "Application";
+						std::string raw_a = (app_n && *app_n) ? app_n : "Application";
+						std::string bn = format_inhibit_app_name(raw_a);
 						std::string rstr = (rsn && *rsn) ? rsn : "";
 						uint32_t ck = g_next_inhibit_cookie++;
-						g_dbus_inhibits[ck] = {sender ? sender : "", aname, rstr};
+						g_dbus_inhibits[ck] = {sender ? sender : "", raw_a, rstr};
 						if (g_panel) {
 							if (!was_inh) apply_auto_sleep_dpms(g_panel->cfg.auto_sleep_enabled, g_panel->cfg.auto_sleep_mins);
 							if (g_panel->app) {
-								std::string msg = "Power: " + aname + " is inhibiting sleep" + (rstr.empty() ? "" : (" (" + rstr + ")"));
+								std::string msg = "Power: " + bn + " is inhibiting sleep" + (rstr.empty() ? "" : (" (" + rstr + ")"));
 								show_desktop_osd(g_panel->app, msg);
 							}
 						}
@@ -4527,7 +4581,8 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode) {
 						if (auto it = g_dbus_inhibits.find(ck); it != g_dbus_inhibits.end()) { aname = it->second.app; g_dbus_inhibits.erase(it); }
 						if (was_inh && !is_sleep_inhibited() && g_panel) {
 							apply_auto_sleep_dpms(g_panel->cfg.auto_sleep_enabled, g_panel->cfg.auto_sleep_mins);
-							if (g_panel->app) show_desktop_osd(g_panel->app, "Power: " + (aname.empty() ? std::string("Application") : aname) + " released sleep inhibit");
+							std::string bn = format_inhibit_app_name(aname);
+							if (g_panel->app) show_desktop_osd(g_panel->app, "Power: " + bn + " released sleep inhibit");
 						}
 						g_dbus_method_invocation_return_value(inv, nullptr);
 					}

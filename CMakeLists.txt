@@ -30,7 +30,7 @@ set(TARGET_NAME "thunarcpp")
 add_executable(${TARGET_NAME} ${SOURCES})
 
 target_compile_options(${TARGET_NAME} PRIVATE
-    -Wall -Wextra -pipe -pthread -fno-exceptions -fno-rtti -fno-semantic-interposition
+    -Wall -Wextra -pipe -pthread -fno-exceptions -fno-rtti -fno-semantic-interposition -fmerge-all-constants
     -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables
     $<$<CONFIG:Release>:-O2 -flto=auto>
     $<$<CONFIG:MinSizeRel>:-Os -flto=auto>

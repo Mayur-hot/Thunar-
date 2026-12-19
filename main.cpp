@@ -617,9 +617,9 @@ void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, 
 bool can_trash_path(const std::string& path);
 
 std::string detect_file_content_type_fd(int dir_fd, const std::string& full_path, const std::string& filename, bool check_magic = true, bool known_reg = false) {
-	std::string low_fn = to_lower(filename);
-	if ((low_fn.size() >= 3 && low_fn.compare(low_fn.size() - 3, 3, ".sh") == 0) ||
-	    (low_fn.size() >= 5 && low_fn.compare(low_fn.size() - 5, 5, ".bash") == 0)) {
+	size_t fn_len = filename.size();
+	if ((fn_len >= 3 && g_ascii_strcasecmp(filename.c_str() + fn_len - 3, ".sh") == 0) ||
+	    (fn_len >= 5 && g_ascii_strcasecmp(filename.c_str() + fn_len - 5, ".bash") == 0)) {
 		return "application/x-shellscript";
 	}
 	gboolean uncertain = FALSE;
@@ -5421,6 +5421,7 @@ static void rebuild_dir_tree(AppState* app) {
 	GList* volumes = g_volume_monitor_get_volumes(monitor);
 	for (GList* l = volumes; l != nullptr; l = l->next) {
 		GVolume* vol = G_VOLUME(l->data);
+		if (is_hidden_gvolume(vol)) continue;
 		GMount* mount = g_volume_get_mount(vol);
 		if (mount) {
 			GFile* root = g_mount_get_root(mount);
@@ -5705,8 +5706,7 @@ void refresh_sidebar(AppState* app) {
 }
 
 static AppState* g_primary_app = nullptr;
-static void build_fm_window_ui(AppState& app, bool drive_view_mode,
-                               const std::string& cli_wallpaper, const std::string& cli_panel_mode);
+static void build_fm_window_ui(AppState& app);
 static void spawn_inproc_fm_window(AppState* base_app, const std::string& target_dir);
 
 void open_new_window_for_path(const std::string& target_dir) {
@@ -5763,7 +5763,7 @@ static void spawn_inproc_fm_window(AppState* base_app, const std::string& target
 	fm->plugin_cfg.load();
 	fm->uca_mgr.load();
 	fm->sendto_mgr.load();
-	build_fm_window_ui(*fm, target_dir == "computer:///", "", "");
+	build_fm_window_ui(*fm);
 	fm->transfer_mgr.on_batch_finished = [fm]() {
 		if (!fm || !fm->window) return;
 		TabContext* t1 = get_tab_for_notebook(GTK_NOTEBOOK(fm->notebook));
@@ -5794,6 +5794,12 @@ void open_new_window(AppState* app) {
 }
 bool can_trash_path(const std::string& path) {
 	if (path.empty() || path == "trash:///" || path.rfind("unmounted://", 0) == 0 || path.find("/gvfs/") != std::string::npos) return false;
+	static std::string last_dir_cache;
+	static bool last_dir_ok = false;
+	size_t sl = path.rfind('/');
+	if (sl != std::string::npos && sl > 0 && !last_dir_cache.empty() && path.compare(0, sl, last_dir_cache) == 0 && path.find('/', sl + 1) == std::string::npos) {
+		return last_dir_ok;
+	}
 	static std::unordered_map<dev_t, bool> dev_trash_cache;
 	static dev_t home_dev = 0;
 	static bool home_dev_init = false;
@@ -5812,6 +5818,7 @@ bool can_trash_path(const std::string& path) {
 		if (cit != dev_trash_cache.end()) return cit->second;
 		if (home_dev_init && st_target.st_dev == home_dev) {
 			dev_trash_cache[st_target.st_dev] = true;
+			if (sl != std::string::npos && sl > 0) { last_dir_cache = path.substr(0, sl); last_dir_ok = true; }
 			return true;
 		}
 	}
@@ -7132,7 +7139,7 @@ void persist_desktop_prefs_and_refresh(AppState* app) {
 	app_refresh_active_dir(app);
 }
 
-static void build_fm_window_ui(AppState& app, bool, const std::string&, const std::string&) {
+static void build_fm_window_ui(AppState& app) {
 	app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	if (app.desktop_mode) {
 		gboolean saved_dk = FALSE;
@@ -8263,7 +8270,7 @@ int main(int argc, char* argv[]) {
 	}, idle_pair, [](gpointer d) { delete static_cast<std::pair<AppState*, guint*>*>(d); });
 
 	if (desktop_mode) load_desktop_prefs(&app);
-	build_fm_window_ui(app, drive_view_mode, cli_wallpaper, cli_panel_mode);
+	build_fm_window_ui(app);
 	GCancellable* dbus_cancel = g_cancellable_new();
 	guint thumb_sub_id = 0;
 	struct DbusInitCtx { AppState* app; guint* sub_id; };

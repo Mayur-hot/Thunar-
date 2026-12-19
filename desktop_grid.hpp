@@ -13,6 +13,7 @@
 #include <thread>
 #include <memory>
 #include "app_state.hpp"
+#include "drive_view.hpp"
 void get_desktop_panel_insets(int* top, int* bottom, int* left, int* right);
 
 namespace fs = std::filesystem;
@@ -508,6 +509,7 @@ inline void Win7DesktopGrid::reload() {
 		GList* vols = g_volume_monitor_get_volumes(vmon);
 		for (GList* vl = vols; vl != nullptr; vl = vl->next) {
 			GVolume* vol = G_VOLUME(vl->data);
+			if (is_hidden_gvolume(vol)) continue;
 			GMount* mnt = g_volume_get_mount(vol);
 			char* vn = g_volume_get_name(vol);
 			GIcon* vi = g_volume_get_icon(vol);

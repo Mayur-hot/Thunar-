@@ -74,20 +74,77 @@ inline void fill_statvfs_space(DriveTileEntry& d) {
 	}
 }
 
+inline bool is_hidden_system_partition(const std::string& dev_path, const std::string& mpath, std::string& out_fstype, GVolume* = nullptr) {
+	if (!mpath.empty()) {
+		if (mpath == "/" || mpath == "/boot" || mpath.rfind("/boot/", 0) == 0 ||
+		    mpath == "/efi" || mpath.rfind("/efi/", 0) == 0 ||
+		    mpath == "/recovery" || mpath.rfind("/snap/", 0) == 0 ||
+		    mpath.rfind("/var/snap/", 0) == 0 || mpath.rfind("/sys/", 0) == 0 ||
+		    mpath.rfind("/run/", 0) == 0) return true;
+	}
+	struct stat st{};
+	if (dev_path.empty() || stat(dev_path.c_str(), &st) != 0 || !S_ISBLK(st.st_mode)) return false;
+	char udev_p[64];
+	snprintf(udev_p, sizeof(udev_p), "/run/udev/data/b%u:%u", major(st.st_rdev), minor(st.st_rdev));
+	std::ifstream uf(udev_p);
+	std::string line, part_type, part_name, fs_label, usage, pflags;
+	bool udisks_ignore = false;
+	while (std::getline(uf, line)) {
+		if (line.rfind("E:ID_FS_TYPE=", 0) == 0 && out_fstype.empty()) out_fstype = line.substr(13);
+		else if (line.rfind("E:ID_FS_USAGE=", 0) == 0) usage = line.substr(14);
+		else if (line.rfind("E:ID_PART_ENTRY_TYPE=", 0) == 0) part_type = line.substr(21);
+		else if (line.rfind("E:ID_PART_ENTRY_NAME=", 0) == 0) part_name = line.substr(21);
+		else if (line.rfind("E:ID_FS_LABEL=", 0) == 0) fs_label = line.substr(14);
+		else if (line.rfind("E:ID_PART_ENTRY_FLAGS=", 0) == 0) pflags = line.substr(22);
+		else if (line == "E:UDISKS_IGNORE=1") udisks_ignore = true;
+	}
+	if (udisks_ignore) return true;
+	if (!usage.empty() && usage != "filesystem") return true;
+	for (char& c : part_type) c = static_cast<char>(g_ascii_tolower(c));
+	if (part_type == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" || // EFI System Partition
+	    part_type == "e3c9e316-0b5c-4db8-817d-f92df00215ae" || // Microsoft Reserved (MSR)
+	    part_type == "de94bba4-06d1-4d40-a16a-bfd50179d6ac" || // Windows Recovery (WinRE)
+	    part_type == "21686148-6449-6e6f-744e-656564454649" || // BIOS boot
+	    part_type == "0xef" || part_type == "0x27" || part_type == "0x1b" ||
+	    part_type == "0x1c" || part_type == "0x1e" || part_type == "0x11" ||
+	    part_type == "0x14" || part_type == "0x16") return true;
+	if (!pflags.empty()) {
+		uint64_t fl = std::strtoull(pflags.c_str(), nullptr, 0);
+		if (fl & ((1ULL << 62) | (1ULL << 63) | 0x1ULL)) return true; // GPT Hidden / No-Automount / System
+	}
+	std::string tag = part_name + " " + fs_label;
+	for (char& c : tag) c = static_cast<char>(g_ascii_tolower(c));
+	std::string lbl_low = fs_label;
+	for (char& c : lbl_low) c = static_cast<char>(g_ascii_tolower(c));
+	if (tag.find("efi") != std::string::npos || tag.find("system reserved") != std::string::npos ||
+	    tag.find("microsoft reserved") != std::string::npos || tag.find("recovery") != std::string::npos ||
+	    tag.find("winre") != std::string::npos || tag.find("bios_rvy") != std::string::npos ||
+	    tag.find("hp_tools") != std::string::npos || lbl_low == "rec") return true;
+	return false;
+}
+
+inline bool is_hidden_gvolume(GVolume* vol) {
+	if (!vol) return false;
+	char* did = g_volume_get_identifier(vol, G_VOLUME_IDENTIFIER_KIND_UNIX_DEVICE);
+	std::string dpath = did ? did : "";
+	g_free(did);
+	std::string mchk, dfst;
+	if (GMount* mnt = g_volume_get_mount(vol)) {
+		if (GFile* r0 = g_mount_get_root(mnt)) {
+			if (char* p0 = g_file_get_path(r0)) { mchk = p0; g_free(p0); }
+			g_object_unref(r0);
+		}
+		g_object_unref(mnt);
+	}
+	return is_hidden_system_partition(dpath, mchk, dfst, vol);
+}
+
 inline std::string get_dev_fstype_fast(const std::string& dev_path, const std::unordered_map<std::string, std::string>& mounts_map) {
 	auto mit = mounts_map.find(dev_path);
 	if (mit != mounts_map.end()) return mit->second;
-	struct stat st{};
-	if (stat(dev_path.c_str(), &st) == 0 && S_ISBLK(st.st_mode)) {
-		char udev_p[64];
-		snprintf(udev_p, sizeof(udev_p), "/run/udev/data/b%u:%u", major(st.st_rdev), minor(st.st_rdev));
-		std::ifstream uf(udev_p);
-		std::string line;
-		while (std::getline(uf, line)) {
-			if (line.rfind("E:ID_FS_TYPE=", 0) == 0) return line.substr(13);
-		}
-	}
-	return "";
+	std::string fst;
+	is_hidden_system_partition(dev_path, "", fst);
+	return fst;
 }
 
 inline std::unordered_map<std::string, std::string> read_dev_fstypes() {
@@ -134,6 +191,7 @@ inline std::vector<DriveTileEntry> collect_win7_drives(GVolumeMonitor* shared_vm
 		if (mpath == "/") { if (mnt) g_object_unref(mnt); continue; }
 
 		std::string fst = !dev.empty() ? get_dev_fstype_fast(dev, fstypes) : "";
+		if (is_hidden_system_partition(dev, mpath, fst, vol)) { if (mnt) g_object_unref(mnt); continue; }
 		bool is_real_fs = (!fst.empty() && fst != "swap" && fst != "squashfs" && fst != "iso9660" &&
 		                   dev.rfind("/dev/loop", 0) != 0 && dev.rfind("/dev/zram", 0) != 0);
 		if (!is_real_fs) { if (mnt) g_object_unref(mnt); continue; }
@@ -178,14 +236,16 @@ inline std::vector<DriveTileEntry> collect_win7_drives(GVolumeMonitor* shared_vm
 		}
 		result.push_back(std::move(d));
 	}
-	std::sort(result.begin(), result.end(), [sort_field, sort_asc](const DriveTileEntry& a, const DriveTileEntry& b) {
-		int cmp = 0;
-		if (sort_field == SortField::SIZE) {
-			cmp = (a.total_bytes < b.total_bytes) ? -1 : (a.total_bytes > b.total_bytes ? 1 : 0);
-		}
-		if (cmp == 0) cmp = g_ascii_strcasecmp(a.display_name.c_str(), b.display_name.c_str());
-		return sort_asc ? (cmp < 0) : (cmp > 0);
-	});
+	if (result.size() > 2) {
+		std::sort(result.begin() + 1, result.end(), [sort_field, sort_asc](const DriveTileEntry& a, const DriveTileEntry& b) {
+			int cmp = 0;
+			if (sort_field == SortField::SIZE) {
+				cmp = (a.total_bytes < b.total_bytes) ? -1 : (a.total_bytes > b.total_bytes ? 1 : 0);
+			}
+			if (cmp == 0) cmp = g_ascii_strcasecmp(a.display_name.c_str(), b.display_name.c_str());
+			return sort_asc ? (cmp < 0) : (cmp > 0);
+		});
+	}
 	return result;
 }
 
@@ -280,7 +340,8 @@ inline void defer_navigate_drive(AppState* app, uint64_t tid, const std::string&
 
 inline void mount_and_open_drive_tile(AppState* app, uint64_t tab_id, GVolume* vol) {
 	if (!app || !vol) return;
-	GMountOperation* op = gtk_mount_operation_new(GTK_WINDOW(app->window));
+	GtkWindow* pwin = (app->window && GTK_IS_WINDOW(app->window)) ? GTK_WINDOW(app->window) : nullptr;
+	GMountOperation* op = gtk_mount_operation_new(pwin);
 	struct MountOpenCtx { AppState* app; GtkWidget* win; uint64_t tid; GVolume* vol; };
 	auto* ctx = new MountOpenCtx{app, app->window, tab_id, G_VOLUME(g_object_ref(vol))};
 	if (ctx->win) g_object_add_weak_pointer(G_OBJECT(ctx->win), reinterpret_cast<gpointer*>(&ctx->win));
@@ -294,10 +355,14 @@ inline void mount_and_open_drive_tile(AppState* app, uint64_t tab_id, GVolume* v
 			if (GMount* mnt = g_volume_get_mount(v)) {
 				GFile* rt = g_mount_get_root(mnt);
 				if (char* mp = rt ? g_file_get_path(rt) : nullptr) {
-					if (wref && c->app && c->app->window == wref && c->tid != 0) {
+					if (wref && c->app && c->app->window == wref) {
 						auto it = c->app->tabs_by_id.find(c->tid);
-						if (it != c->app->tabs_by_id.end()) navigate_to(c->app, it->second, mp);
-						else create_new_tab(c->app, mp);
+						if (c->tid != 0 && it != c->app->tabs_by_id.end()) defer_navigate_drive(c->app, c->tid, mp);
+						else if (c->tid == 0) {
+							for (auto& kv : c->app->tabs_by_id)
+								if (kv.second && kv.second->current_path == "computer:///")
+									defer_navigate_drive(c->app, kv.first, "computer:///");
+						}
 					}
 					g_free(mp);
 				}
@@ -305,6 +370,16 @@ inline void mount_and_open_drive_tile(AppState* app, uint64_t tab_id, GVolume* v
 				g_object_unref(mnt);
 			}
 		} else if (err) {
+			if (wref && GTK_IS_WINDOW(wref) && !g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+				std::string emsg = err->message ? err->message : "Unknown error";
+				if (emsg.find("Windows is hibernated") != std::string::npos || emsg.find("refused to mount") != std::string::npos) {
+					emsg += "\n\nTip: Disable Windows Fast Startup or run: sudo ntfsfix /dev/sdXN";
+				}
+				GtkWidget* md = gtk_message_dialog_new(GTK_WINDOW(wref), GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK,
+					"Unable to mount drive: %s", emsg.c_str());
+				gtk_dialog_run(GTK_DIALOG(md));
+				gtk_widget_destroy(md);
+			}
 			g_error_free(err);
 		}
 		g_object_unref(c->vol);
