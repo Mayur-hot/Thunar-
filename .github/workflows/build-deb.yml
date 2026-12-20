@@ -177,10 +177,12 @@ jobs:
           license=('GPL-2.0-or-later')
           depends=('gtk3' 'glib2' 'zlib' 'thunar')
           optdepends=('openbox: X11 window manager' 'icewm: X11 window manager' 'fluxbox: X11 window manager' 'gvfs: trash and volume support')
+          build() {
+            cmake -S "$GITHUB_WORKSPACE" -B build -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr
+            cmake --build build -j
+          }
           package() {
-            cmake -S "$GITHUB_WORKSPACE" -B "$srcdir/build" -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr
-            cmake --build "$srcdir/build" -j
-            DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+            DESTDIR="$pkgdir" cmake --install build
           }
           PKGEOF
           useradd -m builder && chown -R builder:builder pkgbuild
