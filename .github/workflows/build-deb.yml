@@ -31,6 +31,12 @@ jobs:
           cmake --build build-deb -j
           cpack --config build-deb/CPackConfig.cmake -B build-deb
           for f in build-deb/*.deb; do mv "$f" "${f%.deb}_${{ matrix.tag }}.deb"; done
+      - name: Verify DEB Install & CLI Smoke Test
+        run: |
+          sudo apt-get install -y ./build-deb/*.deb
+          thunarcpp --version
+          thunar-cpp --help >/dev/null
+          ldd /usr/bin/thunarcpp | grep -q "not found" && exit 1 || true
       - name: Upload .deb to GitHub Release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
@@ -123,6 +129,10 @@ jobs:
           su builder -c "cd /tmp/archpkg && makepkg -f --noconfirm"
           mkdir -p build-arch
           cp /tmp/archpkg/*.pkg.tar.zst build-arch/
+          pacman -U --noconfirm ./build-arch/*.pkg.tar.zst
+          thunarcpp --version
+          thunar-cpp --help >/dev/null
+          ldd /usr/bin/thunarcpp | grep -q "not found" && exit 1 || true
       - name: Upload .pkg.tar.zst to GitHub Release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
@@ -150,6 +160,12 @@ jobs:
           cmake --build build-deb -j
           cpack --config build-deb/CPackConfig.cmake -B build-deb
           for f in build-deb/*.deb; do mv "$f" "${f%.deb}_debian12.deb"; done
+      - name: Verify Debian 12 DEB Install & CLI Smoke Test
+        run: |
+          apt-get install -y ./build-deb/*.deb
+          thunarcpp --version
+          thunar-cpp --help >/dev/null
+          ldd /usr/bin/thunarcpp | grep -q "not found" && exit 1 || true
       - name: Upload .deb to GitHub Release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
