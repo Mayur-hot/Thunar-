@@ -49,32 +49,19 @@ jobs:
           path: build-deb/*.deb
 
   build-rpm:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - distro: fedora
-            image: fedora:latest
-            install: dnf install -y cmake gcc-c++ pkgconf-pkg-config rpm-build gtk3-devel glib2-devel zlib-devel thunar-devel binutils
-          - distro: opensuse
-            image: opensuse/tumbleweed
-            install: zypper --non-interactive install -y cmake gcc-c++ pkg-config rpm-build gtk3-devel glib2-devel zlib-devel thunar-devel binutils
-          - distro: el9-rocky
-            image: rockylinux:9
-            install: dnf install -y dnf-plugins-core epel-release && dnf config-manager --set-enabled crb && dnf install -y cmake gcc-c++ pkgconf-pkg-config rpm-build gtk3-devel glib2-devel zlib-devel thunar-devel binutils
     runs-on: ubuntu-24.04
     container:
-      image: ${{ matrix.image }}
+      image: opensuse/tumbleweed
     steps:
       - uses: actions/checkout@v4
       - name: Install Build Dependencies
-        run: ${{ matrix.install }}
+        run: zypper --non-interactive install -y cmake gcc-c++ pkg-config rpm-build gtk3-devel glib2-devel zlib-devel thunar-devel binutils
       - name: Configure and Build LTO .rpm
         run: |
           cmake -B build-rpm -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr
           cmake --build build-rpm -j
           cpack -G RPM --config build-rpm/CPackConfig.cmake -B build-rpm
-          for f in build-rpm/*.rpm; do mv "$f" "${f%.rpm}_${{ matrix.distro }}.rpm"; done
+          for f in build-rpm/*.rpm; do mv "$f" "${f%.rpm}_opensuse.rpm"; done
       - name: Verify RPM Install & CLI Smoke Test
         run: |
           if command -v zypper >/dev/null 2>&1; then
@@ -93,55 +80,8 @@ jobs:
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: thunar-cpp-${{ matrix.distro }}-rpm
+          name: thunar-cpp-opensuse-rpm
           path: build-rpm/*.rpm
-
-  build-arch:
-    runs-on: ubuntu-24.04
-    container:
-      image: archlinux:latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Build Dependencies & Build .pkg.tar.zst
-        run: |
-          pacman -Sy --noconfirm archlinux-keyring && pacman -Syu --noconfirm --needed base-devel cmake pkgconf gtk3 glib2 zlib thunar
-          useradd -m builder
-          mkdir -p /tmp/archpkg
-          VER=$(grep -oP 'project\(thunarcpp VERSION \K[0-9.]+' CMakeLists.txt)
-          printf '%s\n' \
-            "pkgname=thunarcpp" \
-            "pkgver=${VER}" \
-            "pkgrel=1" \
-            "pkgdesc='Fast C++17 / GTK3 File Manager & Desktop Icon Manager for XFCE4 / Openbox'" \
-            "arch=('x86_64')" \
-            "license=('GPL-2.0-or-later')" \
-            "depends=('gtk3' 'glib2' 'zlib' 'thunar' 'openbox')" \
-            "makedepends=('cmake' 'pkgconf')" \
-            "build() {" \
-            "  cmake -B \"\$srcdir/build\" -S \"\$GITHUB_WORKSPACE\" -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr" \
-            "  cmake --build \"\$srcdir/build\" -j" \
-            "}" \
-            "package() {" \
-            "  DESTDIR=\"\$pkgdir\" cmake --install \"\$srcdir/build\"" \
-            "}" > /tmp/archpkg/PKGBUILD
-          chown -R builder:builder /tmp/archpkg "$GITHUB_WORKSPACE"
-          su -p builder -c "cd /tmp/archpkg && makepkg -f --noconfirm"
-          mkdir -p build-arch
-          cp /tmp/archpkg/*.pkg.tar.zst build-arch/
-          pacman -U --noconfirm ./build-arch/*.pkg.tar.zst
-          thunarcpp --version
-          thunar-cpp --help >/dev/null
-          ldd /usr/bin/thunarcpp | grep -q "not found" && exit 1 || true
-      - name: Upload .pkg.tar.zst to GitHub Release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v2
-        with:
-          files: build-arch/*.pkg.tar.zst
-      - name: Upload Build Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: thunar-cpp-archlinux-pkg
-          path: build-arch/*.pkg.tar.zst
 
   build-debian:
     runs-on: ubuntu-24.04

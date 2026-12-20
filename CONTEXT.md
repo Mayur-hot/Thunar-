@@ -16,7 +16,7 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
   * `Release`: `-DCMAKE_BUILD_TYPE=Release` compiles all `*.cpp` with `-std=c++17 -O2 -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables` (plus auto-detected `ccache` and `mold`/`lld` linkers), links `thunarcpp` with `-Wl,--gc-sections,--as-needed,-O1`, and strips unneeded symbols.
   * `Debug`: `-DCMAKE_BUILD_TYPE=Debug` builds an unstripped `-O1 -g -fsanitize=address,undefined` binary for runtime memory and UB testing.
   * `install`: `sudo cmake --install build` installs `$(BINDIR)/thunar-cpp`, symlink `$(BINDIR)/thunarcpp`, and `$(DATADIR)/applications/thunar-cpp.desktop`.
-  * `CPack` & Multi-Distro CI: Configured `CPACK_PACKAGING_INSTALL_PREFIX "/usr"`, CPack `DEB` (`postinst`/`prerm` Openbox autostart hooks), CPack `RPM` (with system directory ownership exclusions), and GitHub Actions containers building native packages for **Ubuntu 22.04**, **Ubuntu 24.04**, **Debian 12 (Bookworm)**, **Fedora**, **Rocky Linux 9**, **openSUSE Tumbleweed**, and **Arch Linux (`.pkg.tar.zst`)**.
+  * `CPack` & Multi-Distro CI: Configured `CPACK_PACKAGING_INSTALL_PREFIX "/usr"`, CPack `DEB` (`postinst`/`prerm` Openbox autostart hooks), CPack `RPM` (with system directory ownership exclusions), and GitHub Actions containers building native packages for **Ubuntu 22.04**, **Ubuntu 24.04**, **Debian 12 (Bookworm)**, and **openSUSE Tumbleweed**.
 
 ---
 
