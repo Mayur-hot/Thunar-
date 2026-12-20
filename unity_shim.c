@@ -1,6 +1,22 @@
 #include <gio/gio.h>
 #include <string.h>
 
+typedef struct { GObject parent; } UInspector;
+typedef struct { GObjectClass parent; } UInspectorClass;
+G_DEFINE_TYPE(UInspector, u_inspector, G_TYPE_OBJECT)
+static void u_inspector_class_init(UInspectorClass* k) { (void)k; }
+static void u_inspector_init(UInspector* i) { (void)i; }
+
+static UInspector* default_inspector = NULL;
+UInspector* unity_inspector_get_default(void) {
+	if (!default_inspector) default_inspector = g_object_new(u_inspector_get_type(), NULL);
+	return default_inspector;
+}
+gboolean unity_inspector_get_unity_running(UInspector* self) {
+	(void)self;
+	return TRUE;
+}
+
 typedef struct { GObject parent; gchar* uri; gdouble prog; gboolean pvis; gboolean urg; gint64 cnt; gboolean cvis; } UEntry;
 typedef struct { GObjectClass parent; } UEntryClass;
 G_DEFINE_TYPE(UEntry, u_entry, G_TYPE_OBJECT)

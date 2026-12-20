@@ -19,6 +19,9 @@ struct UnityEntryState {
 
 namespace unity_service {
 
+inline bool& enabled_ref() { static bool en = false; return en; }
+
+
 inline std::unordered_map<std::string, UnityEntryState>& entries() {
 	static std::unordered_map<std::string, UnityEntryState> m;
 	return m;
@@ -58,6 +61,7 @@ inline bool find_matching_state(const std::string& wm_class, UnityEntryState& ou
 }
 
 inline gboolean on_task_btn_draw_progress(GtkWidget* w, cairo_t* cr, gpointer) {
+	if (!enabled_ref()) return FALSE;
 	const char* wcls = static_cast<const char*>(g_object_get_data(G_OBJECT(w), "wm_cls"));
 	UnityEntryState st{};
 	if (!wcls || !find_matching_state(wcls, st)) return FALSE;
@@ -84,7 +88,7 @@ inline GDBusConnection*& bus_ref() { static GDBusConnection* c = nullptr; return
 inline guint& sub_id_ref() { static guint id = 0; return id; }
 inline guint& name_id_ref() { static guint id = 0; return id; }
 inline GtkWidget*& task_box_ref() { static GtkWidget* tb = nullptr; return tb; }
-inline bool& enabled_ref() { static bool en = false; return en; }
+
 
 inline void refresh_task_buttons_visuals() {
 	GtkWidget* tb = task_box_ref();
@@ -110,7 +114,7 @@ inline void refresh_task_buttons_visuals() {
 }
 
 inline void attach_task_button(GtkWidget* btn) {
-	if (!enabled_ref() || !btn || g_object_get_data(G_OBJECT(btn), "unity_draw_hooked")) return;
+	if (!btn || g_object_get_data(G_OBJECT(btn), "unity_draw_hooked")) return;
 	g_object_set_data(G_OBJECT(btn), "unity_draw_hooked", GINT_TO_POINTER(1));
 	g_signal_connect_after(btn, "draw", G_CALLBACK(on_task_btn_draw_progress), nullptr);
 }
@@ -190,6 +194,14 @@ inline bool ensure_libunity_shim(bool enable) {
 		const char* src =
 			"#include <gio/gio.h>\n"
 			"#include <string.h>\n"
+			"typedef struct { GObject parent; } UInspector;\n"
+			"typedef struct { GObjectClass parent; } UInspectorClass;\n"
+			"G_DEFINE_TYPE(UInspector, u_inspector, G_TYPE_OBJECT)\n"
+			"static void u_inspector_class_init(UInspectorClass* k){ (void)k; }\n"
+			"static void u_inspector_init(UInspector* i){ (void)i; }\n"
+			"static UInspector* default_inspector = NULL;\n"
+			"UInspector* unity_inspector_get_default(void){ if(!default_inspector) default_inspector = g_object_new(u_inspector_get_type(), NULL); return default_inspector; }\n"
+			"gboolean unity_inspector_get_unity_running(UInspector* self){ (void)self; return TRUE; }\n"
 			"typedef struct { GObject parent; gchar* uri; gdouble prog; gboolean pvis; gboolean urg; gint64 cnt; gboolean cvis; } UEntry;\n"
 			"typedef struct { GObjectClass parent; } UEntryClass;\n"
 			"G_DEFINE_TYPE(UEntry, u_entry, G_TYPE_OBJECT)\n"
