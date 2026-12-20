@@ -209,60 +209,6 @@ inline bool ensure_libunity_shim(bool enable) {
 		return true;
 	}
 	g_mkdir_with_parents(dir.c_str(), 0755);
-	if (!g_file_test(so_path.c_str(), G_FILE_TEST_EXISTS)) {
-		std::string c_src = dir + "/shim.c";
-		const char* src =
-			"#include <gio/gio.h>\n"
-			"#include <string.h>\n"
-			"typedef struct { GObject parent; } UInspector;\n"
-			"typedef struct { GObjectClass parent; } UInspectorClass;\n"
-			"G_DEFINE_TYPE(UInspector, u_inspector, G_TYPE_OBJECT)\n"
-			"static void u_inspector_class_init(UInspectorClass* k){ (void)k; }\n"
-			"static void u_inspector_init(UInspector* i){ (void)i; }\n"
-			"static UInspector* default_inspector = NULL;\n"
-			"UInspector* unity_inspector_get_default(void){ if(!default_inspector) default_inspector = g_object_new(u_inspector_get_type(), NULL); return default_inspector; }\n"
-			"gboolean unity_inspector_get_unity_running(UInspector* self){ (void)self; return TRUE; }\n"
-			"typedef struct { GObject parent; gchar* uri; gdouble prog; gboolean pvis; gboolean urg; gint64 cnt; gboolean cvis; } UEntry;\n"
-			"typedef struct { GObjectClass parent; } UEntryClass;\n"
-			"G_DEFINE_TYPE(UEntry, u_entry, G_TYPE_OBJECT)\n"
-			"static void u_entry_finalize(GObject* o){ g_free(((UEntry*)o)->uri); G_OBJECT_CLASS(u_entry_parent_class)->finalize(o); }\n"
-			"static void u_entry_class_init(UEntryClass* k){ G_OBJECT_CLASS(k)->finalize = u_entry_finalize; }\n"
-			"static void u_entry_init(UEntry* e){ e->uri=NULL; e->prog=0.0; e->pvis=FALSE; e->urg=FALSE; e->cnt=0; e->cvis=FALSE; }\n"
-			"static GHashTable* tab = NULL;\n"
-			"static void emit_upd(UEntry* e){\n"
-			"  GDBusConnection* b = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);\n"
-			"  if(!b || !e->uri) return;\n"
-			"  GVariantBuilder vb; g_variant_builder_init(&vb, G_VARIANT_TYPE(\"a{sv}\"));\n"
-			"  g_variant_builder_add(&vb, \"{sv}\", \"progress\", g_variant_new_double(e->prog));\n"
-			"  g_variant_builder_add(&vb, \"{sv}\", \"progress-visible\", g_variant_new_boolean(e->pvis));\n"
-			"  g_variant_builder_add(&vb, \"{sv}\", \"urgent\", g_variant_new_boolean(e->urg));\n"
-			"  g_variant_builder_add(&vb, \"{sv}\", \"count\", g_variant_new_int64(e->cnt));\n"
-			"  g_variant_builder_add(&vb, \"{sv}\", \"count-visible\", g_variant_new_boolean(e->cvis));\n"
-			"  g_dbus_connection_emit_signal(b, NULL, \"/com/canonical/unity/launcherentry/1\", \"com.canonical.Unity.LauncherEntry\", \"Update\", g_variant_new(\"(sa{sv})\", e->uri, &vb), NULL);\n"
-			"  g_dbus_connection_flush_sync(b, NULL, NULL); g_object_unref(b);\n"
-			"}\n"
-			"UEntry* unity_launcher_entry_get_for_desktop_id(const gchar* id){\n"
-			"  if(!tab) tab = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_object_unref);\n"
-			"  const gchar* k = id ? id : \"app.desktop\";\n"
-			"  UEntry* e = g_hash_table_lookup(tab, k);\n"
-			"  if(!e){ e = g_object_new(u_entry_get_type(), NULL); e->uri = g_strdup_printf(\"application://%s\", k); g_hash_table_insert(tab, g_strdup(k), e); }\n"
-			"  return g_object_ref(e);\n"
-			"}\n"
-			"UEntry* unity_launcher_entry_get_for_desktop_file(const gchar* f){ const char* b = f ? strrchr(f, '/') : NULL; return unity_launcher_entry_get_for_desktop_id(b ? b + 1 : f); }\n"
-			"void unity_launcher_entry_set_progress(UEntry* e, gdouble p){ if(e){ e->prog = p; emit_upd(e); } }\n"
-			"void unity_launcher_entry_set_progress_visible(UEntry* e, gboolean v){ if(e){ e->pvis = v; emit_upd(e); } }\n"
-			"void unity_launcher_entry_set_urgent(UEntry* e, gboolean u){ if(e){ e->urg = u; emit_upd(e); } }\n"
-			"void unity_launcher_entry_set_count(UEntry* e, gint64 c){ if(e){ e->cnt = c; emit_upd(e); } }\n"
-			"void unity_launcher_entry_set_count_visible(UEntry* e, gboolean v){ if(e){ e->cvis = v; emit_upd(e); } }\n";
-		g_file_set_contents(c_src.c_str(), src, -1, nullptr);
-		gchar* qc = g_shell_quote(c_src.c_str());
-		gchar* qo = g_shell_quote(so_path.c_str());
-		std::string cmd = std::string("gcc -shared -fPIC -O2 ") + qc + " -o " + qo + " $(pkg-config --cflags --libs gio-2.0 gobject-2.0)";
-		g_free(qc); g_free(qo);
-		gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
-		g_spawn_sync(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
-		unlink(c_src.c_str());
-	}
 	std::string next_ld = clean_ld.empty() ? dir : (dir + ":" + clean_ld);
 	setenv("LD_LIBRARY_PATH", next_ld.c_str(), 1);
 	g_spawn_command_line_async("dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH", nullptr);

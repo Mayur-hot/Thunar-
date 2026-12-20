@@ -39,12 +39,7 @@ inline bool is_mpv_video_ext(const std::string& ext_in) {
 namespace media_preview_service {
 inline bool& enabled_ref() { static bool e = false; return e; }
 inline std::string& backend_ref() { static std::string b = "mpv"; return b; }
-inline bool has_bin(const char* name) {
-	gchar* bin = g_find_program_in_path(name);
-	bool ok = (bin != nullptr);
-	g_free(bin);
-	return ok;
-}
+inline bool has_bin(const char* name) { return has_program_in_path(name); }
 inline bool has_backend(const std::string& b) {
 	return (b == "vlc") ? (has_bin("cvlc") || has_bin("vlc")) : has_bin("mpv");
 }

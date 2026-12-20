@@ -39,6 +39,7 @@ namespace fs = std::filesystem;
 #include "window_snap_service.hpp"
 #include "folder_color_service.hpp"
 #include "clipboard_service.hpp"
+#include "filemanager1_service.hpp"
 #include "drive_view.hpp"
 #include "archive_vfs.hpp"
 #include "deb_installer.hpp"
@@ -8433,73 +8434,6 @@ static void build_fm_window_ui(AppState& app) {
 
 }
 
-static guint g_fm1_owner_id = 0;
-static guint g_fm1_reg_id = 0;
-static GDBusConnection* g_fm1_bus = nullptr;
-
-void set_filemanager1_service_enabled(bool en) {
-	fs::path svc_file = fs::path(g_get_user_data_dir()) / "dbus-1/services/org.freedesktop.FileManager1.service";
-	std::error_code ec;
-	if (!en) {
-		if (g_fm1_reg_id && g_fm1_bus) { g_dbus_connection_unregister_object(g_fm1_bus, g_fm1_reg_id); g_fm1_reg_id = 0; }
-		if (g_fm1_owner_id) { g_bus_unown_name(g_fm1_owner_id); g_fm1_owner_id = 0; }
-		if (g_fm1_bus) { g_object_unref(g_fm1_bus); g_fm1_bus = nullptr; }
-		fs::remove(svc_file, ec);
-		return;
-	}
-	char exe[4096] = {0};
-	ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
-	std::string bin = (len > 0) ? std::string(exe, len) : "thunarcpp";
-	std::string qbin = (bin.find(' ') != std::string::npos) ? ("\"" + bin + "\"") : bin;
-	atomic_write_file(svc_file, "[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=" + qbin + " %U\n");
-	if (g_fm1_owner_id != 0) return;
-	g_fm1_owner_id = g_bus_own_name(G_BUS_TYPE_SESSION, "org.freedesktop.FileManager1",
-		static_cast<GBusNameOwnerFlags>(G_BUS_NAME_OWNER_FLAGS_ALLOW_REPLACEMENT | G_BUS_NAME_OWNER_FLAGS_REPLACE),
-		+[](GDBusConnection* conn, const gchar*, gpointer) {
-			static const gchar* xml =
-				"<node><interface name='org.freedesktop.FileManager1'>"
-				"<method name='ShowFolders'><arg type='as' direction='in'/><arg type='s' direction='in'/></method>"
-				"<method name='ShowItems'><arg type='as' direction='in'/><arg type='s' direction='in'/></method>"
-				"<method name='ShowItemProperties'><arg type='as' direction='in'/><arg type='s' direction='in'/></method>"
-				"</interface></node>";
-			GDBusNodeInfo* ni = g_dbus_node_info_new_for_xml(xml, nullptr);
-			if (!ni) return;
-			static const GDBusInterfaceVTable vt = {
-				+[](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar* method, GVariant* params, GDBusMethodInvocation* inv, gpointer) {
-					GVariantIter* it = nullptr; const gchar* sid = nullptr;
-					g_variant_get(params, "(as&s)", &it, &sid);
-					std::vector<std::string> paths;
-					const gchar* u = nullptr;
-					while (it && g_variant_iter_loop(it, "&s", &u)) {
-						if (g_str_has_prefix(u, "file://")) {
-							if (gchar* lp = g_filename_from_uri(u, nullptr, nullptr)) { paths.emplace_back(lp); g_free(lp); }
-						} else if (u && *u == '/') paths.emplace_back(u);
-					}
-					if (it) g_variant_iter_free(it);
-					bool select_item = (g_strcmp0(method, "ShowItems") == 0);
-					for (const auto& p : paths) {
-						std::error_code lec;
-						if (select_item && fs::exists(p, lec) && !fs::is_directory(p, lec)) {
-							std::string dir = fs::path(p).parent_path().string();
-							if (g_primary_app && g_primary_app->desktop_mode) {
-								spawn_inproc_fm_window(g_primary_app, dir, p);
-							} else {
-								open_new_window_for_path(dir);
-							}
-						} else {
-							open_new_window_for_path(p);
-						}
-					}
-					g_dbus_method_invocation_return_value(inv, nullptr);
-				}, nullptr, nullptr, {nullptr}
-			};
-			if (g_fm1_bus) g_object_unref(g_fm1_bus);
-			g_fm1_bus = G_DBUS_CONNECTION(g_object_ref(conn));
-			g_fm1_reg_id = g_dbus_connection_register_object(conn, "/org/freedesktop/FileManager1", ni->interfaces[0], &vt, nullptr, nullptr, nullptr);
-			g_dbus_node_info_unref(ni);
-		}, nullptr, nullptr, nullptr, nullptr);
-}
-
 int main(int argc, char* argv[]) {
 	std::vector<std::string> cli_paths;
 	bool new_window = false;
@@ -8677,7 +8611,11 @@ int main(int argc, char* argv[]) {
 		clipboard_service::set_enabled(app.service_clipboard);
 	media_preview_service::enabled_ref() = app.service_media_preview;
 	media_preview_service::backend_ref() = app.service_media_backend;
-	set_filemanager1_service_enabled(app.service_filemanager1);
+	filemanager1_service::open_cb_ref() = [](const std::string& dir, const std::string& sel) {
+		if (g_primary_app && g_primary_app->desktop_mode) spawn_inproc_fm_window(g_primary_app, dir, sel);
+		else open_new_window_for_path(dir);
+	};
+	filemanager1_service::set_enabled(app.service_filemanager1);
 		const char* want_xdg = app.service_libunity ? "Unity" : "XFCE";
 		if (!xdg_cur || !*xdg_cur || std::strcmp(xdg_cur, "XFCE") == 0 || std::strcmp(xdg_cur, "Unity") == 0) {
 			setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
@@ -8990,9 +8928,7 @@ int main(int argc, char* argv[]) {
 		app.volume_monitor = nullptr;
 	}
 	if (startup_idle_id != 0) g_source_remove(startup_idle_id);
-	if (g_fm1_reg_id && g_fm1_bus) { g_dbus_connection_unregister_object(g_fm1_bus, g_fm1_reg_id); g_fm1_reg_id = 0; }
-	if (g_fm1_owner_id) { g_bus_unown_name(g_fm1_owner_id); g_fm1_owner_id = 0; }
-	if (g_fm1_bus) { g_object_unref(g_fm1_bus); g_fm1_bus = nullptr; }
+	filemanager1_service::stop();
 	destroy_desktop_panel();
 	app.search_engine.cancel();
 	app.transfer_mgr.on_batch_finished = nullptr;

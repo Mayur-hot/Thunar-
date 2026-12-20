@@ -86,16 +86,7 @@ inline std::string make_archive_uri(const std::string& arc_file, const std::stri
 	return inner.empty() ? ("archive://" + arc_file) : ("archive://" + arc_file + "#" + inner);
 }
 
-inline bool has_cli(const char* bin) {
-	if (!bin || !*bin) return false;
-	static std::unordered_map<std::string, bool> cache;
-	auto it = cache.find(bin);
-	if (it != cache.end()) return it->second;
-	gchar* f = g_find_program_in_path(bin);
-	bool ok = (f != nullptr);
-	g_free(f);
-	return cache.emplace(bin, ok).first->second;
-}
+inline bool has_cli(const char* bin) { return has_program_in_path(bin); }
 
 inline std::string lower_fname(const std::string& path) {
 	return to_lower(fs::path(path).filename().string());

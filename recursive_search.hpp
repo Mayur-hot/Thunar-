@@ -27,19 +27,6 @@ struct SearchResultItem {
 	bool has_mtime = false;
 };
 
-struct DevIno {
-	dev_t dev;
-	ino_t ino;
-	bool operator==(const DevIno& o) const { return dev == o.dev && ino == o.ino; }
-};
-
-struct DevInoHash {
-	size_t operator()(const DevIno& k) const {
-		return std::hash<uint64_t>{}(static_cast<uint64_t>(k.dev)) ^
-		       (std::hash<uint64_t>{}(static_cast<uint64_t>(k.ino)) << 1);
-	}
-};
-
 class RecursiveSearchEngine {
 public:
 	std::shared_ptr<std::atomic<uint64_t>> generation = std::make_shared<std::atomic<uint64_t>>(0);
@@ -76,7 +63,7 @@ public:
 
 			std::error_code ec;
 			if ((include_files || include_dirs) && fs::exists(root_dir, ec) && fs::is_directory(root_dir, ec)) {
-				std::unordered_set<DevIno, DevInoHash> visited_dirs;
+				std::unordered_set<DevInoKey, DevInoKeyHash> visited_dirs;
 				struct stat root_st{};
 				if (stat(root_dir.c_str(), &root_st) == 0) {
 					visited_dirs.insert({root_st.st_dev, root_st.st_ino});
@@ -120,8 +107,8 @@ public:
 						if (statx(AT_FDCWD, full_s.c_str(), AT_SYMLINK_NOFOLLOW | AT_STATX_DONT_SYNC, req_mask, &stx) != 0) continue;
 						has_stx = true;
 						if (is_d) {
-							dev_t fdev = makedev(stx.stx_dev_major, stx.stx_dev_minor);
-							if (!visited_dirs.insert({fdev, static_cast<ino_t>(stx.stx_ino)}).second) {
+							uint64_t fdev = (static_cast<uint64_t>(stx.stx_dev_major) << 32) | static_cast<uint64_t>(stx.stx_dev_minor);
+							if (!visited_dirs.insert({fdev, static_cast<uint64_t>(stx.stx_ino)}).second) {
 								it.disable_recursion_pending();
 								continue;
 							}

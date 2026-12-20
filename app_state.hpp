@@ -13,7 +13,7 @@
 #include "file_transfer.hpp"
 #include "bookmarks_and_openwith.hpp"
 #include "recursive_search.hpp"
-#include "media_preview.hpp"
+#include "media_preview_service.hpp"
 
 enum {
 	COL_PIXBUF,

@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <cstdint>
 #include <charconv>
 #include <algorithm>
 #include <vector>
@@ -175,6 +176,28 @@ struct DebouncedDiskFile {
 		}, this);
 	}
 };
+
+struct DevInoKey {
+	uint64_t dev;
+	uint64_t ino;
+	bool operator==(const DevInoKey& o) const { return dev == o.dev && ino == o.ino; }
+};
+struct DevInoKeyHash {
+	size_t operator()(const DevInoKey& k) const {
+		return std::hash<uint64_t>{}(k.dev) ^ (std::hash<uint64_t>{}(k.ino) * 11400714819323198485ULL);
+	}
+};
+
+inline bool has_program_in_path(const char* bin) {
+	if (!bin || !*bin) return false;
+	static std::unordered_map<std::string, bool> cache;
+	auto it = cache.find(bin);
+	if (it != cache.end()) return it->second;
+	gchar* f = g_find_program_in_path(bin);
+	bool ok = (f != nullptr);
+	g_free(f);
+	return cache.emplace(bin, ok).first->second;
+}
 
 inline std::string to_lower(std::string s) {
 	for (char& c : s) {

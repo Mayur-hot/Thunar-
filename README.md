@@ -5,7 +5,7 @@ A fast, lightweight C++17 / GTK3 file manager and complete X11 desktop shell (`t
 ---
 
 ### ✨ What's New in `v1.0.26`
-* **Scrollable Desktop Properties `Services` Tab (`desktop_props.hpp`, `unity_service.hpp`, `unity_shim.c`, `window_snap_service.hpp`, `folder_color_service.hpp`, `clipboard_service.hpp`, `media_preview.hpp`, `main.cpp`):**
+* **Scrollable Desktop Properties `Services` Tab (`desktop_props.hpp`, `unity_service.hpp`, `unity_shim.c`, `window_snap_service.hpp`, `folder_color_service.hpp`, `clipboard_service.hpp`, `media_preview_service.hpp`, `main.cpp`):**
   * **libunity LauncherEntry & Per-Dialog Progress:** Pre-compiled `libunity.so.9` ABI shim (`unity_shim`) + D-Bus progress bar renderer for browsers, plus per-dialog X11 taskbar progress bars on **File Operations** and **Extracting from Archive** windows.
   * **Aero Window Snapping:** Multi-monitor mouse drag-to-edge half/quarter/maximize tiling + optional `Super + Arrow` keyboard snapping, `rc.xml.thunarcpp` backup/restore, and one-click **Restore Default Openbox Config**.
   * **Media Preview Player (`mpv` / `vlc`):** Toggleable inline audio/video preview player with selectable **`mpv`** or **`vlc`** backend and single-instance playback across windows.
@@ -24,7 +24,7 @@ A fast, lightweight C++17 / GTK3 file manager and complete X11 desktop shell (`t
   * Added **libunity LauncherEntry Service** (disabled by default, persistent in `desktop.ini`) with a pre-compiled `libunity.so.9` (`UnityInspector` + `LauncherEntry`) CMake shared library shim (`unity_shim`) so browsers render live green/amber download progress bars on taskbar buttons without requiring Ubuntu's `libunity9` package, plus native `FileTransferManager` taskbar progress and X11 `UrgencyHint` highlights.
   * Added **Aero Window Snapping** (disabled by default, persistent in `desktop.ini`) for mouse drag-to-edge half-screen, quarter-corner, and top-edge maximize tiling in Openbox with translucent preview overlays, automatic pre-snap size restore, `rc.xml.thunarcpp` backup/restore, and a **Restore Default Openbox Config** button.
 * **Titlebar Double-Click Maximize/Restore (`main.cpp`):** Double-clicking empty space in the tab titlebar toggles window maximize/restore.
-* **Borderless Openbox Desktop, Dark Mode Startup Sync & Power/Preview Polish (`main.cpp`, `desktop_grid.hpp`, `desktop_props.hpp`, `media_preview.hpp`):**
+* **Borderless Openbox Desktop, Dark Mode Startup Sync & Power/Preview Polish (`main.cpp`, `desktop_grid.hpp`, `desktop_props.hpp`, `media_preview_service.hpp`):**
   * Removed top separator/border artifacts on the Desktop window across all GTK3/Openbox themes (`tb_sep`, `tpp-desk-scroll`, `<keepBorder>no</keepBorder>`), synced `gsettings color-scheme` on fresh login, and switched live theme reloads to zero-fork `SIGUSR2`.
   * Presentation Mode disables Auto Sleep controls while active; battery percentage LED hides automatically at `100%` (`Full`); Preview Pane collapses cleanly to `0px` and restores inline `mpv` playback when external `mpv` closes.
   * Zero-fork `/sys/class/net` & `/proc/net/wireless` network polling and 3-second `st_dev` `statvfs` caching.

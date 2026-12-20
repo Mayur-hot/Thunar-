@@ -97,17 +97,6 @@ static void apply_permissions_from_ui(PermDialogCtx* ctx) {
 
 
 
-struct DevInoKey {
-	uint64_t dev;
-	uint64_t ino;
-	bool operator==(const DevInoKey& o) const { return dev == o.dev && ino == o.ino; }
-};
-struct DevInoKeyHash {
-	size_t operator()(const DevInoKey& k) const {
-		return std::hash<uint64_t>{}(k.dev) ^ (std::hash<uint64_t>{}(k.ino) * 11400714819323198485ULL);
-	}
-};
-
 static void fast_scan_dir_posix(const std::string& root, std::atomic<bool>& cancel,
                                 std::atomic<uintmax_t>& bytes, std::atomic<uintmax_t>* items) {
 	std::unordered_set<DevInoKey, DevInoKeyHash> seen;

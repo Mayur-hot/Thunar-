@@ -4374,8 +4374,38 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_button_set_relief(GTK_BUTTON(sb), GTK_RELIEF_NONE);
 			pr->sysmon_lbl = gtk_label_new("CPU 0%  RAM 0%");
 			gtk_container_add(GTK_CONTAINER(sb), pr->sysmon_lbl);
+			static constexpr const char* kHtopCmd = "(command -v xfce4-terminal >/dev/null 2>&1 && xfce4-terminal -T htop -e 'sh -c \"command -v htop >/dev/null 2>&1 && exec htop || exec top\"') || x-terminal-emulator -e top";
+			gtk_widget_set_tooltip_text(sb, "Left-click: Toggle htop / Task Manager • Right-click: Options");
 			g_signal_connect(sb, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
-				spawn_detached_cmd("xfce4-taskmanager 2>/dev/null || mate-system-monitor 2>/dev/null || x-terminal-emulator -e top");
+				if (g_panel) {
+					for (const auto& tw : g_panel->all_tracked_wins) {
+						std::string tl = to_lower(tw.title);
+						if (tl == "htop" || tl.find("htop") != std::string::npos ||
+						    tw.wm_class.find("taskmanager") != std::string::npos || tw.wm_class.find("lxtask") != std::string::npos) {
+							x11_activate_or_min_window(tw.w);
+							return;
+						}
+					}
+				}
+				spawn_detached_cmd(kHtopCmd);
+			})), nullptr);
+			gtk_widget_add_events(sb, GDK_BUTTON_PRESS_MASK);
+			g_signal_connect(sb, "button-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventButton* ev, gpointer) -> gboolean {
+				if (ev->type != GDK_BUTTON_PRESS || ev->button != 3) return FALSE;
+				GtkWidget* m = create_self_unreffing_menu();
+				GtkWidget* i1 = gtk_menu_item_new_with_label("Open htop in Terminal");
+				g_signal_connect(i1, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
+					spawn_detached_cmd(kHtopCmd);
+				})), nullptr);
+				GtkWidget* i2 = gtk_menu_item_new_with_label("Open GUI Task Manager (lxtask)");
+				g_signal_connect(i2, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
+					spawn_detached_cmd("lxtask 2>/dev/null || xfce4-taskmanager 2>/dev/null || mate-system-monitor");
+				})), nullptr);
+				gtk_menu_shell_append(GTK_MENU_SHELL(m), i1);
+				gtk_menu_shell_append(GTK_MENU_SHELL(m), i2);
+				gtk_widget_show_all(m);
+				gtk_menu_popup_at_pointer(GTK_MENU(m), reinterpret_cast<GdkEvent*>(ev));
+				return TRUE;
 			})), nullptr);
 			update_sysmon_label(pr);
 			gtk_box_pack_start(GTK_BOX(pr->box), sb, FALSE, FALSE, 2);

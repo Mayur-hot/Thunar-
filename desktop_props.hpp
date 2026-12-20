@@ -22,6 +22,7 @@
 #include "window_snap_service.hpp"
 #include "folder_color_service.hpp"
 #include "clipboard_service.hpp"
+#include "filemanager1_service.hpp"
 
 namespace fs = std::filesystem;
 
@@ -31,7 +32,6 @@ void set_desktop_wallpaper_live(AppState* app, const std::string& img_path);
 void set_desktop_wallpaper_mode_live(AppState* app, const std::string& mode);
 void load_desktop_prefs(AppState* app);
 void persist_desktop_prefs_and_refresh(AppState* app);
-void set_filemanager1_service_enabled(bool en);
 
 struct XrandrOutputInfo {
 	std::string name;
@@ -1266,7 +1266,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	g_signal_connect(fm1_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_filemanager1 = gtk_toggle_button_get_active(b);
-		set_filemanager1_service_enabled(a->service_filemanager1);
+		filemanager1_service::set_enabled(a->service_filemanager1);
 		persist_desktop_prefs_and_refresh(a);
 	}), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), fm1_chk, FALSE, FALSE, 0);
