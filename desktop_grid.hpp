@@ -856,7 +856,18 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 	g_win7_desk = grid;
 
 	grid->scroll = gtk_scrolled_window_new(nullptr, nullptr);
+	gtk_style_context_add_class(gtk_widget_get_style_context(grid->scroll), "tpp-desk-scroll");
+	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(grid->scroll), GTK_SHADOW_NONE);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(grid->scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
+	{
+		GtkCssProvider* sc_css = gtk_css_provider_new();
+		gtk_css_provider_load_from_data(sc_css,
+			"scrolledwindow, undershoot, overshoot, junction { background: none; background-image: none; border: none; box-shadow: none; }",
+			-1, nullptr);
+		gtk_style_context_add_provider(gtk_widget_get_style_context(grid->scroll),
+			GTK_STYLE_PROVIDER(sc_css), GTK_STYLE_PROVIDER_PRIORITY_USER + 10);
+		g_object_unref(sc_css);
+	}
 
 	grid->fixed = gtk_fixed_new();
 	gtk_widget_set_has_window(grid->fixed, TRUE);
@@ -872,10 +883,10 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 		int height = gtk_widget_get_allocated_height(w);
 		if (width <= 0 || height <= 0) return FALSE;
 		int scr_w = width, scr_h = height;
-		if (GdkDisplay* gd0 = gdk_display_get_default()) {
-			GdkMonitor* mn0 = gdk_display_get_primary_monitor(gd0);
-			if (!mn0 && gdk_display_get_n_monitors(gd0) > 0) mn0 = gdk_display_get_monitor(gd0, 0);
-			if (mn0) { GdkRectangle r0{}; gdk_monitor_get_geometry(mn0, &r0); if (r0.width > 0 && r0.height > 0) { scr_w = r0.width; scr_h = r0.height; } }
+		if (a && a->window) {
+			int ww = gtk_widget_get_allocated_width(a->window);
+			int wh = gtk_widget_get_allocated_height(a->window);
+			if (ww > 100 && wh > 100) { scr_w = ww; scr_h = wh; }
 		}
 
 		cairo_save(cr);

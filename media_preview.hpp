@@ -11,6 +11,7 @@
 #include <string>
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <cstdio>
 #include <cstring>
 #include <cmath>
@@ -55,6 +56,8 @@ struct MpvPreviewPlayer {
 	guint poll_id = 0;
 	std::function<void(bool)> on_autoplay_changed;
 	std::function<void(const std::string&)> on_track_changed;
+	std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+	~MpvPreviewPlayer() { *alive = false; stop(); }
 
 	static std::string fmt_t(double sec) {
 		if (sec < 0 || std::isnan(sec)) sec = 0;
@@ -95,7 +98,10 @@ struct MpvPreviewPlayer {
 			pid = 0;
 		}
 		if (!sock_path.empty()) { unlink(sock_path.c_str()); sock_path.clear(); }
-		if (container) gtk_widget_hide(container);
+		duration = 0.0;
+		if (seek_scale && GTK_IS_RANGE(seek_scale)) { gtk_range_set_range(GTK_RANGE(seek_scale), 0.0, 100.0); gtk_range_set_value(GTK_RANGE(seek_scale), 0.0); }
+		if (time_lbl && GTK_IS_LABEL(time_lbl)) gtk_label_set_text(GTK_LABEL(time_lbl), "00:00 / 00:00");
+		if (container && GTK_IS_WIDGET(container)) gtk_widget_hide(container);
 	}
 
 	void toggle_pause() {
@@ -138,16 +144,25 @@ struct MpvPreviewPlayer {
 			sock_path = "/tmp/tpp-mpv-" + std::to_string(getpid()) + "-" + std::to_string(g_get_monotonic_time()) + ".sock";
 			std::string wid_arg = "--wid=" + std::to_string(xid);
 			std::string ipc_arg = "--input-ipc-server=" + sock_path;
+			std::string pause_arg = paused ? "--pause=yes" : "--pause=no";
 			gchar* av[] = { const_cast<gchar*>("mpv"), const_cast<gchar*>("--no-config"), const_cast<gchar*>("--vo=x11,gpu"),
 			                 const_cast<gchar*>("--idle=yes"), const_cast<gchar*>("--keep-open=yes"),
-			                 const_cast<gchar*>(wid_arg.c_str()), const_cast<gchar*>(ipc_arg.c_str()), nullptr };
-			g_spawn_async(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &pid, nullptr);
-			for (int w = 0; w < 20 && access(sock_path.c_str(), F_OK) != 0; ++w) g_usleep(15000);
+			                 const_cast<gchar*>(pause_arg.c_str()), const_cast<gchar*>(wid_arg.c_str()),
+			                 const_cast<gchar*>(ipc_arg.c_str()), const_cast<gchar*>("--"), const_cast<gchar*>(path.c_str()), nullptr };
+			if (g_spawn_async(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &pid, nullptr)) {
+				auto* wp = new std::pair<MpvPreviewPlayer*, std::shared_ptr<bool>>(this, alive);
+				g_child_watch_add_full(G_PRIORITY_DEFAULT, pid, +[](GPid p, gint, gpointer d) {
+					g_spawn_close_pid(p);
+					auto* w = static_cast<std::pair<MpvPreviewPlayer*, std::shared_ptr<bool>>*>(d);
+					if (*w->second && w->first->pid == p) w->first->pid = 0;
+				}, wp, [](gpointer d) { delete static_cast<std::pair<MpvPreviewPlayer*, std::shared_ptr<bool>>*>(d); });
+			}
+		} else {
+			std::string esc;
+			for (char c : path) { if (c == '\\' || c == '"') esc += '\\'; esc += c; }
+			ipc_cmd(std::string("{\"command\":[\"set_property\",\"pause\",") + (paused ? "true" : "false") + "]}");
+			ipc_cmd("{\"command\":[\"loadfile\",\"" + esc + "\",\"replace\"]}");
 		}
-		std::string esc;
-		for (char c : path) { if (c == '\\' || c == '"') esc += '\\'; esc += c; }
-		ipc_cmd(std::string("{\"command\":[\"set_property\",\"pause\",") + (paused ? "true" : "false") + "]}");
-		ipc_cmd("{\"command\":[\"loadfile\",\"" + esc + "\",\"replace\"]}");
 		if (on_track_changed) on_track_changed(path);
 
 		if (!poll_id) poll_id = g_timeout_add(300, +[](gpointer d) -> gboolean {
@@ -218,7 +233,23 @@ struct MpvPreviewPlayer {
 			s->stop();
 			std::string st_arg = "--start=" + std::to_string(static_cast<int>(pos));
 			gchar* av[] = { const_cast<gchar*>("mpv"), const_cast<gchar*>(st_arg.c_str()), const_cast<gchar*>("--"), const_cast<gchar*>(cur_file.c_str()), nullptr };
-			g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
+			GPid ext_pid = 0;
+			if (g_spawn_async(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD), nullptr, nullptr, &ext_pid, nullptr)) {
+				struct ExtWatch { MpvPreviewPlayer* s; std::shared_ptr<bool> alive; std::string file; int idx; };
+				auto* ew = new ExtWatch{s, s->alive, cur_file, s->cur_idx};
+				g_child_watch_add_full(G_PRIORITY_DEFAULT, ext_pid, +[](GPid p, gint, gpointer d) {
+					g_spawn_close_pid(p);
+					auto* w = static_cast<ExtWatch*>(d);
+					if (*w->alive && w->s->container && GTK_IS_WIDGET(w->s->container) &&
+					    !w->s->playlist.empty() && w->idx < static_cast<int>(w->s->playlist.size()) &&
+					    w->s->playlist[w->idx] == w->file && w->s->pid == 0) {
+						bool prev_ap = w->s->autoplay;
+						w->s->autoplay = false;
+						w->s->play_track(w->idx);
+						w->s->autoplay = prev_ap;
+					}
+				}, ew, [](gpointer d) { delete static_cast<ExtWatch*>(d); });
+			}
 		})), this);
 		gtk_box_pack_start(GTK_BOX(ctrl), prev_b, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(ctrl), play_btn, FALSE, FALSE, 0);
@@ -242,6 +273,10 @@ struct MpvPreviewPlayer {
 		gtk_box_pack_start(GTK_BOX(container), ap_chk, FALSE, FALSE, 0);
 		gtk_widget_show_all(video_box); gtk_widget_show_all(ctrl);
 		gtk_widget_show(track_lbl); gtk_widget_show(seek_scale); gtk_widget_show(time_lbl); gtk_widget_show(ap_chk);
+		g_signal_connect(container, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+			auto* self = static_cast<MpvPreviewPlayer*>(d);
+			self->container = self->video_box = self->video_area = self->seek_scale = self->time_lbl = self->play_btn = self->track_lbl = nullptr;
+		}), this);
 		return container;
 	}
 };

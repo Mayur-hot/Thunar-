@@ -131,7 +131,7 @@ inline void apply_display_res_and_dpi(const std::string& output_name, const std:
 		std::string dcmd = std::string("xrandr --dpi ") + dpi_buf + " 2>/dev/null; "
 		                 + "printf 'Xft.dpi: %s\\n' " + dpi_buf + " | xrdb -merge 2>/dev/null; "
 		                 + "xfconf-query -c xsettings -p /Xft/DPI -s " + dpi_buf + " 2>/dev/null; "
-		                 + "pgrep -x openbox >/dev/null 2>&1 && openbox --reconfigure 2>/dev/null || true";
+		                 + "true";
 		gchar* d_argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(dcmd.c_str()), nullptr };
 		g_spawn_async(nullptr, d_argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
 	}
@@ -344,6 +344,19 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 			if (std::ofstream out{tmp}) { for (const auto& l : lns) out << l << "\n"; out.close(); fs::rename(tmp, fb_init, fec); if (fec) fs::remove(tmp, fec); }
 			gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>("pgrep -x fluxbox >/dev/null 2>&1 && pkill -USR2 -x fluxbox 2>/dev/null || true"), nullptr };
 			g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+	if (DIR* dp = opendir("/proc")) {
+		struct dirent* de = nullptr; char cbuf[32];
+		while ((de = readdir(dp)) != nullptr) {
+			if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+			int fd = open((std::string("/proc/") + de->d_name + "/comm").c_str(), O_RDONLY | O_CLOEXEC);
+			if (fd >= 0) {
+				ssize_t r = read(fd, cbuf, sizeof(cbuf) - 1); close(fd);
+				if (r >= 7 && std::strncmp(cbuf, "openbox", 7) == 0 && (r == 7 || cbuf[7] == '\n'))
+					kill(static_cast<pid_t>(std::atoi(de->d_name)), SIGUSR2);
+			}
+		}
+		closedir(dp);
+	}
 		}
 	}
 }
@@ -366,14 +379,9 @@ inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std:
 				fs::remove(def_idx, cec);
 				fs::remove(loc_dir / "index.theme", cec);
 			} else {
+				std::string idx_body = "[Icon Theme]\nName=Default\nComment=Default Cursor Theme\nInherits=" + cur_thm + "\n";
 				for (const auto& d : {def_dir, loc_dir}) {
-					fs::create_directories(d, cec);
-					fs::path idx = d / "index.theme";
-					fs::path tmp_idx = idx.string() + ".tmp." + std::to_string(g_get_monotonic_time());
-					if (std::ofstream out{tmp_idx}) {
-						out << "[Icon Theme]\nName=Default\nComment=Default Cursor Theme\nInherits=" << cur_thm << "\n";
-						out.close(); fs::rename(tmp_idx, idx, cec); if (cec) fs::remove(tmp_idx, cec);
-					}
+					atomic_write_file(d / "index.theme", idx_body);
 				}
 			}
 		}
@@ -398,13 +406,17 @@ inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std:
 	for (const auto& l : lines) out << l << "\n";
 	atomic_write_file(ini, out.str());
 	gchar *qg = g_shell_quote(gtk_thm.c_str()), *qi = g_shell_quote(ico_thm.c_str()), *qc = g_shell_quote(eff_cur.c_str());
+	const char* cscheme = dark_pref ? "'prefer-dark'" : "'default'";
 	std::string xcmd = std::string("xfconf-query -c xsettings -p /Net/ThemeName -s ") + qg + " 2>/dev/null; "
 	                 + "xfconf-query -c xsettings -p /Net/IconThemeName -s " + qi + " 2>/dev/null; "
 	                 + "xfconf-query -c xsettings -p /Gtk/CursorThemeName -s " + qc + " 2>/dev/null; "
+	                 + "gsettings set org.gnome.desktop.interface gtk-theme " + qg + " 2>/dev/null; "
+	                 + "gsettings set org.gnome.desktop.interface icon-theme " + qi + " 2>/dev/null; "
+	                 + "gsettings set org.gnome.desktop.interface color-scheme " + cscheme + " 2>/dev/null; "
 	                 + "gsettings set org.gnome.desktop.interface cursor-theme " + qc + " 2>/dev/null; "
 	                 + "printf 'Xcursor.theme: %s\\n' " + qc + " | xrdb -merge 2>/dev/null; "
 	                 + "XCURSOR_THEME=" + std::string(qc) + " xsetroot -cursor_name left_ptr 2>/dev/null; "
-	                 + "pgrep -x openbox >/dev/null 2>&1 && openbox --restart 2>/dev/null || true";
+	                 + "pgrep -x openbox >/dev/null 2>&1 && openbox --reconfigure 2>/dev/null || true";
 	g_free(qg); g_free(qi); g_free(qc);
 	gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(xcmd.c_str()), nullptr };
 	g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);

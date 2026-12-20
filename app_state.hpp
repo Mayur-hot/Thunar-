@@ -100,7 +100,6 @@ struct AppState {
 	GtkWidget* right_paned = nullptr;
 	GtkWidget* preview_revealer = nullptr;
 	GtkWidget* preview_btn = nullptr;
-	std::string current_preview_path;
 	GtkWidget* pane_radio_places = nullptr;
 	GtkWidget* pane_radio_tree = nullptr;
 	GtkWidget* pane_radio_hidden = nullptr;

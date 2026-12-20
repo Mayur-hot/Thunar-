@@ -2,6 +2,7 @@
 #include <gtk/gtk.h>
 #include <string>
 #include <vector>
+#include <unordered_set>
 #include "app_state.hpp"
 struct AppState;
 
@@ -20,6 +21,8 @@ struct DesktopPanelConfig {
 	bool show_date = false;
 	bool show_battery_pct = false;
 	bool win11_style = false;
+	bool show_hidden_apps = false;
+	std::unordered_set<std::string> hidden_apps;
 	int brightness_pct = -1;
 	int volume_pct = -1;
 	bool volume_muted = false;

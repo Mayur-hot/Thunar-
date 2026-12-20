@@ -51,6 +51,17 @@ inline std::string fmt_drive_gb(uintmax_t bytes) {
 
 inline bool query_real_statvfs(const std::string& path, struct statvfs& vfs) {
 	if (path.empty() || path.find("/gvfs") != std::string::npos) return false;
+	struct stat st_p{};
+	static std::unordered_map<dev_t, std::pair<guint64, struct statvfs>> sv_cache;
+	guint64 now_us = g_get_monotonic_time();
+	bool has_dev = (stat(path.c_str(), &st_p) == 0);
+	if (has_dev) {
+		auto cit = sv_cache.find(st_p.st_dev);
+		if (cit != sv_cache.end() && (now_us - cit->second.first) < 3000000ULL) {
+			vfs = cit->second.second;
+			return true;
+		}
+	}
 	if (statvfs(path.c_str(), &vfs) != 0 || vfs.f_blocks == 0) return false;
 	uintmax_t tot = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
 	if (tot >= (64ULL << 40)) {
@@ -63,7 +74,12 @@ inline bool query_real_statvfs(const std::string& path, struct statvfs& vfs) {
 		}
 	}
 	uintmax_t real_tot = static_cast<uintmax_t>(vfs.f_blocks) * vfs.f_frsize;
-	return (real_tot > 0 && real_tot < (64ULL << 40));
+	bool ok = (real_tot > 0 && real_tot < (64ULL << 40));
+	if (ok && has_dev) {
+		if (sv_cache.size() > 64) sv_cache.clear();
+		sv_cache[st_p.st_dev] = {now_us, vfs};
+	}
+	return ok;
 }
 
 inline void fill_statvfs_space(DriveTileEntry& d) {
@@ -430,6 +446,8 @@ inline GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 			gtk_statusbar_push(GTK_STATUSBAR(c->app->statusbar), c->app->status_ctx, sb_msg.c_str());
 		}
 		if (!c->app->preview_revealer || !gtk_revealer_get_reveal_child(GTK_REVEALER(c->app->preview_revealer))) return;
+		c->app->media_player.stop();
+		gtk_widget_show(c->app->preview_image);
 		gtk_widget_hide(c->app->preview_text_scroll);
 		gtk_label_set_text(GTK_LABEL(c->app->preview_title), c->disp_name.c_str());
 		std::ostringstream meta;
