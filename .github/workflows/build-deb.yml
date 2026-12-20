@@ -104,7 +104,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Build Dependencies & Build .pkg.tar.zst
         run: |
-          pacman -Syu --noconfirm --needed base-devel cmake pkgconf gtk3 glib2 zlib thunar
+          pacman -Sy --noconfirm archlinux-keyring && pacman -Syu --noconfirm --needed base-devel cmake pkgconf gtk3 glib2 zlib thunar
           useradd -m builder
           mkdir -p /tmp/archpkg
           VER=$(grep -oP 'project\(thunarcpp VERSION \K[0-9.]+' CMakeLists.txt)
@@ -115,7 +115,7 @@ jobs:
             "pkgdesc='Fast C++17 / GTK3 File Manager & Desktop Icon Manager for XFCE4 / Openbox'" \
             "arch=('x86_64')" \
             "license=('GPL-2.0-or-later')" \
-            "depends=('gtk3' 'glib2' 'zlib' 'thunar' 'openbox' 'obconf')" \
+            "depends=('gtk3' 'glib2' 'zlib' 'thunar' 'openbox')" \
             "makedepends=('cmake' 'pkgconf')" \
             "build() {" \
             "  cmake -B \"\$srcdir/build\" -S \"\$GITHUB_WORKSPACE\" -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr" \
@@ -125,7 +125,7 @@ jobs:
             "  DESTDIR=\"\$pkgdir\" cmake --install \"\$srcdir/build\"" \
             "}" > /tmp/archpkg/PKGBUILD
           chown -R builder:builder /tmp/archpkg "$GITHUB_WORKSPACE"
-          su builder -c "cd /tmp/archpkg && makepkg -f --noconfirm"
+          su -p builder -c "cd /tmp/archpkg && makepkg -f --noconfirm"
           mkdir -p build-arch
           cp /tmp/archpkg/*.pkg.tar.zst build-arch/
           pacman -U --noconfirm ./build-arch/*.pkg.tar.zst

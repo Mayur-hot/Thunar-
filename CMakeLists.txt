@@ -108,7 +108,7 @@ set(CPACK_RPM_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_RPM_PACKAGE_SUMMARY "${CPACK_PACKAGE_DESCRIPTION_SUMMARY}")
 set(CPACK_RPM_PACKAGE_LICENSE "GPL-2.0-or-later")
 set(CPACK_RPM_PACKAGE_GROUP "System Environment/Shells")
-set(CPACK_RPM_PACKAGE_REQUIRES "openbox, obconf")
+set(CPACK_RPM_PACKAGE_REQUIRES "openbox")
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
     "/usr" "/usr/bin" "/usr/lib" "/usr/lib64" "/usr/share" "/usr/share/applications"
