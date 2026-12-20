@@ -213,7 +213,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Build Dependencies
-        run: dnf install -y cmake gcc-c++ pkgconf-pkg-config rpm-build gtk3-devel glib2-devel zlib-devel thunar-devel binutils
+        run: dnf install -y cmake gcc-c++ pkgconf-pkg-config rpm-build gtk3-devel glib2-devel zlib-devel Thunar-devel binutils
       - name: Configure and Build LTO .rpm
         run: |
           cmake -B build-rpm -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr
