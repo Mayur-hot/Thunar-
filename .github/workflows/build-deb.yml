@@ -69,6 +69,16 @@ jobs:
           cmake --build build-rpm -j
           cpack -G RPM --config build-rpm/CPackConfig.cmake -B build-rpm
           for f in build-rpm/*.rpm; do mv "$f" "${f%.rpm}_${{ matrix.distro }}.rpm"; done
+      - name: Verify RPM Install & CLI Smoke Test
+        run: |
+          if command -v zypper >/dev/null 2>&1; then
+            zypper --non-interactive install --allow-unsigned-rpm ./build-rpm/*.rpm
+          else
+            dnf install -y ./build-rpm/*.rpm
+          fi
+          thunarcpp --version
+          thunar-cpp --help >/dev/null
+          ldd /usr/bin/thunarcpp | grep -q "not found" && exit 1 || true
       - name: Upload .rpm to GitHub Release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
