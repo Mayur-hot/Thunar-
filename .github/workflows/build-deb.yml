@@ -204,3 +204,35 @@ jobs:
         with:
           name: thunar-cpp-archlinux-pkg
           path: pkgbuild/*.pkg.tar.zst
+
+  build-fedora:
+    runs-on: ubuntu-24.04
+    container:
+      image: fedora:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Build Dependencies
+        run: dnf install -y cmake gcc-c++ pkgconf-pkg-config rpm-build gtk3-devel glib2-devel zlib-devel thunar-devel binutils
+      - name: Configure and Build LTO .rpm
+        run: |
+          cmake -B build-rpm -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build-rpm -j
+          cpack -G RPM --config build-rpm/CPackConfig.cmake -B build-rpm
+          for f in build-rpm/*.rpm; do mv "$f" "${f%.rpm}_fedora.rpm"; done
+      - name: Verify Fedora RPM Install & CLI Smoke Test
+        run: |
+          dnf install -y ./build-rpm/*.rpm
+          thunarcpp --version
+          thunar-cpp --help >/dev/null
+          ldd /usr/bin/thunarcpp | grep -q "not found" && exit 1 || true
+      - name: Upload .rpm to GitHub Release
+        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: build-rpm/*.rpm
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: thunar-cpp-fedora-rpm
+          path: build-rpm/*.rpm
