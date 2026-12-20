@@ -131,6 +131,7 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 	gtk_widget_set_valign(card, GTK_ALIGN_CENTER);
 	gtk_widget_set_size_request(card, 380, -1);
 	GtkWidget* clk = gtk_label_new(nullptr);
+	gtk_widget_set_margin_top(clk, 14);
 	GtkWidget* av = gtk_drawing_area_new();
 	gtk_widget_set_size_request(av, 84, 84);
 	gtk_widget_set_halign(av, GTK_ALIGN_CENTER);
