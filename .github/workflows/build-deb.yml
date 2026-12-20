@@ -76,3 +76,47 @@ jobs:
         with:
           name: thunar-cpp-${{ matrix.distro }}-rpm
           path: build-rpm/*.rpm
+
+  build-arch:
+    runs-on: ubuntu-24.04
+    container:
+      image: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Build Dependencies & Build .pkg.tar.zst
+        run: |
+          pacman -Syu --noconfirm --needed base-devel cmake pkgconf gtk3 glib2 zlib thunar
+          useradd -m builder
+          mkdir -p /tmp/archpkg
+          VER=$(grep -oP 'project\(thunarcpp VERSION \K[0-9.]+' CMakeLists.txt)
+          cat << PKGEOF > /tmp/archpkg/PKGBUILD
+          pkgname=thunarcpp
+          pkgver=${VER}
+          pkgrel=1
+          pkgdesc="Fast C++17 / GTK3 File Manager & Desktop Icon Manager for XFCE4 / Openbox"
+          arch=('x86_64')
+          license=('GPL-2.0-or-later')
+          depends=('gtk3' 'glib2' 'zlib' 'thunar' 'openbox' 'obconf')
+          makedepends=('cmake' 'pkgconf')
+          build() {
+            cmake -B "$srcdir/build" -S "$GITHUB_WORKSPACE" -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr
+            cmake --build "$srcdir/build" -j
+          }
+          package() {
+            DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+          }
+          PKGEOF
+          chown -R builder:builder /tmp/archpkg "$GITHUB_WORKSPACE"
+          su builder -c "cd /tmp/archpkg && makepkg -f --noconfirm"
+          mkdir -p build-arch
+          cp /tmp/archpkg/*.pkg.tar.zst build-arch/
+      - name: Upload .pkg.tar.zst to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build-arch/*.pkg.tar.zst
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: thunar-cpp-archlinux-pkg
+          path: build-arch/*.pkg.tar.zst
