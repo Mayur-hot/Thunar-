@@ -1,4 +1,4 @@
-# Thunar++ (`thunar-cpp` v1.0.27) — Project Context & Architecture
+# Thunar++ (`thunar-cpp` v1.0.28) — Project Context & Architecture
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and desktop icon/wallpaper manager built as a modern replacement and companion for XFCE4 Thunar and `xfdesktop`. It preserves full compatibility with native `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding Opera/Chromium-style titlebar-mixed tabs, dual-pane split view, a lazy-loaded directory tree side pane, a Windows 7 Drive & NTFS Partition view, in-place archive browsing, LRU directory caching, viewport-lazy thumbnail decoding, POSIX sequential I/O transfers, a Windows 7-style interactive desktop icon grid, and instant type-ahead navigation.
 
@@ -20,7 +20,7 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
 
 ---
 
-## Recent Features & Hardening (`v1.0.27`)
+## Recent Features & Hardening (`v1.0.28`)
 
 * **Modular `Services` Tab in Desktop Properties (`desktop_props.hpp`, `unity_service.hpp`, `unity_shim.c`, `window_snap_service.hpp`, `folder_color_service.hpp`, `clipboard_service.hpp`, `media_preview_service.hpp`, `filemanager1_service.hpp`):** Standardized all 6 opt-in, disabled-by-default background services under dedicated `*_service.hpp` headers:
   1. **libunity LauncherEntry Service (`unity_service.hpp`, `unity_shim.c`):** Pre-compiled `libunity.so.9` (`UnityInspector` + `LauncherEntry`) shared-library shim + `com.canonical.Unity.LauncherEntry` D-Bus listener for browser download progress bars, paired with per-dialog X11 XID taskbar progress bars exclusively on **File Operations** and **Extracting from Archive** windows (with dead XID pruning).
@@ -28,6 +28,7 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
   3. **Folder Color Tags (`folder_color_service.hpp`):** Right-click folder tinting (`Blue`, `Green`, `Orange`, `Purple`, `Red`) persisted in `folder_colors.ini` across file manager and desktop grid.
   4. **Clipboard History (`clipboard_service.hpp`):** RAM-only 20-item clipboard snippet history panel button/menu.
   5. **Media Preview Player Service (`media_preview_service.hpp`):** Toggleable inline audio/video preview player with selectable **`mpv`** (`--wid` + JSON IPC) or **`vlc`** (`cvlc --drawable-xid` + `--rc-unix`) backend and single-active-player enforcement across windows.
+  7. **Built-in X11 Window Manager Service (`wm_service.hpp`):** Opt-in EWMH X11 window manager (`WM_S0`, Win7 Aero titlebar frames, mouse move/resize, `Alt+Tab`, `Alt+F4`), auto-ticked on systems without `openbox` or when logging into **Thunar++ Desktop** (`/usr/share/xsessions/thunarcpp.desktop`, `--session`).
   6. **Browser "Show in Folder" (`filemanager1_service.hpp`):** Opt-in `org.freedesktop.FileManager1` D-Bus service + `~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service` activation file so browser downloads (`ShowItems` / `ShowFolders`) open in `Thunar++` and highlight the target file.
 * **Windows-Style `Super+R` Run Dialog, Cut Ghosting & Desktop/Theme Hardening (`desktop_panel.cpp`, `main.cpp`, `desktop_grid.hpp`, `win7_theme.hpp`, `xfce_integration.hpp`, `recursive_search.hpp`, `archive_vfs.hpp`):**
   * Added `Super+R` Run dialog (20-item `run_history.txt`, `$PATH` + `.desktop` autocomplete, folder/URL/terminal/root routing, `Browse...` picker, and Start Menu **Run...** shortcut).

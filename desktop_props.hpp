@@ -23,6 +23,7 @@
 #include "folder_color_service.hpp"
 #include "clipboard_service.hpp"
 #include "filemanager1_service.hpp"
+#include "wm_service.hpp"
 
 namespace fs = std::filesystem;
 
@@ -1277,6 +1278,32 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_widget_set_margin_start(fm1_desc, 22);
 	gtk_widget_set_opacity(fm1_desc, 0.78);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), fm1_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* wm_chk = gtk_check_button_new_with_label("Enable Built-in X11 Window Manager Service (Standalone Desktop Session)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(wm_chk), app->service_wm);
+	g_signal_connect(wm_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		bool en = gtk_toggle_button_get_active(b);
+		if (en && wm_service::has_external_wm()) {
+			gtk_toggle_button_set_active(b, FALSE);
+			a->service_wm = false;
+			persist_desktop_prefs_and_refresh(a);
+			return;
+		}
+		a->service_wm = en;
+		if (en) { int pt = 0, pb = 36, pl = 0, pr = 0; get_desktop_panel_insets(&pt, &pb, &pl, &pr); wm_service::start(a->desktop_prefer_dark, std::max(pt, pb), pt > 0); }
+		else wm_service::stop();
+		persist_desktop_prefs_and_refresh(a);
+	})), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), wm_chk, FALSE, FALSE, 0);
+
+	GtkWidget* wm_desc = gtk_label_new("Acts as an EWMH X11 window manager with Win7 Aero frames, Alt+Tab, and Alt+F4 when Openbox is not installed or when logging into Thunar++ Desktop from the display manager.");
+	gtk_label_set_line_wrap(GTK_LABEL(wm_desc), TRUE);
+	gtk_widget_set_halign(wm_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(wm_desc, 22);
+	gtk_widget_set_opacity(wm_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), wm_desc, FALSE, FALSE, 0);
 
 	GtkWidget* svc_scroll = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(svc_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);

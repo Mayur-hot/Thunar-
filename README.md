@@ -1,14 +1,15 @@
-## Thunar++ `v1.0.27`
+## Thunar++ `v1.0.28`
 
 A fast, lightweight C++17 / GTK3 file manager and complete X11 desktop shell (`thunarcpp -d`) with a Windows 7 / 11 style taskbar, Start Menu, desktop icon grid, drive analyzer, archive VFS, and embedded `mpv` media previewer.
 
 ---
 
-### ✨ What's New in `v1.0.27`
+### ✨ What's New in `v1.0.28`
 * **Scrollable Desktop Properties `Services` Tab (`desktop_props.hpp`, `unity_service.hpp`, `unity_shim.c`, `window_snap_service.hpp`, `folder_color_service.hpp`, `clipboard_service.hpp`, `media_preview_service.hpp`, `main.cpp`):**
   * **libunity LauncherEntry & Per-Dialog Progress:** Pre-compiled `libunity.so.9` ABI shim (`unity_shim`) + D-Bus progress bar renderer for browsers, plus per-dialog X11 taskbar progress bars on **File Operations** and **Extracting from Archive** windows.
   * **Aero Window Snapping:** Multi-monitor mouse drag-to-edge half/quarter/maximize tiling + optional `Super + Arrow` keyboard snapping, `rc.xml.thunarcpp` backup/restore, and one-click **Restore Default Openbox Config**.
   * **Media Preview Player (`mpv` / `vlc`):** Toggleable inline audio/video preview player with selectable **`mpv`** or **`vlc`** backend and single-instance playback across windows.
+  * **Built-in X11 Window Manager (`wm_service.hpp`) & Login Session:** Opt-in EWMH X11 window manager with Win7 Aero frames (`Alt+Tab`, `Alt+F4`), auto-enabled when `openbox` is absent, plus `/usr/share/xsessions/thunarcpp.desktop` (`--session`) for display manager logins.
   * **Browser "Show in Folder" (`org.freedesktop.FileManager1`):** Optional D-Bus service + activation support so browser downloads open in `Thunar++` and highlight the downloaded file.
   * **Folder Color Tags & Clipboard History:** Right-click folder tinting (`Blue`, `Green`, `Orange`, `Purple`, `Red`) across file manager and desktop grid, plus a RAM-only 20-item Clipboard History panel popup.
 * **Windows-Style `Super+R` Run Dialog, Cut Ghosting & Theme/Night Light Polish (`desktop_panel.cpp`, `main.cpp`, `desktop_grid.hpp`, `win7_theme.hpp`):** Added `Super+R` Run dialog (persistent history, autocomplete, terminal/root/folder routing, and Start Menu shortcut), 45% opacity ghosting for cut (`Ctrl+X`) items, `:disabled` styling in Windows 7 Light/Dark themes, persistent **Night Light** slider in the Power menu, and double-click maximize/restore on empty tab titlebar space.

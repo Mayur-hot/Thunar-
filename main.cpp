@@ -40,6 +40,7 @@ namespace fs = std::filesystem;
 #include "folder_color_service.hpp"
 #include "clipboard_service.hpp"
 #include "filemanager1_service.hpp"
+#include "wm_service.hpp"
 #include "drive_view.hpp"
 #include "archive_vfs.hpp"
 #include "deb_installer.hpp"
@@ -4941,7 +4942,8 @@ static void save_desktop_prefs(AppState* app) {
 	out << "service_clipboard=" << (app->service_clipboard ? "true" : "false") << "\n"
 	    << "service_media_preview=" << (app->service_media_preview ? "true" : "false") << "\n"
 	    << "service_media_backend=" << app->service_media_backend << "\n"
-	    << "service_filemanager1=" << (app->service_filemanager1 ? "true" : "false") << "\n";
+	    << "service_filemanager1=" << (app->service_filemanager1 ? "true" : "false") << "\n"
+	    << "service_wm=" << (app->service_wm ? "true" : "false") << "\n";
 	if (!app->desktop_output.empty()) out << "display_output=" << app->desktop_output << "\n";
 	if (!app->desktop_res_mode.empty()) out << "display_mode=" << app->desktop_res_mode << "\n";
 	if (app->desktop_dpi >= 48.0 && app->desktop_dpi <= 480.0) out << "display_dpi=" << app->desktop_dpi << "\n";
@@ -5002,6 +5004,8 @@ void load_desktop_prefs(AppState* app) {
 			std::string b = line.substr(22); if (b == "mpv" || b == "vlc") app->service_media_backend = b;
 		} else if (line.rfind("service_filemanager1=", 0) == 0) {
 			app->service_filemanager1 = (line.substr(21) == "true");
+		} else if (line.rfind("service_wm=", 0) == 0) {
+			app->service_wm = (line.substr(11) == "true");
 		} else if (line.rfind("display_output=", 0) == 0) {
 			app->desktop_output = line.substr(15);
 		} else if (line.rfind("display_mode=", 0) == 0) {
@@ -7345,7 +7349,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.27"
+#define THUNAR_CPP_VERSION "1.0.28"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -8438,6 +8442,7 @@ int main(int argc, char* argv[]) {
 	std::vector<std::string> cli_paths;
 	bool new_window = false;
 	bool desktop_mode = false;
+	bool session_mode = false;
 	bool drive_view_mode = false;
 	bool reload_mode = false;
 	bool debug_mode = false;
@@ -8616,6 +8621,9 @@ int main(int argc, char* argv[]) {
 		else open_new_window_for_path(dir);
 	};
 	filemanager1_service::set_enabled(app.service_filemanager1);
+	if (session_mode && !wm_service::has_external_wm()) app.service_wm = true;
+	if (app.service_wm) { int pt = 0, pb = 36, pl = 0, pr = 0; get_desktop_panel_insets(&pt, &pb, &pl, &pr); wm_service::start(app.desktop_prefer_dark, std::max(pt, pb), pt > 0); }
+	if (session_mode) g_spawn_command_line_async("sh -c \"dbus-update-activation-environment --systemd DISPLAY XAUTHORITY >/dev/null 2>&1; dex -a -e XFCE >/dev/null 2>&1 || true\"", nullptr);
 		const char* want_xdg = app.service_libunity ? "Unity" : "XFCE";
 		if (!xdg_cur || !*xdg_cur || std::strcmp(xdg_cur, "XFCE") == 0 || std::strcmp(xdg_cur, "Unity") == 0) {
 			setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
@@ -8929,6 +8937,7 @@ int main(int argc, char* argv[]) {
 	}
 	if (startup_idle_id != 0) g_source_remove(startup_idle_id);
 	filemanager1_service::stop();
+	wm_service::stop();
 	destroy_desktop_panel();
 	app.search_engine.cancel();
 	app.transfer_mgr.on_batch_finished = nullptr;
