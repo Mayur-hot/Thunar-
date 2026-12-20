@@ -66,6 +66,7 @@ inline bool verify_linux_user_password(const std::string& pw) {
 
 inline std::string detect_session_logout_cmd() {
 	auto procs = scan_running_proc_comms();
+	if (procs.count("thunarcpp-xsession")) return "pkill -TERM -x thunarcpp-xsession";
 	if (procs.count("xfce4-session")) return "xfce4-session-logout --logout";
 	if (procs.count("lxsession")) return "lxsession-logout";
 	if (procs.count("mate-session")) return "mate-session-save --logout";

@@ -96,6 +96,7 @@ struct AppState {
 	bool service_media_preview = false;
 	std::string service_media_backend = "mpv";
 	bool service_filemanager1 = false;
+	std::string service_window_manager = "auto";
 	int desktop_wp_w = 0;
 	int desktop_wp_h = 0;
 	GdkPixbuf* desktop_wp_raw = nullptr;

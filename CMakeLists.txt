@@ -66,6 +66,32 @@ install(CODE "execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink ${TARGE
 configure_file(thunar-cpp.desktop.in ${CMAKE_CURRENT_BINARY_DIR}/thunar-cpp.desktop @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/thunar-cpp.desktop DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/applications)
 
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-xsession" "#!/bin/sh
+cleanup_wm_backups() {
+    for f in \"$HOME/.icewm/preferences\" \"$HOME/.icewm/keys\" \"$HOME/.fluxbox/init\" \"$HOME/.fluxbox/keys\"; do
+        [ -f \"$f.thunarcpp\" ] && mv -f \"$f.thunarcpp\" \"$f\"
+    done
+}
+trap cleanup_wm_backups EXIT INT TERM HUP
+[ -x /usr/lib/x86_64-linux-gnu/openbox-autostart ] && /usr/lib/x86_64-linux-gnu/openbox-autostart OPENBOX &
+[ -x /usr/libexec/openbox-autostart ] && /usr/libexec/openbox-autostart OPENBOX &
+(command -v thunar-cpp >/dev/null 2>&1 && thunarcpp -d) &
+openbox &
+while true; do
+    sleep 2
+    pgrep -x 'openbox|icewm|fluxbox' >/dev/null || openbox &
+done
+")
+install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-xsession" DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-session.desktop" "[Desktop Entry]
+Name=Thunar++ Multi-WM Desktop
+Comment=Live switchable Openbox / IceWM / Fluxbox session for Thunar++
+Exec=thunarcpp-xsession
+Type=Application
+")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-session.desktop" DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/xsessions)
+
 set(CPACK_GENERATOR "DEB")
 set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
 set(CPACK_PACKAGE_NAME "thunarcpp")
@@ -75,8 +101,8 @@ set(CPACK_PACKAGE_CONTACT "Mayur-hot <https://github.com>")
 set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "openbox, obconf")
-set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gvfs, x11-xserver-utils, p7zip-full, unzip, lxtask")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "openbox | icewm | fluxbox")
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "obconf, gvfs, x11-xserver-utils, p7zip-full, unzip, lxtask")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/postinst" "#!/bin/sh

@@ -23,6 +23,7 @@
 #include "folder_color_service.hpp"
 #include "clipboard_service.hpp"
 #include "filemanager1_service.hpp"
+#include "wm_switcher_service.hpp"
 
 namespace fs = std::filesystem;
 
@@ -1277,6 +1278,44 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_widget_set_margin_start(fm1_desc, 22);
 	gtk_widget_set_opacity(fm1_desc, 0.78);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), fm1_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* wms_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget* wm_lbl = gtk_label_new(nullptr);
+	gtk_label_set_markup(GTK_LABEL(wm_lbl), "<b>Window Manager Service (Live X11 WM Switcher):</b>");
+	GtkWidget* wm_cb = gtk_combo_box_text_new();
+	std::vector<std::string> wm_ids = {"auto"};
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(wm_cb), "Session Default (Keep Current)");
+	for (const auto& opt : std::vector<std::pair<const char*, const char*>>{{"openbox", "Openbox"}, {"icewm", "IceWM (Auto-Hides IceWM Taskbar)"}, {"fluxbox", "Fluxbox (Auto-Hides Fluxbox Toolbar)"}}) {
+		if (has_program_in_path(opt.first)) {
+			wm_ids.emplace_back(opt.first);
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(wm_cb), opt.second);
+		}
+	}
+	int sel_wm = 0;
+	for (size_t i = 0; i < wm_ids.size(); ++i) if (app->service_window_manager == wm_ids[i]) { sel_wm = static_cast<int>(i); break; }
+	gtk_combo_box_set_active(GTK_COMBO_BOX(wm_cb), sel_wm);
+	auto* wm_ctx = new std::pair<AppState*, std::vector<std::string>>(app, std::move(wm_ids));
+	g_signal_connect_data(wm_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* p = static_cast<std::pair<AppState*, std::vector<std::string>>*>(d);
+		int idx = gtk_combo_box_get_active(cb);
+		if (idx >= 0 && idx < static_cast<int>(p->second.size())) {
+			p->first->service_window_manager = p->second[idx];
+			if (p->first->service_window_manager == "auto") wm_switcher_service::restore_all_wm_backups();
+			else wm_switcher_service::switch_to_wm(p->first->service_window_manager, true);
+			persist_desktop_prefs_and_refresh(p->first);
+		}
+	})), wm_ctx, [](gpointer d, GClosure*) { delete static_cast<std::pair<AppState*, std::vector<std::string>>*>(d); }, static_cast<GConnectFlags>(0));
+	gtk_box_pack_start(GTK_BOX(wms_row), wm_lbl, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(wms_row), wm_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), wms_row, FALSE, FALSE, 0);
+
+	GtkWidget* wm_desc = gtk_label_new("Switch between Openbox, IceWM, and Fluxbox live without logging out. Automatically backs up and disables conflicting WM toolbars, edge-snapping, and Super keybindings, and restores original configs when switched back.");
+	gtk_label_set_line_wrap(GTK_LABEL(wm_desc), TRUE);
+	gtk_widget_set_halign(wm_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(wm_desc, 22);
+	gtk_widget_set_opacity(wm_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), wm_desc, FALSE, FALSE, 0);
 
 	GtkWidget* svc_scroll = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(svc_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);

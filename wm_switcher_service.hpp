@@ -1,0 +1,198 @@
+#pragma once
+#include <glib.h>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+#include <functional>
+#include <cstdlib>
+#include "xfce_integration.hpp"
+
+namespace fs = std::filesystem;
+
+namespace wm_switcher_service {
+
+inline std::string& selected_wm_ref() { static std::string wm = "auto"; return wm; }
+inline std::function<void()>& on_wm_switched_ref() { static std::function<void()> cb; return cb; }
+
+inline void backup_if_needed(const fs::path& orig) {
+	std::error_code ec;
+	fs::path bak = orig.string() + ".thunarcpp";
+	if (fs::is_regular_file(orig, ec) && !fs::is_regular_file(bak, ec)) {
+		fs::copy_file(orig, bak, fs::copy_options::overwrite_existing, ec);
+	}
+}
+
+inline void restore_backup(const fs::path& orig) {
+	std::error_code ec;
+	fs::path bak = orig.string() + ".thunarcpp";
+	if (fs::is_regular_file(bak, ec)) {
+		fs::rename(bak, orig, ec);
+	}
+}
+
+inline std::string detect_running_wm() {
+	auto procs = scan_running_proc_comms();
+	if (procs.count("icewm")) return "icewm";
+	if (procs.count("fluxbox")) return "fluxbox";
+	if (procs.count("openbox")) return "openbox";
+	return "";
+}
+
+inline void prepare_icewm_config() {
+	const char* hm = std::getenv("HOME");
+	if (!hm) return;
+	fs::path dir = fs::path(hm) / ".icewm";
+	std::error_code ec;
+	fs::create_directories(dir, ec);
+	fs::path pref = dir / "preferences";
+	backup_if_needed(pref);
+	std::vector<std::string> lines;
+	if (std::ifstream in{pref}) {
+		std::string ln;
+		while (std::getline(in, ln)) {
+			while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+			if (ln.rfind("ShowTaskBar=", 0) == 0 || ln.rfind("TaskBarShowWindows=", 0) == 0 ||
+			    ln.rfind("EdgeSwitch=", 0) == 0) continue;
+			lines.push_back(ln);
+		}
+	}
+	lines.push_back("ShowTaskBar=0");
+	lines.push_back("TaskBarShowWindows=0");
+	lines.push_back("EdgeSwitch=0");
+	std::ostringstream out;
+	for (const auto& l : lines) out << l << "\n";
+	atomic_write_file(pref, out.str());
+
+	fs::path keys = dir / "keys";
+	if (!fs::is_regular_file(keys, ec) && fs::is_regular_file("/etc/X11/icewm/keys", ec)) {
+		fs::copy_file("/etc/X11/icewm/keys", keys, ec);
+	}
+	if (fs::is_regular_file(keys, ec)) {
+		backup_if_needed(keys);
+		std::ifstream kin(keys);
+		std::ostringstream kout;
+		std::string ln;
+		while (std::getline(kin, ln)) {
+			std::string low = to_lower(ln);
+			if (low.find("super+e") != std::string::npos || low.find("super+r") != std::string::npos ||
+			    low.find("super+d") != std::string::npos || low.find("ctrl+alt+d") != std::string::npos) {
+				kout << "# " << ln << "\n";
+			} else {
+				kout << ln << "\n";
+			}
+		}
+		atomic_write_file(keys, kout.str());
+	}
+}
+
+inline void prepare_fluxbox_config() {
+	const char* hm = std::getenv("HOME");
+	if (!hm) return;
+	fs::path dir = fs::path(hm) / ".fluxbox";
+	std::error_code ec;
+	fs::create_directories(dir, ec);
+	fs::path init = dir / "init";
+	backup_if_needed(init);
+	std::vector<std::string> lines;
+	if (std::ifstream in{init}) {
+		std::string ln;
+		while (std::getline(in, ln)) {
+			while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+			if (ln.rfind("session.screen0.toolbar.visible:", 0) == 0 ||
+			    ln.rfind("session.screen0.edgeSnapThreshold:", 0) == 0) continue;
+			lines.push_back(ln);
+		}
+	}
+	lines.push_back("session.screen0.toolbar.visible:\tfalse");
+	lines.push_back("session.screen0.edgeSnapThreshold:\t0");
+	std::ostringstream out;
+	for (const auto& l : lines) out << l << "\n";
+	atomic_write_file(init, out.str());
+
+	fs::path keys = dir / "keys";
+	if (!fs::is_regular_file(keys, ec) && fs::is_regular_file("/etc/X11/fluxbox/keys", ec)) {
+		fs::copy_file("/etc/X11/fluxbox/keys", keys, ec);
+	}
+	if (fs::is_regular_file(keys, ec)) {
+		backup_if_needed(keys);
+		std::ifstream kin(keys);
+		std::ostringstream kout;
+		std::string ln;
+		while (std::getline(kin, ln)) {
+			std::string low = to_lower(ln);
+			if (low.find("mod4 e") != std::string::npos || low.find("mod4 r") != std::string::npos ||
+			    low.find("mod4 d") != std::string::npos || low.find("control mod1 d") != std::string::npos) {
+				kout << "! " << ln << "\n";
+			} else {
+				kout << ln << "\n";
+			}
+		}
+		atomic_write_file(keys, kout.str());
+	}
+}
+
+inline void restore_all_wm_backups() {
+	const char* hm = std::getenv("HOME");
+	if (!hm) return;
+	fs::path h(hm);
+	restore_backup(h / ".icewm/preferences");
+	restore_backup(h / ".icewm/keys");
+	restore_backup(h / ".fluxbox/init");
+	restore_backup(h / ".fluxbox/keys");
+	if (detect_running_wm() == "icewm") {
+		g_spawn_command_line_async("icewm --restart", nullptr);
+	} else if (detect_running_wm() == "fluxbox") {
+		g_spawn_command_line_async("pkill -USR2 -x fluxbox", nullptr);
+	}
+}
+
+inline void switch_to_wm(const std::string& target, bool force_launch = true) {
+	selected_wm_ref() = target;
+	if (target == "auto" || target.empty()) return;
+
+	if (target != "icewm") {
+		if (const char* hm = std::getenv("HOME")) {
+			restore_backup(fs::path(hm) / ".icewm/preferences");
+			restore_backup(fs::path(hm) / ".icewm/keys");
+		}
+	}
+	if (target != "fluxbox") {
+		if (const char* hm = std::getenv("HOME")) {
+			restore_backup(fs::path(hm) / ".fluxbox/init");
+			restore_backup(fs::path(hm) / ".fluxbox/keys");
+		}
+	}
+
+	std::string cmd;
+	if (target == "icewm" && has_program_in_path("icewm")) {
+		prepare_icewm_config();
+		if (!force_launch && detect_running_wm() == "icewm") {
+			cmd = "icewm --restart";
+		} else {
+			cmd = "pkill -x fluxbox >/dev/null 2>&1 || true; nohup icewm --replace >/dev/null 2>&1 &";
+		}
+	} else if (target == "fluxbox" && has_program_in_path("fluxbox")) {
+		prepare_fluxbox_config();
+		if (!force_launch && detect_running_wm() == "fluxbox") {
+			cmd = "pkill -USR2 -x fluxbox >/dev/null 2>&1 || true";
+		} else {
+			cmd = "pkill -x 'openbox|icewm' >/dev/null 2>&1 || true; sleep 0.15; nohup fluxbox >/dev/null 2>&1 &";
+		}
+	} else if (target == "openbox" && has_program_in_path("openbox")) {
+		if (!force_launch && detect_running_wm() == "openbox") return;
+		cmd = "pkill -x fluxbox >/dev/null 2>&1 || true; nohup openbox --replace >/dev/null 2>&1 &";
+	} else {
+		return;
+	}
+
+	gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
+	g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
+	g_timeout_add(450, +[](gpointer) -> gboolean {
+		if (on_wm_switched_ref()) on_wm_switched_ref()();
+		return G_SOURCE_REMOVE;
+	}, nullptr);
+}
+
+} // namespace wm_switcher_service

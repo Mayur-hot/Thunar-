@@ -4643,3 +4643,11 @@ void destroy_desktop_panel() {
 void show_desktop_logout_dialog(GtkWindow* parent) {
 	show_kde_session_dialog(parent, 1);
 }
+
+void resync_desktop_panel_wm() {
+	if (!g_panel || !g_panel->win) return;
+	apply_panel_geometry(g_panel);
+	setup_super_keygrab(g_panel, false);
+	setup_super_keygrab(g_panel, true);
+	refresh_window_buttons(g_panel, true);
+}

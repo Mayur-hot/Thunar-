@@ -48,3 +48,4 @@ void destroy_desktop_panel();
 void get_desktop_panel_insets(int* top, int* bottom, int* left, int* right);
 void show_panel_preferences_dialog(AppState* app);
 void show_desktop_logout_dialog(GtkWindow* parent);
+void resync_desktop_panel_wm();
