@@ -1,4 +1,4 @@
-# Thunar++ (`thunar-cpp` v1.0.29) — Project Context & Architecture
+# Thunar++ (`thunar-cpp` v1.0.30) — Project Context & Architecture
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and desktop icon/wallpaper manager built as a modern replacement and companion for XFCE4 Thunar and `xfdesktop`. It preserves full compatibility with native `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding Opera/Chromium-style titlebar-mixed tabs, dual-pane split view, a lazy-loaded directory tree side pane, a Windows 7 Drive & NTFS Partition view, in-place archive browsing, LRU directory caching, viewport-lazy thumbnail decoding, POSIX sequential I/O transfers, a Windows 7-style interactive desktop icon grid, and instant type-ahead navigation.
 
@@ -16,11 +16,11 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
   * `Release`: `-DCMAKE_BUILD_TYPE=Release` compiles all `*.cpp` with `-std=c++17 -O2 -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables` (plus auto-detected `ccache` and `mold`/`lld` linkers), links `thunarcpp` with `-Wl,--gc-sections,--as-needed,-O1`, and strips unneeded symbols.
   * `Debug`: `-DCMAKE_BUILD_TYPE=Debug` builds an unstripped `-O1 -g -fsanitize=address,undefined` binary for runtime memory and UB testing.
   * `install`: `sudo cmake --install build` installs `$(BINDIR)/thunar-cpp`, symlink `$(BINDIR)/thunarcpp`, and `$(DATADIR)/applications/thunar-cpp.desktop`.
-  * `CPack` & Multi-Distro CI: Configured `CPACK_PACKAGING_INSTALL_PREFIX "/usr"`, CPack `DEB` (`postinst`/`prerm` Openbox autostart hooks), CPack `RPM` (with system directory ownership exclusions), and GitHub Actions containers building native packages for **Ubuntu 22.04**, **Ubuntu 24.04**, **Debian 12 (Bookworm)**, and **openSUSE Tumbleweed**.
+  * `CPack` & Multi-Distro CI: Configured `CPACK_PACKAGING_INSTALL_PREFIX "/usr"`, CPack `DEB` (`postinst`/`prerm` Openbox autostart hooks), CPack `RPM` (with system directory ownership exclusions), and GitHub Actions containers building native packages for **Ubuntu 22.04**, **Ubuntu 24.04**, **Ubuntu 26.04**, **Debian 12 (Bookworm)**, **openSUSE Tumbleweed**, and **Arch Linux**.
 
 ---
 
-## Recent Features & Hardening (`v1.0.29`)
+## Recent Features & Hardening (`v1.0.30`)
 
 * **Modular `Services` Tab in Desktop Properties (`desktop_props.hpp`, `unity_service.hpp`, `unity_shim.c`, `window_snap_service.hpp`, `folder_color_service.hpp`, `clipboard_service.hpp`, `media_preview_service.hpp`, `filemanager1_service.hpp`):** Standardized all 6 opt-in, disabled-by-default background services under dedicated `*_service.hpp` headers:
   1. **libunity LauncherEntry Service (`unity_service.hpp`, `unity_shim.c`):** Pre-compiled `libunity.so.9` (`UnityInspector` + `LauncherEntry`) shared-library shim + `com.canonical.Unity.LauncherEntry` D-Bus listener for browser download progress bars, paired with per-dialog X11 XID taskbar progress bars exclusively on **File Operations** and **Extracting from Archive** windows (with dead XID pruning).
@@ -42,5 +42,5 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
 
 * **`app_state.hpp`, `main.cpp`, `context_menu.cpp`, `win7_theme.hpp`, `x11_utils.hpp`:** Shared model (`COL_*`), CSD titlebar tabs, single-process desktop + in-process file manager windows, `Places` + lazy `Directory Tree` side pane, resizable `GtkPaned` Preview Pane, cut-item ghosting, and token-substituted Windows 7 Aero themes.
 * **`desktop_grid.hpp`, `desktop_panel.hpp/.cpp`, `desktop_props.hpp`, `session_dialogs.hpp`:** Windows 7 / 11 desktop panel, `Super+R` Run dialog, 32-bit ARGB System Tray, single-instance `htop` monitor, `nmcli` Wi-Fi/DNS manager, Battery/Brightness/Night Light/Power menu, desktop icon grid, and 5-tab Desktop Properties.
-* **`unity_service.hpp`, `unity_shim.c`, `window_snap_service.hpp`, `folder_color_service.hpp`, `clipboard_service.hpp`, `media_preview_service.hpp`, `filemanager1_service.hpp`:** The 6 modular, opt-in background services configured in Desktop Properties -> **Services**.
+* **`unity_service.hpp`, `unity_shim.c`, `window_snap_service.hpp`, `folder_color_service.hpp`, `clipboard_service.hpp`, `media_preview_service.hpp`, `filemanager1_service.hpp`:** The 7 modular, opt-in background services configured in Desktop Properties -> **Services** (including `wm_switcher_service.hpp` for live Openbox/IceWM/Fluxbox switching and `thunarcpp-xsession`).
 * **`drive_view.hpp`, `archive_vfs.hpp`, `archive_ui.hpp`, `deb_installer.hpp`, `properties.cpp`, `thunarx_host.*`, `file_transfer.hpp`, `bulk_rename.hpp`, `recursive_search.hpp`, `uca_and_plugins_ui.hpp`, `sendto.hpp`, `bookmarks_and_openwith.hpp`, `metadata.hpp`, `xfce_integration.hpp`:** Drive analyzer, virtual archive VFS, built-in `.deb` installer, POSIX Properties & checksums, `thunarx-3` plugin host, 128 KB Copy/Move engine, Bulk Rename, async recursive search, `uca.xml`/`sendto.conf` editors, bookmarks, and XFCE4 integration.

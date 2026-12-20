@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(thunarcpp VERSION 1.0.29 LANGUAGES C CXX)
+project(thunarcpp VERSION 1.0.30 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -102,7 +102,7 @@ set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "openbox | icewm | fluxbox")
-set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "obconf, gvfs, x11-xserver-utils, p7zip-full, unzip, lxtask")
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gvfs, x11-xserver-utils, p7zip-full, unzip, lxtask")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/postinst" "#!/bin/sh

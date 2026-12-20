@@ -1,10 +1,15 @@
-## Thunar++ `v1.0.29`
+## Thunar++ `v1.0.30`
 
 A fast, lightweight C++17 / GTK3 file manager and complete X11 desktop shell (`thunarcpp -d`) with a Windows 7 / 11 style taskbar, Start Menu, desktop icon grid, drive analyzer, archive VFS, and embedded `mpv` media previewer.
 
 ---
 
-### ✨ What's New in `v1.0.29`
+### ✨ What's New in `v1.0.30`
+* **Live Multi-WM Switcher & Login Session (`wm_switcher_service.hpp`, `thunarcpp-session.desktop`):** Switch live between **Openbox**, **IceWM**, and **Fluxbox** without logging out from **Desktop Properties -> Services**, with automatic `.thunarcpp` config backups, panel/keybind conflict suppression, and full restoration on logout.
+* **Built-In Window Theme Choosers (`desktop_props.hpp`):** Native **Openbox Window Borders...**, **IceWM Window Theme...**, and **Fluxbox Window Style...** pickers directly in **Appearance** (eliminating any `obconf` dependency).
+* **Expanded Multi-Distro CI:** Added automated **Ubuntu 26.04** (`.deb`) and **Arch Linux** (`.pkg.tar.zst`) release builds alongside Ubuntu 22.04/24.04, Debian 12, and openSUSE Tumbleweed.
+
+### ✨ Previously in `v1.0.30`
 * **Scrollable Desktop Properties `Services` Tab (`desktop_props.hpp`, `unity_service.hpp`, `unity_shim.c`, `window_snap_service.hpp`, `folder_color_service.hpp`, `clipboard_service.hpp`, `media_preview_service.hpp`, `main.cpp`):**
   * **libunity LauncherEntry & Per-Dialog Progress:** Pre-compiled `libunity.so.9` ABI shim (`unity_shim`) + D-Bus progress bar renderer for browsers, plus per-dialog X11 taskbar progress bars on **File Operations** and **Extracting from Archive** windows.
   * **Aero Window Snapping:** Multi-monitor mouse drag-to-edge half/quarter/maximize tiling + optional `Super + Arrow` keyboard snapping, `rc.xml.thunarcpp` backup/restore, and one-click **Restore Default Openbox Config**.
@@ -32,9 +37,9 @@ A fast, lightweight C++17 / GTK3 file manager and complete X11 desktop shell (`t
 ---
 
 ### 📦 Prebuilt Packages (GitHub Releases)
-* **Ubuntu 22.04 / 24.04 & Debian 12 (`.deb`):** `sudo apt install ./thunarcpp_*_amd64_*.deb`
-* **Fedora (`.rpm`):** `sudo dnf install ./thunarcpp-*-1.x86_64_fedora.rpm`
+* **Ubuntu 22.04 / 24.04 / 26.04 & Debian 12 (`.deb`):** `sudo apt install ./thunarcpp_*_amd64_*.deb`
 * **openSUSE (`.rpm`):** `sudo zypper install --allow-unsigned-rpm ./thunarcpp-*-1.x86_64_opensuse.rpm`
+* **Arch Linux (`.pkg.tar.zst`):** `sudo pacman -U ./thunarcpp-*-x86_64.pkg.tar.zst`
 
 ### 🛠️ Build, Install & Live Reload
 ```bash

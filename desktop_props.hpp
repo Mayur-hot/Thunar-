@@ -24,6 +24,7 @@
 #include "clipboard_service.hpp"
 #include "filemanager1_service.hpp"
 #include "wm_switcher_service.hpp"
+#include "wm_theme_gallery.hpp"
 
 namespace fs = std::filesystem;
 
@@ -1020,14 +1021,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_grid_attach(GTK_GRID(app_grid), gtk_label_new("Mouse Cursor Theme:"), 0, 4, 1, 1);
 	gtk_grid_attach(GTK_GRID(app_grid), cur_cb, 1, 4, 1, 1);
 	gtk_grid_attach(GTK_GRID(app_grid), dark_chk, 1, 5, 1, 1);
-	static bool wm_probed = false, is_xfce = false, is_openbox = false, is_fluxbox = false;
-	if (!wm_probed) {
-		wm_probed = true;
-		auto procs = scan_running_proc_comms();
-		is_xfce = procs.count("xfce4-session") || procs.count("xfwm4");
-		is_openbox = procs.count("openbox") > 0;
-		is_fluxbox = procs.count("fluxbox") > 0;
-	}
+	auto procs = scan_running_proc_comms();
+	bool is_xfce = procs.count("xfce4-session") || procs.count("xfwm4");
 	int wm_row = 6;
 	if (is_xfce) {
 		if (gchar* xf_bin = g_find_program_in_path("xfwm4-settings")) {
@@ -1040,75 +1035,119 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			gtk_grid_attach(GTK_GRID(app_grid), xf_btn, 1, wm_row++, 1, 1);
 		}
 	}
-	if (is_openbox) {
-		if (gchar* ob_bin = g_find_program_in_path("obconf")) {
-			g_free(ob_bin);
-			GtkWidget* ob_btn = gtk_button_new_with_label("Openbox Window Borders (obconf)...");
-			g_signal_connect(ob_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
-				auto* a = static_cast<AppState*>(d);
-				GPid pid = 0;
-				gchar* av[] = { const_cast<gchar*>("obconf"), nullptr };
-				if (g_spawn_async(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD), nullptr, nullptr, &pid, nullptr)) {
-					g_child_watch_add(pid, +[](GPid p, gint, gpointer ad) {
-						g_spawn_close_pid(p);
-						std::string chosen = read_openbox_rc_theme();
-						if (!chosen.empty() && ad) {
-							auto* ap = static_cast<AppState*>(ad);
-							ap->desktop_ob_theme = chosen;
-							persist_desktop_prefs_and_refresh(ap);
-						}
-					}, a);
+	GtkWidget *ob_btn = nullptr, *ic_btn = nullptr, *fb_btn = nullptr;
+	int wm_slot_row = wm_row;
+	if (has_program_in_path("openbox")) {
+		ob_btn = gtk_button_new_with_label("Openbox Window Borders...");
+		g_signal_connect(ob_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
+			auto* a = static_cast<AppState*>(d);
+			GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
+			const char* hm = std::getenv("HOME");
+			std::vector<fs::path> tdirs = { "/usr/share/themes", "/usr/local/share/themes" };
+			if (hm) { tdirs.insert(tdirs.begin(), fs::path(hm) / ".local/share/themes"); tdirs.insert(tdirs.begin(), fs::path(hm) / ".themes"); }
+			std::vector<WmThemeEntry> entries;
+			std::unordered_set<std::string> seen;
+			std::error_code ec;
+			for (const auto& dir : tdirs) {
+				if (!fs::is_directory(dir, ec)) continue;
+				for (const auto& de : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
+					std::string nm = de.path().filename().string();
+					fs::path trc = de.path() / "openbox-3/themerc";
+					if (!nm.empty() && nm[0] != '.' && fs::is_regular_file(trc, ec) && seen.insert(nm).second)
+						entries.push_back({nm, nm, trc});
 				}
-			})), app);
-			gtk_grid_attach(GTK_GRID(app_grid), ob_btn, 1, wm_row++, 1, 1);
-		}
+			}
+			std::sort(entries.begin(), entries.end(), [](const WmThemeEntry& x, const WmThemeEntry& y) { return g_ascii_strcasecmp(x.label.c_str(), y.label.c_str()) < 0; });
+			show_wm_theme_gallery_dialog(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr, "Openbox Window Borders", std::move(entries), read_openbox_rc_theme(), [a](const WmThemeEntry& chosen) {
+				std::string xml = read_openbox_rc();
+				size_t tp = xml.find("<theme>"), n1 = (tp != std::string::npos) ? xml.find("<name>", tp) : std::string::npos, n2 = (n1 != std::string::npos) ? xml.find("</name>", n1) : std::string::npos;
+				if (n2 != std::string::npos) { xml.replace(n1 + 6, n2 - (n1 + 6), chosen.value); write_openbox_rc(xml, true); }
+				if (a) { a->desktop_ob_theme = chosen.value; persist_desktop_prefs_and_refresh(a); }
+			});
+		})), app);
+		gtk_grid_attach(GTK_GRID(app_grid), ob_btn, 1, wm_slot_row, 1, 1);
 	}
-	if (is_fluxbox) {
-		GtkWidget* fb_btn = gtk_button_new_with_label("Fluxbox Window Style...");
+	if (has_program_in_path("icewm")) {
+		ic_btn = gtk_button_new_with_label("IceWM Window Theme...");
+		g_signal_connect(ic_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer) {
+			GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
+			const char* hm = std::getenv("HOME");
+			std::vector<fs::path> tdirs = { "/usr/share/icewm/themes", "/usr/local/share/icewm/themes" };
+			if (hm) tdirs.insert(tdirs.begin(), fs::path(hm) / ".icewm/themes");
+			std::vector<WmThemeEntry> entries;
+			std::error_code ec;
+			for (const auto& d : tdirs) {
+				if (!fs::is_directory(d, ec)) continue;
+				for (const auto& de : fs::directory_iterator(d, fs::directory_options::skip_permission_denied, ec)) {
+					if (!de.is_directory(ec)) continue;
+					std::string nm = de.path().filename().string();
+					if (nm.empty() || nm[0] == '.') continue;
+					if (fs::is_regular_file(de.path() / "default.theme", ec)) entries.push_back({nm, nm + "/default.theme", de.path() / "default.theme"});
+					for (const auto& sub : fs::directory_iterator(de.path(), fs::directory_options::skip_permission_denied, ec))
+						if (sub.path().extension() == ".theme" && sub.path().filename() != "default.theme")
+							entries.push_back({nm + " (" + sub.path().stem().string() + ")", nm + "/" + sub.path().filename().string(), sub.path()});
+				}
+			}
+			std::sort(entries.begin(), entries.end(), [](const WmThemeEntry& x, const WmThemeEntry& y) { return g_ascii_strcasecmp(x.label.c_str(), y.label.c_str()) < 0; });
+			std::string cur_ic;
+			if (hm) { std::ifstream tin(fs::path(hm) / ".icewm/theme"); std::string ln; while (std::getline(tin, ln)) if (ln.rfind("Theme=\"", 0) == 0 && ln.size() > 8) cur_ic = ln.substr(7, ln.rfind('"') - 7); }
+			show_wm_theme_gallery_dialog(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr, "IceWM Window Theme", std::move(entries), cur_ic, [hm](const WmThemeEntry& chosen) {
+				if (!hm) return;
+				atomic_write_file(fs::path(hm) / ".icewm/theme", "Theme=\"" + chosen.value + "\"\n");
+				g_spawn_command_line_async("icewm --restart", nullptr);
+			});
+		})), nullptr);
+		gtk_grid_attach(GTK_GRID(app_grid), ic_btn, 1, wm_slot_row, 1, 1);
+	}
+	if (has_program_in_path("fluxbox")) {
+		fb_btn = gtk_button_new_with_label("Fluxbox Window Style...");
 		g_signal_connect(fb_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer) {
 			GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
-			GtkWidget* dlg = gtk_dialog_new_with_buttons("Fluxbox Window Style", GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr,
-				GTK_DIALOG_MODAL, "_Close", GTK_RESPONSE_CLOSE, nullptr);
-			GtkWidget* cb = gtk_combo_box_text_new();
 			const char* hm = std::getenv("HOME");
 			std::vector<fs::path> sdirs = { "/usr/share/fluxbox/styles", "/usr/local/share/fluxbox/styles" };
 			if (hm) sdirs.insert(sdirs.begin(), fs::path(hm) / ".fluxbox/styles");
-			std::vector<std::pair<std::string, std::string>> styles;
+			std::vector<WmThemeEntry> entries;
 			std::error_code ec;
 			for (const auto& d : sdirs) {
 				if (!fs::is_directory(d, ec)) continue;
 				for (const auto& de : fs::directory_iterator(d, fs::directory_options::skip_permission_denied, ec)) {
 					std::string nm = de.path().filename().string();
-					if (!nm.empty() && nm[0] != '.') styles.emplace_back(nm, de.path().string());
+					if (nm.empty() || nm[0] == '.') continue;
+					fs::path tf = fs::is_directory(de.path(), ec) ? (de.path() / "theme.cfg") : de.path();
+					entries.push_back({nm, de.path().string(), tf});
 				}
 			}
-			for (const auto& s : styles) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(cb), s.first.c_str());
-			if (!styles.empty()) gtk_combo_box_set_active(GTK_COMBO_BOX(cb), 0);
-			auto* sp = new std::vector<std::pair<std::string, std::string>>(std::move(styles));
-			g_object_set_data_full(G_OBJECT(dlg), "fb_styles", sp, [](gpointer d) { delete static_cast<std::vector<std::pair<std::string, std::string>>*>(d); });
-			g_signal_connect(cb, "changed", G_CALLBACK((+[](GtkComboBox* c, gpointer d) {
-				auto* vec = static_cast<std::vector<std::pair<std::string, std::string>>*>(d);
-				int i = gtk_combo_box_get_active(c);
-				const char* h = std::getenv("HOME");
-				if (!h || i < 0 || i >= static_cast<int>(vec->size())) return;
-				fs::path ini = fs::path(h) / ".fluxbox/init"; std::error_code fec;
+			std::sort(entries.begin(), entries.end(), [](const WmThemeEntry& x, const WmThemeEntry& y) { return g_ascii_strcasecmp(x.label.c_str(), y.label.c_str()) < 0; });
+			std::string cur_fb;
+			if (hm) { std::ifstream fin(fs::path(hm) / ".fluxbox/init"); std::string ln; while (std::getline(fin, ln)) if (ln.rfind("session.styleFile:", 0) == 0) { cur_fb = ln.substr(18); while (!cur_fb.empty() && (cur_fb.front() == ' ' || cur_fb.front() == '\t')) cur_fb.erase(0, 1); } }
+			show_wm_theme_gallery_dialog(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr, "Fluxbox Window Style", std::move(entries), cur_fb, [hm](const WmThemeEntry& chosen) {
+				if (!hm) return;
+				fs::path ini = fs::path(hm) / ".fluxbox/init"; std::error_code fec;
 				std::ifstream in(ini); std::vector<std::string> lns; std::string ln; bool fnd = false;
-				while (std::getline(in, ln)) {
-					if (ln.rfind("session.styleFile:", 0) == 0) { lns.push_back("session.styleFile:\t" + (*vec)[i].second); fnd = true; }
-					else lns.push_back(ln);
-				}
-				if (!fnd) lns.push_back("session.styleFile:\t" + (*vec)[i].second);
-				fs::path tmp = ini.string() + ".tmp." + std::to_string(g_get_monotonic_time());
-				if (std::ofstream out{tmp}) { for (const auto& l : lns) out << l << "\n"; out.close(); fs::rename(tmp, ini, fec); if (fec) fs::remove(tmp, fec); }
-				gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>("pkill -USR2 -x fluxbox 2>/dev/null || true"), nullptr };
-				g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
-			})), sp);
-			gtk_container_set_border_width(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), 14);
-			gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), cb, FALSE, FALSE, 0);
-			gtk_widget_show_all(dlg); gtk_dialog_run(GTK_DIALOG(dlg)); gtk_widget_destroy(dlg);
+				while (std::getline(in, ln)) { if (ln.rfind("session.styleFile:", 0) == 0) { lns.push_back("session.styleFile:\t" + chosen.value); fnd = true; } else lns.push_back(ln); }
+				if (!fnd) lns.push_back("session.styleFile:\t" + chosen.value);
+				std::ostringstream out; for (const auto& l : lns) out << l << "\n";
+				atomic_write_file(ini, out.str());
+				g_spawn_command_line_async("pkill -USR2 -x fluxbox", nullptr);
+			});
 		})), nullptr);
-		gtk_grid_attach(GTK_GRID(app_grid), fb_btn, 1, wm_row++, 1, 1);
+		gtk_grid_attach(GTK_GRID(app_grid), fb_btn, 1, wm_slot_row, 1, 1);
 	}
+	struct WmBtnSet { GtkWidget *ob, *ic, *fb; };
+	auto* wbs = new WmBtnSet{ob_btn, ic_btn, fb_btn};
+	g_object_set_data_full(G_OBJECT(app_grid), "wm_btns", wbs, [](gpointer d) { delete static_cast<WmBtnSet*>(d); });
+	auto sync_wm_btns = +[](gpointer d) {
+		auto* b = static_cast<WmBtnSet*>(d);
+		auto pr = scan_running_proc_comms();
+		std::string sel = wm_switcher_service::selected_wm_ref();
+		bool show_ob = (sel == "openbox") || (sel == "auto" && pr.count("openbox"));
+		bool show_ic = (sel == "icewm")   || (sel == "auto" && pr.count("icewm"));
+		bool show_fb = (sel == "fluxbox") || (sel == "auto" && pr.count("fluxbox"));
+		if (b->ob) { gtk_widget_set_no_show_all(b->ob, !show_ob); gtk_widget_set_visible(b->ob, show_ob); }
+		if (b->ic) { gtk_widget_set_no_show_all(b->ic, !show_ic); gtk_widget_set_visible(b->ic, show_ic); }
+		if (b->fb) { gtk_widget_set_no_show_all(b->fb, !show_fb); gtk_widget_set_visible(b->fb, show_fb); }
+	};
+	g_signal_connect_swapped(notebook, "switch-page", G_CALLBACK(sync_wm_btns), wbs);
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), app_grid, gtk_label_new("Appearance"));
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), gen_vbox, gtk_label_new("General Settings"));
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), disp_grid, gtk_label_new("Display"));
@@ -1350,5 +1389,6 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	}), wclean, [](gpointer d, GClosure*) { delete static_cast<WinCleanupCtx*>(d); }, static_cast<GConnectFlags>(0));
 
 	gtk_widget_show_all(win);
+	sync_wm_btns(wbs);
 	gtk_window_present(GTK_WINDOW(win));
 }

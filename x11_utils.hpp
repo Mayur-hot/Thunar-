@@ -31,18 +31,61 @@ inline void x11_toggle_show_desktop() {
 	gdk_x11_display_error_trap_push(gd);
 	Display* dpy = gdk_x11_display_get_xdisplay(gd);
 	Window root = DefaultRootWindow(dpy);
+	Atom a_sup = XInternAtom(dpy, "_NET_SUPPORTED", False);
 	Atom a_show = XInternAtom(dpy, "_NET_SHOWING_DESKTOP", False);
 	Atom actual; int fmt; unsigned long n, after; unsigned char* data = nullptr;
-	long cur = 0;
-	if (XGetWindowProperty(dpy, root, a_show, 0, 1, False, XA_CARDINAL, &actual, &fmt, &n, &after, &data) == Success && data) {
-		if (n > 0) cur = *reinterpret_cast<long*>(data);
-		XFree(data);
+	bool ewmh_show_ok = false;
+	if (XGetWindowProperty(dpy, root, a_sup, 0, 256, False, XA_ATOM, &actual, &fmt, &n, &after, &data) == Success && data) {
+		Atom* ats = reinterpret_cast<Atom*>(data);
+		for (unsigned long i = 0; i < n; ++i) if (ats[i] == a_show) { ewmh_show_ok = true; break; }
+		XFree(data); data = nullptr;
 	}
-	XEvent ev{};
-	ev.xclient.type = ClientMessage; ev.xclient.window = root;
-	ev.xclient.message_type = a_show; ev.xclient.format = 32;
-	ev.xclient.data.l[0] = cur ? 0 : 1; ev.xclient.data.l[1] = CurrentTime;
-	XSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+	if (ewmh_show_ok) {
+		long cur = 0;
+		if (XGetWindowProperty(dpy, root, a_show, 0, 1, False, XA_CARDINAL, &actual, &fmt, &n, &after, &data) == Success && data) {
+			if (n > 0) cur = *reinterpret_cast<long*>(data);
+			XFree(data);
+		}
+		XEvent ev{}; ev.xclient.type = ClientMessage; ev.xclient.window = root;
+		ev.xclient.message_type = a_show; ev.xclient.format = 32;
+		ev.xclient.data.l[0] = cur ? 0 : 1; ev.xclient.data.l[1] = CurrentTime;
+		XSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+	} else {
+		static std::vector<Window> hidden_wins;
+		Atom a_list = XInternAtom(dpy, "_NET_CLIENT_LIST", False);
+		Atom a_type = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
+		Atom a_desk = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DESKTOP", False);
+		Atom a_dock = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DOCK", False);
+		Atom a_st = XInternAtom(dpy, "_NET_WM_STATE", False);
+		Atom a_hid = XInternAtom(dpy, "_NET_WM_STATE_HIDDEN", False);
+		Atom a_skip = XInternAtom(dpy, "_NET_WM_STATE_SKIP_TASKBAR", False);
+		if (XGetWindowProperty(dpy, root, a_list, 0, 256, False, XA_WINDOW, &actual, &fmt, &n, &after, &data) == Success && data) {
+			Window* wins = reinterpret_cast<Window*>(data);
+			std::vector<Window> to_min;
+			for (unsigned long i = 0; i < n; ++i) {
+				unsigned char* td = nullptr; unsigned long tn = 0; bool skip = false;
+				if (XGetWindowProperty(dpy, wins[i], a_type, 0, 8, False, XA_ATOM, &actual, &fmt, &tn, &after, &td) == Success && td) {
+					Atom* ts = reinterpret_cast<Atom*>(td);
+					for (unsigned long k = 0; k < tn; ++k) if (ts[k] == a_desk || ts[k] == a_dock) skip = true;
+					XFree(td);
+				}
+				if (!skip && XGetWindowProperty(dpy, wins[i], a_st, 0, 16, False, XA_ATOM, &actual, &fmt, &tn, &after, &td) == Success && td) {
+					Atom* ss = reinterpret_cast<Atom*>(td);
+					for (unsigned long k = 0; k < tn; ++k) if (ss[k] == a_hid || ss[k] == a_skip) skip = true;
+					XFree(td);
+				}
+				if (!skip) to_min.push_back(wins[i]);
+			}
+			XFree(data);
+			if (!to_min.empty()) {
+				hidden_wins = to_min;
+				for (Window w : to_min) XIconifyWindow(dpy, w, DefaultScreen(dpy));
+			} else {
+				for (Window w : hidden_wins) XMapRaised(dpy, w);
+				hidden_wins.clear();
+			}
+		}
+	}
 	XFlush(dpy);
 	gdk_x11_display_error_trap_pop_ignored(gd);
 }

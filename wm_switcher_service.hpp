@@ -112,8 +112,10 @@ inline void prepare_fluxbox_config() {
 	atomic_write_file(init, out.str());
 
 	fs::path keys = dir / "keys";
-	if (!fs::is_regular_file(keys, ec) && fs::is_regular_file("/etc/X11/fluxbox/keys", ec)) {
-		fs::copy_file("/etc/X11/fluxbox/keys", keys, ec);
+	if (!fs::is_regular_file(keys, ec)) {
+		for (const char* sys_k : {"/usr/share/fluxbox/keys", "/etc/X11/fluxbox/keys"}) {
+			if (fs::is_regular_file(sys_k, ec)) { fs::copy_file(sys_k, keys, ec); break; }
+		}
 	}
 	if (fs::is_regular_file(keys, ec)) {
 		backup_if_needed(keys);
