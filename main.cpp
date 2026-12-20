@@ -1215,10 +1215,11 @@ static void decode_visible_thumbnails(AppState* app, TabContext* tab, int max_de
 	}
 	if (jobs.empty()) return;
 
-	static std::atomic<bool> thumb_busy{false};
-	static std::atomic<bool> thumb_dirty{false};
-	if (thumb_busy.exchange(true)) { thumb_dirty.store(true); return; }
-	thumb_dirty.store(false);
+	static std::unordered_map<AppState*, std::pair<bool, bool>> thumb_state;
+	auto& st_pair = thumb_state[app];
+	if (st_pair.first) { st_pair.second = true; return; }
+	st_pair.first = true;
+	st_pair.second = false;
 	uint64_t gen = ++app->thumb_gen;
 	GtkListStore* store_ref = GTK_LIST_STORE(g_object_ref(tab->store));
 	int ico_sz = app->config.icon_size;
@@ -1237,11 +1238,16 @@ static void decode_visible_thumbnails(AppState* app, TabContext* tab, int max_de
 				std::error_code ec;
 				auto fsz = fs::file_size(j.fp, ec);
 				if (!ec && fsz > 0 && fsz <= (16ULL << 20)) {
-					GdkPixbuf* cached = gdk_pixbuf_new_from_file_at_scale(j.fp.c_str(), 128, 128, TRUE, nullptr);
+					int cache_dim = (ico_sz > 128) ? 256 : 128;
+					GdkPixbuf* cached = gdk_pixbuf_new_from_file_at_scale(j.fp.c_str(), cache_dim, cache_dim, TRUE, nullptr);
 					if (cached) {
 						if (!j.png_path.empty()) {
 							fs::create_directories(fs::path(j.png_path).parent_path(), ec);
-							gdk_pixbuf_save(cached, j.png_path.c_str(), "png", nullptr, nullptr);
+							std::string tmp_png = j.png_path + ".tmp." + std::to_string(getpid()) + "." + std::to_string(g_get_monotonic_time());
+							if (gdk_pixbuf_save(cached, tmp_png.c_str(), "png", nullptr, nullptr)) {
+								fs::rename(tmp_png, j.png_path, ec);
+								if (ec) fs::remove(tmp_png, ec);
+							}
 						}
 						pix = gdk_pixbuf_scale_simple(cached, std::min(ico_sz, gdk_pixbuf_get_width(cached)),
 						                              std::min(ico_sz, gdk_pixbuf_get_height(cached)), GDK_INTERP_BILINEAR);
@@ -1256,7 +1262,8 @@ static void decode_visible_thumbnails(AppState* app, TabContext* tab, int max_de
 		}
 		g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
 			std::unique_ptr<ApplyBatch> h(static_cast<ApplyBatch*>(d));
-			if (h->win) {
+			bool alive = (h->win != nullptr);
+			if (alive) {
 				g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win));
 				if (h->app && h->app->window == h->win && h->app->thumb_gen == h->gen) {
 				GtkTreeModel* m = GTK_TREE_MODEL(h->store);
@@ -1281,8 +1288,11 @@ static void decode_visible_thumbnails(AppState* app, TabContext* tab, int max_de
 			}
 			for (auto& it : h->done) { if (it.lg) g_object_unref(it.lg); if (it.sm) g_object_unref(it.sm); }
 			g_object_unref(h->store);
-			thumb_busy.store(false);
-			if (thumb_dirty.exchange(false) && h->app && h->app->window) {
+			if (!alive) { thumb_state.erase(h->app); return G_SOURCE_REMOVE; }
+			auto& sp = thumb_state[h->app];
+			sp.first = false;
+			if (sp.second && h->app && h->app->window) {
+				sp.second = false;
 				if (TabContext* t = get_active_tab(h->app)) decode_visible_thumbnails(h->app, t, 32);
 			}
 			return G_SOURCE_REMOVE;

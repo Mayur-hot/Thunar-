@@ -396,7 +396,10 @@ inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std:
 	                 + "gsettings set org.gnome.desktop.interface color-scheme " + cscheme + " 2>/dev/null; "
 	                 + "gsettings set org.gnome.desktop.interface cursor-theme " + qc + " 2>/dev/null; "
 	                 + "printf 'Xcursor.theme: %s\\n' " + qc + " | xrdb -merge 2>/dev/null; "
+	                 + "if [ -f \"$HOME/.Xresources\" ]; then sed -i '/^Xcursor\\.theme:/d' \"$HOME/.Xresources\"; fi; "
+	                 + "printf 'Xcursor.theme: %s\\n' " + qc + " >> \"$HOME/.Xresources\"; "
 	                 + "XCURSOR_THEME=" + std::string(qc) + " xsetroot -cursor_name left_ptr 2>/dev/null; "
+	                 + "if pgrep -x icewm >/dev/null 2>&1; then XCURSOR_THEME=" + std::string(qc) + " icewm --restart >/dev/null 2>&1 & fi; "
 	                 + "pgrep -x openbox >/dev/null 2>&1 && openbox --reconfigure 2>/dev/null || true";
 	g_free(qg); g_free(qi); g_free(qc);
 	gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(xcmd.c_str()), nullptr };
@@ -408,6 +411,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	load_desktop_prefs(app);
 
 	static GtkWidget* active_win = nullptr;
+	static double saved_bg_scroll = 0.0;
+	static double saved_svc_scroll = 0.0;
 	if (active_win && GTK_IS_WINDOW(active_win)) {
 		gtk_window_present(GTK_WINDOW(active_win));
 		return;
@@ -540,7 +545,11 @@ inline void show_desktop_properties_dialog(AppState* app) {
 					thumb = gdk_pixbuf_new_from_file_at_scale(job.second.c_str(), 112, 68, TRUE, nullptr);
 					if (thumb && !tp.empty()) {
 						fs::create_directories(fs::path(tp).parent_path(), tec);
-						gdk_pixbuf_save(thumb, tp.c_str(), "png", nullptr, nullptr);
+						std::string tmp_tp = tp + ".tmp." + std::to_string(getpid()) + "." + std::to_string(g_get_monotonic_time());
+						if (gdk_pixbuf_save(thumb, tmp_tp.c_str(), "png", nullptr, nullptr)) {
+							fs::rename(tmp_tp, tp, tec);
+							if (tec) fs::remove(tmp_tp, tec);
+						}
 					}
 				}
 				struct DecWp { std::shared_ptr<BgLoaderCtx> ctx; int row; std::string fpath; GdkPixbuf* pb; };
@@ -614,6 +623,11 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		auto& c = w->ctx;
 		if (!c->alive.load() || c->listed_count >= 1000) {
 			c->idle_id = 0;
+			if (c->alive.load() && c->iv && saved_bg_scroll > 0.0) {
+				if (GtkWidget* sc = gtk_widget_get_parent(GTK_WIDGET(c->iv)); GTK_IS_SCROLLED_WINDOW(sc))
+					if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sc)))
+						gtk_adjustment_set_value(va, saved_bg_scroll);
+			}
 			w->sched(c);
 			return G_SOURCE_REMOVE;
 		}
@@ -625,6 +639,11 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			if (!c->scanning_dir) {
 				if (c->dir_idx >= c->scan_dirs.size()) {
 					c->idle_id = 0;
+					if (c->alive.load() && c->iv && saved_bg_scroll > 0.0) {
+						if (GtkWidget* sc = gtk_widget_get_parent(GTK_WIDGET(c->iv)); GTK_IS_SCROLLED_WINDOW(sc))
+							if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sc)))
+								gtk_adjustment_set_value(va, saved_bg_scroll);
+					}
 					w->sched(c);
 					return G_SOURCE_REMOVE;
 				}
@@ -660,7 +679,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			if (fpath == c->current_wp) {
 				GtkTreePath* tp = gtk_tree_model_get_path(GTK_TREE_MODEL(c->store), &iter);
 				gtk_icon_view_select_path(c->iv, tp);
-				gtk_icon_view_scroll_to_path(c->iv, tp, FALSE, 0.0f, 0.0f);
+				if (saved_bg_scroll <= 0.0) gtk_icon_view_scroll_to_path(c->iv, tp, FALSE, 0.0f, 0.0f);
 				gtk_tree_path_free(tp);
 			}
 		}
@@ -696,8 +715,9 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	auto* swrap = new ScrollWrap{bg_ctx, schedule_wp_decode};
 	g_object_set_data_full(G_OBJECT(bg_scroll), "wp_scroll_wrap", swrap, [](gpointer d) { delete static_cast<ScrollWrap*>(d); });
 	if (GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(bg_scroll))) {
-		g_signal_connect(vadj, "value-changed", G_CALLBACK(+[](GtkAdjustment*, gpointer d) {
+		g_signal_connect(vadj, "value-changed", G_CALLBACK(+[](GtkAdjustment* adj, gpointer d) {
 			auto* w = static_cast<ScrollWrap*>(d);
+			if (!w->ctx->idle_id) saved_bg_scroll = gtk_adjustment_get_value(adj);
 			w->sched(w->ctx);
 		}), swrap);
 	}
@@ -1208,13 +1228,22 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	}), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), snap_key_chk, FALSE, FALSE, 0);
 
-	GtkWidget* rst_ob_btn = gtk_button_new_with_label("Restore Default Openbox Config (/etc/xdg/openbox/rc.xml)");
+	auto wm_restore_label = []() -> const char* {
+		std::string wm = wm_switcher_service::active_wm_name();
+		if (wm == "icewm") return "Restore Default IceWM Config (~/.icewm)";
+		if (wm == "fluxbox") return "Restore Default Fluxbox Config (~/.fluxbox)";
+		return "Restore Default Openbox Config (/etc/xdg/openbox/rc.xml)";
+	};
+	GtkWidget* rst_ob_btn = gtk_button_new_with_label(wm_restore_label());
 	gtk_widget_set_halign(rst_ob_btn, GTK_ALIGN_START);
 	gtk_widget_set_margin_start(rst_ob_btn, 22);
 	auto* rst_pair = new std::pair<AppState*, GtkWidget*>(app, snap_chk);
 	g_signal_connect_data(rst_ob_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto* pr = static_cast<std::pair<AppState*, GtkWidget*>*>(d);
-		if (window_snap_service::restore_default_openbox_rc()) {
+		std::string wm = wm_switcher_service::active_wm_name();
+		if (wm == "icewm" || wm == "fluxbox") {
+			wm_switcher_service::restore_default_wm_config(wm);
+		} else if (window_snap_service::restore_default_openbox_rc()) {
 			if (GTK_IS_TOGGLE_BUTTON(pr->second))
 				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(pr->second), FALSE);
 		}
@@ -1334,17 +1363,29 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	int sel_wm = 0;
 	for (size_t i = 0; i < wm_ids.size(); ++i) if (app->service_window_manager == wm_ids[i]) { sel_wm = static_cast<int>(i); break; }
 	gtk_combo_box_set_active(GTK_COMBO_BOX(wm_cb), sel_wm);
-	auto* wm_ctx = new std::pair<AppState*, std::vector<std::string>>(app, std::move(wm_ids));
+	struct WmSwitchCtx { AppState* app; std::vector<std::string> ids; GtkWidget* rst_btn; };
+	auto* wm_ctx = new WmSwitchCtx{app, std::move(wm_ids), rst_ob_btn};
 	g_signal_connect_data(wm_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
-		auto* p = static_cast<std::pair<AppState*, std::vector<std::string>>*>(d);
+		auto* p = static_cast<WmSwitchCtx*>(d);
 		int idx = gtk_combo_box_get_active(cb);
-		if (idx >= 0 && idx < static_cast<int>(p->second.size())) {
-			p->first->service_window_manager = p->second[idx];
-			if (p->first->service_window_manager == "auto") wm_switcher_service::restore_all_wm_backups();
-			else wm_switcher_service::switch_to_wm(p->first->service_window_manager, true);
-			persist_desktop_prefs_and_refresh(p->first);
+		if (idx >= 0 && idx < static_cast<int>(p->ids.size())) {
+			p->app->service_window_manager = p->ids[idx];
+			if (p->app->service_window_manager == "auto") {
+				wm_switcher_service::selected_wm_ref() = "auto";
+				wm_switcher_service::restore_all_wm_backups();
+			} else {
+				wm_switcher_service::switch_to_wm(p->app->service_window_manager, true);
+			}
+			if (GTK_IS_BUTTON(p->rst_btn)) {
+				std::string wm = wm_switcher_service::active_wm_name();
+				gtk_button_set_label(GTK_BUTTON(p->rst_btn),
+					wm == "icewm" ? "Restore Default IceWM Config (~/.icewm)"
+					: (wm == "fluxbox" ? "Restore Default Fluxbox Config (~/.fluxbox)"
+					                   : "Restore Default Openbox Config (/etc/xdg/openbox/rc.xml)"));
+			}
+			persist_desktop_prefs_and_refresh(p->app);
 		}
-	})), wm_ctx, [](gpointer d, GClosure*) { delete static_cast<std::pair<AppState*, std::vector<std::string>>*>(d); }, static_cast<GConnectFlags>(0));
+	})), wm_ctx, [](gpointer d, GClosure*) { delete static_cast<WmSwitchCtx*>(d); }, static_cast<GConnectFlags>(0));
 	gtk_box_pack_start(GTK_BOX(wms_row), wm_lbl, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(wms_row), wm_cb, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), wms_row, FALSE, FALSE, 0);
@@ -1360,6 +1401,18 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(svc_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(svc_scroll), FALSE);
 	gtk_container_add(GTK_CONTAINER(svc_scroll), svc_vbox);
+	if (GtkAdjustment* sva = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(svc_scroll))) {
+		g_signal_connect(sva, "value-changed", G_CALLBACK(+[](GtkAdjustment* adj, gpointer d) {
+			*static_cast<double*>(d) = gtk_adjustment_get_value(adj);
+		}), &saved_svc_scroll);
+	}
+	g_signal_connect(svc_scroll, "map", G_CALLBACK(+[](GtkWidget* sw, gpointer d) {
+		double target = *static_cast<double*>(d);
+		if (target > 0.0) {
+			if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw)))
+				gtk_adjustment_set_value(va, target);
+		}
+	}), &saved_svc_scroll);
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), svc_scroll, gtk_label_new("Services"));
 
 	// Bottom Close button

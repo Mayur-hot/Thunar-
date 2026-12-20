@@ -30,6 +30,7 @@ struct DesktopPanelConfig {
 	bool touchpad_enabled = true;
 	bool auto_sleep_enabled = true;
 	int auto_sleep_mins = 15;
+	std::string power_mode = "balanced";
 	std::string start_style = "icon"; // "icon_text", "icon", "text"
 	std::vector<std::string> quick_apps;
 	std::vector<std::string> favorite_apps;

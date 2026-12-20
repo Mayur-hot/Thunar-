@@ -61,25 +61,40 @@ include(GNUInstallDirs)
 target_compile_definitions(${TARGET_NAME} PRIVATE THUNARCPP_UNITY_SHIM_DIR="${CMAKE_INSTALL_FULL_LIBDIR}/thunarcpp-unity")
 install(TARGETS unity_shim LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/thunarcpp-unity)
 install(TARGETS ${TARGET_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(CODE "execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink ${TARGET_NAME} \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/thunar-cpp)")
+install(CODE "file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\")
+execute_process(COMMAND \${CMAKE_COMMAND} -E create_symlink ${TARGET_NAME} \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/thunar-cpp\")")
 
 configure_file(thunar-cpp.desktop.in ${CMAKE_CURRENT_BINARY_DIR}/thunar-cpp.desktop @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/thunar-cpp.desktop DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/applications)
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-xsession" "#!/bin/sh
 cleanup_wm_backups() {
+    trap - EXIT INT TERM HUP
+    pkill -TERM -x 'thunarcpp|thunar-cpp' >/dev/null 2>&1 || true
+    pkill -TERM -x 'openbox|icewm|fluxbox' >/dev/null 2>&1 || true
     for f in \"$HOME/.icewm/preferences\" \"$HOME/.icewm/keys\" \"$HOME/.fluxbox/init\" \"$HOME/.fluxbox/keys\"; do
         [ -f \"$f.thunarcpp\" ] && mv -f \"$f.thunarcpp\" \"$f\"
     done
+    exit 0
 }
 trap cleanup_wm_backups EXIT INT TERM HUP
-[ -x /usr/lib/x86_64-linux-gnu/openbox-autostart ] && /usr/lib/x86_64-linux-gnu/openbox-autostart OPENBOX &
-[ -x /usr/libexec/openbox-autostart ] && /usr/libexec/openbox-autostart OPENBOX &
+start_default_wm() {
+    if command -v openbox >/dev/null 2>&1; then
+        for ob_as in /usr/lib/x86_64-linux-gnu/openbox-autostart /usr/libexec/openbox-autostart /usr/lib/openbox/openbox-autostart; do
+            [ -x "$ob_as" ] && "$ob_as" OPENBOX &
+        done
+        openbox &
+    elif command -v icewm >/dev/null 2>&1; then
+        icewm &
+    elif command -v fluxbox >/dev/null 2>&1; then
+        fluxbox &
+    fi
+}
 (command -v thunar-cpp >/dev/null 2>&1 && thunarcpp -d) &
-openbox &
+start_default_wm
 while true; do
     sleep 2
-    pgrep -x 'openbox|icewm|fluxbox' >/dev/null || openbox &
+    pgrep -x 'openbox|icewm|fluxbox' >/dev/null || start_default_wm
 done
 ")
 install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-xsession" DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -91,6 +106,13 @@ Exec=thunarcpp-xsession
 Type=Application
 ")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-session.desktop" DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/xsessions)
+
+
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/90-thunarcpp-power.rules" "ACTION==\"add|change\", SUBSYSTEM==\"cpu\", ATTR{cpufreq/scaling_governor}==\"*\", TAG+=\"uaccess\", MODE=\"0664\"
+ACTION==\"add|change\", SUBSYSTEM==\"cpu\", ATTR{cpufreq/energy_performance_preference}==\"*\", TAG+=\"uaccess\", MODE=\"0664\"
+ACTION==\"add|change\", SUBSYSTEM==\"acpi\", KERNEL==\"platform_profile\", TAG+=\"uaccess\", MODE=\"0664\"
+")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/90-thunarcpp-power.rules" DESTINATION lib/udev/rules.d)
 
 set(CPACK_GENERATOR "DEB")
 set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
@@ -136,6 +158,6 @@ set(CPACK_RPM_PACKAGE_LICENSE "GPL-2.0-or-later")
 set(CPACK_RPM_PACKAGE_GROUP "System Environment/Shells")
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
-    "/usr" "/usr/bin" "/usr/lib" "/usr/lib64" "/usr/share" "/usr/share/applications"
+    "/usr" "/usr/bin" "/usr/lib" "/usr/lib64" "/usr/lib/udev" "/usr/lib/udev/rules.d" "/usr/share" "/usr/share/applications" "/usr/share/xsessions"
 )
 include(CPack)

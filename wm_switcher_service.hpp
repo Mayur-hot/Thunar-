@@ -135,6 +135,52 @@ inline void prepare_fluxbox_config() {
 	}
 }
 
+inline std::string active_wm_name() {
+	std::string sel = selected_wm_ref();
+	if (sel == "openbox" || sel == "icewm" || sel == "fluxbox") return sel;
+	std::string det = detect_running_wm();
+	return det.empty() ? "openbox" : det;
+}
+
+inline bool restore_default_wm_config(const std::string& wm_in) {
+	std::string wm = wm_in.empty() ? active_wm_name() : wm_in;
+	const char* hm = std::getenv("HOME");
+	if (!hm) return false;
+	fs::path h(hm);
+	std::error_code ec;
+	if (wm == "icewm") {
+		fs::path dir = h / ".icewm";
+		for (const char* fn : {"preferences", "keys", "theme"}) {
+			fs::remove(dir / (std::string(fn) + ".thunarcpp"), ec);
+			fs::remove(dir / fn, ec);
+		}
+		if (fs::is_regular_file("/etc/X11/icewm/preferences", ec))
+			fs::copy_file("/etc/X11/icewm/preferences", dir / "preferences", fs::copy_options::overwrite_existing, ec);
+		if (fs::is_regular_file("/etc/X11/icewm/keys", ec))
+			fs::copy_file("/etc/X11/icewm/keys", dir / "keys", fs::copy_options::overwrite_existing, ec);
+		if (selected_wm_ref() == "icewm" || detect_running_wm() == "icewm") prepare_icewm_config();
+		if (detect_running_wm() == "icewm") g_spawn_command_line_async("icewm --restart", nullptr);
+		return true;
+	}
+	if (wm == "fluxbox") {
+		fs::path dir = h / ".fluxbox";
+		for (const char* fn : {"init", "keys"}) {
+			fs::remove(dir / (std::string(fn) + ".thunarcpp"), ec);
+			fs::remove(dir / fn, ec);
+		}
+		for (const char* si : {"/etc/X11/fluxbox/init", "/usr/share/fluxbox/init"}) {
+			if (fs::is_regular_file(si, ec)) { fs::copy_file(si, dir / "init", fs::copy_options::overwrite_existing, ec); break; }
+		}
+		for (const char* sk : {"/etc/X11/fluxbox/keys", "/usr/share/fluxbox/keys"}) {
+			if (fs::is_regular_file(sk, ec)) { fs::copy_file(sk, dir / "keys", fs::copy_options::overwrite_existing, ec); break; }
+		}
+		if (selected_wm_ref() == "fluxbox" || detect_running_wm() == "fluxbox") prepare_fluxbox_config();
+		if (detect_running_wm() == "fluxbox") g_spawn_command_line_async("pkill -USR2 -x fluxbox", nullptr);
+		return true;
+	}
+	return false;
+}
+
 inline void restore_all_wm_backups() {
 	const char* hm = std::getenv("HOME");
 	if (!hm) return;
@@ -167,20 +213,36 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 		}
 	}
 
+	std::string cur_thm;
+	if (std::ifstream din{ThunarConfig::get_ini_path().parent_path() / "desktop.ini"}) {
+		std::string ln;
+		while (std::getline(din, ln)) {
+			while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+			if (ln.rfind("cursor_theme=", 0) == 0) cur_thm = ln.substr(13);
+		}
+	}
+	if (cur_thm == "Default") cur_thm = "Adwaita";
+	std::string cur_env;
+	if (!cur_thm.empty()) {
+		gchar* qc = g_shell_quote(cur_thm.c_str());
+		cur_env = std::string("export XCURSOR_THEME=") + qc + "; xsetroot -cursor_name left_ptr 2>/dev/null; ";
+		g_free(qc);
+	}
+
 	std::string cmd;
 	if (target == "icewm" && has_program_in_path("icewm")) {
 		prepare_icewm_config();
 		if (!force_launch && detect_running_wm() == "icewm") {
-			cmd = "icewm --restart";
+			cmd = cur_env + "icewm --restart";
 		} else {
-			cmd = "pkill -x fluxbox >/dev/null 2>&1 || true; nohup icewm --replace >/dev/null 2>&1 &";
+			cmd = cur_env + "pkill -x fluxbox >/dev/null 2>&1 || true; nohup icewm --replace >/dev/null 2>&1 &";
 		}
 	} else if (target == "fluxbox" && has_program_in_path("fluxbox")) {
 		prepare_fluxbox_config();
 		if (!force_launch && detect_running_wm() == "fluxbox") {
-			cmd = "pkill -USR2 -x fluxbox >/dev/null 2>&1 || true";
+			cmd = cur_env + "pkill -USR2 -x fluxbox >/dev/null 2>&1 || true";
 		} else {
-			cmd = "pkill -x 'openbox|icewm' >/dev/null 2>&1 || true; sleep 0.15; nohup fluxbox >/dev/null 2>&1 &";
+			cmd = cur_env + "pkill -x 'openbox|icewm' >/dev/null 2>&1 || true; sleep 0.15; nohup fluxbox >/dev/null 2>&1 &";
 		}
 	} else if (target == "openbox" && has_program_in_path("openbox")) {
 		if (!force_launch && detect_running_wm() == "openbox") return;

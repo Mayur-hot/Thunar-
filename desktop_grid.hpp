@@ -610,8 +610,10 @@ inline void Win7DesktopGrid::reload() {
 				std::string ext = de.path.extension().string();
 				std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
 				if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".svg" || ext == ".gif" || ext == ".webp") {
-					if (std::string tp = get_freedesktop_thumb_path(fp, ico_sz > 128); !tp.empty())
-						pb = gdk_pixbuf_new_from_file_at_scale(tp.c_str(), ico_sz, ico_sz, TRUE, nullptr);
+					std::error_code tec;
+					std::string tp = get_freedesktop_thumb_path(fp, ico_sz > 128);
+					bool fresh = !tp.empty() && fs::exists(tp, tec) && (fs::last_write_time(tp, tec) >= fs::last_write_time(de.path, tec));
+					if (fresh) pb = gdk_pixbuf_new_from_file_at_scale(tp.c_str(), ico_sz, ico_sz, TRUE, nullptr);
 					if (!pb) {
 						std::error_code sz_ec;
 						auto fsz = fs::file_size(de.path, sz_ec);

@@ -97,7 +97,7 @@ jobs:
       - name: Install Build Dependencies
         run: |
           apt-get update
-          apt-get install -y cmake build-essential pkg-config libgtk-3-dev libglib2.0-dev libthunarx-3-dev file
+          apt-get install -y cmake build-essential pkg-config libgtk-3-dev libglib2.0-dev libthunarx-3-dev dpkg-dev binutils file
       - name: Configure and Build LTO .deb
         run: |
           cmake -B build-deb -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr
@@ -131,7 +131,7 @@ jobs:
       - name: Install Build Dependencies
         run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y cmake build-essential pkg-config libgtk-3-dev libglib2.0-dev libthunarx-3-dev file
+          DEBIAN_FRONTEND=noninteractive apt-get install -y cmake build-essential pkg-config libgtk-3-dev libglib2.0-dev libthunarx-3-dev dpkg-dev binutils file
       - name: Configure and Build LTO .deb
         run: |
           cmake -B build-deb -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr
@@ -168,24 +168,22 @@ jobs:
         run: |
           VER=$(grep -oP 'project\(thunarcpp VERSION \K[0-9.]+' CMakeLists.txt)
           mkdir -p pkgbuild
-          cat << 'PKGEOF' > pkgbuild/PKGBUILD
-          pkgname=thunarcpp
-          pkgver=__VER__
-          pkgrel=1
-          pkgdesc="Fast C++17 / GTK3 File Manager & Desktop Icon Manager"
-          arch=('x86_64')
-          license=('GPL-2.0-or-later')
-          depends=('gtk3' 'glib2' 'zlib' 'thunar')
-          optdepends=('openbox: X11 window manager' 'icewm: X11 window manager' 'fluxbox: X11 window manager' 'gvfs: trash and volume support')
-          build() {
-            cmake -S "$GITHUB_WORKSPACE" -B "$srcdir/build" -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr
-            cmake --build "$srcdir/build" -j
-          }
-          package() {
-            DESTDIR="$pkgdir" cmake --install "$srcdir/build"
-          }
-          PKGEOF
-          sed -i "s/__VER__/$VER/" pkgbuild/PKGBUILD
+          printf '%s\n' \
+            'pkgname=thunarcpp' \
+            "pkgver=$VER" \
+            'pkgrel=1' \
+            'pkgdesc="Fast C++17 / GTK3 File Manager & Desktop Icon Manager"' \
+            "arch=('x86_64')" \
+            "license=('GPL-2.0-or-later')" \
+            "depends=('gtk3' 'glib2' 'zlib' 'thunar')" \
+            "optdepends=('openbox: X11 window manager' 'icewm: X11 window manager' 'fluxbox: X11 window manager' 'gvfs: trash and volume support')" \
+            'build() {' \
+            '  cmake -S "$GITHUB_WORKSPACE" -B "$srcdir/build" -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr' \
+            '  cmake --build "$srcdir/build" -j' \
+            '}' \
+            'package() {' \
+            '  DESTDIR="$pkgdir" cmake --install "$srcdir/build"' \
+            '}' > pkgbuild/PKGBUILD
           useradd -m builder && chown -R builder:builder pkgbuild
           su builder -c "cd pkgbuild && makepkg -f"
       - name: Verify Arch Package Install & CLI Smoke Test

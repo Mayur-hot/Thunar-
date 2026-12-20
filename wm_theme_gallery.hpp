@@ -172,7 +172,10 @@ inline void show_wm_theme_gallery_dialog(GtkWindow* parent, const char* title,
                                          std::vector<WmThemeEntry> entries,
                                          const std::string& active_value,
                                          std::function<void(const WmThemeEntry&)> on_select) {
-	GtkWidget* dlg = gtk_dialog_new_with_buttons(title, parent, GTK_DIALOG_MODAL, "_Close", GTK_RESPONSE_CLOSE, nullptr);
+	static GtkWidget* active_gal = nullptr;
+	if (active_gal && GTK_IS_WINDOW(active_gal)) { gtk_window_present(GTK_WINDOW(active_gal)); return; }
+	GtkWidget* dlg = gtk_dialog_new_with_buttons(title, parent, GTK_DIALOG_DESTROY_WITH_PARENT, "_Close", GTK_RESPONSE_CLOSE, nullptr);
+	active_gal = dlg;
 	gtk_window_set_default_size(GTK_WINDOW(dlg), 700, 480);
 	gtk_window_set_position(GTK_WINDOW(dlg), GTK_WIN_POS_CENTER);
 	GtkWidget* vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -226,7 +229,16 @@ inline void show_wm_theme_gallery_dialog(GtkWindow* parent, const char* title,
 	gtk_box_pack_start(GTK_BOX(vb), search, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vb), sc, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), vb, TRUE, TRUE, 0);
-	gtk_widget_show_all(dlg); gtk_dialog_run(GTK_DIALOG(dlg)); gtk_widget_destroy(dlg);
-	for (GdkPixbuf* pb : ctx->thumbs) if (pb) g_object_unref(pb);
-	delete ctx;
+	g_signal_connect(dlg, "response", G_CALLBACK(+[](GtkDialog* d, gint, gpointer) {
+		gtk_widget_destroy(GTK_WIDGET(d));
+	}), nullptr);
+	g_signal_connect_data(dlg, "destroy", G_CALLBACK(+[](GtkWidget* w, gpointer) {
+		if (active_gal == w) active_gal = nullptr;
+	}), ctx, [](gpointer d, GClosure*) {
+		auto* c = static_cast<GalCtx*>(d);
+		for (GdkPixbuf* pb : c->thumbs) if (pb) g_object_unref(pb);
+		delete c;
+	}, static_cast<GConnectFlags>(0));
+	gtk_widget_show_all(dlg);
+	gtk_window_present(GTK_WINDOW(dlg));
 }

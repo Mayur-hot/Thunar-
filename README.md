@@ -5,8 +5,9 @@ A fast, lightweight C++17 / GTK3 file manager and complete X11 desktop shell (`t
 ---
 
 ### ✨ What's New in `v1.0.30`
-* **Live Multi-WM Switcher & Login Session (`wm_switcher_service.hpp`, `thunarcpp-session.desktop`):** Switch live between **Openbox**, **IceWM**, and **Fluxbox** without logging out from **Desktop Properties -> Services**, with automatic `.thunarcpp` config backups, panel/keybind conflict suppression, and full restoration on logout.
-* **Built-In Window Theme Choosers (`desktop_props.hpp`):** Native **Openbox Window Borders...**, **IceWM Window Theme...**, and **Fluxbox Window Style...** pickers directly in **Appearance** (eliminating any `obconf` dependency).
+* **Live Multi-WM Switcher & Login Session (`wm_switcher_service.hpp`, `thunarcpp-session.desktop`):** Switch live between **Openbox**, **IceWM**, and **Fluxbox** without logging out from **Desktop Properties -> Services**, with automatic `.thunarcpp` config backups, `XCURSOR_THEME` sync, synced **Restore Default** config reset for the active WM, panel/keybind conflict suppression, and clean logout teardown.
+* **Built-In Window Theme Choosers (`desktop_props.hpp`, `wm_theme_gallery.hpp`):** Modeless native **Openbox Window Borders...**, **IceWM Window Theme...**, and **Fluxbox Window Style...** pickers directly in **Appearance** (eliminating any `obconf` dependency) without blocking desktop interaction.
+* **Cross-Distro Power Modes & Unified Clock Settings (`desktop_panel.cpp`, `session_dialogs.hpp`):** Added **Power Saver**, **Balanced (Normal)**, and **Game Mode (Performance)** selector in the Power/Battery menu (via D-Bus `PowerProfiles` + kernel sysfs/udev), synchronized 12H/24H clock format across the Panel, Date & Time Settings, and Lock Screen, and added RAM-only scroll persistence + atomic thumbnail caching.
 * **Expanded Multi-Distro CI:** Added automated **Ubuntu 26.04** (`.deb`) and **Arch Linux** (`.pkg.tar.zst`) release builds alongside Ubuntu 22.04/24.04, Debian 12, and openSUSE Tumbleweed.
 
 ### ✨ Previously in `v1.0.30`

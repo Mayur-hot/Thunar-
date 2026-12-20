@@ -69,8 +69,8 @@ static bool sudo_verify_and_launch(const std::string& pass, const std::string& t
 			std::string full = std::string("export DISPLAY=") + qd + " XAUTHORITY=" + qx +
 			                   " USER=root LOGNAME=root HOME=/root; xhost +SI:localuser:root >/dev/null 2>&1 || true; exec " + target_cmd;
 			g_free(qd); g_free(qx);
-			if (pass.empty()) execl("/usr/bin/sudo", "sudo", "-n", "-u", "root", "-E", "/bin/sh", "-c", full.c_str(), nullptr);
-			else execl("/usr/bin/sudo", "sudo", "-u", "root", "-E", "-S", "-p", "", "/bin/sh", "-c", full.c_str(), nullptr);
+			if (pass.empty()) execlp("sudo", "sudo", "-n", "-u", "root", "-E", "/bin/sh", "-c", full.c_str(), nullptr);
+			else execlp("sudo", "sudo", "-u", "root", "-E", "-S", "-p", "", "/bin/sh", "-c", full.c_str(), nullptr);
 			_exit(127);
 		}
 		close(pfd[0]);
@@ -238,6 +238,7 @@ void DesktopPanelConfig::load() {
 		else if (line.rfind("touchpad_enabled=", 0) == 0) touchpad_enabled = (line.substr(17) != "0");
 		else if (line.rfind("auto_sleep_enabled=", 0) == 0) auto_sleep_enabled = (line.substr(19) == "1");
 		else if (line.rfind("auto_sleep_mins=", 0) == 0) auto_sleep_mins = std::clamp(std::atoi(line.substr(16).c_str()), 5, 60);
+		else if (line.rfind("power_mode=", 0) == 0) { std::string pm = line.substr(11); if (pm == "power-saver" || pm == "balanced" || pm == "performance") power_mode = pm; }
 		else if (line.rfind("start_style=", 0) == 0) { std::string ss = line.substr(12); if (ss == "icon_text" || ss == "icon" || ss == "text") start_style = ss; }
 		else if (line.rfind("quick_apps=", 0) == 0) { std::stringstream qs(line.substr(11)); std::string q; while (std::getline(qs, q, '|')) if (!q.empty()) { if (gchar* u = g_uri_unescape_string(q.c_str(), nullptr)) { quick_apps.emplace_back(u); g_free(u); } else quick_apps.push_back(q); } }
 		else if (line.rfind("favorite_apps=", 0) == 0) {
@@ -328,6 +329,7 @@ void DesktopPanelConfig::save() const {
 	out << "touchpad_enabled=" << (touchpad_enabled ? "1" : "0") << "\n";
 	out << "auto_sleep_enabled=" << (auto_sleep_enabled ? "1" : "0") << "\n";
 	out << "auto_sleep_mins=" << std::clamp(auto_sleep_mins, 5, 60) << "\n";
+	out << "power_mode=" << power_mode << "\n";
 	out << "start_style=" << start_style << "\n";
 	out << "quick_apps="; for (size_t i=0;i<quick_apps.size();++i){ if(i) out<<"|"; gchar* e = g_uri_escape_string(quick_apps[i].c_str(), ";/", TRUE); out << (e ? e : quick_apps[i]); g_free(e); } out << "\n";
 	out << "favorites_init=" << (favorites_init ? "1" : "0") << "\n";
@@ -1480,6 +1482,17 @@ static void show_datetime_settings_dialog(GtkWindow* parent) {
 	gtk_box_pack_start(GTK_BOX(tbox), h_sp, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(tbox), m_sp, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(tbox), s_sp, FALSE, FALSE, 0);
+	GtkWidget* fmt_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget* clk_cb = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(clk_cb), "12-Hour (AM/PM)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(clk_cb), "24-Hour");
+	gtk_combo_box_set_active(GTK_COMBO_BOX(clk_cb), (g_panel && g_panel->cfg.clock_24h) ? 1 : 0);
+	GtkWidget* dt_chk = gtk_check_button_new_with_label("Show date on panel clock");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dt_chk), g_panel ? g_panel->cfg.show_date : false);
+	gtk_box_pack_start(GTK_BOX(fmt_row), gtk_label_new("Clock Format:"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(fmt_row), clk_cb, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(fmt_row), dt_chk, FALSE, FALSE, 0);
+
 	GtkWidget* prev_lbl = gtk_label_new("");
 	gtk_widget_set_halign(prev_lbl, GTK_ALIGN_START);
 
@@ -1489,8 +1502,8 @@ static void show_datetime_settings_dialog(GtkWindow* parent) {
 	gtk_widget_set_sensitive(h_sp, !ntp_on);
 	gtk_widget_set_sensitive(m_sp, !ntp_on);
 	gtk_widget_set_sensitive(s_sp, !ntp_on);
-	struct DtW { GtkWidget *cal, *h, *m, *s, *prev, *ntp; std::atomic<bool> alive{true}; };
-	std::shared_ptr<DtW> dtw_sp(new DtW{cal, h_sp, m_sp, s_sp, prev_lbl, ntp_chk});
+	struct DtW { GtkWidget *cal, *h, *m, *s, *prev, *ntp, *cb; void (*upd)(gpointer) = nullptr; std::atomic<bool> alive{true}; };
+	std::shared_ptr<DtW> dtw_sp(new DtW{cal, h_sp, m_sp, s_sp, prev_lbl, ntp_chk, clk_cb});
 	auto* dtw = dtw_sp.get();
 	std::thread([dtw_sp]() {
 		gchar* out = nullptr;
@@ -1510,11 +1523,22 @@ static void show_datetime_settings_dialog(GtkWindow* parent) {
 		int mn = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(w->m));
 		int sc = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(w->s));
 		guint y=0, mo=0, dy=0; gtk_calendar_get_date(GTK_CALENDAR(w->cal), &y, &mo, &dy);
-		int h12 = (h24 % 12 == 0) ? 12 : (h24 % 12);
-		char buf[96]; std::snprintf(buf, sizeof(buf), "<b>12H Preview:</b> %02d:%02d:%02d %s  (%04u-%02u-%02u)", h12, mn, sc, h24 >= 12 ? "PM" : "AM", y, mo+1, dy);
+		bool is24 = (gtk_combo_box_get_active(GTK_COMBO_BOX(w->cb)) == 1);
+		char buf[96];
+		if (is24) std::snprintf(buf, sizeof(buf), "<b>Preview:</b> %02d:%02d:%02d  (%04u-%02u-%02u)", h24, mn, sc, y, mo+1, dy);
+		else { int h12 = (h24 % 12 == 0) ? 12 : (h24 % 12); std::snprintf(buf, sizeof(buf), "<b>Preview:</b> %02d:%02d:%02d %s  (%04u-%02u-%02u)", h12, mn, sc, h24 >= 12 ? "PM" : "AM", y, mo+1, dy); }
 		gtk_label_set_markup(GTK_LABEL(w->prev), buf);
 	};
+	dtw->upd = upd_prev;
 	upd_prev(dtw);
+	g_signal_connect(clk_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* w = static_cast<DtW*>(d);
+		if (g_panel) { g_panel->cfg.clock_24h = (gtk_combo_box_get_active(cb) == 1); g_panel->cfg.save(); rebuild_panel_widgets(g_panel); }
+		if (w->upd) w->upd(w);
+	})), dtw);
+	g_signal_connect(dt_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer) {
+		if (g_panel) { g_panel->cfg.show_date = gtk_toggle_button_get_active(b); g_panel->cfg.save(); rebuild_panel_widgets(g_panel); }
+	})), nullptr);
 	g_signal_connect_swapped(h_sp, "value-changed", G_CALLBACK(upd_prev), dtw);
 	g_signal_connect_swapped(m_sp, "value-changed", G_CALLBACK(upd_prev), dtw);
 	g_signal_connect_swapped(s_sp, "value-changed", G_CALLBACK(upd_prev), dtw);
@@ -1530,6 +1554,8 @@ static void show_datetime_settings_dialog(GtkWindow* parent) {
 		show_root_auth_and_run("/bin/sh -c 'timedatectl set-ntp true; systemctl restart systemd-timesyncd 2>/dev/null || chronyc makestep 2>/dev/null || ntpdate -u pool.ntp.org 2>/dev/null || true'", GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr);
 	})), nullptr);
 
+	gtk_box_pack_start(GTK_BOX(box), fmt_row, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 	gtk_box_pack_start(GTK_BOX(box), ntp_chk, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), cal, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), tbox, FALSE, FALSE, 0);
@@ -1558,7 +1584,8 @@ static void show_datetime_settings_dialog(GtkWindow* parent) {
 static void show_desktop_lock_screen() {
 	close_active_panel_popup();
 	GdkPixbuf* wp = (g_panel && g_panel->app) ? g_panel->app->desktop_wp_scaled : nullptr;
-	show_desktop_lock_screen(wp, clear_cached_root_pw, spawn_detached_cmd);
+	bool is24 = (g_panel && g_panel->cfg.clock_24h);
+	show_desktop_lock_screen(wp, clear_cached_root_pw, spawn_detached_cmd, is24);
 }
 
 static void show_kde_session_dialog(GtkWindow* parent, int default_resp = 1) {
@@ -2290,7 +2317,55 @@ static std::string format_inhibit_app_name(const std::string& raw_a) {
 }
 
 static bool is_sleep_inhibited() {
-	return g_presentation_mode || !g_dbus_inhibits.empty();
+	bool game_mode = (g_panel && g_panel->cfg.power_mode == "performance");
+	return g_presentation_mode || game_mode || !g_dbus_inhibits.empty();
+}
+
+static void apply_power_mode(const std::string& mode) {
+	const char* prof = (mode == "power-saver" || mode == "performance") ? mode.c_str() : "balanced";
+	auto set_dbus_prof = [](GDBusConnection* bus, const char* p) {
+		if (!bus) return;
+		const char* dests[2] = {"org.freedesktop.UPower.PowerProfiles", "net.hadess.PowerProfiles"};
+		const char* paths[2] = {"/org/freedesktop/UPower/PowerProfiles", "/net/hadess/PowerProfiles"};
+		for (int i = 0; i < 2; ++i) {
+			g_dbus_connection_call(bus, dests[i], paths[i], "org.freedesktop.DBus.Properties", "Set",
+				g_variant_new("(ssv)", dests[i], "ActiveProfile", g_variant_new_string(p)),
+				nullptr, G_DBUS_CALL_FLAGS_NONE, 400, nullptr, nullptr, nullptr);
+		}
+	};
+	if (g_sys_bus) {
+		set_dbus_prof(g_sys_bus, prof);
+	} else {
+		std::string pcopy(prof);
+		g_bus_get(G_BUS_TYPE_SYSTEM, nullptr, +[](GObject*, GAsyncResult* res, gpointer d) {
+			std::unique_ptr<std::string> pr(static_cast<std::string*>(d));
+			GDBusConnection* c = g_bus_get_finish(res, nullptr);
+			if (!c) return;
+			if (!g_sys_bus) g_sys_bus = c; else g_object_unref(c);
+			const char* dests[2] = {"org.freedesktop.UPower.PowerProfiles", "net.hadess.PowerProfiles"};
+			const char* paths[2] = {"/org/freedesktop/UPower/PowerProfiles", "/net/hadess/PowerProfiles"};
+			for (int i = 0; i < 2; ++i) {
+				g_dbus_connection_call(g_sys_bus, dests[i], paths[i], "org.freedesktop.DBus.Properties", "Set",
+					g_variant_new("(ssv)", dests[i], "ActiveProfile", g_variant_new_string(pr->c_str())),
+					nullptr, G_DBUS_CALL_FLAGS_NONE, 400, nullptr, nullptr, nullptr);
+			}
+		}, new std::string(std::move(pcopy)));
+	}
+	const char* acpi_p = (mode == "power-saver") ? "low-power" : (mode == "performance" ? "performance" : "balanced");
+	if (std::ofstream fa{"/sys/firmware/acpi/platform_profile"}; fa.is_open()) fa << acpi_p;
+	const char* epp = (mode == "power-saver") ? "power" : (mode == "performance" ? "performance" : "balance_performance");
+	const char* gov = (mode == "power-saver") ? "powersave" : (mode == "performance" ? "performance" : "schedutil");
+	std::error_code ec;
+	fs::path cpu_dir("/sys/devices/system/cpu");
+	if (fs::is_directory(cpu_dir, ec)) {
+		for (const auto& de : fs::directory_iterator(cpu_dir, ec)) {
+			std::string fn = de.path().filename().string();
+			if (fn.rfind("cpu", 0) != 0 || fn.size() < 4 || !g_ascii_isdigit(fn[3])) continue;
+			fs::path cpuf = de.path() / "cpufreq";
+			if (std::ofstream fe{cpuf / "energy_performance_preference"}; fe.is_open()) fe << epp;
+			if (std::ofstream fg{cpuf / "scaling_governor"}; fg.is_open()) fg << gov;
+		}
+	}
 }
 
 static GPid g_inhibit_pid = 0;
@@ -2913,18 +2988,6 @@ void show_panel_preferences_dialog(AppState* app) {
 	gtk_grid_attach(GTK_GRID(grid), pos_cb, 1, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Row Size (px):"), 0, 1, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), sz_spin, 1, 1, 1, 1);
-	GtkWidget* clk_cb = gtk_combo_box_text_new();
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(clk_cb), "12-Hour (AM/PM)");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(clk_cb), "24-Hour");
-	gtk_combo_box_set_active(GTK_COMBO_BOX(clk_cb), pr->cfg.clock_24h ? 1 : 0);
-	g_signal_connect(clk_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
-		auto* p = static_cast<PanelRuntime*>(d);
-		p->cfg.clock_24h = (gtk_combo_box_get_active(cb) == 1);
-		p->cfg.save();
-		if (p->clock_lbl) gtk_widget_queue_draw(p->clock_lbl);
-	})), pr);
-	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Clock Format:"), 0, 2, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), clk_cb, 1, 2, 1, 1);
 	GtkWidget* ah_chk = gtk_check_button_new_with_label("Auto-hide panel when pointer leaves");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ah_chk), pr->cfg.autohide);
 	g_signal_connect(ah_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
@@ -2933,14 +2996,6 @@ void show_panel_preferences_dialog(AppState* app) {
 		p->hidden_now = p->cfg.autohide;
 		p->cfg.save();
 		apply_panel_geometry(p);
-	})), pr);
-	GtkWidget* dt_chk = gtk_check_button_new_with_label("Show date on clock");
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dt_chk), pr->cfg.show_date);
-	g_signal_connect(dt_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
-		auto* p = static_cast<PanelRuntime*>(d);
-		p->cfg.show_date = gtk_toggle_button_get_active(b);
-		p->cfg.save();
-		rebuild_panel_widgets(p);
 	})), pr);
 	GtkWidget* sty_cb = gtk_combo_box_text_new();
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sty_cb), "Windows 7");
@@ -2951,8 +3006,8 @@ void show_panel_preferences_dialog(AppState* app) {
 		p->cfg.win11_style = (gtk_combo_box_get_active(cb) == 1);
 		p->cfg.save(); rebuild_panel_widgets(p);
 	})), pr);
-	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Panel Style:"), 0, 3, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), sty_cb, 1, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Panel Style:"), 0, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), sty_cb, 1, 2, 1, 1);
 	GtkWidget* sbtn_cb = gtk_combo_box_text_new();
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sbtn_cb), "Icon + Text");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sbtn_cb), "Icon Only");
@@ -2965,8 +3020,8 @@ void show_panel_preferences_dialog(AppState* app) {
 		p->cfg.start_style = (idx == 1) ? "icon" : (idx == 2) ? "text" : "icon_text";
 		p->cfg.save(); rebuild_panel_widgets(p);
 	})), pr);
-	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Start Button:"), 0, 4, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), sbtn_cb, 1, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Start Button:"), 0, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), sbtn_cb, 1, 3, 1, 1);
 	GtkWidget* bp_chk = gtk_check_button_new_with_label("Show battery percentage");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bp_chk), pr->cfg.show_battery_pct);
 	g_signal_connect(bp_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
@@ -2982,7 +3037,6 @@ void show_panel_preferences_dialog(AppState* app) {
 		p->cfg.show_hidden_apps = gtk_toggle_button_get_active(b);
 		p->cfg.save();
 	})), pr);
-	gtk_grid_attach(GTK_GRID(grid), hid_sm_chk, 0, 9, 2, 1);
 	GtkWidget* ws_spin = gtk_spin_button_new_with_range(1, 8, 1);
 	gtk_spin_button_set_value(GTK_SPIN_BUTTON(ws_spin), get_x11_desktop_count());
 	g_signal_connect(ws_spin, "value-changed", G_CALLBACK((+[](GtkSpinButton* sb, gpointer d) {
@@ -2990,11 +3044,11 @@ void show_panel_preferences_dialog(AppState* app) {
 		set_x11_desktop_count(gtk_spin_button_get_value_as_int(sb));
 		g_timeout_add(80, +[](gpointer x)->gboolean{ rebuild_panel_widgets(static_cast<PanelRuntime*>(x)); return G_SOURCE_REMOVE; }, p);
 	})), pr);
-	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Workspaces (1–8):"), 0, 5, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), ws_spin, 1, 5, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), ah_chk, 0, 6, 2, 1);
-	gtk_grid_attach(GTK_GRID(grid), dt_chk, 0, 7, 2, 1);
-	gtk_grid_attach(GTK_GRID(grid), bp_chk, 0, 8, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Workspaces (1–8):"), 0, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), ws_spin, 1, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), ah_chk, 0, 5, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), bp_chk, 0, 6, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), hid_sm_chk, 0, 7, 2, 1);
 	gtk_box_pack_start(GTK_BOX(cols_hbox), grid, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(cols_hbox), gtk_separator_new(GTK_ORIENTATION_VERTICAL), FALSE, FALSE, 0);
 
@@ -4006,21 +4060,53 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				spawn_detached_cmd(cmd);
 			})), nullptr);
 			gtk_box_pack_start(GTK_BOX(pvb), tp_chk, FALSE, FALSE, 0);
+			GtkWidget* pm_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+			GtkWidget* pm_cb = gtk_combo_box_text_new();
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(pm_cb), "Power Saver");
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(pm_cb), "Balanced (Normal)");
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(pm_cb), "Game Mode (Performance)");
+			int pm_idx = (pr->cfg.power_mode == "power-saver") ? 0 : (pr->cfg.power_mode == "performance" ? 2 : 1);
+			gtk_combo_box_set_active(GTK_COMBO_BOX(pm_cb), pm_idx);
+			gtk_box_pack_start(GTK_BOX(pm_row), gtk_label_new("Power Mode:"), FALSE, FALSE, 0);
+			gtk_box_pack_end(GTK_BOX(pm_row), pm_cb, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(pvb), pm_row, FALSE, FALSE, 2);
+
 			GtkWidget* pres_chk = gtk_check_button_new_with_label("Presentation Mode (Keep Awake)");
 			GtkWidget* slp_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 			GtkWidget* slp_chk = gtk_check_button_new_with_label("Auto Sleep (min):");
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(slp_chk), pr->cfg.auto_sleep_enabled);
 			GtkWidget* slp_spin = gtk_spin_button_new_with_range(5, 60, 5);
 			gtk_spin_button_set_value(GTK_SPIN_BUTTON(slp_spin), pr->cfg.auto_sleep_mins);
-			gtk_widget_set_sensitive(slp_chk, !g_presentation_mode);
-			gtk_widget_set_sensitive(slp_spin, !g_presentation_mode && pr->cfg.auto_sleep_enabled);
+			bool slp_allowed = !is_sleep_inhibited();
+			gtk_widget_set_sensitive(slp_chk, slp_allowed);
+			gtk_widget_set_sensitive(slp_spin, slp_allowed && pr->cfg.auto_sleep_enabled);
+			auto* pm_pair = new std::pair<GtkWidget*, GtkWidget*>(slp_chk, slp_spin);
+			g_object_set_data_full(G_OBJECT(pm_cb), "pm_pair", pm_pair, [](gpointer d) { delete static_cast<std::pair<GtkWidget*, GtkWidget*>*>(d); });
+			g_signal_connect(pm_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+				auto* rw = static_cast<std::pair<GtkWidget*, GtkWidget*>*>(d);
+				int i = gtk_combo_box_get_active(cb);
+				std::string m = (i == 0) ? "power-saver" : (i == 2 ? "performance" : "balanced");
+				if (g_panel) {
+					g_panel->cfg.power_mode = m;
+					g_panel->cfg.save();
+					apply_power_mode(m);
+					apply_auto_sleep_dpms(g_panel->cfg.auto_sleep_enabled, g_panel->cfg.auto_sleep_mins);
+					if (g_panel->app) {
+						const char* osd = (i == 0) ? "Power Mode: Power Saver" : (i == 2 ? "Power Mode: Game Mode (Performance)" : "Power Mode: Balanced");
+						show_desktop_osd(g_panel->app, osd);
+					}
+				}
+				bool allow = !is_sleep_inhibited();
+				gtk_widget_set_sensitive(rw->first, allow);
+				gtk_widget_set_sensitive(rw->second, allow && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(rw->first)));
+			})), pm_pair);
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(pres_chk), g_presentation_mode);
 			auto* slp_pair = new std::pair<GtkWidget*, GtkWidget*>(slp_chk, slp_spin);
 			g_object_set_data_full(G_OBJECT(pres_chk), "slp_pair", slp_pair, [](gpointer d) { delete static_cast<std::pair<GtkWidget*, GtkWidget*>*>(d); });
 			g_signal_connect(pres_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 				auto* pr_w = static_cast<std::pair<GtkWidget*, GtkWidget*>*>(d);
 				g_presentation_mode = gtk_toggle_button_get_active(b);
-				bool allow_slp = !g_presentation_mode;
+				bool allow_slp = !is_sleep_inhibited();
 				gtk_widget_set_sensitive(pr_w->first, allow_slp);
 				gtk_widget_set_sensitive(pr_w->second, allow_slp && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(pr_w->first)));
 				if (g_panel) {
@@ -4106,6 +4192,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 							gtk_box_pack_start(GTK_BOX(ib), l, FALSE, FALSE, 0);
 						};
 						if (g_presentation_mode) add_inh("Presentation Mode", "Manual");
+						if (g_panel && g_panel->cfg.power_mode == "performance") add_inh("Game Mode", "Performance Profile");
 						for (const auto& kv : g_dbus_inhibits) add_inh(kv.second.app, kv.second.reason);
 						gtk_widget_show_all(ib);
 					}
@@ -4580,6 +4667,7 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode) {
 		g_spawn_async(nullptr, mav, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
 		update_volume_button(pr);
 	}
+	apply_power_mode(pr->cfg.power_mode);
 	apply_auto_sleep_dpms(pr->cfg.auto_sleep_enabled, pr->cfg.auto_sleep_mins);
 	if (!pr->cfg.touchpad_enabled) {
 		spawn_detached_cmd("for id in $(xinput list --id-only 2>/dev/null); do xinput list-props $id 2>/dev/null | grep -qiE 'Touchpad|Synaptics|ELAN|FocalTech' && xinput set-prop $id 'Device Enabled' 0 2>/dev/null; done; xfconf-query -c pointers -p /SynPS2_Synaptics_TouchPad/Properties/Device_Enabled -s 0 2>/dev/null || true; gsettings set org.gnome.desktop.peripherals.touchpad send-events disabled 2>/dev/null || true");

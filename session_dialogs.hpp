@@ -36,7 +36,7 @@ inline bool verify_linux_user_password(const std::string& pw) {
 	if (pid < 0) return false;
 	if (pid == 0) {
 		setenv("LC_ALL", "C", 1);
-		execl("/bin/su", "su", "-c", "true", u, nullptr);
+		execlp("su", "su", "-c", "true", u, nullptr);
 		_exit(127);
 	}
 	struct pollfd pfd{mfd, POLLIN, 0};
@@ -66,7 +66,8 @@ inline bool verify_linux_user_password(const std::string& pw) {
 
 inline std::string detect_session_logout_cmd() {
 	auto procs = scan_running_proc_comms();
-	if (procs.count("thunarcpp-xsession")) return "pkill -TERM -x thunarcpp-xsession";
+	if (procs.count("thunarcpp-xsess") || procs.count("thunarcpp-xsession"))
+		return "pkill -TERM -f '[t]hunarcpp-xsession' || loginctl terminate-session \"$XDG_SESSION_ID\"";
 	if (procs.count("xfce4-session")) return "xfce4-session-logout --logout";
 	if (procs.count("lxsession")) return "lxsession-logout";
 	if (procs.count("mate-session")) return "mate-session-save --logout";
@@ -76,7 +77,7 @@ inline std::string detect_session_logout_cmd() {
 	return "openbox --exit 2>/dev/null || xfce4-session-logout --logout 2>/dev/null || loginctl terminate-session \"$XDG_SESSION_ID\"";
 }
 
-inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<void()>& on_before_open, const std::function<void(const std::string&)>& run_cmd) {
+inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<void()>& on_before_open, const std::function<void(const std::string&)>& run_cmd, bool clock_24h = false) {
 	if (on_before_open) on_before_open();
 	if (lock_win_ref() && GTK_IS_WIDGET(lock_win_ref())) {
 		gtk_window_present(GTK_WINDOW(lock_win_ref()));
@@ -194,13 +195,16 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 	gtk_box_pack_start(GTK_BOX(card), st_lbl, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(card), brow, FALSE, FALSE, 2);
 	gtk_overlay_add_overlay(GTK_OVERLAY(ov), card);
-	struct LockCtx { GtkWidget *win, *ent, *btn, *st, *clk; guint tid = 0; bool busy = false; std::function<void(const std::string&)> run_cmd; };
-	auto* lc = new LockCtx{win, pw_ent, unl_b, st_lbl, clk, 0, false, run_cmd};
+	struct LockCtx { GtkWidget *win, *ent, *btn, *st, *clk; guint tid = 0; bool busy = false; bool clock_24h = false; std::function<void(const std::string&)> run_cmd; };
+	auto* lc = new LockCtx{win, pw_ent, unl_b, st_lbl, clk, 0, false, clock_24h, run_cmd};
 	auto upd_clk = +[](gpointer d) -> gboolean {
 		auto* c = static_cast<LockCtx*>(d);
 		if (!GTK_IS_LABEL(c->clk)) return G_SOURCE_REMOVE;
 		time_t now = time(nullptr); struct tm tb{}; localtime_r(&now, &tb);
-		char buf[256]; std::strftime(buf, sizeof(buf), "<span size='xx-large' weight='bold' foreground='#ffffff'>%I:%M %p</span>\n<span foreground='#cbd5e1'>%A, %d %B %Y</span>", &tb);
+		const char* fmt = c->clock_24h
+			? "<span size='xx-large' weight='bold' foreground='#ffffff'>%H:%M</span>\n<span foreground='#cbd5e1'>%A, %d %B %Y</span>"
+			: "<span size='xx-large' weight='bold' foreground='#ffffff'>%I:%M %p</span>\n<span foreground='#cbd5e1'>%A, %d %B %Y</span>";
+		char buf[256]; std::strftime(buf, sizeof(buf), fmt, &tb);
 		gtk_label_set_markup(GTK_LABEL(c->clk), buf);
 		gtk_label_set_justify(GTK_LABEL(c->clk), GTK_JUSTIFY_CENTER);
 		if (!c->busy && GTK_IS_LABEL(c->st)) {
