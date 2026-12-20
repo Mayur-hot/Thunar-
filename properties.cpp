@@ -580,17 +580,13 @@ void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const st
 	if (dir_cnt > 0 && file_cnt == 0) {
 		icon_w = gtk_image_new_from_icon_name("folder", GTK_ICON_SIZE_DIALOG);
 	} else if (dir_cnt > 0 && file_cnt > 0) {
-		GtkIconTheme* thm = gtk_icon_theme_get_default();
-		GdkPixbuf* base = gtk_icon_theme_load_icon(thm, "folder", 48, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
-		GdkPixbuf* over = gtk_icon_theme_load_icon(thm, "text-x-generic", 32, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
-		if (base && over) {
-			GdkPixbuf* mix = gdk_pixbuf_copy(base);
-			gdk_pixbuf_composite(over, mix, 16, 16, 32, 32, 16.0, 16.0, 1.0, 1.0, GDK_INTERP_BILINEAR, 255);
-			icon_w = gtk_image_new_from_pixbuf(mix);
-			g_object_unref(mix);
+		if (GdkPixbuf* base = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "folder", 48, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr)) {
+			if (GdkPixbuf* mix = composite_icon_emblem(base, "text-x-generic", 0.66)) {
+				icon_w = gtk_image_new_from_pixbuf(mix);
+				g_object_unref(mix);
+			}
+			g_object_unref(base);
 		}
-		if (base) g_object_unref(base);
-		if (over) g_object_unref(over);
 	}
 	if (!icon_w) {
 		icon_w = gtk_image_new_from_icon_name("document-multiple-symbolic", GTK_ICON_SIZE_DIALOG);

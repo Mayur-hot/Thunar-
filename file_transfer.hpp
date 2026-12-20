@@ -21,6 +21,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include "xfce_integration.hpp"
 
 namespace fs = std::filesystem;
 
@@ -83,28 +84,6 @@ static std::string format_conflict_meta(const fs::path& p) {
 		oss << "  •  Modified: " << buf;
 	}
 	return oss.str();
-}
-
-static fs::path make_unique_renamed_path(const fs::path& dst) {
-	std::error_code ec;
-	fs::path dir = dst.parent_path();
-	auto dst_st = fs::symlink_status(dst, ec);
-	bool is_dir = (!ec && dst_st.type() == fs::file_type::directory);
-	std::string stem = is_dir ? dst.filename().string() : dst.stem().string();
-	std::string ext = is_dir ? "" : dst.extension().string();
-
-	int idx = 2;
-	fs::path candidate = dst;
-	while (idx < 100000) {
-		ec.clear();
-		auto st = fs::symlink_status(candidate, ec);
-		if (st.type() == fs::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) {
-			break;
-		}
-		if (ec && ec != std::errc::no_such_file_or_directory) break;
-		candidate = dir / (stem + " (" + std::to_string(idx++) + ")" + ext);
-	}
-	return candidate;
 }
 
 class FileTransferManager {

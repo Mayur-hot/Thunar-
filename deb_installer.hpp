@@ -206,9 +206,9 @@ inline void show_deb_install_dialog(GtkWindow* parent, const std::string& deb_pa
 	g_signal_connect(dlg, "delete-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer d) -> gboolean {
 		return GTK_IS_WIDGET(d) && !gtk_widget_get_sensitive(GTK_WIDGET(d));
 	}), close_btn);
-	while (ctx->alive && GTK_IS_WIDGET(dlg)) {
+	while (ctx->alive && GTK_IS_WIDGET(dlg) && gtk_main_level() > 0) {
 		gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
-		if (!ctx->alive || !GTK_IS_WIDGET(close_btn)) break;
+		if (!ctx->alive || !GTK_IS_WIDGET(close_btn) || gtk_main_level() == 0) break;
 		if ((resp == GTK_RESPONSE_CLOSE || resp == GTK_RESPONSE_DELETE_EVENT) && gtk_widget_get_sensitive(close_btn)) break;
 	}
 	if (GTK_IS_WIDGET(dlg)) gtk_widget_destroy(dlg);

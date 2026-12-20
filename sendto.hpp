@@ -105,20 +105,8 @@ public:
 				fs::path src(fp);
 				auto st = fs::symlink_status(src, ec);
 				if (ec || st.type() == fs::file_type::not_found) continue;
-				std::string base = "Link to " + src.filename().string();
-				fs::path dst = desk / base;
-				int idx = 2;
-				bool slot_ok = false;
-				while (idx < 10000) {
-					ec.clear();
-					auto dst_st = fs::symlink_status(dst, ec);
-					if (dst_st.type() == fs::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) {
-						ec.clear(); slot_ok = true; break;
-					}
-					if (ec && ec != std::errc::no_such_file_or_directory) break;
-					dst = desk / (base + " (" + std::to_string(idx++) + ")");
-				}
-				if (!slot_ok) continue;
+				fs::path dst = make_unique_renamed_path(desk / ("Link to " + src.filename().string()), true);
+				ec.clear();
 				ec.clear();
 				bool is_dir = fs::is_directory(src, ec);
 				ec.clear();

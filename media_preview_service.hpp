@@ -154,7 +154,8 @@ struct MpvPreviewPlayer {
 			gtk_widget_realize(video_area);
 			GdkWindow* gw = gtk_widget_get_window(video_area);
 			Window xid = (gw && GDK_IS_X11_WINDOW(gw)) ? GDK_WINDOW_XID(gw) : 0;
-			sock_path = "/tmp/tpp-media-" + std::to_string(getpid()) + "-" + std::to_string(g_get_monotonic_time()) + ".sock";
+			const char* rdir = g_get_user_runtime_dir();
+			sock_path = std::string(rdir ? rdir : "/tmp") + "/tpp-media-" + std::to_string(getpid()) + "-" + std::to_string(g_get_monotonic_time()) + ".sock";
 			std::vector<std::string> args;
 			if (active_backend == "vlc") {
 				const char* vbin = media_preview_service::has_bin("cvlc") ? "cvlc" : "vlc";

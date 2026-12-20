@@ -1,0 +1,149 @@
+#pragma once
+#include <gtk/gtk.h>
+#include <gdk/gdkx.h>
+#include <X11/Xlib.h>
+#include <X11/Xatom.h>
+#include <X11/Xutil.h>
+#include <cstdint>
+#include <cstring>
+#include <unordered_map>
+
+inline void stamp_x11_launch_uri(GtkWidget* win, const char* uri, int len = -1) {
+	if (!win || !uri || !*uri) return;
+	GdkWindow* gw = gtk_widget_get_window(win);
+	if (!gw || !GDK_IS_X11_WINDOW(gw)) return;
+	Display* dp = GDK_WINDOW_XDISPLAY(gw);
+	static Display* cached_dp = nullptr;
+	static Atom a_uri = None, a_utf8 = None;
+	if (cached_dp != dp) {
+		cached_dp = dp;
+		a_uri = XInternAtom(dp, "_TPP_LAUNCH_URI", False);
+		a_utf8 = XInternAtom(dp, "UTF8_STRING", False);
+	}
+	int n = (len >= 0) ? len : static_cast<int>(std::strlen(uri));
+	XChangeProperty(dp, GDK_WINDOW_XID(gw), a_uri, a_utf8, 8, PropModeReplace,
+	                reinterpret_cast<const unsigned char*>(uri), n);
+}
+
+inline void x11_toggle_show_desktop() {
+	GdkDisplay* gd = gdk_display_get_default();
+	if (!GDK_IS_X11_DISPLAY(gd)) return;
+	gdk_x11_display_error_trap_push(gd);
+	Display* dpy = gdk_x11_display_get_xdisplay(gd);
+	Window root = DefaultRootWindow(dpy);
+	Atom a_show = XInternAtom(dpy, "_NET_SHOWING_DESKTOP", False);
+	Atom actual; int fmt; unsigned long n, after; unsigned char* data = nullptr;
+	long cur = 0;
+	if (XGetWindowProperty(dpy, root, a_show, 0, 1, False, XA_CARDINAL, &actual, &fmt, &n, &after, &data) == Success && data) {
+		if (n > 0) cur = *reinterpret_cast<long*>(data);
+		XFree(data);
+	}
+	XEvent ev{};
+	ev.xclient.type = ClientMessage; ev.xclient.window = root;
+	ev.xclient.message_type = a_show; ev.xclient.format = 32;
+	ev.xclient.data.l[0] = cur ? 0 : 1; ev.xclient.data.l[1] = CurrentTime;
+	XSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+	XFlush(dpy);
+	gdk_x11_display_error_trap_pop_ignored(gd);
+}
+
+inline void x11_activate_or_min_window(Window target) {
+	GdkDisplay* gd = gdk_display_get_default();
+	if (!GDK_IS_X11_DISPLAY(gd)) return;
+	gdk_x11_display_error_trap_push(gd);
+	Display* dpy = gdk_x11_display_get_xdisplay(gd);
+	Window root = DefaultRootWindow(dpy);
+	Atom a_act = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
+	Atom a_st = XInternAtom(dpy, "_NET_WM_STATE", False);
+	Atom a_hid = XInternAtom(dpy, "_NET_WM_STATE_HIDDEN", False);
+	Atom act_t; int fmt; unsigned long n, af; unsigned char* dt = nullptr;
+	Window cur_act = None; bool is_hid = false;
+	if (XGetWindowProperty(dpy, root, a_act, 0, 1, False, XA_WINDOW, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
+		if (n > 0) cur_act = *reinterpret_cast<Window*>(dt);
+		XFree(dt); dt = nullptr;
+	}
+	if (XGetWindowProperty(dpy, target, a_st, 0, 16, False, XA_ATOM, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
+		Atom* sts = reinterpret_cast<Atom*>(dt);
+		for (unsigned long k = 0; k < n; ++k) if (sts[k] == a_hid) is_hid = true;
+		XFree(dt);
+	}
+	if (cur_act == target && !is_hid) {
+		XIconifyWindow(dpy, target, DefaultScreen(dpy));
+	} else {
+		Atom a_wd = XInternAtom(dpy, "_NET_WM_DESKTOP", False);
+		if (XGetWindowProperty(dpy, target, a_wd, 0, 1, False, XA_CARDINAL, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
+			unsigned long wd = n ? *reinterpret_cast<unsigned long*>(dt) : 0xFFFFFFFFUL; XFree(dt); dt = nullptr;
+			if (wd != 0xFFFFFFFFUL) {
+				XEvent dev{}; dev.xclient.type = ClientMessage; dev.xclient.window = root;
+				dev.xclient.message_type = XInternAtom(dpy, "_NET_CURRENT_DESKTOP", False);
+				dev.xclient.format = 32; dev.xclient.data.l[0] = wd; dev.xclient.data.l[1] = CurrentTime;
+				XSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &dev);
+			}
+		}
+		XEvent ev{}; ev.xclient.type = ClientMessage; ev.xclient.window = target;
+		ev.xclient.message_type = a_act; ev.xclient.format = 32;
+		ev.xclient.data.l[0] = 2; ev.xclient.data.l[1] = CurrentTime;
+		XSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+		XWindowAttributes attr{};
+		if (XGetWindowAttributes(dpy, target, &attr) && attr.map_state != IsViewable) XMapRaised(dpy, target);
+	}
+	XFlush(dpy);
+	gdk_x11_display_error_trap_pop_ignored(gd);
+}
+
+inline std::unordered_map<uint64_t, GdkPixbuf*>& x11_win_icon_cache() {
+	static std::unordered_map<uint64_t, GdkPixbuf*> cache;
+	return cache;
+}
+
+inline void x11_clear_icon_cache() {
+	for (auto& kv : x11_win_icon_cache()) if (kv.second) g_object_unref(kv.second);
+	x11_win_icon_cache().clear();
+}
+
+inline GdkPixbuf* x11_get_window_icon(Display* dpy, Window w, int sz) {
+	uint64_t ckey = (static_cast<uint64_t>(w) << 16) | static_cast<uint64_t>(sz);
+	auto& cache = x11_win_icon_cache();
+	if (auto cit = cache.find(ckey); cit != cache.end())
+		return cit->second ? GDK_PIXBUF(g_object_ref(cit->second)) : nullptr;
+	GdkDisplay* gd = gdk_display_get_default();
+	if (gd) gdk_x11_display_error_trap_push(gd);
+	static Display* ic_dpy = nullptr; static Atom a_icon = None;
+	if (ic_dpy != dpy) { ic_dpy = dpy; a_icon = XInternAtom(dpy, "_NET_WM_ICON", False); }
+	Atom actual; int fmt; unsigned long n, after; unsigned char* data = nullptr;
+	if (XGetWindowProperty(dpy, w, a_icon, 0, 65536, False, XA_CARDINAL, &actual, &fmt, &n, &after, &data) != Success || !data) {
+		if (gd) gdk_x11_display_error_trap_pop_ignored(gd);
+		return nullptr;
+	}
+	unsigned long* p = reinterpret_cast<unsigned long*>(data);
+	unsigned long* best = nullptr, bw = 0, bh = 0;
+	for (unsigned long i = 0; i + 2 < n; ) {
+		unsigned long iw = p[i], ih = p[i + 1], len = iw * ih;
+		if (iw == 0 || ih == 0 || i + 2 + len > n) break;
+		if (!best || (iw >= static_cast<unsigned long>(sz) && (bw < static_cast<unsigned long>(sz) || iw < bw)) || (bw < static_cast<unsigned long>(sz) && iw > bw)) {
+			best = &p[i + 2]; bw = iw; bh = ih;
+		}
+		i += 2 + len;
+	}
+	GdkPixbuf* out = nullptr;
+	if (best && bw <= 512 && bh <= 512) {
+		GdkPixbuf* raw = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, bw, bh);
+		guchar* dst = gdk_pixbuf_get_pixels(raw);
+		int rs = gdk_pixbuf_get_rowstride(raw);
+		for (unsigned long y = 0; y < bh; ++y) {
+			guchar* row = dst + y * rs;
+			for (unsigned long x = 0; x < bw; ++x) {
+				uint32_t px = static_cast<uint32_t>(best[y * bw + x]);
+				row[x * 4 + 0] = (px >> 16) & 0xFF; row[x * 4 + 1] = (px >> 8) & 0xFF;
+				row[x * 4 + 2] = px & 0xFF; row[x * 4 + 3] = (px >> 24) & 0xFF;
+			}
+		}
+		out = gdk_pixbuf_scale_simple(raw, sz, sz, GDK_INTERP_BILINEAR);
+		g_object_unref(raw);
+	}
+	XFree(data);
+	if (gd) gdk_x11_display_error_trap_pop_ignored(gd);
+	if (cache.size() > 128) x11_clear_icon_cache();
+	cache[ckey] = out ? GDK_PIXBUF(g_object_ref(out)) : nullptr;
+	return out;
+}

@@ -17,6 +17,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <glib.h>
+#include <gtk/gtk.h>
 
 namespace fs = std::filesystem;
 
@@ -204,6 +205,75 @@ inline std::string to_lower(std::string s) {
 		if (static_cast<unsigned char>(c - 'A') <= ('Z' - 'A')) c += ('a' - 'A');
 	}
 	return s;
+}
+
+struct StandardPlaceItem {
+	std::string name;
+	std::string path;
+	const char* icon;
+};
+
+inline std::vector<StandardPlaceItem> get_standard_places() {
+	const char* home = std::getenv("HOME");
+	std::string h = (home && *home) ? home : g_get_home_dir();
+	auto xdg = [&](GUserDirectory d, const char* fallback) {
+		const char* p = g_get_user_special_dir(d);
+		return (p && *p && std::string(p) != h) ? std::string(p) : (h + "/" + fallback);
+	};
+	return {
+		{"Home", h, "user-home-symbolic"},
+		{"Desktop", xdg(G_USER_DIRECTORY_DESKTOP, "Desktop"), "user-desktop-symbolic"},
+		{"Downloads", xdg(G_USER_DIRECTORY_DOWNLOAD, "Downloads"), "folder-download-symbolic"},
+		{"Documents", xdg(G_USER_DIRECTORY_DOCUMENTS, "Documents"), "folder-documents-symbolic"},
+		{"Pictures", xdg(G_USER_DIRECTORY_PICTURES, "Pictures"), "folder-pictures-symbolic"},
+		{"Music", xdg(G_USER_DIRECTORY_MUSIC, "Music"), "folder-music-symbolic"},
+		{"Videos", xdg(G_USER_DIRECTORY_VIDEOS, "Videos"), "folder-videos-symbolic"},
+		{"Computer", "computer:///", "computer-symbolic"},
+		{"File System", "/", "drive-harddisk-symbolic"},
+		{"Trash", "trash:///", "user-trash-symbolic"}
+	};
+}
+
+inline fs::path make_unique_renamed_path(const fs::path& dst, bool force_dir = false) {
+	std::error_code ec;
+	fs::path dir = dst.parent_path();
+	auto dst_st = fs::symlink_status(dst, ec);
+	bool is_dir = force_dir || (!ec && dst_st.type() == fs::file_type::directory);
+	std::string stem = is_dir ? dst.filename().string() : dst.stem().string();
+	std::string ext = is_dir ? "" : dst.extension().string();
+	int idx = 2;
+	fs::path candidate = dst;
+	while (idx < 100000) {
+		ec.clear();
+		auto st = fs::symlink_status(candidate, ec);
+		if (st.type() == fs::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) break;
+		if (ec && ec != std::errc::no_such_file_or_directory) break;
+		candidate = dir / (stem + " (" + std::to_string(idx++) + ")" + ext);
+	}
+	return candidate;
+}
+
+inline GdkPixbuf* composite_icon_emblem(GdkPixbuf* base, const char* emblem_name, double scale = 0.45) {
+	if (!base) return nullptr;
+	int w = gdk_pixbuf_get_width(base), h = gdk_pixbuf_get_height(base);
+	int emb_sz = std::clamp(static_cast<int>(std::min(w, h) * scale), 10, 36);
+	GdkPixbuf* emb = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), emblem_name, emb_sz, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
+	if (!emb) return GDK_PIXBUF(g_object_ref(base));
+	GdkPixbuf* out = gdk_pixbuf_copy(base);
+	int ew = gdk_pixbuf_get_width(emb), eh = gdk_pixbuf_get_height(emb);
+	int ox = std::max(0, w - ew), oy = std::max(0, h - eh);
+	gdk_pixbuf_composite(emb, out, ox, oy, ew, eh, ox, oy, 1.0, 1.0, GDK_INTERP_BILINEAR, 255);
+	g_object_unref(emb);
+	return out;
+}
+
+inline bool is_archive_filename(const std::string& filename) {
+	std::string low = to_lower(filename);
+	for (const char* ext : {".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst", ".tzst", ".gz", ".bz2", ".7z", ".rar"}) {
+		size_t n = std::strlen(ext);
+		if (low.size() > n && low.compare(low.size() - n, n, ext) == 0) return true;
+	}
+	return false;
 }
 
 inline std::string shell_quote_arg(const std::string& arg) {

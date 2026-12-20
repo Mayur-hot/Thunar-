@@ -17,6 +17,7 @@
 #include "app_state.hpp"
 #include "drive_view.hpp"
 #include "folder_color_service.hpp"
+#include "archive_ui.hpp"
 void get_desktop_panel_insets(int* top, int* bottom, int* left, int* right);
 
 namespace fs = std::filesystem;
@@ -31,7 +32,6 @@ void launch_local_file_uri(const std::string& path);
 bool mount_unmounted_desktop_uri(AppState* app, const std::string& uri, bool open_after);
 void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, bool permanent);
 void show_rename_dialog(AppState* app, const std::string& filepath);
-void paste_archive_uris_async(AppState* app, std::vector<std::string> arc_uris, const std::string& dest_dir);
 
 struct Win7DesktopItem {
 	std::string path;

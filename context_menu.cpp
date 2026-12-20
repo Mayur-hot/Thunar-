@@ -12,6 +12,7 @@
 #include "desktop_props.hpp"
 #include "desktop_panel.hpp"
 #include "archive_vfs.hpp"
+#include "archive_ui.hpp"
 #include "deb_installer.hpp"
 #include "folder_color_service.hpp"
 
@@ -55,10 +56,6 @@ void set_desktop_wallpaper_live(AppState* app, const std::string& img_path);
 void apply_desktop_icon_alignment(AppState* app, const std::string& align);
 void app_open_bulk_rename(AppState* app, const std::vector<std::string>& paths);
 void open_archive_entry_external(AppState* app, TabContext* tab, const std::string& uri);
-void paste_archive_uris_async(AppState* app, std::vector<std::string> arc_uris, const std::string& dest_dir);
-void add_files_to_archive_async(AppState* app, const std::string& arc_uri, std::vector<std::string> src_paths);
-void delete_archive_uris_async(AppState* app, std::vector<std::string> arc_uris);
-void create_folder_in_archive_prompt(AppState* app, const std::string& arc_uri);
 
 namespace fs = std::filesystem;
 
@@ -72,12 +69,7 @@ static bool ends_with_ci(const std::string& low, const char* ext) {
 }
 
 static bool is_archive_file(const std::string& path) {
-	std::string low = to_lower(fs::path(path).filename().string());
-	const char* exts[] = {".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst", ".tzst", ".gz", ".bz2", ".7z", ".rar"};
-	for (const char* ext : exts) {
-		if (ends_with_ci(low, ext)) return true;
-	}
-	return false;
+	return is_archive_filename(fs::path(path).filename().string());
 }
 
 static bool can_extract_archive(const std::string& path) {
@@ -111,17 +103,7 @@ void create_symlinks_for_paths(AppState* app, const std::vector<std::string>& pa
 	for (const auto& fp : paths) {
 		fs::path src(fp);
 		if (fs::symlink_status(src, ec).type() == fs::file_type::not_found) continue;
-		fs::path dir = src.parent_path();
-		std::string base = "Link to " + src.filename().string();
-		fs::path dst = dir / base;
-		int idx = 2;
-		while (idx < 10000) {
-			ec.clear();
-			auto dst_st = fs::symlink_status(dst, ec);
-			if (dst_st.type() == fs::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) break;
-			if (ec && ec != std::errc::no_such_file_or_directory) break;
-			dst = dir / (base + " (" + std::to_string(idx++) + ")");
-		}
+		fs::path dst = make_unique_renamed_path(src.parent_path() / ("Link to " + src.filename().string()), true);
 		ec.clear();
 		if (fs::is_directory(src, ec)) fs::create_directory_symlink(src, dst, ec);
 		else fs::create_symlink(src, dst, ec);
