@@ -1,4 +1,4 @@
-# Thunar++ (`thunar-cpp` v1.0.26) — Project Context & Architecture
+# Thunar++ (`thunar-cpp` v1.0.27) — Project Context & Architecture
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and desktop icon/wallpaper manager built as a modern replacement and companion for XFCE4 Thunar and `xfdesktop`. It preserves full compatibility with native `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding Opera/Chromium-style titlebar-mixed tabs, dual-pane split view, a lazy-loaded directory tree side pane, a Windows 7 Drive & NTFS Partition view, in-place archive browsing, LRU directory caching, viewport-lazy thumbnail decoding, POSIX sequential I/O transfers, a Windows 7-style interactive desktop icon grid, and instant type-ahead navigation.
 
@@ -18,7 +18,7 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
 
 ---
 
-## Recent Features & Hardening (`v1.0.26`)
+## Recent Features & Hardening (`v1.0.27`)
 
 * **Scrollable `Services` Tab in Desktop Properties (`desktop_props.hpp`, `unity_service.hpp`, `unity_shim.c`, `window_snap_service.hpp`, `folder_color_service.hpp`, `clipboard_service.hpp`, `media_preview_service.hpp`, `main.cpp`):** Added a scrollable **Services** tab hosting 6 opt-in, disabled-by-default services: (1) pre-compiled `libunity.so.9` (`UnityInspector` + `LauncherEntry`) shared-library shim + `com.canonical.Unity.LauncherEntry` D-Bus taskbar progress bars alongside per-dialog X11 XID progress bars on **File Operations** and **Extracting from Archive** windows; (2) multi-monitor mouse drag-to-edge **Aero Window Snapping** + optional `Super + Arrow` snapping with `rc.xml.thunarcpp` backup/restore and **Restore Default Openbox Config**; (3) **Folder Color Tags** (`folder_colors.ini`) in file manager & desktop grid; (4) RAM-only 20-item **Clipboard History** panel button/menu; (5) **Media Preview Player Service** with selectable **`mpv` / `vlc`** inline playback and single-active-player enforcement; and (6) **Browser "Show in Folder" (`org.freedesktop.FileManager1`)** D-Bus service + activation file.
 * **Windows-Style `Super+R` Run Dialog, Cut-Item Ghosting & Theme/Perf Polish (`desktop_panel.cpp`, `main.cpp`, `desktop_grid.hpp`, `win7_theme.hpp`, `xfce_integration.hpp`, `recursive_search.hpp`):** Added `Super+R` Run dialog (20-item persistent history, autocomplete, folder/URL/terminal/root routing, and Start Menu shortcut); 45% opacity ghosting for cut (`Ctrl+X`) items across all views and desktop grid; `:disabled` CSS styling in Windows 7 Light/Dark themes; depth-balanced `<keybind>` stripping in `openbox/rc.xml`; recycled X11 `Window` XID cache pruning; cached X11 atoms; and reduced `settings.ini` and `statx` syscall overhead.
