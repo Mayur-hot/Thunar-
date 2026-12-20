@@ -8508,6 +8508,10 @@ int main(int argc, char* argv[]) {
 			cli_panel_mode = a.substr(a.find('=') + 1);
 			continue;
 		}
+		if (parse_opts && (a == "--session" || a == "--wm")) {
+			desktop_mode = true; session_mode = true;
+			continue;
+		}
 		if (parse_opts && a.size() > 1 && a[0] == '-') {
 			std::fprintf(stderr, "Unknown option: %s\n", a.c_str());
 			return 2;
