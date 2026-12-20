@@ -864,7 +864,7 @@ inline GtkWidget* build_help_tab_widget() {
 	gtk_text_view_set_top_margin(GTK_TEXT_VIEW(ft), 10);
 	gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(ft), 10);
 	gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(ft)),
-		"Thunar++ (thunar-cpp v1.0.24) — Fast C++17 / GTK3 / GIO File & Desktop Manager\n\n"
+		"Thunar++ (thunar-cpp v1.0.26) — Fast C++17 / GTK3 / GIO File & Desktop Manager\n\n"
 		"• Views & Viewport-Lazy Thumbnails:\n"
 		"  Icon View, Details View (with toggleable Type, Date Created, Permissions & Owner columns), and Compact List View with unified zoom and D-Bus tumblerd thumbnail batching.\n\n"
 		"• Windows 7 Drive & NTFS Partition View (-driveview / computer:///):\n"
@@ -885,7 +885,7 @@ inline GtkWidget* build_help_tab_widget() {
 	GtkWidget* ab = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
 	gtk_container_set_border_width(GTK_CONTAINER(ab), 24);
 	GtkWidget* tl = gtk_label_new(nullptr);
-	gtk_label_set_markup(GTK_LABEL(tl), "<span size='xx-large' weight='bold'>Thunar++ (v1.0.24)</span>");
+	gtk_label_set_markup(GTK_LABEL(tl), "<span size='xx-large' weight='bold'>Thunar++ (v1.0.26)</span>");
 	GtkWidget* sub = gtk_label_new("Lightweight C++17 / GTK3 / GIO File Manager & Desktop Icon Manager for XFCE4");
 	gtk_label_set_line_wrap(GTK_LABEL(sub), TRUE);
 	GtkWidget* au = gtk_label_new(nullptr);

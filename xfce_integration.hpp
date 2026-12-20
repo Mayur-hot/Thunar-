@@ -9,6 +9,8 @@
 #include <sstream>
 #include <filesystem>
 #include <cstdio>
+#include <cstring>
+#include <csignal>
 #include <cstdlib>
 #include <dirent.h>
 #include <fcntl.h>
@@ -50,6 +52,71 @@ inline GtkWidget* create_self_unreffing_menu() {
 		g_idle_add(+[](gpointer x) -> gboolean { g_object_unref(x); return G_SOURCE_REMOVE; }, ms);
 	}), nullptr);
 	return m;
+}
+
+inline fs::path openbox_rc_path() {
+	fs::path rc = fs::path(g_get_user_config_dir()) / "openbox/rc.xml";
+	std::error_code ec;
+	if (fs::is_symlink(rc, ec)) {
+		fs::path canon = fs::weakly_canonical(rc, ec);
+		if (!ec && !canon.empty()) rc = canon;
+	}
+	return rc;
+}
+
+inline std::string read_openbox_rc() {
+	fs::path rc = openbox_rc_path();
+	std::error_code ec;
+	if (!fs::is_regular_file(rc, ec)) return "";
+	std::ifstream in(rc);
+	return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+inline void reconfigure_openbox() {
+	DIR* dp = opendir("/proc");
+	if (!dp) return;
+	struct dirent* de = nullptr;
+	char pbuf[300], cbuf[32];
+	while ((de = readdir(dp)) != nullptr) {
+		if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+		std::snprintf(pbuf, sizeof(pbuf), "/proc/%s/comm", de->d_name);
+		int fd = open(pbuf, O_RDONLY | O_CLOEXEC);
+		if (fd >= 0) {
+			ssize_t r = read(fd, cbuf, sizeof(cbuf) - 1);
+			close(fd);
+			if (r >= 7 && std::strncmp(cbuf, "openbox", 7) == 0 && (r == 7 || cbuf[7] == '\n'))
+				kill(static_cast<pid_t>(std::atoi(de->d_name)), SIGUSR2);
+		}
+	}
+	closedir(dp);
+}
+
+inline bool atomic_write_file(const fs::path& target, const std::string& content);
+
+inline bool is_valid_openbox_xml(const std::string& xml) {
+	if (xml.find("<openbox_config") == std::string::npos || xml.find("</openbox_config>") == std::string::npos) return false;
+	return true;
+}
+
+inline bool write_openbox_rc(const std::string& xml, bool reload = true) {
+	if (!is_valid_openbox_xml(xml)) return false;
+	fs::path target = openbox_rc_path();
+	fs::path chk = target.string() + ".chk." + std::to_string(g_get_monotonic_time());
+	if (!atomic_write_file(chk, xml)) return false;
+	std::error_code ec;
+	if (gchar* xl = g_find_program_in_path("xmllint")) {
+		g_free(xl);
+		gchar* av[] = { const_cast<gchar*>("xmllint"), const_cast<gchar*>("--noout"), const_cast<gchar*>(chk.c_str()), nullptr };
+		gint st = 0;
+		if (g_spawn_sync(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, &st, nullptr) && st != 0) {
+			fs::remove(chk, ec);
+			return false;
+		}
+	}
+	fs::rename(chk, target, ec);
+	if (ec) { fs::remove(chk, ec); return false; }
+	if (reload) reconfigure_openbox();
+	return true;
 }
 
 inline bool atomic_write_file(const fs::path& target, const std::string& content) {
@@ -108,6 +175,13 @@ struct DebouncedDiskFile {
 		}, this);
 	}
 };
+
+inline std::string to_lower(std::string s) {
+	for (char& c : s) {
+		if (static_cast<unsigned char>(c - 'A') <= ('Z' - 'A')) c += ('a' - 'A');
+	}
+	return s;
+}
 
 inline std::string shell_quote_arg(const std::string& arg) {
 	gchar* q = g_shell_quote(arg.c_str());

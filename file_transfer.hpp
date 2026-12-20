@@ -109,6 +109,7 @@ static fs::path make_unique_renamed_path(const fs::path& dst) {
 class FileTransferManager {
 public:
 	std::function<void()> on_batch_finished;
+	std::function<void(bool active, double frac, bool paused)> on_progress_changed;
 	std::atomic<int> debug_throttle_kbps{0}; // 0 = disabled (full speed), 1..1024 = KB/s cap
 
 	void enqueue(GtkWindow* parent, const std::vector<std::string>& sources, const std::string& dest_dir, bool is_move) {
@@ -465,6 +466,7 @@ private:
 				rendered_queue_.clear();
 			}
 			ui_timer_ = 0;
+			if (on_progress_changed) on_progress_changed(false, 0.0, false);
 			if (on_batch_finished) on_batch_finished();
 			return G_SOURCE_REMOVE;
 		}
@@ -483,6 +485,7 @@ private:
 			: (s.total_files > 0 ? static_cast<double>(s.done_files) / static_cast<double>(s.total_files) : 0.0);
 
 		gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(progress_bar_), frac);
+		if (on_progress_changed) on_progress_changed(true, frac, s.paused);
 		std::string bar_txt = std::to_string(static_cast<int>(frac * 100.0)) + "%  (" +
 			fmt_size(s.done_bytes) + " / " + fmt_size(s.total_bytes) + ")";
 		gtk_progress_bar_set_text(GTK_PROGRESS_BAR(progress_bar_), bar_txt.c_str());

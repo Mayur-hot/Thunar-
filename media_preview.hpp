@@ -19,8 +19,7 @@
 namespace fs = std::filesystem;
 
 inline bool is_mpv_media_ext(const std::string& ext_in) {
-	std::string e = ext_in;
-	for (char& c : e) c = static_cast<char>(g_ascii_tolower(c));
+	std::string e = to_lower(ext_in);
 	static const char* exts[] = {
 		".mp3", ".ogg", ".opus", ".flac", ".wav", ".m4a", ".aac", ".wma",
 		".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v", ".flv", ".ts", ".mpg", ".mpeg"
@@ -30,8 +29,7 @@ inline bool is_mpv_media_ext(const std::string& ext_in) {
 }
 
 inline bool is_mpv_video_ext(const std::string& ext_in) {
-	std::string e = ext_in;
-	for (char& c : e) c = static_cast<char>(g_ascii_tolower(c));
+	std::string e = to_lower(ext_in);
 	static const char* exts[] = {".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v", ".flv", ".ts", ".mpg", ".mpeg"};
 	for (const char* x : exts) if (e == x) return true;
 	return false;

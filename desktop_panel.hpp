@@ -24,6 +24,7 @@ struct DesktopPanelConfig {
 	bool show_hidden_apps = false;
 	std::unordered_set<std::string> hidden_apps;
 	int brightness_pct = -1;
+	int night_light_pct = 100;
 	int volume_pct = -1;
 	bool volume_muted = false;
 	bool touchpad_enabled = true;

@@ -35,6 +35,10 @@ namespace fs = std::filesystem;
 #include "win7_theme.hpp"
 #include "desktop_grid.hpp"
 #include "desktop_panel.hpp"
+#include "unity_service.hpp"
+#include "window_snap_service.hpp"
+#include "folder_color_service.hpp"
+#include "clipboard_service.hpp"
 #include "drive_view.hpp"
 #include "archive_vfs.hpp"
 #include "deb_installer.hpp"
@@ -90,7 +94,7 @@ static std::unordered_map<int, GdkPixbuf*>& get_symlink_emb_cache() {
 	return c;
 }
 
-static GdkPixbuf* apply_symlink_emblem(GdkPixbuf* base) {
+GdkPixbuf* apply_symlink_emblem(GdkPixbuf* base) {
 	if (!base) return nullptr;
 	int w = gdk_pixbuf_get_width(base);
 	int h = gdk_pixbuf_get_height(base);
@@ -785,13 +789,6 @@ void set_active_view_mode(AppState* app, const std::string& mode);
 
 void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<std::string>& filepaths, bool is_background);
 
-std::string to_lower(std::string s) {
-	for (char& c : s) {
-		if (static_cast<unsigned char>(c - 'A') <= ('Z' - 'A')) c += ('a' - 'A');
-	}
-	return s;
-}
-
 bool is_supported_image(const std::string& ext) {
 	std::string e = to_lower(ext);
 	return (e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".bmp" || e == ".svg" || e == ".gif" || e == ".webp");
@@ -1165,7 +1162,7 @@ void update_statusbar(AppState* app, const std::string& filepath) {
 
 	gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, status.str().c_str());
 }
-static std::string get_freedesktop_thumb_path(const std::string& filepath, bool large) {
+std::string get_freedesktop_thumb_path(const std::string& filepath, bool large) {
 	const char* home = std::getenv("HOME");
 	if (!home) return "";
 	gchar* uri = g_filename_to_uri(filepath.c_str(), nullptr, nullptr);
@@ -1886,6 +1883,8 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		std::string sort_key;
 		std::string type_str;
 		bool is_dir = false;
+		bool is_sym = false;
+		bool broken_link = false;
 		bool size_ok = false;
 		uintmax_t raw_sz = 0;
 		time_t mtime_sec = 0;
@@ -1940,16 +1939,17 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 			? (statx(dir_fd, dname, AT_SYMLINK_NOFOLLOW | AT_STATX_DONT_SYNC, statx_mask, &stx) == 0)
 			: (statx(AT_FDCWD, get_full().c_str(), AT_SYMLINK_NOFOLLOW | AT_STATX_DONT_SYNC, statx_mask, &stx) == 0);
 		bool is_d = (de->d_type == DT_DIR);
+		bool sym = (has_st && (stx.stx_mask & STATX_TYPE) && S_ISLNK(stx.stx_mode));
+		bool brk = false;
 		if (de->d_type == DT_DIR || de->d_type == DT_REG) {
 			/* d_type already resolved without extra fstatat */
+		} else if (sym) {
+			struct stat lst{};
+			int rc = (dir_fd >= 0) ? fstatat(dir_fd, dname, &lst, 0) : stat(get_full().c_str(), &lst);
+			if (rc == 0) is_d = S_ISDIR(lst.st_mode);
+			else brk = true;
 		} else if (has_st && (stx.stx_mask & STATX_TYPE)) {
-			if (S_ISLNK(stx.stx_mode)) {
-				struct stat lst{};
-				if (dir_fd >= 0 && fstatat(dir_fd, dname, &lst, 0) == 0) is_d = S_ISDIR(lst.st_mode);
-				else { std::error_code ec; is_d = fs::is_directory(get_full(), ec); }
-			} else {
-				is_d = S_ISDIR(stx.stx_mode);
-			}
+			is_d = S_ISDIR(stx.stx_mode);
 		} else {
 			std::error_code ec;
 			is_d = fs::is_directory(get_full(), ec);
@@ -1996,7 +1996,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 				if (edot != std::string::npos && edot > 0) tstr = nl.substr(edot);
 			}
 		}
-		entries.push_back({full_s.empty() ? (base_slash + name) : std::move(full_s), std::move(name), std::move(nlow), std::move(skey), std::move(tstr), is_d, sz_ok, sz, mt_sec, bt, md, stx.stx_uid, stx.stx_gid, has_st});
+		entries.push_back({full_s.empty() ? (base_slash + name) : std::move(full_s), std::move(name), std::move(nlow), std::move(skey), std::move(tstr), is_d, sym, brk, sz_ok, sz, mt_sec, bt, md, stx.stx_uid, stx.stx_gid, has_st});
 	}
 
 
@@ -2076,6 +2076,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		gchar* d = g_content_type_get_description(ct.c_str());
 		std::string res = (d && *d) ? d : ct;
 		g_free(d);
+		if (ctype_desc_cache.size() >= 256) ctype_desc_cache.clear();
 		return ctype_desc_cache.emplace(ct, std::move(res)).first->second;
 	};
 
@@ -2083,19 +2084,14 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		const std::string& name = item.name;
 		bool is_dir = item.is_dir;
 		const std::string& full_p = item.full_p;
-		bool is_sym = (item.has_stat && S_ISLNK(item.mode));
+		bool is_sym = item.is_sym;
 		bool is_reg = (item.has_stat && S_ISREG(item.mode));
 		size_t dot_pos = name.rfind('.');
 		bool no_ext = (dot_pos == std::string::npos || dot_pos == 0);
 		bool can_exec = (!is_virtual_dir && is_reg && no_ext && (item.mode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0);
 		std::string ctype;
-		bool broken_link = false;
-		if (is_sym) {
-			struct stat tst{};
-			int rc = (dir_fd >= 0) ? fstatat(dir_fd, name.c_str(), &tst, 0)
-			                       : stat(full_p.c_str(), &tst);
-			if (rc != 0) { ctype = "inode/x-corruptedsymlink"; broken_link = true; }
-		}
+		bool broken_link = item.broken_link;
+		if (broken_link) ctype = "inode/x-corruptedsymlink";
 		if (!broken_link) {
 			if (is_dir) ctype = "inode/directory";
 			else if (item.has_stat && (S_ISCHR(item.mode) || S_ISBLK(item.mode) ||
@@ -2117,6 +2113,15 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		GdkPixbuf* pix = cached_pair.first;
 		GdkPixbuf* small_pix = cached_pair.second;
 		bool own_pix = false;
+		if (is_dir && folder_color_service::enabled_ref()) {
+			if (std::string fc = folder_color_service::get_color(full_p); !fc.empty()) {
+				GdkPixbuf* tp1 = folder_color_service::tint_folder_pixbuf(pix, fc);
+				GdkPixbuf* tp2 = folder_color_service::tint_folder_pixbuf(small_pix, fc);
+				if (tp1) pix = tp1;
+				if (tp2) small_pix = tp2;
+				own_pix = (tp1 != nullptr || tp2 != nullptr);
+			}
+		}
 		if (is_sym) {
 			GdkPixbuf* sp1 = (app->config.view_mode == "icon") ? apply_symlink_emblem(pix) : nullptr;
 			GdkPixbuf* sp2 = apply_symlink_emblem(small_pix);
@@ -3452,7 +3457,7 @@ static void update_preview_pane(AppState* app, const std::string& filepath) {
 			std::ostringstream dm;
 			dm << "Folder\nItems: " << total_items;
 			struct statvfs sv{};
-			if (dir_p.find("/gvfs") == std::string::npos && statvfs(dir_p.c_str(), &sv) == 0 && sv.f_blocks > 0) {
+			if (query_real_statvfs(dir_p, sv)) {
 				uintmax_t tot = static_cast<uintmax_t>(sv.f_blocks) * sv.f_frsize;
 				uintmax_t fb = static_cast<uintmax_t>(sv.f_bavail) * sv.f_frsize;
 				dm << "\nFree space: " << fmt_drive_gb(fb) << "\nCapacity: " << fmt_drive_gb(tot);
@@ -4870,6 +4875,10 @@ static void save_desktop_prefs(AppState* app) {
 	    << "show_trash=" << (app->desktop_show_trash ? "true" : "false") << "\n"
 	    << "show_mounted=" << (app->desktop_show_mounted ? "true" : "false") << "\n"
 	    << "show_unmounted=" << (app->desktop_show_unmounted ? "true" : "false") << "\n";
+	out << "service_libunity=" << (app->service_libunity ? "true" : "false") << "\n"
+	    << "service_window_snap_keys=" << (app->service_window_snap_keys ? "true" : "false") << "\n"
+	    << "service_folder_colors=" << (app->service_folder_colors ? "true" : "false") << "\n";
+	out << "service_clipboard=" << (app->service_clipboard ? "true" : "false") << "\n";
 	if (!app->desktop_output.empty()) out << "display_output=" << app->desktop_output << "\n";
 	if (!app->desktop_res_mode.empty()) out << "display_mode=" << app->desktop_res_mode << "\n";
 	if (app->desktop_dpi >= 48.0 && app->desktop_dpi <= 480.0) out << "display_dpi=" << app->desktop_dpi << "\n";
@@ -4916,6 +4925,14 @@ void load_desktop_prefs(AppState* app) {
 			app->desktop_show_mounted = (line.substr(13) == "true");
 		} else if (line.rfind("show_unmounted=", 0) == 0) {
 			app->desktop_show_unmounted = (line.substr(15) == "true");
+		} else if (line.rfind("service_libunity=", 0) == 0) {
+			app->service_libunity = (line.substr(17) == "true");
+		} else if (line.rfind("service_window_snap_keys=", 0) == 0) {
+			app->service_window_snap_keys = (line.substr(25) == "true");
+		} else if (line.rfind("service_folder_colors=", 0) == 0) {
+			app->service_folder_colors = (line.substr(22) == "true");
+		} else if (line.rfind("service_clipboard=", 0) == 0) {
+			app->service_clipboard = (line.substr(18) == "true");
 		} else if (line.rfind("display_output=", 0) == 0) {
 			app->desktop_output = line.substr(15);
 		} else if (line.rfind("display_mode=", 0) == 0) {
@@ -5836,6 +5853,9 @@ static void spawn_inproc_fm_window(AppState* base_app, const std::string& target
 	fm->uca_mgr.load();
 	fm->sendto_mgr.load();
 	build_fm_window_ui(*fm);
+	fm->transfer_mgr.on_progress_changed = [](bool active, double frac, bool paused) {
+		unity_service::set_app_progress("thunar", active, frac, paused);
+	};
 	fm->transfer_mgr.on_batch_finished = [fm]() {
 		if (!fm || !fm->window) return;
 		TabContext* t1 = get_tab_for_notebook(GTK_NOTEBOOK(fm->notebook));
@@ -5870,15 +5890,17 @@ void open_new_window(AppState* app) {
 	}
 	open_new_window_for_path(target_dir);
 }
+static std::unordered_map<dev_t, bool> g_dev_trash_cache;
+static std::string g_last_trash_dir_cache;
 bool can_trash_path(const std::string& path) {
 	if (path.empty() || path == "trash:///" || path.rfind("unmounted://", 0) == 0 || path.find("/gvfs/") != std::string::npos) return false;
-	static std::string last_dir_cache;
+	std::string& last_dir_cache = g_last_trash_dir_cache;
 	static bool last_dir_ok = false;
 	size_t sl = path.rfind('/');
 	if (sl != std::string::npos && sl > 0 && !last_dir_cache.empty() && path.compare(0, sl, last_dir_cache) == 0 && path.find('/', sl + 1) == std::string::npos) {
 		return last_dir_ok;
 	}
-	static std::unordered_map<dev_t, bool> dev_trash_cache;
+	auto& dev_trash_cache = g_dev_trash_cache;
 	static dev_t home_dev = 0;
 	static bool home_dev_init = false;
 	if (!home_dev_init) {
@@ -6743,7 +6765,7 @@ static void unmount_path_volume(AppState* app, const std::string& mount_path) {
 }
 
 static guint64 g_vol_cache_ts = 0;
-static void invalidate_volume_root_cache() { g_vol_cache_ts = 0; }
+static void invalidate_volume_root_cache() { g_vol_cache_ts = 0; g_dev_trash_cache.clear(); g_last_trash_dir_cache.clear(); }
 
 bool is_mounted_volume_root(const std::string& path, bool* out_can_eject = nullptr) {
 	if (out_can_eject) *out_can_eject = false;
@@ -7214,7 +7236,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.25"
+#define THUNAR_CPP_VERSION "1.0.26"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -7236,24 +7258,13 @@ static void build_fm_window_ui(AppState& app) {
 		gtk_window_set_role(GTK_WINDOW(app.window), "thunarcpp-desktop");
 		gtk_window_set_type_hint(GTK_WINDOW(app.window), GDK_WINDOW_TYPE_HINT_DESKTOP);
 		gtk_window_set_accept_focus(GTK_WINDOW(app.window), TRUE);
-		{
-			fs::path rc = fs::path(g_get_user_config_dir()) / "openbox/rc.xml";
-			std::error_code ec;
-			if (fs::is_symlink(rc, ec)) { fs::path c = fs::weakly_canonical(rc, ec); if (!ec && !c.empty()) rc = c; }
-			if (fs::is_regular_file(rc, ec)) {
-				std::ifstream in(rc);
-				std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-				if (xml.find("role=\"thunarcpp-desktop\"") == std::string::npos) {
-					size_t ap = xml.find("</applications>");
-					if (ap != std::string::npos) {
-						size_t kb1 = xml.find("<keepBorder>yes</keepBorder>");
-						if (kb1 != std::string::npos) xml.replace(kb1, 28, "<keepBorder>no</keepBorder>");
-						xml.insert(ap, "  <application role=\"thunarcpp-desktop\" type=\"desktop\"><decor>no</decor><shade>no</shade><skip_pager>yes</skip_pager><skip_taskbar>yes</skip_taskbar><layer>below</layer><desktop>all</desktop></application>\n  ");
-						fs::path tmp = rc.string() + ".tmp." + std::to_string(g_get_monotonic_time());
-						if (std::ofstream out{tmp}) { out << xml; out.close(); fs::rename(tmp, rc, ec); if (ec) fs::remove(tmp, ec); }
-						g_spawn_command_line_sync("openbox --reconfigure", nullptr, nullptr, nullptr, nullptr);
-					}
-				}
+		if (std::string xml = read_openbox_rc(); !xml.empty() && xml.find("role=\"thunarcpp-desktop\"") == std::string::npos) {
+			size_t kb1 = xml.find("<keepBorder>yes</keepBorder>");
+			if (kb1 != std::string::npos) xml.replace(kb1, 28, "<keepBorder>no</keepBorder>");
+			size_t ap = xml.find("</applications>");
+			if (ap != std::string::npos) {
+				xml.insert(ap, "  <application role=\"thunarcpp-desktop\" type=\"desktop\"><decor>no</decor><shade>no</shade><skip_pager>yes</skip_pager><skip_taskbar>yes</skip_taskbar><layer>below</layer><desktop>all</desktop></application>\n  ");
+				write_openbox_rc(xml, true);
 			}
 		}
 		gtk_window_set_decorated(GTK_WINDOW(app.window), FALSE);
@@ -7323,8 +7334,16 @@ static void build_fm_window_ui(AppState& app) {
 		gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(hb_scroll), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
 		gtk_widget_set_hexpand(hb_scroll, TRUE);
 		gtk_widget_add_events(hb_scroll, GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK | GDK_BUTTON_PRESS_MASK);
-		g_signal_connect(hb_scroll, "button-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventButton* ev, gpointer d) -> gboolean {
+		g_signal_connect(hb_scroll, "button-press-event", G_CALLBACK((+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
 			if (ev->type == GDK_BUTTON_PRESS && ev->button == 2) { on_new_tab_clicked(nullptr, d); return TRUE; }
+			if (ev->type == GDK_2BUTTON_PRESS && ev->button == 1) {
+				GtkWidget* top = gtk_widget_get_toplevel(w);
+				if (GTK_IS_WINDOW(top)) {
+					if (gtk_window_is_maximized(GTK_WINDOW(top))) gtk_window_unmaximize(GTK_WINDOW(top));
+					else gtk_window_maximize(GTK_WINDOW(top));
+					return TRUE;
+				}
+			}
 			return FALSE;
 		})), &app);
 		g_signal_connect(hb_scroll, "scroll-event", G_CALLBACK((+[](GtkWidget* sw, GdkEventScroll* ev, gpointer) -> gboolean {
@@ -7389,6 +7408,14 @@ static void build_fm_window_ui(AppState& app) {
 	g_signal_connect(app.window, "button-press-event", G_CALLBACK(on_window_button_press), &app);
 	g_signal_connect(app.window, "key-press-event", G_CALLBACK(on_window_key_press), &app);
 
+	if (app.desktop_mode) {
+		GtkWidget* d_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+		GtkWidget* body_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+		g_object_set_data(G_OBJECT(app.window), "body_hbox", body_hbox);
+		gtk_box_pack_start(GTK_BOX(d_vbox), body_hbox, TRUE, TRUE, 0);
+		gtk_container_add(GTK_CONTAINER(app.window), d_vbox);
+		return;
+	}
 	GtkWidget* toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
 	gtk_widget_set_margin_start(toolbar, 6);
 	gtk_widget_set_margin_end(toolbar, 6);
@@ -8304,6 +8331,7 @@ int main(int argc, char* argv[]) {
 	bool desktop_mode = false;
 	bool drive_view_mode = false;
 	bool reload_mode = false;
+	bool debug_mode = false;
 	std::string cli_wallpaper;
 	std::string cli_panel_mode;
 	bool parse_opts = true;
@@ -8322,6 +8350,7 @@ int main(int argc, char* argv[]) {
 		if (parse_opts && (a == "--help" || a == "-h")) {
 			std::printf("Usage: %s [OPTION...] [--] [PATH|URI...]\n"
 			            "  -d, --desktop     Manage desktop icons (~/Desktop)\n"
+			            "  --debug           Show all GTK/GLib theme and runtime warnings\n"
 			            "  -driveview        Open in Windows 7 Drive & Partition View\n"
 			            "  -w, --wallpaper   Set wallpaper image in desktop mode\n"
 			            "  -panel=<mode>     Desktop panel mode: auto, override, off\n"
@@ -8330,6 +8359,11 @@ int main(int argc, char* argv[]) {
 			            "  -r, --reload      Restart running Thunar++ using this binary\n"
 			            "  -V, --version     Show version\n", argv[0]);
 			return 0;
+		}
+		if (parse_opts && a == "--debug") {
+			debug_mode = true;
+			unity_service::debug_log_ref() = true;
+			continue;
 		}
 		if (parse_opts && (a == "-r" || a == "--reload")) {
 			reload_mode = true;
@@ -8415,6 +8449,7 @@ int main(int argc, char* argv[]) {
 		for (pid_t pid : targets) kill(pid, SIGKILL);
 		if (relaunch_cmds.empty()) {
 			std::vector<std::string> fallback = {self_bin.string()};
+			if (debug_mode) fallback.push_back("--debug");
 			if (desktop_mode) fallback.push_back("-d");
 			if (drive_view_mode) fallback.push_back("-driveview");
 			if (!cli_wallpaper.empty()) fallback.push_back("--wallpaper=" + cli_wallpaper);
@@ -8435,6 +8470,17 @@ int main(int argc, char* argv[]) {
 	char* gtk_argv_buf[] = { argv[0], nullptr };
 	char** gtk_argv = gtk_argv_buf;
 	gtk_init(&gtk_argc, &gtk_argv);
+	if (!debug_mode) g_log_set_writer_func(+[](GLogLevelFlags level, const GLogField* fields, gsize n_fields, gpointer) -> GLogWriterOutput {
+		const char* dom = nullptr;
+		const char* msg = nullptr;
+		for (gsize i = 0; i < n_fields; ++i) {
+			if (g_strcmp0(fields[i].key, "GLIB_DOMAIN") == 0) dom = static_cast<const char*>(fields[i].value);
+			else if (g_strcmp0(fields[i].key, "MESSAGE") == 0) msg = static_cast<const char*>(fields[i].value);
+		}
+		if (dom && msg && g_strcmp0(dom, "Gtk") == 0 && std::strstr(msg, "Theme parsing error:") != nullptr)
+			return G_LOG_WRITER_HANDLED;
+		return g_log_writer_default(level, fields, n_fields, nullptr);
+	}, nullptr, nullptr);
 	auto on_unix_sig = +[](gpointer) -> gboolean {
 		DebouncedDiskFile::flush_all();
 		if (gtk_main_level() > 0) gtk_main_quit();
@@ -8448,9 +8494,16 @@ int main(int argc, char* argv[]) {
 	app.desktop_mode = desktop_mode;
 	if (desktop_mode) {
 		const char* xdg_cur = std::getenv("XDG_CURRENT_DESKTOP");
-		if (!xdg_cur || !*xdg_cur) {
-			setenv("XDG_CURRENT_DESKTOP", "XFCE", 1);
-			g_spawn_command_line_async("dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP", nullptr);
+		load_desktop_prefs(&app);
+		unity_service::set_enabled(app.service_libunity);
+		window_snap_service::key_enabled_ref() = app.service_window_snap_keys;
+		window_snap_service::set_enabled(window_snap_service::is_active_on_disk());
+		folder_color_service::set_enabled(app.service_folder_colors);
+		clipboard_service::set_enabled(app.service_clipboard);
+		const char* want_xdg = app.service_libunity ? "Unity" : "XFCE";
+		if (!xdg_cur || !*xdg_cur || std::strcmp(xdg_cur, "XFCE") == 0 || std::strcmp(xdg_cur, "Unity") == 0) {
+			setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
+			g_spawn_command_line_async("dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH", nullptr);
 		}
 	}
 	app.volume_monitor = g_volume_monitor_get();
@@ -8488,10 +8541,7 @@ int main(int argc, char* argv[]) {
 		return G_SOURCE_REMOVE;
 	}, idle_pair, [](gpointer d) { delete static_cast<std::pair<AppState*, guint*>*>(d); });
 
-	if (desktop_mode) {
-		load_desktop_prefs(&app);
-		if (is_desktop_launcher_installed()) install_desktop_launcher();
-	}
+	if (desktop_mode && is_desktop_launcher_installed()) install_desktop_launcher();
 	build_fm_window_ui(app);
 
 	const char* home = std::getenv("HOME");
@@ -8712,9 +8762,9 @@ int main(int argc, char* argv[]) {
 		if (auto* tsep = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(app.window), "tb_sep")))
 			gtk_widget_hide(tsep);
 		GtkWidget* body_hbox = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(app.window), "body_hbox"));
-		gtk_widget_hide(app.right_paned);
-		gtk_widget_hide(app.preview_revealer);
-		gtk_widget_hide(app.statusbar);
+		if (app.right_paned) gtk_widget_hide(app.right_paned);
+		if (app.preview_revealer) gtk_widget_hide(app.preview_revealer);
+		if (app.statusbar) gtk_widget_hide(app.statusbar);
 
 		GtkWidget* desk_widget = create_win7_desktop_widget(&app);
 		gtk_box_pack_start(GTK_BOX(body_hbox), desk_widget, TRUE, TRUE, 0);

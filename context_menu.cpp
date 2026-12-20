@@ -13,6 +13,7 @@
 #include "desktop_panel.hpp"
 #include "archive_vfs.hpp"
 #include "deb_installer.hpp"
+#include "folder_color_service.hpp"
 
 GtkWidget* add_menu_item(GtkWidget* menu, const char* label, GCallback cb, gpointer data, const char* icon_name = nullptr);
 bool should_show_menu_icons();
@@ -65,15 +66,6 @@ std::string to_lower(std::string s);
 void app_refresh_active_dir(AppState* app);
 void show_desktop_osd(AppState* app, const std::string& msg);
 
-static bool has_cli_tool(const char* name) {
-	static std::unordered_map<std::string, bool> cache;
-	auto it = cache.find(name);
-	if (it != cache.end()) return it->second;
-	bool ok = archive_vfs::has_cli(name);
-	cache.emplace(name, ok);
-	return ok;
-}
-
 static bool ends_with_ci(const std::string& low, const char* ext) {
 	std::string e(ext);
 	return low.size() > e.size() && low.compare(low.size() - e.size(), e.size(), e) == 0;
@@ -91,25 +83,25 @@ static bool is_archive_file(const std::string& path) {
 static bool can_extract_archive(const std::string& path) {
 	std::string low = to_lower(fs::path(path).filename().string());
 	if (ends_with_ci(low, ".tar.xz") || ends_with_ci(low, ".txz")) {
-		return has_cli_tool("tar") && has_cli_tool("xz");
+		return archive_vfs::has_cli("tar") && archive_vfs::has_cli("xz");
 	}
 	if (ends_with_ci(low, ".tar.zst") || ends_with_ci(low, ".tzst")) {
-		return has_cli_tool("tar") && has_cli_tool("zstd");
+		return archive_vfs::has_cli("tar") && archive_vfs::has_cli("zstd");
 	}
 	if (ends_with_ci(low, ".tar.gz") || ends_with_ci(low, ".tgz")) {
-		return has_cli_tool("tar") && (has_cli_tool("gzip") || has_cli_tool("gunzip"));
+		return archive_vfs::has_cli("tar") && (archive_vfs::has_cli("gzip") || archive_vfs::has_cli("gunzip"));
 	}
 	if (ends_with_ci(low, ".tar.bz2") || ends_with_ci(low, ".tbz2")) {
-		return has_cli_tool("tar") && (has_cli_tool("bzip2") || has_cli_tool("bunzip2"));
+		return archive_vfs::has_cli("tar") && (archive_vfs::has_cli("bzip2") || archive_vfs::has_cli("bunzip2"));
 	}
 	if (ends_with_ci(low, ".tar")) {
-		return has_cli_tool("tar");
+		return archive_vfs::has_cli("tar");
 	}
-	if (ends_with_ci(low, ".gz")) return has_cli_tool("gunzip") || has_cli_tool("gzip");
-	if (ends_with_ci(low, ".bz2")) return has_cli_tool("bunzip2") || has_cli_tool("bzip2");
-	if (ends_with_ci(low, ".rar")) return has_cli_tool("unrar") || has_cli_tool("rar");
-	if (ends_with_ci(low, ".zip")) return has_cli_tool("unzip");
-	if (ends_with_ci(low, ".7z")) return has_cli_tool("7z");
+	if (ends_with_ci(low, ".gz")) return archive_vfs::has_cli("gunzip") || archive_vfs::has_cli("gzip");
+	if (ends_with_ci(low, ".bz2")) return archive_vfs::has_cli("bunzip2") || archive_vfs::has_cli("bzip2");
+	if (ends_with_ci(low, ".rar")) return archive_vfs::has_cli("unrar") || archive_vfs::has_cli("rar");
+	if (ends_with_ci(low, ".zip")) return archive_vfs::has_cli("unzip");
+	if (ends_with_ci(low, ".7z")) return archive_vfs::has_cli("7z");
 	return false;
 }
 
@@ -197,12 +189,12 @@ void extract_archive_win(AppState* app, GtkStatusbar* statusbar, guint status_ct
 	} else if (ends_with_ci(low, ".gz")) {
 		fs::path out_p = make_unique_renamed_path(fs::path(target_dir) / fs::path(archive_path).stem());
 		std::string q_out = shell_quote_arg(out_p.string());
-		const char* gunzip_cmd = has_cli_tool("gunzip") ? "gunzip -c " : "gzip -dc ";
+		const char* gunzip_cmd = archive_vfs::has_cli("gunzip") ? "gunzip -c " : "gzip -dc ";
 		cmd = std::string(gunzip_cmd) + q_arc + " > " + q_out;
 	} else if (ends_with_ci(low, ".bz2")) {
 		fs::path out_p = make_unique_renamed_path(fs::path(target_dir) / fs::path(archive_path).stem());
 		std::string q_out = shell_quote_arg(out_p.string());
-		const char* bunzip_cmd = has_cli_tool("bunzip2") ? "bunzip2 -c " : "bzip2 -dc ";
+		const char* bunzip_cmd = archive_vfs::has_cli("bunzip2") ? "bunzip2 -c " : "bzip2 -dc ";
 		cmd = std::string(bunzip_cmd) + q_arc + " > " + q_out;
 	} else if (ends_with_ci(low, ".zip")) {
 		cmd = "unzip -o " + q_arc + " -d " + q_dir;
@@ -212,7 +204,7 @@ void extract_archive_win(AppState* app, GtkStatusbar* statusbar, guint status_ct
 		std::string dir_slash = target_dir;
 		if (dir_slash.empty() || dir_slash.back() != '/') dir_slash += '/';
 		std::string q_dir_slash = shell_quote_arg(dir_slash);
-		cmd = has_cli_tool("unrar")
+		cmd = archive_vfs::has_cli("unrar")
 			? ("unrar x -o+ " + q_arc + " " + q_dir_slash)
 			: ("rar x -o+ " + q_arc + " " + q_dir_slash);
 	}
@@ -253,11 +245,11 @@ void show_compress_dialog_win(AppState* app, GtkWindow* parent, GtkStatusbar* st
 	gtk_entry_set_activates_default(GTK_ENTRY(name_entry), TRUE);
 
 	GtkWidget* fmt_combo = gtk_combo_box_text_new();
-	if (has_cli_tool("zip")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".zip");
-	if (has_cli_tool("tar") && has_cli_tool("gzip")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".tar.gz");
-	if (has_cli_tool("tar")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".tar.xz");
-	if (has_cli_tool("7z")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".7z");
-	if (has_cli_tool("rar")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".rar");
+	if (archive_vfs::has_cli("zip")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".zip");
+	if (archive_vfs::has_cli("tar") && archive_vfs::has_cli("gzip")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".tar.gz");
+	if (archive_vfs::has_cli("tar")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".tar.xz");
+	if (archive_vfs::has_cli("7z")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".7z");
+	if (archive_vfs::has_cli("rar")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".rar");
 	if (!gtk_tree_model_iter_n_children(gtk_combo_box_get_model(GTK_COMBO_BOX(fmt_combo)), nullptr)) {
 		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".tar.gz");
 	}
@@ -626,6 +618,26 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			auto* m = static_cast<MenuActionData*>(d);
 			create_symlinks_for_paths(m->app, m->paths);
 		})), act, "insert-link-symbolic");
+
+		if (folder_color_service::enabled_ref()) {
+			bool all_dirs = true; std::error_code fc_ec;
+			for (const auto& fp : filepaths) if (fp.empty() || fp[0] != '/' || !fs::is_directory(fp, fc_ec)) { all_dirs = false; break; }
+			if (all_dirs) {
+				GtkWidget* fc_sub = gtk_menu_new();
+				GtkWidget* fc_root = add_menu_item(menu, "Folder Color", nullptr, nullptr, "preferences-color-symbolic");
+				gtk_menu_item_set_submenu(GTK_MENU_ITEM(fc_root), fc_sub);
+				struct FColCtx { AppState* app; std::vector<std::string> paths; std::string col; };
+				for (const auto& opt : std::vector<std::pair<const char*, const char*>>{{"Blue","blue"},{"Green","green"},{"Orange","orange"},{"Purple","purple"},{"Red","red"},{"Default",""}}) {
+					GtkWidget* ci = add_menu_item(fc_sub, opt.first, nullptr, nullptr, nullptr);
+					auto* cd = new FColCtx{app, filepaths, opt.second};
+					g_signal_connect_data(ci, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+						auto* c = static_cast<FColCtx*>(d);
+						for (const auto& fp : c->paths) folder_color_service::set_color(fp, c->col);
+						app_refresh_active_dir(c->app);
+					})), cd, [](gpointer d, GClosure*) { delete static_cast<FColCtx*>(d); }, static_cast<GConnectFlags>(0));
+				}
+			}
+		}
 
 		if (!app->sendto_mgr.items.empty()) {
 			GtkWidget* sendto_sub = gtk_menu_new();

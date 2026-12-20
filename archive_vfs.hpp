@@ -87,16 +87,18 @@ inline std::string make_archive_uri(const std::string& arc_file, const std::stri
 }
 
 inline bool has_cli(const char* bin) {
+	if (!bin || !*bin) return false;
+	static std::unordered_map<std::string, bool> cache;
+	auto it = cache.find(bin);
+	if (it != cache.end()) return it->second;
 	gchar* f = g_find_program_in_path(bin);
-	if (!f) return false;
+	bool ok = (f != nullptr);
 	g_free(f);
-	return true;
+	return cache.emplace(bin, ok).first->second;
 }
 
 inline std::string lower_fname(const std::string& path) {
-	std::string low = fs::path(path).filename().string();
-	for (char& c : low) if (c >= 'A' && c <= 'Z') c += ('a' - 'A');
-	return low;
+	return to_lower(fs::path(path).filename().string());
 }
 
 inline bool str_ends(const std::string& s, const char* e) {
@@ -190,6 +192,22 @@ inline uint64_t parse_octal(const char* s, size_t n) {
 	return v;
 }
 
+inline bool read_tar_pax_path(gzFile gz, char typeflag, uint64_t sz, uint64_t blocks, std::string& pax_path) {
+	if (blocks > 1024) return false;
+	std::string extra(blocks * 512, '\0');
+	if (gzread(gz, extra.data(), extra.size()) != int(extra.size())) return false;
+	if (typeflag == 'L') {
+		pax_path = extra.substr(0, std::min<size_t>(sz, extra.size())).c_str();
+	} else if (typeflag == 'x') {
+		size_t kp = extra.find(" path=");
+		if (kp != std::string::npos) {
+			size_t nl = extra.find('\n', kp + 6);
+			if (nl != std::string::npos) pax_path = extra.substr(kp + 6, nl - (kp + 6));
+		}
+	}
+	return true;
+}
+
 inline bool read_tar_entries(const std::string& arc_path, std::vector<ArchiveEntry>& out) {
 	gzFile gz = gzopen(arc_path.c_str(), "rb");
 	if (!gz) return false;
@@ -204,17 +222,7 @@ inline bool read_tar_entries(const std::string& arc_path, std::vector<ArchiveEnt
 		char typeflag = hdr[156];
 		uint64_t blocks = (sz + 511) / 512;
 		if (typeflag == 'L' || typeflag == 'x' || typeflag == 'X') {
-			if (blocks > 1024) break;
-			std::string extra(blocks * 512, '\0');
-			if (gzread(gz, extra.data(), extra.size()) != int(extra.size())) break;
-			if (typeflag == 'L') pax_path = extra.substr(0, std::min<size_t>(sz, extra.size())).c_str();
-			else if (typeflag == 'x') {
-				size_t kp = extra.find(" path=");
-				if (kp != std::string::npos) {
-					size_t nl = extra.find('\n', kp + 6);
-					if (nl != std::string::npos) pax_path = extra.substr(kp + 6, nl - (kp + 6));
-				}
-			}
+			if (!read_tar_pax_path(gz, typeflag, sz, blocks, pax_path)) break;
 			continue;
 		}
 		std::string name;
@@ -625,17 +633,7 @@ inline bool extract_single_entry(const std::string& arc_path, const std::string&
 		char tf = hdr[156];
 		uint64_t blocks = (sz + 511) / 512;
 		if (tf == 'L' || tf == 'x' || tf == 'X') {
-			if (blocks > 1024) break;
-			std::string extra(blocks * 512, '\0');
-			if (gzread(gz, extra.data(), extra.size()) != int(extra.size())) break;
-			if (tf == 'L') pax_path = extra.substr(0, std::min<size_t>(sz, extra.size())).c_str();
-			else if (tf == 'x') {
-				size_t kp = extra.find(" path=");
-				if (kp != std::string::npos) {
-					size_t nl = extra.find('\n', kp + 6);
-					if (nl != std::string::npos) pax_path = extra.substr(kp + 6, nl - (kp + 6));
-				}
-			}
+			if (!read_tar_pax_path(gz, tf, sz, blocks, pax_path)) break;
 			continue;
 		}
 		std::string name;
@@ -844,6 +842,26 @@ inline bool run_argv_in_dir(const std::vector<std::string>& args, const std::str
 	return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+inline bool update_tgz_with_tar(const std::string& abs_arc, const fs::path& tmp_tar, const std::function<bool(const std::string&)>& mutator) {
+	std::error_code ec;
+	gchar* qa = g_shell_quote(abs_arc.c_str());
+	gchar* qt = g_shell_quote(tmp_tar.c_str());
+	bool ok = false;
+	if (run_argv_in_dir({"/bin/sh", "-c", std::string("gzip -dc ") + qa + " > " + qt}, "") && mutator(tmp_tar.string())) {
+		fs::path tmp_gz = tmp_tar.string() + ".tgz";
+		gchar* qg = g_shell_quote(tmp_gz.c_str());
+		if (run_argv_in_dir({"/bin/sh", "-c", std::string("gzip -c ") + qt + " > " + qg}, "")) {
+			fs::rename(tmp_gz, abs_arc, ec);
+			ok = !ec;
+		}
+		fs::remove(tmp_gz, ec);
+		g_free(qg);
+	}
+	g_free(qa); g_free(qt);
+	fs::remove(tmp_tar, ec);
+	return ok;
+}
+
 inline bool add_paths_to_archive(const std::string& arc_path, const std::string& inner_dir, const std::vector<std::string>& src_paths) {
 	if (!is_writable_archive(arc_path) || src_paths.empty()) return false;
 	std::error_code ec;
@@ -877,30 +895,14 @@ inline bool add_paths_to_archive(const std::string& arc_path, const std::string&
 			cmd.insert(cmd.end(), top_names.begin(), top_names.end());
 			ok = run_argv_in_dir(cmd, stage.string());
 		} else if (str_ends(low, ".tar.gz") || str_ends(low, ".tgz")) {
-			fs::path tmp_tar = stage.string() + ".tar";
-			gchar* qa = g_shell_quote(abs_arc.c_str());
-			gchar* qt = g_shell_quote(tmp_tar.c_str());
-			std::string gunz = std::string("gzip -dc ") + qa + " > " + qt;
-			if (run_argv_in_dir({"/bin/sh", "-c", gunz}, "")) {
-				std::vector<std::string> del_cmd = {"tar", "--delete", "-f", tmp_tar.string(), "--"};
+			ok = update_tgz_with_tar(abs_arc, stage.string() + ".tar", [&](const std::string& tpath) {
+				std::vector<std::string> del_cmd = {"tar", "--delete", "-f", tpath, "--"};
 				for (const auto& tn : top_names) { del_cmd.push_back(tn); del_cmd.push_back("./" + tn); }
 				run_argv_in_dir(del_cmd, "");
-				std::vector<std::string> cmd = {"tar", "-rf", tmp_tar.string(), "--"};
+				std::vector<std::string> cmd = {"tar", "-rf", tpath, "--"};
 				cmd.insert(cmd.end(), top_names.begin(), top_names.end());
-				if (run_argv_in_dir(cmd, stage.string())) {
-					fs::path tmp_gz = stage.string() + ".tgz";
-					gchar* qg = g_shell_quote(tmp_gz.c_str());
-					std::string regz = std::string("gzip -c ") + qt + " > " + qg;
-					if (run_argv_in_dir({"/bin/sh", "-c", regz}, "")) {
-						fs::rename(tmp_gz, abs_arc, ec);
-						ok = !ec;
-					}
-					fs::remove(tmp_gz, ec);
-					g_free(qg);
-				}
-			}
-			g_free(qa); g_free(qt);
-			fs::remove(tmp_tar, ec);
+				return run_argv_in_dir(cmd, stage.string());
+			});
 		}
 	}
 	fs::remove_all(stage, ec);
@@ -925,24 +927,11 @@ inline bool delete_from_archive(const std::string& arc_path, const std::vector<s
 		ok = run_argv_in_dir(cmd, "");
 	} else if (str_ends(low, ".tar.gz") || str_ends(low, ".tgz")) {
 		fs::path tmp_tar = fs::temp_directory_path(ec) / ("tpp_arc_del_" + std::to_string(getpid()) + "_" + std::to_string(g_get_monotonic_time()) + ".tar");
-		gchar* qa = g_shell_quote(abs_arc.c_str());
-		gchar* qt = g_shell_quote(tmp_tar.c_str());
-		if (run_argv_in_dir({"/bin/sh", "-c", std::string("gzip -dc ") + qa + " > " + qt}, "")) {
-			std::vector<std::string> cmd = {"tar", "--delete", "-f", tmp_tar.string(), "--"};
+		ok = update_tgz_with_tar(abs_arc, tmp_tar, [&](const std::string& tpath) {
+			std::vector<std::string> cmd = {"tar", "--delete", "-f", tpath, "--"};
 			for (const auto& t : inner_targets) { cmd.push_back(t); cmd.push_back("./" + t); }
-			if (run_argv_in_dir(cmd, "")) {
-				fs::path tmp_gz = tmp_tar.string() + ".tgz";
-				gchar* qg = g_shell_quote(tmp_gz.c_str());
-				if (run_argv_in_dir({"/bin/sh", "-c", std::string("gzip -c ") + qt + " > " + qg}, "")) {
-					fs::rename(tmp_gz, abs_arc, ec);
-					ok = !ec;
-				}
-				fs::remove(tmp_gz, ec);
-				g_free(qg);
-			}
-		}
-		g_free(qa); g_free(qt);
-		fs::remove(tmp_tar, ec);
+			return run_argv_in_dir(cmd, "");
+		});
 	}
 	if (ok) invalidate_archive_cache(arc_path);
 	return ok;

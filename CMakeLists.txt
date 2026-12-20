@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(thunarcpp VERSION 1.0.25 LANGUAGES CXX)
+project(thunarcpp VERSION 1.0.26 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -53,7 +53,13 @@ if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
         COMMAND ${CMAKE_STRIP} --strip-unneeded $<TARGET_FILE:${TARGET_NAME}>)
 endif()
 
+add_library(unity_shim SHARED unity_shim.c)
+set_target_properties(unity_shim PROPERTIES OUTPUT_NAME "unity" SOVERSION 9 PREFIX "lib")
+target_link_libraries(unity_shim PRIVATE PkgConfig::DEPS)
+
 include(GNUInstallDirs)
+target_compile_definitions(${TARGET_NAME} PRIVATE THUNARCPP_UNITY_SHIM_DIR="${CMAKE_INSTALL_FULL_LIBDIR}/thunarcpp-unity")
+install(TARGETS unity_shim LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/thunarcpp-unity)
 install(TARGETS ${TARGET_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(CODE "execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink ${TARGET_NAME} \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/thunar-cpp)")
 

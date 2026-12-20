@@ -10,15 +10,20 @@
 #include <algorithm>
 #include <cstdlib>
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <dirent.h>
 #include <thread>
 #include <memory>
 #include "app_state.hpp"
 #include "drive_view.hpp"
+#include "folder_color_service.hpp"
 void get_desktop_panel_insets(int* top, int* bottom, int* left, int* right);
 
 namespace fs = std::filesystem;
 
 GIcon* create_file_gicon(const std::string& full_path, const std::string& filename);
+std::string get_freedesktop_thumb_path(const std::string& filepath, bool large);
+GdkPixbuf* apply_symlink_emblem(GdkPixbuf* base);
 std::string make_icon_label(const std::string& name, int wrap_px = 92);
 void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<std::string>& filepaths, bool is_background);
 void open_new_window_for_path(const std::string& target_dir);
@@ -560,21 +565,29 @@ inline void Win7DesktopGrid::reload() {
 		if (!app || vmon != app->volume_monitor) g_object_unref(vmon);
 	}
 
-	std::error_code ec;
-	if (!app->desktop_dir.empty() && fs::exists(app->desktop_dir, ec) && fs::is_directory(app->desktop_dir, ec)) {
+	if (DIR* dp = !app->desktop_dir.empty() ? opendir(app->desktop_dir.c_str()) : nullptr) {
+		int dfd = dirfd(dp);
+		std::string base_slash = (app->desktop_dir == "/") ? "/" : (app->desktop_dir + "/");
 		struct DeskRawEntry { fs::path path; std::string fn; bool is_dir; bool is_link; };
 		std::vector<DeskRawEntry> dentries;
-		for (const auto& de : fs::directory_iterator(app->desktop_dir, fs::directory_options::skip_permission_denied, ec)) {
-			if (dentries.size() >= 500) break;
-			std::string fn = de.path().filename().string();
-			if (!app->config.show_hidden && !fn.empty() && fn[0] == '.') continue;
-			struct stat lst{};
-			if (lstat(de.path().c_str(), &lst) != 0) continue;
-			bool is_lnk = S_ISLNK(lst.st_mode);
-			bool is_d = S_ISDIR(lst.st_mode);
-			if (is_lnk) { struct stat st{}; if (stat(de.path().c_str(), &st) == 0) is_d = S_ISDIR(st.st_mode); }
-			dentries.push_back(DeskRawEntry{de.path(), std::move(fn), is_d, is_lnk});
+		struct dirent* de = nullptr;
+		while ((de = readdir(dp)) != nullptr && dentries.size() < 500) {
+			const char* dname = de->d_name;
+			if (dname[0] == '.' && (dname[1] == '\0' || (dname[1] == '.' && dname[2] == '\0'))) continue;
+			if (!app->config.show_hidden && dname[0] == '.') continue;
+			bool is_lnk = (de->d_type == DT_LNK);
+			bool is_d = (de->d_type == DT_DIR);
+			if (de->d_type != DT_DIR && de->d_type != DT_REG) {
+				struct stat lst{};
+				if (fstatat(dfd, dname, &lst, AT_SYMLINK_NOFOLLOW) != 0) continue;
+				is_lnk = S_ISLNK(lst.st_mode);
+				is_d = S_ISDIR(lst.st_mode);
+				if (is_lnk) { struct stat st{}; if (fstatat(dfd, dname, &st, 0) == 0) is_d = S_ISDIR(st.st_mode); }
+			}
+			std::string fn(dname);
+			dentries.push_back(DeskRawEntry{fs::path(base_slash + fn), std::move(fn), is_d, is_lnk});
 		}
+		closedir(dp);
 		std::sort(dentries.begin(), dentries.end(), [](const DeskRawEntry& a, const DeskRawEntry& b) {
 			if (a.is_dir != b.is_dir) return a.is_dir > b.is_dir;
 			return a.fn < b.fn;
@@ -588,16 +601,8 @@ inline void Win7DesktopGrid::reload() {
 				std::string ext = de.path.extension().string();
 				std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
 				if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".svg" || ext == ".gif" || ext == ".webp") {
-					if (const char* hm = std::getenv("HOME")) {
-						if (gchar* uri = g_filename_to_uri(fp.c_str(), nullptr, nullptr)) {
-							if (gchar* md5 = g_compute_checksum_for_string(G_CHECKSUM_MD5, uri, -1)) {
-								std::string tp = std::string(hm) + "/.cache/thumbnails/normal/" + md5 + ".png";
-								pb = gdk_pixbuf_new_from_file_at_scale(tp.c_str(), ico_sz, ico_sz, TRUE, nullptr);
-								g_free(md5);
-							}
-							g_free(uri);
-						}
-					}
+					if (std::string tp = get_freedesktop_thumb_path(fp, ico_sz > 128); !tp.empty())
+						pb = gdk_pixbuf_new_from_file_at_scale(tp.c_str(), ico_sz, ico_sz, TRUE, nullptr);
 					if (!pb) {
 						std::error_code sz_ec;
 						auto fsz = fs::file_size(de.path, sz_ec);
@@ -634,15 +639,13 @@ inline void Win7DesktopGrid::reload() {
 				GIcon* gi = is_d ? g_themed_icon_new("folder") : create_file_gicon(fp, fn);
 				pb = load_ico(gi);
 			}
-			if (pb && de.is_link) {
-				int emb_sz = std::clamp(ico_sz * 45 / 100, 12, 32);
-				if (GdkPixbuf* emb = gtk_icon_theme_load_icon(theme, "emblem-symbolic-link", emb_sz, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr)) {
-					GdkPixbuf* copy = gdk_pixbuf_copy(pb);
-					int ew = gdk_pixbuf_get_width(emb), eh = gdk_pixbuf_get_height(emb);
-					int ox = std::max(0, gdk_pixbuf_get_width(copy) - ew), oy = std::max(0, gdk_pixbuf_get_height(copy) - eh);
-					gdk_pixbuf_composite(emb, copy, ox, oy, ew, eh, ox, oy, 1.0, 1.0, GDK_INTERP_BILINEAR, 255);
-					g_object_unref(emb); g_object_unref(pb); pb = copy;
+			if (pb && is_d && folder_color_service::enabled_ref()) {
+				if (std::string fc = folder_color_service::get_color(fp); !fc.empty()) {
+					if (GdkPixbuf* tpb = folder_color_service::tint_folder_pixbuf(pb, fc)) { g_object_unref(pb); pb = tpb; }
 				}
+			}
+			if (pb && de.is_link) {
+				if (GdkPixbuf* copy = apply_symlink_emblem(pb)) { g_object_unref(pb); pb = copy; }
 			}
 			add_entry(fp, fn, is_d, pb);
 		}

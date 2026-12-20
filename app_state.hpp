@@ -89,6 +89,10 @@ struct AppState {
 	bool desktop_show_trash = true;
 	bool desktop_show_mounted = true;
 	bool desktop_show_unmounted = false;
+	bool service_libunity = false;
+	bool service_window_snap_keys = false;
+	bool service_folder_colors = false;
+	bool service_clipboard = false;
 	int desktop_wp_w = 0;
 	int desktop_wp_h = 0;
 	GdkPixbuf* desktop_wp_raw = nullptr;

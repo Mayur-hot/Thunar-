@@ -1,14 +1,27 @@
-## Thunar++ `v1.0.25`
+## Thunar++ `v1.0.26`
 
 A fast, lightweight C++17 / GTK3 file manager and complete X11 desktop shell (`thunarcpp -d`) with a Windows 7 / 11 style taskbar, Start Menu, desktop icon grid, drive analyzer, archive VFS, and embedded `mpv` media previewer.
 
 ---
 
-### ✨ What's New in `v1.0.25`
+### ✨ What's New in `v1.0.26`
+* **Scrollable Desktop Properties `Services` Tab (`desktop_props.hpp`, `unity_service.hpp`, `unity_shim.c`, `window_snap_service.hpp`, `folder_color_service.hpp`, `clipboard_service.hpp`):**
+  * **libunity LauncherEntry Service:** Pre-compiled `libunity.so.9` ABI shim (`unity_shim`) + D-Bus progress bar renderer (no `libunity9` package required), paired with native `FileTransferManager` taskbar progress and X11 `UrgencyHint` amber alerts.
+  * **Aero Window Snapping:** Multi-monitor mouse drag-to-edge half/quarter/maximize tiling + optional `Super + Arrow` keyboard snapping, `rc.xml.thunarcpp` backup/restore, and one-click **Restore Default Openbox Config**.
+  * **Folder Color Tags & Clipboard History:** Right-click folder tinting (`Blue`, `Green`, `Orange`, `Purple`, `Red`) across file manager and desktop grid, plus a RAM-only 20-item Clipboard History panel popup.
+* **Night Light & Titlebar Polish (`desktop_panel.cpp`, `main.cpp`):** Added persistent **Night Light** warmth slider in the Power menu and double-click maximize/restore on empty tab titlebar space.
+
+---
+
+### ✨ Previously in `v1.0.25`
 * **Live `--reload` Across All Running Instances (`main.cpp`, `desktop_panel.cpp`):** Running `thunarcpp --reload` cleanly terminates all running `thunarcpp` processes, safely withdraws XEmbed system tray applets (`XWithdrawWindow`) without crashing Openbox, and relaunches Desktop Mode (`-d`) plus all open file manager windows with their original arguments.
 * **Taskbar Window Actions, `.desktop` Quick Actions & Virtual Start Menu Hiding (`desktop_panel.cpp`, `desktop_panel.hpp`):**
   * Added **New Window** (using `[Desktop Action new-window]` or `--new-window`/`--window`/`-n` flags) and **Send to -> Desktop List / All Desktops** to the taskbar right-click menu.
   * Exposed all `[Desktop Action ...]` entries (e.g., *New Window*, *New Private Window*) in the Start Menu right-click menu, added **Hide from Menu / Unhide in Menu** with a **Show hidden Start Menu items** toggle in **Panel Preferences**, and auto-refreshed stale `.desktop` paths.
+* **Desktop Properties `Services` Tab (`unity_service.hpp`, `unity_shim.c`, `window_snap_service.hpp`, `desktop_props.hpp`):**
+  * Added **libunity LauncherEntry Service** (disabled by default, persistent in `desktop.ini`) with a pre-compiled `libunity.so.9` CMake shared library shim (`unity_shim`) so browsers render live green/amber download progress bars on taskbar buttons without requiring Ubuntu's `libunity9` package, plus native `FileTransferManager` taskbar progress and X11 `UrgencyHint` highlights.
+  * Added **Aero Window Snapping** (disabled by default, persistent in `desktop.ini`) for mouse drag-to-edge half-screen, quarter-corner, and top-edge maximize tiling in Openbox with translucent preview overlays, automatic pre-snap size restore, `rc.xml.thunarcpp` backup/restore, and a **Restore Default Openbox Config** button.
+* **Titlebar Double-Click Maximize/Restore (`main.cpp`):** Double-clicking empty space in the tab titlebar toggles window maximize/restore.
 * **Borderless Openbox Desktop, Dark Mode Startup Sync & Power/Preview Polish (`main.cpp`, `desktop_grid.hpp`, `desktop_props.hpp`, `media_preview.hpp`):**
   * Removed top separator/border artifacts on the Desktop window across all GTK3/Openbox themes (`tb_sep`, `tpp-desk-scroll`, `<keepBorder>no</keepBorder>`), synced `gsettings color-scheme` on fresh login, and switched live theme reloads to zero-fork `SIGUSR2`.
   * Presentation Mode disables Auto Sleep controls while active; battery percentage LED hides automatically at `100%` (`Full`); Preview Pane collapses cleanly to `0px` and restores inline `mpv` playback when external `mpv` closes.
@@ -28,6 +41,7 @@ cmake --build build -j
 | Flag | Description |
 | :--- | :--- |
 | `-d`, `--desktop` | Launch Desktop Mode (wallpaper grid + taskbar panel) |
+| `--debug` | Print all GTK/GLib theme parsing and runtime warnings |
 | `--reload` | Cleanly restart all running `thunarcpp` instances with the new binary |
 | `-driveview` | Open directly in `computer:///` Drive View |
 | `--wallpaper=<path>` | Set desktop wallpaper on startup |

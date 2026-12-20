@@ -18,9 +18,14 @@
 #include <atomic>
 #include "app_state.hpp"
 #include "win7_theme.hpp"
+#include "unity_service.hpp"
+#include "window_snap_service.hpp"
+#include "folder_color_service.hpp"
+#include "clipboard_service.hpp"
 
 namespace fs = std::filesystem;
 
+std::string get_freedesktop_thumb_path(const std::string& filepath, bool large);
 struct AppState;
 void set_desktop_wallpaper_live(AppState* app, const std::string& img_path);
 void set_desktop_wallpaper_mode_live(AppState* app, const std::string& mode);
@@ -266,12 +271,8 @@ inline bool theme_has_wm_decor(const std::string& name, const char* subdir) {
 }
 
 inline std::string read_openbox_rc_theme() {
-	fs::path rc = fs::path(g_get_user_config_dir()) / "openbox/rc.xml";
-	std::error_code ec;
-	if (fs::is_symlink(rc, ec)) { fs::path c = fs::weakly_canonical(rc, ec); if (!ec && !c.empty()) rc = c; }
-	if (!fs::is_regular_file(rc, ec)) return "";
-	std::ifstream in(rc);
-	std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	std::string xml = read_openbox_rc();
+	if (xml.empty()) return "";
 	size_t tp = xml.find("<theme>");
 	size_t n1 = (tp != std::string::npos) ? xml.find("<name>", tp) : std::string::npos;
 	size_t n2 = (n1 != std::string::npos) ? xml.find("</name>", n1) : std::string::npos;
@@ -292,32 +293,21 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 		for (const char* c : ob_cands) if (theme_has_wm_decor(c, "openbox-3")) { ob_thm = c; break; }
 	}
 	if (!ob_thm.empty() && ob_thm != read_openbox_rc_theme()) {
-		fs::path rc = fs::path(g_get_user_config_dir()) / "openbox/rc.xml";
-		std::error_code ec;
-		if (fs::is_symlink(rc, ec)) { fs::path canon = fs::weakly_canonical(rc, ec); if (!ec && !canon.empty()) rc = canon; }
-		if (fs::is_regular_file(rc, ec)) {
-			std::ifstream in(rc);
-			std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-			size_t tp = xml.find("<theme>");
-			size_t n1 = (tp != std::string::npos) ? xml.find("<name>", tp) : std::string::npos;
-			size_t n2 = (n1 != std::string::npos) ? xml.find("</name>", n1) : std::string::npos;
-			if (n2 != std::string::npos) {
-				xml.replace(n1 + 6, n2 - (n1 + 6), ob_thm);
-				fs::path tmp = rc.string() + ".tmp." + std::to_string(g_get_monotonic_time());
-				if (std::ofstream out{tmp}) { out << xml; out.close(); fs::rename(tmp, rc, ec); if (ec) fs::remove(tmp, ec); }
-			}
+		std::string xml = read_openbox_rc();
+		size_t tp = xml.find("<theme>");
+		size_t n1 = (tp != std::string::npos) ? xml.find("<name>", tp) : std::string::npos;
+		size_t n2 = (n1 != std::string::npos) ? xml.find("</name>", n1) : std::string::npos;
+		if (n2 != std::string::npos) {
+			xml.replace(n1 + 6, n2 - (n1 + 6), ob_thm);
+			write_openbox_rc(xml, false);
 		}
 	}
-	if (!wm_thm.empty() || !ob_thm.empty()) {
-		std::string cmd;
-		if (!wm_thm.empty()) {
-			gchar* qw = g_shell_quote(wm_thm.c_str());
-			cmd += std::string("xfconf-query -c xfwm4 -p /general/theme -s ") + qw + " 2>/dev/null; "
-			     + "gsettings set org.mate.Marco.general theme " + qw + " 2>/dev/null; ";
-			g_free(qw);
-		}
-		if (!ob_thm.empty()) cmd += "pgrep -x openbox >/dev/null 2>&1 && openbox --reconfigure 2>/dev/null; ";
-		cmd += "true";
+	if (!ob_thm.empty()) reconfigure_openbox();
+	if (!wm_thm.empty()) {
+		gchar* qw = g_shell_quote(wm_thm.c_str());
+		std::string cmd = std::string("xfconf-query -c xfwm4 -p /general/theme -s ") + qw + " 2>/dev/null; "
+		                + "gsettings set org.gnome.Marco.general theme " + qw + " 2>/dev/null; true";
+		g_free(qw);
 		gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 		g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 	}
@@ -344,19 +334,7 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 			if (std::ofstream out{tmp}) { for (const auto& l : lns) out << l << "\n"; out.close(); fs::rename(tmp, fb_init, fec); if (fec) fs::remove(tmp, fec); }
 			gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>("pgrep -x fluxbox >/dev/null 2>&1 && pkill -USR2 -x fluxbox 2>/dev/null || true"), nullptr };
 			g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
-	if (DIR* dp = opendir("/proc")) {
-		struct dirent* de = nullptr; char cbuf[32];
-		while ((de = readdir(dp)) != nullptr) {
-			if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
-			int fd = open((std::string("/proc/") + de->d_name + "/comm").c_str(), O_RDONLY | O_CLOEXEC);
-			if (fd >= 0) {
-				ssize_t r = read(fd, cbuf, sizeof(cbuf) - 1); close(fd);
-				if (r >= 7 && std::strncmp(cbuf, "openbox", 7) == 0 && (r == 7 || cbuf[7] == '\n'))
-					kill(static_cast<pid_t>(std::atoi(de->d_name)), SIGUSR2);
-			}
-		}
-		closedir(dp);
-	}
+
 		}
 	}
 }
@@ -551,7 +529,17 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			for (auto& job : batch) {
 				if (!bg_ctx->alive.load()) break;
 				{ std::lock_guard<std::mutex> lk(bg_ctx->mtx); if (bg_ctx->batch_gen != gen) break; }
-				GdkPixbuf* thumb = gdk_pixbuf_new_from_file_at_scale(job.second.c_str(), 112, 68, TRUE, nullptr);
+				std::string tp = get_freedesktop_thumb_path(job.second, false);
+				std::error_code tec;
+				bool fresh = !tp.empty() && fs::exists(tp, tec) && (fs::last_write_time(tp, tec) >= fs::last_write_time(job.second, tec));
+				GdkPixbuf* thumb = fresh ? gdk_pixbuf_new_from_file_at_scale(tp.c_str(), 112, 68, TRUE, nullptr) : nullptr;
+				if (!thumb) {
+					thumb = gdk_pixbuf_new_from_file_at_scale(job.second.c_str(), 112, 68, TRUE, nullptr);
+					if (thumb && !tp.empty()) {
+						fs::create_directories(fs::path(tp).parent_path(), tec);
+						gdk_pixbuf_save(thumb, tp.c_str(), "png", nullptr, nullptr);
+					}
+				}
 				struct DecWp { std::shared_ptr<BgLoaderCtx> ctx; int row; std::string fpath; GdkPixbuf* pb; };
 				auto* res = new DecWp{bg_ctx, job.first, job.second, thumb};
 				g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
@@ -1122,6 +1110,116 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), app_grid, gtk_label_new("Appearance"));
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), gen_vbox, gtk_label_new("General Settings"));
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), disp_grid, gtk_label_new("Display"));
+
+	// Tab 5: Services (Optional Background Integrations)
+	GtkWidget* svc_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+	gtk_container_set_border_width(GTK_CONTAINER(svc_vbox), 16);
+	GtkWidget* svc_hdr = gtk_label_new(nullptr);
+	gtk_label_set_markup(GTK_LABEL(svc_hdr), "<b>Desktop &amp; Panel Background Services</b>");
+	gtk_widget_set_halign(svc_hdr, GTK_ALIGN_START);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), svc_hdr, FALSE, FALSE, 4);
+
+	GtkWidget* unity_chk = gtk_check_button_new_with_label("Enable libunity LauncherEntry Service (Browser Download Progress Bars)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(unity_chk), app->service_libunity);
+	g_signal_connect(unity_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_libunity = gtk_toggle_button_get_active(b);
+		unity_service::set_enabled(a->service_libunity);
+		const char* want_xdg = a->service_libunity ? "Unity" : "XFCE";
+		setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
+		g_spawn_command_line_async("dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP", nullptr);
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), unity_chk, FALSE, FALSE, 0);
+
+	GtkWidget* unity_desc = gtk_label_new("Simulates libunity.so.9 (no libunity9 package required) and listens for com.canonical.Unity.LauncherEntry D-Bus signals to render live download progress bars on browser taskbar buttons. Launch a new browser window after enabling.");
+	gtk_label_set_line_wrap(GTK_LABEL(unity_desc), TRUE);
+	gtk_widget_set_halign(unity_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(unity_desc, 22);
+	gtk_widget_set_opacity(unity_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), unity_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* snap_chk = gtk_check_button_new_with_label("Enable Aero Window Snapping (Mouse Drag-to-Edge Half / Quarter Tiling)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(snap_chk), window_snap_service::is_active_on_disk());
+	g_signal_connect(snap_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		window_snap_service::set_enabled(gtk_toggle_button_get_active(b));
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), snap_chk, FALSE, FALSE, 0);
+
+	GtkWidget* snap_desc = gtk_label_new("Drag any window to the left or right screen edge for half-screen tiling, top/bottom corners for quarter tiling, or top edge to maximize (disables Openbox edge workspace switching).");
+	gtk_label_set_line_wrap(GTK_LABEL(snap_desc), TRUE);
+	gtk_widget_set_halign(snap_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(snap_desc, 22);
+	gtk_widget_set_opacity(snap_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), snap_desc, FALSE, FALSE, 0);
+
+	GtkWidget* snap_key_chk = gtk_check_button_new_with_label("Enable Super + Arrow Keys Snapping (Left / Right / Up / Down)");
+	gtk_widget_set_margin_start(snap_key_chk, 22);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(snap_key_chk), app->service_window_snap_keys);
+	g_signal_connect(snap_key_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_window_snap_keys = gtk_toggle_button_get_active(b);
+		window_snap_service::key_enabled_ref() = a->service_window_snap_keys;
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), snap_key_chk, FALSE, FALSE, 0);
+
+	GtkWidget* rst_ob_btn = gtk_button_new_with_label("Restore Default Openbox Config (/etc/xdg/openbox/rc.xml)");
+	gtk_widget_set_halign(rst_ob_btn, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(rst_ob_btn, 22);
+	auto* rst_pair = new std::pair<AppState*, GtkWidget*>(app, snap_chk);
+	g_signal_connect_data(rst_ob_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+		auto* pr = static_cast<std::pair<AppState*, GtkWidget*>*>(d);
+		if (window_snap_service::restore_default_openbox_rc()) {
+			if (GTK_IS_TOGGLE_BUTTON(pr->second))
+				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(pr->second), FALSE);
+		}
+	})), rst_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<AppState*, GtkWidget*>*>(d); }, static_cast<GConnectFlags>(0));
+	gtk_box_pack_start(GTK_BOX(svc_vbox), rst_ob_btn, FALSE, FALSE, 4);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* fcol_chk = gtk_check_button_new_with_label("Enable Folder Color Tags Service (Right-Click Folder Tinting)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fcol_chk), app->service_folder_colors);
+	g_signal_connect(fcol_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_folder_colors = gtk_toggle_button_get_active(b);
+		folder_color_service::set_enabled(a->service_folder_colors);
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), fcol_chk, FALSE, FALSE, 0);
+
+	GtkWidget* fcol_desc = gtk_label_new("Adds a Folder Color submenu (Blue, Green, Orange, Purple, Red) when right-clicking folders in the file manager or desktop grid.");
+	gtk_label_set_line_wrap(GTK_LABEL(fcol_desc), TRUE);
+	gtk_widget_set_halign(fcol_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(fcol_desc, 22);
+	gtk_widget_set_opacity(fcol_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), fcol_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* clip_chk = gtk_check_button_new_with_label("Enable Clipboard History Service (Last 20 Copied Text Items in Panel)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(clip_chk), app->service_clipboard);
+	g_signal_connect(clip_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_clipboard = gtk_toggle_button_get_active(b);
+		clipboard_service::set_enabled(a->service_clipboard);
+		persist_desktop_prefs_and_refresh(a);
+	})), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), clip_chk, FALSE, FALSE, 0);
+
+	GtkWidget* clip_desc = gtk_label_new("Keeps your last 20 copied text snippets in memory (never written to disk) and adds a quick-paste Clipboard icon to the taskbar panel.");
+	gtk_label_set_line_wrap(GTK_LABEL(clip_desc), TRUE);
+	gtk_widget_set_halign(clip_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(clip_desc, 22);
+	gtk_widget_set_opacity(clip_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), clip_desc, FALSE, FALSE, 0);
+	GtkWidget* svc_scroll = gtk_scrolled_window_new(nullptr, nullptr);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(svc_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(svc_scroll), FALSE);
+	gtk_container_add(GTK_CONTAINER(svc_scroll), svc_vbox);
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), svc_scroll, gtk_label_new("Services"));
 
 	// Bottom Close button
 	GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
