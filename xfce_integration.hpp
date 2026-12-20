@@ -267,16 +267,6 @@ struct ThunarConfig {
 		auto& kv = mem_ini_cache();
 		auto it = kv.find(prop);
 		if (it != kv.end() && it->second == val) return;
-		{
-			std::ifstream in(get_ini_path());
-			std::string line;
-			while (std::getline(in, line)) {
-				while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
-				if (line.empty() || line[0] == '#' || line[0] == '[') continue;
-				size_t eq = line.find('=');
-				if (eq != std::string::npos) kv[line.substr(0, eq)] = line.substr(eq + 1);
-			}
-		}
 		kv[prop] = val;
 		std::vector<std::string> keys; keys.reserve(kv.size());
 		for (const auto& e : kv) keys.push_back(e.first);

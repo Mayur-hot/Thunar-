@@ -220,6 +220,15 @@ struct Win7DesktopGrid {
 		return {0, 0};
 	}
 
+	void update_cut_styles(const std::unordered_set<std::string>& cut_set) {
+		for (auto& it : items) {
+			if (!it.event_box) continue;
+			GtkStyleContext* sc = gtk_widget_get_style_context(it.event_box);
+			if (cut_set.count(it.path)) gtk_style_context_add_class(sc, "win7-desk-cut");
+			else gtk_style_context_remove_class(sc, "win7-desk-cut");
+		}
+	}
+
 	void update_selection_styles() {
 		for (auto& it : items) {
 			if (!it.event_box) continue;

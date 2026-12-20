@@ -698,6 +698,13 @@ inline size_t extract_uris_to_dir(
 		if (!is_archive_uri(uri)) continue;
 		auto [arc_f, inner] = split_archive_uri(uri);
 		const auto& all = arc_cache[arc_f];
+		if (all.empty()) continue;
+		std::string prefix = inner.empty() ? "" : (inner + "/");
+		bool has_match = false;
+		for (const auto& e : all) {
+			if (inner.empty() || e.inner_path == inner || e.inner_path.rfind(prefix, 0) == 0) { has_match = true; break; }
+		}
+		if (!has_match) continue;
 		std::string base_name = inner.empty() ? fs::path(arc_f).stem().string() : fs::path(inner).filename().string();
 		fs::path top_dst = dst_root / base_name;
 		if (fs::symlink_status(top_dst, ec).type() != fs::file_type::not_found) {
@@ -713,7 +720,6 @@ inline size_t extract_uris_to_dir(
 			}
 		}
 
-		std::string prefix = inner.empty() ? "" : (inner + "/");
 		bool is_zip_arc = str_ends(lower_fname(arc_f), ".zip");
 		std::ifstream zin;
 		if (is_zip_arc) zin.open(arc_f, std::ios::binary);

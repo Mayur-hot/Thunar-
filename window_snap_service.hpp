@@ -16,6 +16,17 @@ enum class SnapZone { NONE, LEFT, RIGHT, TOP_LEFT, BOTTOM_LEFT, TOP_RIGHT, BOTTO
 
 struct SavedGeom { int x, y, w, h; };
 inline std::unordered_map<Window, SavedGeom>& saved_geoms() { static std::unordered_map<Window, SavedGeom> m; return m; }
+inline std::unordered_map<Window, SnapZone>& last_zones() { static std::unordered_map<Window, SnapZone> m; return m; }
+inline void prune_dead_windows(Display* dpy) {
+	auto& sg = saved_geoms();
+	auto& lz = last_zones();
+	if (sg.size() <= 16 && lz.size() <= 16) return;
+	XWindowAttributes attr{};
+	for (auto it = sg.begin(); it != sg.end(); )
+		it = (!XGetWindowAttributes(dpy, it->first, &attr)) ? sg.erase(it) : std::next(it);
+	for (auto it = lz.begin(); it != lz.end(); )
+		it = (!XGetWindowAttributes(dpy, it->first, &attr)) ? lz.erase(it) : std::next(it);
+}
 inline GtkWidget*& preview_win_ref() { static GtkWidget* w = nullptr; return w; }
 inline bool& enabled_ref() { static bool e = false; return e; }
 inline bool& key_enabled_ref() { static bool e = false; return e; }
@@ -152,10 +163,17 @@ inline gboolean poll_mouse_drag(gpointer) {
 
 	static Window drag_win = None;
 	static int start_wx = 0, start_wy = 0, start_ww = 0, start_wh = 0;
-	static bool moved = false;
+	static bool moved = false, fast_mode = false;
 	static SnapZone cur_zone = SnapZone::NONE;
 
 	bool btn1 = (mask & Button1Mask) != 0;
+	if (btn1 != fast_mode) {
+		fast_mode = btn1;
+		prune_dead_windows(dpy);
+		gdk_x11_display_error_trap_pop_ignored(gd);
+		timer_id_ref() = g_timeout_add(fast_mode ? 25 : 120, poll_mouse_drag, nullptr);
+		return G_SOURCE_REMOVE;
+	}
 	if (btn1) {
 		if (drag_win == None) {
 			Atom act; int fmt; unsigned long n, af; unsigned char* dt = nullptr;
@@ -214,6 +232,7 @@ inline void stop_runtime() {
 	if (timer_id_ref() != 0) { g_source_remove(timer_id_ref()); timer_id_ref() = 0; }
 	if (preview_win_ref() && GTK_IS_WIDGET(preview_win_ref())) { gtk_widget_destroy(preview_win_ref()); preview_win_ref() = nullptr; }
 	saved_geoms().clear();
+	last_zones().clear();
 }
 
 inline bool restore_default_openbox_rc() {
@@ -246,7 +265,7 @@ inline void snap_active_window_key(int dir) {
 	int wx = 0, wy = 0, ww = 0, wh = 0;
 	if (aw != None && get_win_rect(dpy, aw, wx, wy, ww, wh)) {
 		GdkRectangle wa = get_usable_workarea(wx + ww / 2, wy + wh / 2);
-		static std::unordered_map<Window, SnapZone> last_z;
+		auto& last_z = last_zones();
 		SnapZone cur = last_z[aw], nxt = SnapZone::NONE;
 		if (dir == 0) nxt = (cur == SnapZone::LEFT) ? SnapZone::TOP_LEFT : ((cur == SnapZone::TOP_LEFT) ? SnapZone::BOTTOM_LEFT : SnapZone::LEFT);
 		else if (dir == 1) nxt = (cur == SnapZone::RIGHT) ? SnapZone::TOP_RIGHT : ((cur == SnapZone::TOP_RIGHT) ? SnapZone::BOTTOM_RIGHT : SnapZone::RIGHT);
@@ -292,7 +311,7 @@ inline void set_enabled(bool en) {
 			write_openbox_rc(xml, true);
 		}
 	}
-	if (timer_id_ref() == 0) timer_id_ref() = g_timeout_add(30, poll_mouse_drag, nullptr);
+	if (timer_id_ref() == 0) timer_id_ref() = g_timeout_add(120, poll_mouse_drag, nullptr);
 }
 
 } // namespace window_snap_service

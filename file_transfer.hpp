@@ -1,5 +1,6 @@
 #pragma once
 #include <gtk/gtk.h>
+#include <gdk/gdkx.h>
 #include <gio/gio.h>
 #include <filesystem>
 #include <fstream>
@@ -109,7 +110,7 @@ static fs::path make_unique_renamed_path(const fs::path& dst) {
 class FileTransferManager {
 public:
 	std::function<void()> on_batch_finished;
-	std::function<void(bool active, double frac, bool paused)> on_progress_changed;
+	std::function<void(uintptr_t xid, bool active, double frac, bool paused)> on_progress_changed;
 	std::atomic<int> debug_throttle_kbps{0}; // 0 = disabled (full speed), 1..1024 = KB/s cap
 
 	void enqueue(GtkWindow* parent, const std::vector<std::string>& sources, const std::string& dest_dir, bool is_move) {
@@ -170,6 +171,7 @@ public:
 		}
 		if (show_delay_timer_ != 0) { g_source_remove(show_delay_timer_); show_delay_timer_ = 0; }
 		if (ui_timer_ != 0) { g_source_remove(ui_timer_); ui_timer_ = 0; }
+		if (on_progress_changed && last_dialog_xid_) { on_progress_changed(last_dialog_xid_, false, 0.0, false); last_dialog_xid_ = 0; }
 		if (dialog_) { gtk_widget_destroy(dialog_); dialog_ = nullptr; }
 		if (worker_.joinable()) worker_.join();
 	}
@@ -191,6 +193,7 @@ private:
 	GtkWidget* active_conflict_dlg_ = nullptr;
 
 	GtkWidget* dialog_ = nullptr;
+	uintptr_t last_dialog_xid_ = 0;
 	GtkWidget* title_lbl_ = nullptr;
 	GtkWidget* file_lbl_ = nullptr;
 	GtkWidget* progress_bar_ = nullptr;
@@ -337,6 +340,8 @@ private:
 
 		dialog_ = gtk_dialog_new();
 		gtk_window_set_title(GTK_WINDOW(dialog_), "File Operations");
+		gtk_window_set_type_hint(GTK_WINDOW(dialog_), GDK_WINDOW_TYPE_HINT_NORMAL);
+		gtk_window_set_skip_taskbar_hint(GTK_WINDOW(dialog_), FALSE);
 		if (parent) gtk_window_set_transient_for(GTK_WINDOW(dialog_), parent);
 		gtk_window_set_default_size(GTK_WINDOW(dialog_), 460, 190);
 		gtk_widget_set_size_request(dialog_, 460, -1);
@@ -466,7 +471,9 @@ private:
 				rendered_queue_.clear();
 			}
 			ui_timer_ = 0;
-			if (on_progress_changed) on_progress_changed(false, 0.0, false);
+			uintptr_t last_xid = last_dialog_xid_;
+			last_dialog_xid_ = 0;
+			if (on_progress_changed && last_xid) on_progress_changed(last_xid, false, 0.0, false);
 			if (on_batch_finished) on_batch_finished();
 			return G_SOURCE_REMOVE;
 		}
@@ -485,7 +492,8 @@ private:
 			: (s.total_files > 0 ? static_cast<double>(s.done_files) / static_cast<double>(s.total_files) : 0.0);
 
 		gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(progress_bar_), frac);
-		if (on_progress_changed) on_progress_changed(true, frac, s.paused);
+		if (dialog_) if (GdkWindow* gw = gtk_widget_get_window(dialog_); gw && GDK_IS_X11_WINDOW(gw)) last_dialog_xid_ = GDK_WINDOW_XID(gw);
+		if (on_progress_changed && last_dialog_xid_) on_progress_changed(last_dialog_xid_, true, frac, s.paused);
 		std::string bar_txt = std::to_string(static_cast<int>(frac * 100.0)) + "%  (" +
 			fmt_size(s.done_bytes) + " / " + fmt_size(s.total_bytes) + ")";
 		gtk_progress_bar_set_text(GTK_PROGRESS_BAR(progress_bar_), bar_txt.c_str());

@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cmath>
+#include "xfce_integration.hpp"
 
 namespace fs = std::filesystem;
 
@@ -35,6 +36,23 @@ inline bool is_mpv_video_ext(const std::string& ext_in) {
 	return false;
 }
 
+namespace media_preview_service {
+inline bool& enabled_ref() { static bool e = false; return e; }
+inline std::string& backend_ref() { static std::string b = "mpv"; return b; }
+inline bool has_bin(const char* name) {
+	gchar* bin = g_find_program_in_path(name);
+	bool ok = (bin != nullptr);
+	g_free(bin);
+	return ok;
+}
+inline bool has_backend(const std::string& b) {
+	return (b == "vlc") ? (has_bin("cvlc") || has_bin("vlc")) : has_bin("mpv");
+}
+inline bool is_ready() {
+	return enabled_ref() && has_backend(backend_ref());
+}
+} // namespace media_preview_service
+
 struct MpvPreviewPlayer {
 	GtkWidget* container = nullptr;
 	GtkWidget* video_box = nullptr;
@@ -44,6 +62,7 @@ struct MpvPreviewPlayer {
 	GtkWidget* play_btn = nullptr;
 	GtkWidget* track_lbl = nullptr;
 	GPid pid = 0;
+	std::string active_backend;
 	std::string sock_path;
 	std::vector<std::string> playlist;
 	int cur_idx = 0;
@@ -87,14 +106,19 @@ struct MpvPreviewPlayer {
 		return out;
 	}
 
+	static MpvPreviewPlayer*& active_player() { static MpvPreviewPlayer* ap = nullptr; return ap; }
+
 	void stop() {
+		if (active_player() == this) active_player() = nullptr;
 		if (poll_id) { g_source_remove(poll_id); poll_id = 0; }
 		if (pid > 0) {
-			ipc_cmd("{\"command\":[\"quit\"]}");
+			if (active_backend == "vlc") ipc_cmd("quit");
+			else ipc_cmd("{\"command\":[\"quit\"]}");
 			kill(pid, SIGTERM);
 			g_spawn_close_pid(pid);
 			pid = 0;
 		}
+		active_backend.clear();
 		if (!sock_path.empty()) { unlink(sock_path.c_str()); sock_path.clear(); }
 		duration = 0.0;
 		if (seek_scale && GTK_IS_RANGE(seek_scale)) { gtk_range_set_range(GTK_RANGE(seek_scale), 0.0, 100.0); gtk_range_set_value(GTK_RANGE(seek_scale), 0.0); }
@@ -104,23 +128,16 @@ struct MpvPreviewPlayer {
 
 	void toggle_pause() {
 		paused = !paused;
-		ipc_cmd(std::string("{\"command\":[\"set_property\",\"pause\",") + (paused ? "true" : "false") + "]}");
+		if (active_backend == "vlc") ipc_cmd("pause");
+		else ipc_cmd(std::string("{\"command\":[\"set_property\",\"pause\",") + (paused ? "true" : "false") + "]}");
 		if (play_btn) gtk_button_set_image(GTK_BUTTON(play_btn),
 			gtk_image_new_from_icon_name(paused ? "media-playback-start-symbolic" : "media-playback-pause-symbolic", GTK_ICON_SIZE_MENU));
 	}
 
-	static bool has_mpv() {
-		static int cached = -1;
-		if (cached == -1) {
-			gchar* bin = g_find_program_in_path("mpv");
-			cached = (bin != nullptr) ? 1 : 0;
-			g_free(bin);
-		}
-		return cached == 1;
-	}
-
 	void play_track(int idx) {
-		if (playlist.empty() || !has_mpv()) return;
+		if (playlist.empty() || !media_preview_service::is_ready()) return;
+		if (active_player() && active_player() != this) active_player()->stop();
+		active_player() = this;
 		cur_idx = (idx + static_cast<int>(playlist.size())) % static_cast<int>(playlist.size());
 		const std::string& path = playlist[cur_idx];
 		bool is_vid = is_mpv_video_ext(fs::path(path).extension().string());
@@ -135,19 +152,29 @@ struct MpvPreviewPlayer {
 		paused = !autoplay;
 		if (play_btn) gtk_button_set_image(GTK_BUTTON(play_btn),
 			gtk_image_new_from_icon_name(paused ? "media-playback-start-symbolic" : "media-playback-pause-symbolic", GTK_ICON_SIZE_MENU));
+		std::string want_be = media_preview_service::backend_ref();
+		if (pid != 0 && active_backend != want_be) stop();
 		if (pid == 0) {
+			active_backend = want_be;
 			gtk_widget_realize(video_area);
 			GdkWindow* gw = gtk_widget_get_window(video_area);
 			Window xid = (gw && GDK_IS_X11_WINDOW(gw)) ? GDK_WINDOW_XID(gw) : 0;
-			sock_path = "/tmp/tpp-mpv-" + std::to_string(getpid()) + "-" + std::to_string(g_get_monotonic_time()) + ".sock";
-			std::string wid_arg = "--wid=" + std::to_string(xid);
-			std::string ipc_arg = "--input-ipc-server=" + sock_path;
-			std::string pause_arg = paused ? "--pause=yes" : "--pause=no";
-			gchar* av[] = { const_cast<gchar*>("mpv"), const_cast<gchar*>("--no-config"), const_cast<gchar*>("--vo=x11,gpu"),
-			                 const_cast<gchar*>("--idle=yes"), const_cast<gchar*>("--keep-open=yes"),
-			                 const_cast<gchar*>(pause_arg.c_str()), const_cast<gchar*>(wid_arg.c_str()),
-			                 const_cast<gchar*>(ipc_arg.c_str()), const_cast<gchar*>("--"), const_cast<gchar*>(path.c_str()), nullptr };
-			if (g_spawn_async(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &pid, nullptr)) {
+			sock_path = "/tmp/tpp-media-" + std::to_string(getpid()) + "-" + std::to_string(g_get_monotonic_time()) + ".sock";
+			std::vector<std::string> args;
+			if (active_backend == "vlc") {
+				const char* vbin = media_preview_service::has_bin("cvlc") ? "cvlc" : "vlc";
+				args = {vbin, "--no-video-title-show", "--play-and-pause", "--drawable-xid=" + std::to_string(xid),
+				        "--extraintf=rc", "--rc-unix=" + sock_path, path};
+				if (paused) args.insert(args.begin() + 1, "--start-paused");
+			} else {
+				args = {"mpv", "--no-config", "--vo=x11,gpu", "--idle=yes", "--keep-open=yes",
+				        paused ? "--pause=yes" : "--pause=no", "--wid=" + std::to_string(xid),
+				        "--input-ipc-server=" + sock_path, "--", path};
+			}
+			std::vector<gchar*> av;
+			for (auto& a : args) av.push_back(const_cast<gchar*>(a.c_str()));
+			av.push_back(nullptr);
+			if (g_spawn_async(nullptr, av.data(), nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &pid, nullptr)) {
 				auto* wp = new std::pair<MpvPreviewPlayer*, std::shared_ptr<bool>>(this, alive);
 				g_child_watch_add_full(G_PRIORITY_DEFAULT, pid, +[](GPid p, gint, gpointer d) {
 					g_spawn_close_pid(p);
@@ -155,6 +182,10 @@ struct MpvPreviewPlayer {
 					if (*w->second && w->first->pid == p) w->first->pid = 0;
 				}, wp, [](gpointer d) { delete static_cast<std::pair<MpvPreviewPlayer*, std::shared_ptr<bool>>*>(d); });
 			}
+		} else if (active_backend == "vlc") {
+			ipc_cmd("clear");
+			ipc_cmd("add " + path);
+			if (paused) ipc_cmd("pause");
 		} else {
 			std::string esc;
 			for (char c : path) { if (c == '\\' || c == '"') esc += '\\'; esc += c; }
@@ -166,11 +197,22 @@ struct MpvPreviewPlayer {
 		if (!poll_id) poll_id = g_timeout_add(300, +[](gpointer d) -> gboolean {
 			auto* self = static_cast<MpvPreviewPlayer*>(d);
 			if (!self->pid || !self->container || !gtk_widget_get_visible(self->container)) return G_SOURCE_CONTINUE;
-			std::string r_dur = self->ipc_cmd("{\"command\":[\"get_property\",\"duration\"]}", true);
-			std::string r_pos = self->ipc_cmd("{\"command\":[\"get_property\",\"time-pos\"]}", true);
 			double dur = 0, pos = 0;
-			if (auto p = r_dur.find("\"data\":"); p != std::string::npos) dur = std::atof(r_dur.c_str() + p + 7);
-			if (auto p = r_pos.find("\"data\":"); p != std::string::npos) pos = std::atof(r_pos.c_str() + p + 7);
+			if (self->active_backend == "vlc") {
+				std::string r_dur = self->ipc_cmd("get_length", true);
+				std::string r_pos = self->ipc_cmd("get_time", true);
+				auto parse_vlc_num = [](const std::string& s) -> double {
+					for (size_t i = 0; i < s.size(); ++i) if (s[i] >= '0' && s[i] <= '9') return std::atof(s.c_str() + i);
+					return 0.0;
+				};
+				dur = parse_vlc_num(r_dur);
+				pos = parse_vlc_num(r_pos);
+			} else {
+				std::string r_dur = self->ipc_cmd("{\"command\":[\"get_property\",\"duration\"]}", true);
+				std::string r_pos = self->ipc_cmd("{\"command\":[\"get_property\",\"time-pos\"]}", true);
+				if (auto p = r_dur.find("\"data\":"); p != std::string::npos) dur = std::atof(r_dur.c_str() + p + 7);
+				if (auto p = r_pos.find("\"data\":"); p != std::string::npos) pos = std::atof(r_pos.c_str() + p + 7);
+			}
 			if (dur > 0.1) self->duration = dur;
 			if (!self->seeking && self->seek_scale && self->duration > 0.1) {
 				gtk_range_set_range(GTK_RANGE(self->seek_scale), 0.0, self->duration);
@@ -209,7 +251,8 @@ struct MpvPreviewPlayer {
 			auto* self = static_cast<MpvPreviewPlayer*>(d);
 			self->seeking = false;
 			double v = gtk_range_get_value(GTK_RANGE(w));
-			self->ipc_cmd("{\"command\":[\"seek\"," + std::to_string(v) + ",\"absolute\"]}");
+			if (self->active_backend == "vlc") self->ipc_cmd("seek " + std::to_string(static_cast<int>(v)));
+			else self->ipc_cmd("{\"command\":[\"seek\"," + std::to_string(v) + ",\"absolute\"]}");
 			return FALSE;
 		}), this);
 
@@ -229,8 +272,9 @@ struct MpvPreviewPlayer {
 			std::string cur_file = s->playlist[s->cur_idx];
 			double pos = s->seek_scale ? gtk_range_get_value(GTK_RANGE(s->seek_scale)) : 0.0;
 			s->stop();
-			std::string st_arg = "--start=" + std::to_string(static_cast<int>(pos));
-			gchar* av[] = { const_cast<gchar*>("mpv"), const_cast<gchar*>(st_arg.c_str()), const_cast<gchar*>("--"), const_cast<gchar*>(cur_file.c_str()), nullptr };
+			bool use_vlc = (media_preview_service::backend_ref() == "vlc" && media_preview_service::has_bin("vlc"));
+			std::string st_arg = use_vlc ? ("--start-time=" + std::to_string(static_cast<int>(pos))) : ("--start=" + std::to_string(static_cast<int>(pos)));
+			gchar* av[] = { const_cast<gchar*>(use_vlc ? "vlc" : "mpv"), const_cast<gchar*>(st_arg.c_str()), const_cast<gchar*>("--"), const_cast<gchar*>(cur_file.c_str()), nullptr };
 			GPid ext_pid = 0;
 			if (g_spawn_async(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD), nullptr, nullptr, &ext_pid, nullptr)) {
 				struct ExtWatch { MpvPreviewPlayer* s; std::shared_ptr<bool> alive; std::string file; int idx; };

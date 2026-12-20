@@ -53,6 +53,7 @@ inline std::string build_win7_css(const Win7Palette& p) {
 		"notebook > header > tabs > tab { background-image: @E; color: @3; border: 1px solid @4; border-bottom: none; border-radius: 3px 3px 0 0; padding: 3px 9px; margin-right: 2px; }"
 		"notebook > header > tabs > tab:checked { background-image: @F; color: @3; font-weight: bold; }"
 		"notebook > header > tabs > tab label, label { color: @3; }"
+		"label:disabled, checkbutton:disabled label, radiobutton:disabled label, button:disabled, button:disabled label, entry:disabled, spinbutton:disabled, spinbutton:disabled entry, spinbutton:disabled button { opacity: 0.45; }"
 		"list { background-color: @1; color: @3; }"
 		"list > row, row { background-color: transparent; background-image: none; color: @3; }"
 		"list > row:hover, row:hover, .tpp-panel list > row.tpp-row-hover { background-image: @7; }"

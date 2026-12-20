@@ -93,6 +93,9 @@ struct AppState {
 	bool service_window_snap_keys = false;
 	bool service_folder_colors = false;
 	bool service_clipboard = false;
+	bool service_media_preview = false;
+	std::string service_media_backend = "mpv";
+	bool service_filemanager1 = false;
 	int desktop_wp_w = 0;
 	int desktop_wp_h = 0;
 	GdkPixbuf* desktop_wp_raw = nullptr;

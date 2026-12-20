@@ -107,17 +107,27 @@ public:
 						continue;
 					}
 
-					struct statx stx{};
-					unsigned int req_mask = STATX_BASIC_STATS | (date_mode == 2 ? STATX_BTIME : 0);
-					if (statx(AT_FDCWD, full_s.c_str(), AT_SYMLINK_NOFOLLOW | AT_STATX_DONT_SYNC, req_mask, &stx) != 0) continue;
-					bool is_d = S_ISDIR(stx.stx_mode);
-					dev_t fdev = makedev(stx.stx_dev_major, stx.stx_dev_minor);
-					if (is_d && !visited_dirs.insert({fdev, static_cast<ino_t>(stx.stx_ino)}).second) {
-						it.disable_recursion_pending();
-						continue;
+					auto st_type = it->symlink_status(ec).type();
+					if (ec) { ec.clear(); continue; }
+					bool is_d = (st_type == fs::file_type::directory);
+					if ((is_d && !include_dirs) || (!is_d && !include_files)) {
+						if (!is_d) continue;
 					}
-
-					if ((is_d && !include_dirs) || (!is_d && !include_files)) continue;
+					struct statx stx{};
+					bool has_stx = false;
+					if (is_d || date_mode != 0) {
+						unsigned int req_mask = (is_d ? (STATX_TYPE | STATX_INO) : 0) | (date_mode == 2 ? STATX_BTIME : (date_mode == 1 ? STATX_MTIME : 0));
+						if (statx(AT_FDCWD, full_s.c_str(), AT_SYMLINK_NOFOLLOW | AT_STATX_DONT_SYNC, req_mask, &stx) != 0) continue;
+						has_stx = true;
+						if (is_d) {
+							dev_t fdev = makedev(stx.stx_dev_major, stx.stx_dev_minor);
+							if (!visited_dirs.insert({fdev, static_cast<ino_t>(stx.stx_ino)}).second) {
+								it.disable_recursion_pending();
+								continue;
+							}
+							if (!include_dirs) continue;
+						}
+					}
 
 					std::string fname_low = fname;
 					std::transform(fname_low.begin(), fname_low.end(), fname_low.begin(), [](unsigned char c) { return std::tolower(c); });
@@ -140,6 +150,7 @@ public:
 					}
 
 					if (matched) {
+						if (!has_stx) statx(AT_FDCWD, full_s.c_str(), AT_SYMLINK_NOFOLLOW | AT_STATX_DONT_SYNC, STATX_BASIC_STATS, &stx);
 						uintmax_t sz = (!is_d && S_ISREG(stx.stx_mode)) ? static_cast<uintmax_t>(stx.stx_size) : 0;
 						auto sys_tp = std::chrono::system_clock::from_time_t(stx.stx_mtime.tv_sec) +
 						              std::chrono::duration_cast<std::chrono::system_clock::duration>(

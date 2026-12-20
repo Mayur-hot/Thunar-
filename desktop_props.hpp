@@ -31,6 +31,7 @@ void set_desktop_wallpaper_live(AppState* app, const std::string& img_path);
 void set_desktop_wallpaper_mode_live(AppState* app, const std::string& mode);
 void load_desktop_prefs(AppState* app);
 void persist_desktop_prefs_and_refresh(AppState* app);
+void set_filemanager1_service_enabled(bool en);
 
 struct XrandrOutputInfo {
 	std::string name;
@@ -1215,6 +1216,68 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_widget_set_margin_start(clip_desc, 22);
 	gtk_widget_set_opacity(clip_desc, 0.78);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), clip_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* mprev_chk = gtk_check_button_new_with_label("Enable Media Preview Player Service (Inline Audio & Video Preview)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mprev_chk), app->service_media_preview);
+	GtkWidget* mprev_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_widget_set_margin_start(mprev_row, 22);
+	GtkWidget* mprev_cb = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mprev_cb), "mpv");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mprev_cb), "vlc");
+	gtk_combo_box_set_active(GTK_COMBO_BOX(mprev_cb), app->service_media_backend == "vlc" ? 1 : 0);
+	gtk_widget_set_sensitive(mprev_cb, app->service_media_preview);
+	gtk_box_pack_start(GTK_BOX(mprev_row), gtk_label_new("Player Backend:"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(mprev_row), mprev_cb, FALSE, FALSE, 0);
+
+	auto* mp_pair = new std::pair<AppState*, GtkWidget*>(app, mprev_cb);
+	g_signal_connect_data(mprev_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* pr = static_cast<std::pair<AppState*, GtkWidget*>*>(d);
+		bool en = gtk_toggle_button_get_active(b);
+		pr->first->service_media_preview = en;
+		media_preview_service::enabled_ref() = en;
+		gtk_widget_set_sensitive(pr->second, en);
+		if (!en && MpvPreviewPlayer::active_player()) MpvPreviewPlayer::active_player()->stop();
+		persist_desktop_prefs_and_refresh(pr->first);
+	})), mp_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<AppState*, GtkWidget*>*>(d); }, static_cast<GConnectFlags>(0));
+
+	g_signal_connect(mprev_cb, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		std::string be = (gtk_combo_box_get_active(cb) == 1) ? "vlc" : "mpv";
+		a->service_media_backend = be;
+		media_preview_service::backend_ref() = be;
+		if (MpvPreviewPlayer::active_player()) MpvPreviewPlayer::active_player()->stop();
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+
+	GtkWidget* mprev_desc = gtk_label_new("Embeds an inline media player with seekbar and folder playlist inside the File Preview Pane using either mpv or vlc.");
+	gtk_label_set_line_wrap(GTK_LABEL(mprev_desc), TRUE);
+	gtk_widget_set_halign(mprev_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(mprev_desc, 22);
+	gtk_widget_set_opacity(mprev_desc, 0.78);
+
+	gtk_box_pack_start(GTK_BOX(svc_vbox), mprev_chk, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), mprev_row, FALSE, FALSE, 2);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), mprev_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* fm1_chk = gtk_check_button_new_with_label("Enable Browser \"Show in Folder\" Service (org.freedesktop.FileManager1)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fm1_chk), app->service_filemanager1);
+	g_signal_connect(fm1_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_filemanager1 = gtk_toggle_button_get_active(b);
+		set_filemanager1_service_enabled(a->service_filemanager1);
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), fm1_chk, FALSE, FALSE, 0);
+
+	GtkWidget* fm1_desc = gtk_label_new("Claims org.freedesktop.FileManager1 on D-Bus so browser downloads (\"Show in folder\") open in Thunar++ and highlight the downloaded file instead of stock Thunar.");
+	gtk_label_set_line_wrap(GTK_LABEL(fm1_desc), TRUE);
+	gtk_widget_set_halign(fm1_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(fm1_desc, 22);
+	gtk_widget_set_opacity(fm1_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), fm1_desc, FALSE, FALSE, 0);
+
 	GtkWidget* svc_scroll = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(svc_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(svc_scroll), FALSE);

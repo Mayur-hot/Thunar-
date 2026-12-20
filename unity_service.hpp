@@ -3,6 +3,7 @@
 #include <gio/gio.h>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -24,6 +25,10 @@ inline bool& enabled_ref() { static bool en = false; return en; }
 
 inline std::unordered_map<std::string, UnityEntryState>& entries() {
 	static std::unordered_map<std::string, UnityEntryState> m;
+	return m;
+}
+inline std::unordered_map<uintptr_t, UnityEntryState>& win_entries() {
+	static std::unordered_map<uintptr_t, UnityEntryState> m;
 	return m;
 }
 inline bool& debug_log_ref() { static bool d = false; return d; }
@@ -62,9 +67,15 @@ inline bool find_matching_state(const std::string& wm_class, UnityEntryState& ou
 
 inline gboolean on_task_btn_draw_progress(GtkWidget* w, cairo_t* cr, gpointer) {
 	if (!enabled_ref()) return FALSE;
+	uintptr_t xid = reinterpret_cast<uintptr_t>(g_object_get_data(G_OBJECT(w), "x11_win"));
 	const char* wcls = static_cast<const char*>(g_object_get_data(G_OBJECT(w), "wm_cls"));
 	UnityEntryState st{};
-	if (!wcls || !find_matching_state(wcls, st)) return FALSE;
+	auto& wm = win_entries();
+	if (auto wit = wm.find(xid); xid != 0 && wit != wm.end() && (wit->second.progress_visible || wit->second.urgent)) {
+		st = wit->second;
+	} else if (!wcls || !find_matching_state(wcls, st)) {
+		return FALSE;
+	}
 	int aw = gtk_widget_get_allocated_width(w);
 	int ah = gtk_widget_get_allocated_height(w);
 	if (aw <= 6 || ah <= 6) return FALSE;
@@ -93,6 +104,7 @@ inline GtkWidget*& task_box_ref() { static GtkWidget* tb = nullptr; return tb; }
 inline void refresh_task_buttons_visuals() {
 	GtkWidget* tb = task_box_ref();
 	if (!tb || !GTK_IS_CONTAINER(tb)) return;
+	std::unordered_set<uintptr_t> alive_xids;
 	GList* ch = gtk_container_get_children(GTK_CONTAINER(tb));
 	for (GList* l = ch; l; l = l->next) {
 		GtkWidget* btn = GTK_WIDGET(l->data);
@@ -101,8 +113,13 @@ inline void refresh_task_buttons_visuals() {
 		const char* base_t = static_cast<const char*>(g_object_get_data(G_OBJECT(btn), "win_title"));
 		const char* wcls = static_cast<const char*>(g_object_get_data(G_OBJECT(btn), "wm_cls"));
 		if (!base_t) continue;
+		uintptr_t xid = reinterpret_cast<uintptr_t>(g_object_get_data(G_OBJECT(btn), "x11_win"));
+		if (xid != 0) alive_xids.insert(xid);
 		UnityEntryState st{};
-		if (wcls && find_matching_state(wcls, st)) {
+		auto& wm = win_entries();
+		bool has_win = (xid != 0 && wm.count(xid) && (wm[xid].progress_visible || wm[xid].urgent));
+		if (has_win) st = wm[xid];
+		if (has_win || (wcls && find_matching_state(wcls, st))) {
 			int pct = static_cast<int>(std::clamp(st.progress, 0.0, 1.0) * 100.0 + 0.5);
 			std::string tip = std::string(base_t) + "  [" + std::to_string(pct) + "%" + (st.urgent ? " - Paused" : "") + "]";
 			gtk_widget_set_tooltip_text(btn, tip.c_str());
@@ -111,6 +128,8 @@ inline void refresh_task_buttons_visuals() {
 		}
 	}
 	g_list_free(ch);
+	auto& wm_all = win_entries();
+	for (auto it = wm_all.begin(); it != wm_all.end(); ) it = (!alive_xids.count(it->first)) ? wm_all.erase(it) : std::next(it);
 }
 
 inline void attach_task_button(GtkWidget* btn) {
@@ -126,6 +145,7 @@ inline void stop() {
 	}
 	if (name_id_ref() != 0) { g_bus_unown_name(name_id_ref()); name_id_ref() = 0; }
 	entries().clear();
+	win_entries().clear();
 	refresh_task_buttons_visuals();
 }
 
@@ -247,6 +267,19 @@ inline bool ensure_libunity_shim(bool enable) {
 	setenv("LD_LIBRARY_PATH", next_ld.c_str(), 1);
 	g_spawn_command_line_async("dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH", nullptr);
 	return g_file_test(so_path.c_str(), G_FILE_TEST_EXISTS);
+}
+
+inline void set_window_progress(uintptr_t xid, bool visible, double progress, bool urgent = false) {
+	if (xid == 0) return;
+	if (!visible && !urgent) {
+		win_entries().erase(xid);
+	} else {
+		auto& st = win_entries()[xid];
+		st.progress = std::clamp(progress, 0.0, 1.0);
+		st.progress_visible = visible;
+		st.urgent = urgent;
+	}
+	refresh_task_buttons_visuals();
 }
 
 inline void set_app_progress(const std::string& app_key, bool visible, double progress, bool urgent = false) {
