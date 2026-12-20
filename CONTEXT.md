@@ -1,4 +1,4 @@
-# Thunar++ (`thunar-cpp` v1.0.28) — Project Context & Architecture
+# Thunar++ (`thunar-cpp` v1.0.29) — Project Context & Architecture
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and desktop icon/wallpaper manager built as a modern replacement and companion for XFCE4 Thunar and `xfdesktop`. It preserves full compatibility with native `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding Opera/Chromium-style titlebar-mixed tabs, dual-pane split view, a lazy-loaded directory tree side pane, a Windows 7 Drive & NTFS Partition view, in-place archive browsing, LRU directory caching, viewport-lazy thumbnail decoding, POSIX sequential I/O transfers, a Windows 7-style interactive desktop icon grid, and instant type-ahead navigation.
 
@@ -20,7 +20,7 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
 
 ---
 
-## Recent Features & Hardening (`v1.0.28`)
+## Recent Features & Hardening (`v1.0.29`)
 
 * **Modular `Services` Tab in Desktop Properties (`desktop_props.hpp`, `unity_service.hpp`, `unity_shim.c`, `window_snap_service.hpp`, `folder_color_service.hpp`, `clipboard_service.hpp`, `media_preview_service.hpp`, `filemanager1_service.hpp`):** Standardized all 6 opt-in, disabled-by-default background services under dedicated `*_service.hpp` headers:
   1. **libunity LauncherEntry Service (`unity_service.hpp`, `unity_shim.c`):** Pre-compiled `libunity.so.9` (`UnityInspector` + `LauncherEntry`) shared-library shim + `com.canonical.Unity.LauncherEntry` D-Bus listener for browser download progress bars, paired with per-dialog X11 XID taskbar progress bars exclusively on **File Operations** and **Extracting from Archive** windows (with dead XID pruning).

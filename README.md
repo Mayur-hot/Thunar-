@@ -1,10 +1,10 @@
-## Thunar++ `v1.0.28`
+## Thunar++ `v1.0.29`
 
 A fast, lightweight C++17 / GTK3 file manager and complete X11 desktop shell (`thunarcpp -d`) with a Windows 7 / 11 style taskbar, Start Menu, desktop icon grid, drive analyzer, archive VFS, and embedded `mpv` media previewer.
 
 ---
 
-### ✨ What's New in `v1.0.28`
+### ✨ What's New in `v1.0.29`
 * **Scrollable Desktop Properties `Services` Tab (`desktop_props.hpp`, `unity_service.hpp`, `unity_shim.c`, `window_snap_service.hpp`, `folder_color_service.hpp`, `clipboard_service.hpp`, `media_preview_service.hpp`, `main.cpp`):**
   * **libunity LauncherEntry & Per-Dialog Progress:** Pre-compiled `libunity.so.9` ABI shim (`unity_shim`) + D-Bus progress bar renderer for browsers, plus per-dialog X11 taskbar progress bars on **File Operations** and **Extracting from Archive** windows.
   * **Aero Window Snapping:** Multi-monitor mouse drag-to-edge half/quarter/maximize tiling + optional `Super + Arrow` keyboard snapping, `rc.xml.thunarcpp` backup/restore, and one-click **Restore Default Openbox Config**.
