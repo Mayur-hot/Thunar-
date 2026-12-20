@@ -53,6 +53,9 @@ jobs:
           - distro: opensuse
             image: opensuse/tumbleweed
             install: zypper --non-interactive install -y cmake gcc-c++ pkg-config rpm-build gtk3-devel glib2-devel zlib-devel thunar-devel binutils
+          - distro: el9-rocky
+            image: rockylinux:9
+            install: dnf install -y dnf-plugins-core epel-release && dnf config-manager --set-enabled crb && dnf install -y cmake gcc-c++ pkgconf-pkg-config rpm-build gtk3-devel glib2-devel zlib-devel thunar-devel binutils
     runs-on: ubuntu-24.04
     container:
       image: ${{ matrix.image }}
@@ -120,3 +123,30 @@ jobs:
         with:
           name: thunar-cpp-archlinux-pkg
           path: build-arch/*.pkg.tar.zst
+
+  build-debian:
+    runs-on: ubuntu-24.04
+    container:
+      image: debian:bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Build Dependencies
+        run: |
+          apt-get update
+          apt-get install -y cmake build-essential pkg-config libgtk-3-dev libglib2.0-dev libthunarx-3-dev file
+      - name: Configure and Build LTO .deb
+        run: |
+          cmake -B build-deb -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build-deb -j
+          cpack --config build-deb/CPackConfig.cmake -B build-deb
+          for f in build-deb/*.deb; do mv "$f" "${f%.deb}_debian12.deb"; done
+      - name: Upload .deb to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build-deb/*.deb
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: thunar-cpp-debian12-deb
+          path: build-deb/*.deb

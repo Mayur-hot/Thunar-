@@ -32,8 +32,8 @@ A fast, lightweight C++17 / GTK3 file manager and complete X11 desktop shell (`t
 ---
 
 ### 📦 Prebuilt Packages (GitHub Releases)
-* **Ubuntu 22.04 / 24.04 (`.deb`):** `sudo apt install ./thunarcpp_*_amd64_ubuntu*.deb`
-* **Fedora (`.rpm`):** `sudo dnf install ./thunarcpp-*-1.x86_64_fedora.rpm`
+* **Ubuntu 22.04 / 24.04 & Debian 12 (`.deb`):** `sudo apt install ./thunarcpp_*_amd64_*.deb`
+* **Fedora & Rocky/Alma/RHEL 9 (`.rpm`):** `sudo dnf install ./thunarcpp-*-1.x86_64_*.rpm`
 * **openSUSE (`.rpm`):** `sudo zypper install --allow-unsigned-rpm ./thunarcpp-*-1.x86_64_opensuse.rpm`
 * **Arch Linux (`.pkg.tar.zst`):** `sudo pacman -U ./thunarcpp-*-1-x86_64.pkg.tar.zst`
 
