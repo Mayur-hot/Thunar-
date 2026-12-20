@@ -108,23 +108,22 @@ jobs:
           useradd -m builder
           mkdir -p /tmp/archpkg
           VER=$(grep -oP 'project\(thunarcpp VERSION \K[0-9.]+' CMakeLists.txt)
-          cat << PKGEOF > /tmp/archpkg/PKGBUILD
-          pkgname=thunarcpp
-          pkgver=${VER}
-          pkgrel=1
-          pkgdesc="Fast C++17 / GTK3 File Manager & Desktop Icon Manager for XFCE4 / Openbox"
-          arch=('x86_64')
-          license=('GPL-2.0-or-later')
-          depends=('gtk3' 'glib2' 'zlib' 'thunar' 'openbox' 'obconf')
-          makedepends=('cmake' 'pkgconf')
-          build() {
-            cmake -B "$srcdir/build" -S "$GITHUB_WORKSPACE" -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr
-            cmake --build "$srcdir/build" -j
-          }
-          package() {
-            DESTDIR="$pkgdir" cmake --install "$srcdir/build"
-          }
-          PKGEOF
+          printf '%s\n' \
+            "pkgname=thunarcpp" \
+            "pkgver=${VER}" \
+            "pkgrel=1" \
+            "pkgdesc='Fast C++17 / GTK3 File Manager & Desktop Icon Manager for XFCE4 / Openbox'" \
+            "arch=('x86_64')" \
+            "license=('GPL-2.0-or-later')" \
+            "depends=('gtk3' 'glib2' 'zlib' 'thunar' 'openbox' 'obconf')" \
+            "makedepends=('cmake' 'pkgconf')" \
+            "build() {" \
+            "  cmake -B \"\$srcdir/build\" -S \"\$GITHUB_WORKSPACE\" -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr" \
+            "  cmake --build \"\$srcdir/build\" -j" \
+            "}" \
+            "package() {" \
+            "  DESTDIR=\"\$pkgdir\" cmake --install \"\$srcdir/build\"" \
+            "}" > /tmp/archpkg/PKGBUILD
           chown -R builder:builder /tmp/archpkg "$GITHUB_WORKSPACE"
           su builder -c "cd /tmp/archpkg && makepkg -f --noconfirm"
           mkdir -p build-arch
