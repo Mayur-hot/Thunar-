@@ -41,3 +41,38 @@ jobs:
         with:
           name: thunar-cpp-${{ matrix.tag }}-deb
           path: build-deb/*.deb
+
+  build-rpm:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: fedora
+            image: fedora:latest
+            install: dnf install -y cmake gcc-c++ pkgconf-pkg-config rpm-build gtk3-devel glib2-devel zlib-devel thunar-devel binutils
+          - distro: opensuse
+            image: opensuse/tumbleweed
+            install: zypper --non-interactive install -y cmake gcc-c++ pkg-config rpm-build gtk3-devel glib2-devel zlib-devel thunar-devel binutils
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Build Dependencies
+        run: ${{ matrix.install }}
+      - name: Configure and Build LTO .rpm
+        run: |
+          cmake -B build-rpm -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build-rpm -j
+          cpack -G RPM --config build-rpm/CPackConfig.cmake -B build-rpm
+          for f in build-rpm/*.rpm; do mv "$f" "${f%.rpm}_${{ matrix.distro }}.rpm"; done
+      - name: Upload .rpm to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build-rpm/*.rpm
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: thunar-cpp-${{ matrix.distro }}-rpm
+          path: build-rpm/*.rpm
