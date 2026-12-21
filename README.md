@@ -29,6 +29,22 @@
 
 ---
 
+### 🌐 Multi-Language & RTL Layout (`~/.config/thunar-cpp/lang.ini`)
+
+Thunar++ uses a zero-dependency INI translation system without requiring `gettext` or system locale packages:
+
+* **Automatic Setup & Safe Upgrades:** On first launch, Thunar++ automatically generates `~/.config/thunar-cpp/lang.ini` containing all UI strings. When you upgrade to a newer version, your existing translations are preserved, a backup (`lang.ini.bak.<old_version>`) is saved, and any new keys are appended automatically.
+* **How to Customize Translations:**
+  1. Open `~/.config/thunar-cpp/lang.ini` in any text editor.
+  2. Edit the right-hand side of any `Key=Translated Text` entry (keep the left-hand English key unchanged).
+  3. Restart Thunar++ (`thunarcpp --reload`) to apply your changes across all windows and the desktop panel.
+* **Right-to-Left (RTL) Support:** Edit the header on line 1 (`# version=1.0.36 keys=... layout=ltr`) to switch UI direction:
+  * `layout=ltr` — Standard Left-to-Right layout (default).
+  * `layout=rtl` — Forces full Right-to-Left GTK widget mirroring while keeping file system paths Left-to-Right.
+  * `layout=auto` — Automatically switches to RTL when Arabic, Hebrew, Persian, or Urdu characters are detected in your translated values.
+
+---
+
 ### 📦 Prebuilt Packages & Build Instructions
 
 * **Ubuntu 22.04 / 24.04 / 26.04 & Debian 12 (`.deb`):** `sudo apt install ./thunarcpp_*_amd64_*.deb`
