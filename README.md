@@ -4,7 +4,11 @@ A fast, lightweight C++17 / GTK3 file manager and complete X11 desktop shell (`t
 
 ---
 
-### ✨ What's New in `v1.0.31`
+### ✨ What's New in `v1.0.33`
+* **Cross-Distro Multi-WM Session & Terminal Support (`CMakeLists.txt`, `xfce_integration.hpp`, `desktop_panel.cpp`):** Initialized `XDG_CURRENT_DESKTOP` and `dbus-update-activation-environment` in `thunarcpp-xsession` for Fedora/openSUSE/Arch login managers, added full `konsole`/`qterminal`/`kitty`/`alacritty`/`wezterm`/`gnome-terminal` support, and matched all terminal windows to taskbar pins.
+* **Zero-RAM Archive Streaming, Service Hardening & Faster Parallel Builds (`archive_vfs.*`, `drive_view.*`, `file_transfer.*`, `window_snap_service.hpp`, `clipboard_service.hpp`):** Streamed `.7z`/`.tar.*` extractions directly to disk without RAM buffering, added weak-pointer/state guards across services, and split heavy headers into parallel `.cpp` translation units with precompiled headers.
+
+### ✨ Previously in `v1.0.31`
 * **Live Multi-WM Switcher & Login Session (`wm_switcher_service.hpp`, `thunarcpp-session.desktop`):** Switch live between **Openbox**, **IceWM**, and **Fluxbox** without logging out from **Desktop Properties -> Services**, with automatic `.thunarcpp` config backups, `XCURSOR_THEME` sync, synced **Restore Default** config reset for the active WM, panel/keybind conflict suppression, and clean logout teardown.
 * **Start Menu Custom App Creator, Shortcut Editor & `.desktop` Quick Actions (`desktop_panel.cpp`, `xfce_integration.hpp`):** Create custom Start Menu apps (`+`), edit `.desktop` shortcuts (`Name`, `Icon`, `Command`, `Run in Terminal`) with one-click **Reset Override**, trigger `[Desktop Action ...]` entries directly from taskbar Window List and Pinned Quick Launch menus, and auto-detect available terminal emulators across distros.
 * **Built-In Window Theme Choosers (`desktop_props.hpp`, `wm_theme_gallery.hpp`):** Modeless native **Openbox Window Borders...**, **IceWM Window Theme...**, and **Fluxbox Window Style...** pickers directly in **Appearance** (eliminating any `obconf` dependency) without blocking desktop interaction.

@@ -7085,7 +7085,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.32"
+#define THUNAR_CPP_VERSION "1.0.33"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
