@@ -100,6 +100,11 @@ struct AppState {
 	std::string service_window_manager = "auto";
 	std::string service_task_manager = "auto";
 	std::string service_task_manager_cmd;
+	bool service_compositor = false;
+	bool service_network = false;
+	std::string service_compositor_backend = "auto";
+	std::string service_compositor_preset = "balanced";
+	std::string service_compositor_cmd;
 	int desktop_wp_w = 0;
 	int desktop_wp_h = 0;
 	GdkPixbuf* desktop_wp_raw = nullptr;

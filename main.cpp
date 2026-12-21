@@ -44,6 +44,7 @@ namespace fs = std::filesystem;
 #include "filemanager1_service.hpp"
 #include "wm_switcher_service.hpp"
 #include "task_manager_service.hpp"
+#include "compositor_service.hpp"
 #include "drive_view.hpp"
 #include "archive_vfs.hpp"
 #include "archive_ui.hpp"
@@ -177,7 +178,7 @@ static void populate_search_results(AppState* app, TabContext* tab, const std::v
 			search_icon_cache[ext_key] = {pix, small_pix};
 		}
 
-		std::string size_str = item.is_dir ? "--" : (std::to_string(item.size / 1024) + " KB");
+		std::string size_str = item.is_dir ? "--" : format_compact_file_size(item.size);
 		auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
 			item.mtime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
 		std::time_t cftime = std::chrono::system_clock::to_time_t(sctp);
@@ -299,6 +300,137 @@ void sync_sidebar_selection(AppState* app, const std::string& path) {
 
 static void sync_preview_trash_state(AppState* app);
 
+void navigate_to(AppState* app, TabContext* tab, const std::string& path);
+void create_new_tab(AppState* app, const std::string& path);
+void refresh_sidebar(AppState* app);
+static void open_network_uri_in_app(AppState* app, TabContext* tab, const std::string& uri) {
+	if (!app) return;
+	uint64_t tid = tab ? tab->id : 0;
+	GtkWindow* par = app->window ? GTK_WINDOW(app->window) : nullptr;
+	network_service::mount_and_open_uri(par, uri, [app, tid](const std::string& lp) {
+		auto it = app->tabs_by_id.find(tid);
+		if (it != app->tabs_by_id.end()) navigate_to(app, it->second, lp);
+		else create_new_tab(app, lp);
+		refresh_sidebar(app);
+	}, [app](const std::string& msg) {
+		if (app->statusbar) {
+			gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
+			gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, msg.c_str());
+		}
+	});
+}
+
+static void show_network_connect_dialog_for_app(AppState* app, TabContext* tab) {
+	if (!app) return;
+	uint64_t tid = tab ? tab->id : 0;
+	GtkWindow* par = app->window ? GTK_WINDOW(app->window) : nullptr;
+	network_service::show_connect_dialog(par, [app, tid](const std::string& lp) {
+		auto it = app->tabs_by_id.find(tid);
+		if (it != app->tabs_by_id.end()) navigate_to(app, it->second, lp);
+		else create_new_tab(app, lp);
+		refresh_sidebar(app);
+	}, [app](const std::string& msg) {
+		if (app->statusbar) {
+			gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
+			gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, msg.c_str());
+		}
+	});
+}
+
+static void populate_network_directory(AppState* app, TabContext* tab) {
+	tab->current_path = "network:///";
+	if (tab == get_active_tab(app)) { update_addressbar(app, "Network"); sync_preview_trash_state(app); }
+	GtkListStore* st = create_file_list_store();
+	bind_store_to_tab(tab, st);
+	g_object_unref(st);
+
+	GtkIconTheme* theme = gtk_icon_theme_get_default();
+	int sm_sz = get_small_icon_size(app->config.icon_size);
+	GIcon* cgi = g_themed_icon_new_with_default_fallbacks("network-server");
+	GdkPixbuf *cpix = nullptr, *cspix = nullptr;
+	if (auto* il = gtk_icon_theme_lookup_by_gicon(theme, cgi, app->config.icon_size, GTK_ICON_LOOKUP_USE_BUILTIN)) { cpix = gtk_icon_info_load_icon(il, nullptr); g_object_unref(il); }
+	if (auto* is = gtk_icon_theme_lookup_by_gicon(theme, cgi, sm_sz, GTK_ICON_LOOKUP_USE_BUILTIN)) { cspix = gtk_icon_info_load_icon(is, nullptr); g_object_unref(is); }
+	g_object_unref(cgi);
+	GtkTreeIter cit;
+	gtk_list_store_insert_with_values(tab->store, &cit, -1,
+		COL_PIXBUF, cpix, COL_SMALL_PIXBUF, cspix,
+		COL_NAME, "Connect to Server...", COL_ICON_NAME, "Connect to Server...",
+		COL_SIZE_STR, "--", COL_DATE_STR, "", COL_PATH, "connect://server",
+		COL_IS_DIR, TRUE, COL_RAW_SIZE, guint64(0), COL_TYPE_STR, "Network Shortcut", -1);
+	if (cpix) g_object_unref(cpix);
+	if (cspix) g_object_unref(cspix);
+
+	gtk_widget_hide(tab->empty_box);
+	rebuild_titlebar_tabs(app);
+	if (tab == get_active_tab(app) && app->statusbar) {
+		gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
+		gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, "Scanning local network (SMB / SFTP / DNS-SD)...");
+	}
+
+	GFile* net_root = g_file_new_for_uri("network:///");
+	struct NetScanCtx { AppState* app; GtkWidget* win; uint64_t tid; };
+	auto* nctx = new NetScanCtx{app, app->window, tab->id};
+	if (nctx->win) g_object_add_weak_pointer(G_OBJECT(nctx->win), reinterpret_cast<gpointer*>(&nctx->win));
+	g_file_enumerate_children_async(net_root, "standard::name,standard::display-name,standard::icon,standard::target-uri",
+		G_FILE_QUERY_INFO_NONE, G_PRIORITY_DEFAULT, nullptr, +[](GObject* src, GAsyncResult* res, gpointer d) {
+		std::unique_ptr<NetScanCtx> c(static_cast<NetScanCtx*>(d));
+		if (c->win) g_object_remove_weak_pointer(G_OBJECT(c->win), reinterpret_cast<gpointer*>(&c->win));
+		GError* err = nullptr;
+		GFileEnumerator* en = g_file_enumerate_children_finish(G_FILE(src), res, &err);
+		if (!c->win || !c->app || c->app->window != c->win) {
+			if (err) g_error_free(err);
+			if (en) g_object_unref(en);
+			return;
+		}
+		auto it = c->app->tabs_by_id.find(c->tid);
+		TabContext* t = (it != c->app->tabs_by_id.end()) ? it->second : nullptr;
+		int found = 0;
+		if (en && t && t->current_path == "network:///") {
+			GtkIconTheme* th = gtk_icon_theme_get_default();
+			int sm_s = get_small_icon_size(c->app->config.icon_size);
+			while (GFileInfo* info = g_file_enumerator_next_file(en, nullptr, nullptr)) {
+				const char* dname = g_file_info_get_display_name(info);
+				const char* raw = g_file_info_get_name(info);
+				const char* turi = g_file_info_get_attribute_string(info, G_FILE_ATTRIBUTE_STANDARD_TARGET_URI);
+				GFile* ch = g_file_enumerator_get_child(en, info);
+				char* curi = (!turi && ch) ? g_file_get_uri(ch) : nullptr;
+				std::string target = turi ? turi : (curi ? curi : "");
+				g_free(curi);
+				if (ch) g_object_unref(ch);
+				std::string label = dname ? dname : (raw ? raw : "Network Share");
+				if (!target.empty()) {
+					GIcon* gi = g_file_info_get_icon(info);
+					GdkPixbuf *lg = nullptr, *sm = nullptr;
+					if (gi) {
+						if (auto* il = gtk_icon_theme_lookup_by_gicon(th, gi, c->app->config.icon_size, GTK_ICON_LOOKUP_USE_BUILTIN)) { lg = gtk_icon_info_load_icon(il, nullptr); g_object_unref(il); }
+						if (auto* is = gtk_icon_theme_lookup_by_gicon(th, gi, sm_s, GTK_ICON_LOOKUP_USE_BUILTIN)) { sm = gtk_icon_info_load_icon(is, nullptr); g_object_unref(is); }
+					}
+					GtkTreeIter row_it;
+					gtk_list_store_insert_with_values(t->store, &row_it, -1,
+						COL_PIXBUF, lg, COL_SMALL_PIXBUF, sm,
+						COL_NAME, label.c_str(), COL_ICON_NAME, make_icon_label(label, std::max(72, c->app->config.icon_size + 44)).c_str(),
+						COL_SIZE_STR, "--", COL_DATE_STR, "", COL_PATH, target.c_str(),
+						COL_IS_DIR, TRUE, COL_RAW_SIZE, guint64(0), COL_TYPE_STR, "Network Location", -1);
+					if (lg) g_object_unref(lg);
+					if (sm) g_object_unref(sm);
+					++found;
+				}
+				g_object_unref(info);
+			}
+		}
+		if (en) g_object_unref(en);
+		if (t && t == get_active_tab(c->app) && c->app->statusbar) {
+			gtk_statusbar_pop(GTK_STATUSBAR(c->app->statusbar), c->app->status_ctx);
+			std::string msg = err
+				? ("Network browsing unavailable (" + std::string(err->message) + " — install gvfs-backends)")
+				: (std::to_string(found) + " network location(s) discovered");
+			gtk_statusbar_push(GTK_STATUSBAR(c->app->statusbar), c->app->status_ctx, msg.c_str());
+		}
+		if (err) g_error_free(err);
+	}, nctx);
+	g_object_unref(net_root);
+}
+
 static void populate_trash_directory(AppState* app, TabContext* tab) {
 	tab->current_path = "trash:///";
 	if (tab == get_active_tab(app)) { update_addressbar(app, "Trash"); sync_preview_trash_state(app); }
@@ -345,7 +477,7 @@ static void populate_trash_directory(AppState* app, TabContext* tab) {
 			gchar* esc_name = g_uri_escape_string(bname.c_str(), nullptr, TRUE);
 			std::string trash_uri = "trash:///" + std::string(esc_name ? esc_name : bname);
 			g_free(esc_name);
-			std::string size_str = is_dir ? "--" : (std::to_string(sz / 1024) + " KB");
+			std::string size_str = is_dir ? "--" : format_compact_file_size(sz);
 			GtkTreeIter iter;
 			gtk_list_store_insert_with_values(tab->store, &iter, -1,
 				COL_PIXBUF, pix, COL_SMALL_PIXBUF, small_pix,
@@ -751,6 +883,7 @@ void execute_local_program(const std::string& path) {
 }
 
 void launch_local_file_uri(const std::string& path) {
+	if (path.rfind("trash:///", 0) == 0) return;
 	std::error_code ec;
 	if (fs::is_regular_file(path, ec) && access(path.c_str(), X_OK) == 0) {
 		std::string ctype = detect_file_content_type(path, fs::path(path).filename().string());
@@ -789,7 +922,7 @@ static bool wildcard_match(const std::string& pat, const std::string& text) {
 
 void navigate_to(AppState* app, TabContext* tab, const std::string& path) {
 	std::error_code ec;
-	if (!archive_vfs::is_archive_uri(path) && path != "trash:///" && path != "computer:///" && (!fs::exists(path, ec) || !fs::is_directory(path, ec))) return;
+	if (!archive_vfs::is_archive_uri(path) && path != "trash:///" && path != "computer:///" && path != "network:///" && (!fs::exists(path, ec) || !fs::is_directory(path, ec))) return;
 	app->typeahead_query.clear();
 	if (app->typeahead_timer != 0) { g_source_remove(app->typeahead_timer); app->typeahead_timer = 0; }
 	if (!tab->current_path.empty() && tab->current_path != path) {
@@ -907,6 +1040,7 @@ void update_addressbar(AppState* app, const std::string& path) {
 		if (title_path == "/") title_name = "File System";
 		else if (title_path == "trash:///" || title_path == "Trash") title_name = "Trash";
 		else if (title_path == "computer:///" || title_path == "Computer") title_name = "Computer";
+		else if (title_path == "network:///" || title_path == "Network") title_name = "Network";
 		else if (archive_vfs::is_archive_uri(title_path)) {
 			auto [af, in_p] = archive_vfs::split_archive_uri(title_path);
 			title_name = in_p.empty() ? fs::path(af).filename().string() : fs::path(in_p).filename().string();
@@ -936,6 +1070,8 @@ void update_addressbar(AppState* app, const std::string& path) {
 	std::vector<std::pair<std::string, std::string>> segments;
 	if (clean_path == "Computer" || clean_path == "computer:///") {
 		segments.push_back({"Computer", "computer:///"});
+	} else if (clean_path == "Network" || clean_path == "network:///") {
+		segments.push_back({"Network", "network:///"});
 	} else if (archive_vfs::is_archive_uri(clean_path)) {
 		auto [arc_f, inner] = archive_vfs::split_archive_uri(clean_path);
 		fs::path accum;
@@ -1112,12 +1248,7 @@ void update_statusbar(AppState* app, const std::string& filepath) {
 	if (fs::is_regular_file(p, ec)) {
 		auto size = fs::file_size(p, ec);
 		if (ec) size = 0;
-		if (size >= 1024 * 1024)
-			status << "  |  Size: " << (size / (1024 * 1024)) << " MB";
-		else if (size >= 1024)
-			status << "  |  Size: " << (size / 1024) << " KB";
-		else
-			status << "  |  Size: " << size << " B";
+		status << "  |  Size: " << format_compact_file_size(size);
 
 		struct statx stx{};
 		if (statx(AT_FDCWD, filepath.c_str(), 0, STATX_MTIME, &stx) == 0 && (stx.stx_mask & STATX_MTIME)) {
@@ -1635,7 +1766,7 @@ static void render_archive_entries(AppState* app, TabContext* tab, const std::st
 			g_object_unref(gi);
 			arc_ico_cache[key] = {pix, spix};
 		}
-		std::string sz_s = e.is_dir ? "--" : (std::to_string(e.size / 1024) + " KB");
+		std::string sz_s = e.is_dir ? "--" : format_compact_file_size(e.size);
 		char tbuf[64] = "--";
 		if (e.mtime > 0) { struct tm tb{}; localtime_r(&e.mtime, &tb); std::strftime(tbuf, sizeof(tbuf), "%Y-%m-%d %H:%M", &tb); }
 		std::string child_uri = archive_vfs::make_archive_uri(arc_file, e.inner_path);
@@ -1724,12 +1855,18 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		return;
 	}
 	if (tab == get_active_tab(app) && app->view_menu_btn) gtk_widget_set_sensitive(app->view_menu_btn, TRUE);
+	if (app->config.view_mode == "drives") app->config.view_mode = app->default_view_mode.empty() ? "icon" : app->default_view_mode;
 	if (tab->drive_scroll) {
 		gtk_container_remove(GTK_CONTAINER(tab->stack), tab->drive_scroll);
 		tab->drive_scroll = nullptr;
 		gtk_stack_set_visible_child_name(GTK_STACK(tab->stack), app->config.view_mode.c_str());
 	}
 	if (archive_vfs::is_archive_uri(path)) { populate_archive_directory(app, tab, path); return; }
+	if (path == "network:///") {
+		populate_network_directory(app, tab);
+		if (tab == get_active_tab(app)) { update_archive_banner(app, path); sync_sidebar_selection(app, path); }
+		return;
+	}
 	if (path == "trash:///") {
 		if (tab->current_path != path || !tab->dir_monitor) {
 			attach_directory_monitor(app, tab, path);
@@ -2113,7 +2250,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		}
 
 		uintmax_t raw_sz = item.raw_sz;
-		std::string size_str = item.size_ok ? (std::to_string(raw_sz / 1024) + " KB") : "--";
+		std::string size_str = item.size_ok ? format_compact_file_size(raw_sz) : "--";
 		char time_buf[64] = "";
 		if (item.mtime_sec > 0) {
 			std::time_t cftime = item.mtime_sec;
@@ -3796,7 +3933,11 @@ static void on_icon_item_activated(GtkIconView*, GtkTreePath* tp, gpointer data)
 	gtk_tree_model_get(GTK_TREE_MODEL(p->second->store), &iter, COL_PATH, &filepath, COL_IS_DIR, &is_dir, -1);
 	if (filepath && filepath[0] != '\0') {
 		std::string fp_str(filepath);
-		if (fp_str.rfind("unmounted://", 0) == 0) {
+		if (fp_str == "connect://server") {
+			show_network_connect_dialog_for_app(p->first, p->second);
+		} else if (fp_str.find("://") != std::string::npos && fp_str.rfind("file://", 0) != 0 && fp_str.rfind("trash://", 0) != 0 && fp_str.rfind("computer://", 0) != 0 && fp_str.rfind("unmounted://", 0) != 0 && !archive_vfs::is_archive_uri(fp_str)) {
+			open_network_uri_in_app(p->first, p->second, fp_str);
+		} else if (fp_str.rfind("unmounted://", 0) == 0) {
 			mount_unmounted_desktop_uri(p->first, fp_str, true);
 		} else if (is_dir) {
 			if (p->first->desktop_mode) open_new_window_for_path(fp_str);
@@ -3907,7 +4048,11 @@ static void on_tree_row_activated(GtkTreeView*, GtkTreePath* tp, GtkTreeViewColu
 	gtk_tree_model_get(GTK_TREE_MODEL(p->second->store), &iter, COL_PATH, &filepath, COL_IS_DIR, &is_dir, -1);
 	if (filepath && filepath[0] != '\0') {
 		std::string fp_str(filepath);
-		if (fp_str.rfind("unmounted://", 0) == 0) {
+		if (fp_str == "connect://server") {
+			show_network_connect_dialog_for_app(p->first, p->second);
+		} else if (fp_str.find("://") != std::string::npos && fp_str.rfind("file://", 0) != 0 && fp_str.rfind("trash://", 0) != 0 && fp_str.rfind("computer://", 0) != 0 && fp_str.rfind("unmounted://", 0) != 0 && !archive_vfs::is_archive_uri(fp_str)) {
+			open_network_uri_in_app(p->first, p->second, fp_str);
+		} else if (fp_str.rfind("unmounted://", 0) == 0) {
 			mount_unmounted_desktop_uri(p->first, fp_str, true);
 		} else if (is_dir) {
 			if (p->first->desktop_mode) open_new_window_for_path(fp_str);
@@ -3970,7 +4115,7 @@ static void set_active_pane(AppState* app, GtkWidget* nb_widget, GtkWidget* expl
 		update_addressbar(app, t->current_path == "trash:///" ? "Trash" : t->current_path);
 		sync_sidebar_selection(app, t->current_path);
 		const char* vis = gtk_stack_get_visible_child_name(GTK_STACK(t->stack));
-		if (vis && !app->syncing_view_ui) {
+		if (vis && std::string(vis) != "drives" && !app->syncing_view_ui) {
 			app->syncing_view_ui = true;
 			std::string mode(vis);
 			app->config.view_mode = mode;
@@ -4693,7 +4838,12 @@ static void save_desktop_prefs(AppState* app) {
 	    << "service_filemanager1=" << (app->service_filemanager1 ? "true" : "false") << "\n"
 	    << "service_window_manager=" << app->service_window_manager << "\n"
 	    << "service_task_manager=" << app->service_task_manager << "\n"
-	    << "service_task_manager_cmd=" << app->service_task_manager_cmd << "\n";
+	    << "service_task_manager_cmd=" << app->service_task_manager_cmd << "\n"
+	    << "service_compositor=" << (app->service_compositor ? "true" : "false") << "\n"
+	    << "service_compositor_backend=" << app->service_compositor_backend << "\n"
+	    << "service_compositor_preset=" << app->service_compositor_preset << "\n"
+	    << "service_compositor_cmd=" << app->service_compositor_cmd << "\n"
+	    << "service_network=" << (app->service_network ? "true" : "false") << "\n";
 	if (!app->desktop_output.empty()) out << "display_output=" << app->desktop_output << "\n";
 	if (!app->desktop_res_mode.empty()) out << "display_mode=" << app->desktop_res_mode << "\n";
 	if (app->desktop_dpi >= 48.0 && app->desktop_dpi <= 480.0) out << "display_dpi=" << app->desktop_dpi << "\n";
@@ -4763,6 +4913,16 @@ void load_desktop_prefs(AppState* app) {
 			app->service_task_manager = line.substr(21);
 		} else if (line.rfind("service_task_manager_cmd=", 0) == 0) {
 			app->service_task_manager_cmd = line.substr(25);
+		} else if (line.rfind("service_compositor=", 0) == 0) {
+			app->service_compositor = (line.substr(19) == "true");
+		} else if (line.rfind("service_compositor_backend=", 0) == 0) {
+			app->service_compositor_backend = line.substr(27);
+		} else if (line.rfind("service_compositor_preset=", 0) == 0) {
+			app->service_compositor_preset = line.substr(26);
+		} else if (line.rfind("service_compositor_cmd=", 0) == 0) {
+			app->service_compositor_cmd = line.substr(23);
+		} else if (line.rfind("service_network=", 0) == 0) {
+			app->service_network = (line.substr(16) == "true");
 		} else if (line.rfind("display_output=", 0) == 0) {
 			app->desktop_output = line.substr(15);
 		} else if (line.rfind("display_mode=", 0) == 0) {
@@ -5052,6 +5212,51 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 		delete static_cast<std::pair<AppState*, TabContext*>*>(d);
 	});
 
+	g_signal_connect(tab->icon_view, "key-press-event", G_CALLBACK((+[](GtkWidget* w, GdkEventKey* ev, gpointer d) -> gboolean {
+		if ((ev->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK)) != 0) return FALSE;
+		bool is_r = (ev->keyval == GDK_KEY_Right || ev->keyval == GDK_KEY_KP_Right);
+		bool is_l = (ev->keyval == GDK_KEY_Left || ev->keyval == GDK_KEY_KP_Left);
+		if (!is_r && !is_l) return FALSE;
+		GtkIconView* iv = GTK_ICON_VIEW(w);
+		GtkTreeModel* mdl = gtk_icon_view_get_model(iv);
+		if (!mdl) return FALSE;
+		int total = gtk_tree_model_iter_n_children(mdl, nullptr);
+		if (total <= 1) return FALSE;
+		GtkTreePath* cur = nullptr;
+		if (!gtk_icon_view_get_cursor(iv, &cur, nullptr) || !cur) return FALSE;
+		int idx = gtk_tree_path_get_indices(cur)[0];
+		int col = gtk_icon_view_get_item_column(iv, cur);
+		int row = gtk_icon_view_get_item_row(iv, cur);
+		gtk_tree_path_free(cur);
+		bool rtl = (gtk_widget_get_direction(w) == GTK_TEXT_DIR_RTL);
+		int step = (is_r != rtl) ? 1 : -1;
+		int nxt = idx + step;
+		if (nxt < 0 || nxt >= total) return TRUE;
+		bool at_edge = false;
+		if (step < 0) {
+			at_edge = (col == 0);
+		} else {
+			GtkTreePath* ntp = gtk_tree_path_new_from_indices(nxt, -1);
+			at_edge = (gtk_icon_view_get_item_row(iv, ntp) != row);
+			gtk_tree_path_free(ntp);
+		}
+		if (!at_edge) return FALSE;
+		GtkTreePath* target_tp = gtk_tree_path_new_from_indices(nxt, -1);
+		if (ev->state & GDK_SHIFT_MASK) {
+			gtk_icon_view_select_path(iv, target_tp);
+			gtk_icon_view_set_cursor(iv, target_tp, nullptr, FALSE);
+			gtk_icon_view_select_path(iv, target_tp);
+		} else {
+			gtk_icon_view_unselect_all(iv);
+			gtk_icon_view_select_path(iv, target_tp);
+			gtk_icon_view_set_cursor(iv, target_tp, nullptr, FALSE);
+		}
+		gtk_icon_view_scroll_to_path(iv, target_tp, FALSE, 0.0f, 0.0f);
+		gtk_tree_path_free(target_tp);
+		auto* p = static_cast<std::pair<AppState*, TabContext*>*>(d);
+		update_selection_statusbar(p->first, p->second);
+		return TRUE;
+	})), ctx_pair);
 	g_signal_connect(tab->icon_view, "selection-changed", G_CALLBACK(on_icon_selection_changed), ctx_pair);
 	g_signal_connect(tab->icon_view, "item-activated", G_CALLBACK(on_icon_item_activated), ctx_pair);
 	g_signal_connect(tab->icon_view, "button-press-event", G_CALLBACK(on_icon_button_press), ctx_pair);
@@ -5218,6 +5423,13 @@ static gboolean on_sidebar_list_button_press(GtkWidget* list_box, GdkEventButton
 			create_new_tab(m->app, m->paths[0]);
 		})), act, "tab-new-symbolic");
 
+		if (p_str == "network:///") {
+			gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+			add_menu_item(menu, "Connect to Server...", G_CALLBACK((+[](GtkMenuItem*, gpointer mdata) {
+				auto* m = static_cast<MenuActionData*>(mdata);
+				show_network_connect_dialog_for_app(m->app, get_active_tab(m->app));
+			})), act, "network-server-symbolic");
+		}
 		if (p_str == "trash:///") {
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 			GtkWidget* empty_item = add_menu_item(menu, tr("Empty Trash"), G_CALLBACK((+[](GtkMenuItem*, gpointer mdata) {
@@ -5536,7 +5748,7 @@ void refresh_sidebar(AppState* app) {
 	app->trash_icon_widget = nullptr;
 	std::error_code pec;
 	for (const auto& item : places) {
-		if (item.path != "trash:///" && item.path != "computer:///" && !fs::exists(item.path, pec)) { pec.clear(); continue; }
+		if (item.path != "trash:///" && item.path != "computer:///" && item.path != "network:///" && !fs::exists(item.path, pec)) { pec.clear(); continue; }
 		const char* ico = item.icon;
 		if (item.path == "trash:///") {
 			ico = get_trash_icon_name(is_trash_non_empty());
@@ -5693,6 +5905,7 @@ static void spawn_inproc_fm_window(AppState* base_app, const std::string& target
 	load_folder_prefs(fm);
 	load_desktop_prefs(fm);
 	media_preview_service::enabled_ref() = fm->service_media_preview;
+	network_service::enabled_ref() = fm->service_network;
 	media_preview_service::backend_ref() = fm->service_media_backend;
 	fm->desktop_theme = base_app->desktop_theme;
 	fm->desktop_prefer_dark = base_app->desktop_prefer_dark;
@@ -6062,7 +6275,11 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 					std::error_code lec;
 					if (paths.size() == 1) {
 						const std::string& fp = paths[0];
-						if (archive_vfs::is_archive_uri(fp)) {
+						if (fp == "connect://server") {
+							show_network_connect_dialog_for_app(app, tab);
+						} else if (fp.find("://") != std::string::npos && fp.rfind("file://", 0) != 0 && fp.rfind("trash://", 0) != 0 && fp.rfind("computer://", 0) != 0 && fp.rfind("unmounted://", 0) != 0 && !archive_vfs::is_archive_uri(fp)) {
+							open_network_uri_in_app(app, tab, fp);
+						} else if (archive_vfs::is_archive_uri(fp)) {
 							bool sub_dir = false;
 							GtkTreeIter it;
 							for (gboolean v = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(tab->store), &it); v; v = gtk_tree_model_iter_next(GTK_TREE_MODEL(tab->store), &it)) {
@@ -6500,6 +6717,13 @@ static void on_path_activate(GtkEntry* entry, gpointer data) {
 		if (const char* hm = std::getenv("HOME")) path = std::string(hm) + path.substr(1);
 	}
 	TabContext* tab = get_active_tab(a);
+	if (network_service::enabled_ref() && path.find("://") != std::string::npos &&
+	    path.rfind("file://", 0) != 0 && path.rfind("trash://", 0) != 0 &&
+	    path.rfind("computer://", 0) != 0 && path.rfind("network://", 0) != 0 &&
+	    !archive_vfs::is_archive_uri(path)) {
+		open_network_uri_in_app(a, tab, path);
+		return;
+	}
 	if (tab) navigate_to(a, tab, path);
 	else create_new_tab(a, path);
 }
@@ -7087,7 +7311,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.36"
+#define THUNAR_CPP_VERSION "1.0.37"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -8372,6 +8596,13 @@ int main(int argc, char* argv[]) {
 	if (app.service_window_manager != "auto") wm_switcher_service::switch_to_wm(app.service_window_manager, false);
 	task_manager_service::mode_ref() = app.service_task_manager;
 	task_manager_service::custom_cmd_ref() = app.service_task_manager_cmd;
+	compositor_service::enabled_ref() = app.service_compositor;
+	network_service::enabled_ref() = app.service_network;
+	compositor_service::backend_ref() = app.service_compositor_backend;
+	compositor_service::preset_ref() = app.service_compositor_preset;
+	compositor_service::custom_cmd_ref() = app.service_compositor_cmd;
+	compositor_service::on_osd_ref() = [](const std::string& msg) { if (g_primary_app) show_desktop_osd(g_primary_app, msg); };
+	if (app.service_compositor) compositor_service::apply();
 		const char* want_xdg = app.service_libunity ? "Unity" : "XFCE";
 		if (!xdg_cur || !*xdg_cur || std::strcmp(xdg_cur, "XFCE") == 0 || std::strcmp(xdg_cur, "Unity") == 0) {
 			setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
@@ -8688,6 +8919,7 @@ int main(int argc, char* argv[]) {
 	}
 	if (startup_idle_id != 0) g_source_remove(startup_idle_id);
 	filemanager1_service::stop();
+	compositor_service::stop();
 	if (desktop_mode) {
 		if (GdkDisplay* gd = gdk_display_get_default(); gd && GDK_IS_X11_DISPLAY(gd)) {
 			Display* dpy = gdk_x11_display_get_xdisplay(gd);

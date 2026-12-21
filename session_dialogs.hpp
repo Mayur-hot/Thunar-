@@ -319,7 +319,49 @@ inline std::string detect_other_logged_in_ttys() {
 inline void show_kde_session_dialog(GtkWindow* parent, int default_resp,
                                     const std::function<void()>& on_lock,
                                     const std::function<void(const std::string&)>& run_cmd) {
-	GtkWidget* dlg = gtk_dialog_new_with_buttons("Leave Session", parent, GTK_DIALOG_MODAL,
+	GtkWidget* backdrop = nullptr;
+	guint fade_tid = 0;
+	double* bd_alpha = new double(0.0);
+	if (GdkScreen* scr = gdk_screen_get_default(); scr && gdk_screen_is_composited(scr)) {
+		if (GdkVisual* rgba = gdk_screen_get_rgba_visual(scr)) {
+			backdrop = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+			gtk_window_set_role(GTK_WINDOW(backdrop), "thunarcpp-logout-backdrop");
+			gtk_widget_set_visual(backdrop, rgba);
+			gtk_widget_set_app_paintable(backdrop, TRUE);
+			gtk_window_set_decorated(GTK_WINDOW(backdrop), FALSE);
+			gtk_window_set_skip_taskbar_hint(GTK_WINDOW(backdrop), TRUE);
+			gtk_window_set_skip_pager_hint(GTK_WINDOW(backdrop), TRUE);
+			gtk_window_set_accept_focus(GTK_WINDOW(backdrop), FALSE);
+			gtk_window_set_keep_above(GTK_WINDOW(backdrop), TRUE);
+			gtk_window_stick(GTK_WINDOW(backdrop));
+			G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+			int sw = gdk_screen_get_width(scr), sh = gdk_screen_get_height(scr);
+			G_GNUC_END_IGNORE_DEPRECATIONS
+			gtk_window_set_default_size(GTK_WINDOW(backdrop), sw, sh);
+			gtk_window_move(GTK_WINDOW(backdrop), 0, 0);
+			g_signal_connect(backdrop, "draw", G_CALLBACK(+[](GtkWidget*, cairo_t* cr, gpointer d) -> gboolean {
+				double a = *static_cast<double*>(d);
+				cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+				cairo_set_source_rgba(cr, 0.04, 0.07, 0.12, a);
+				cairo_paint(cr);
+				return TRUE;
+			}), bd_alpha);
+			gtk_widget_show_all(backdrop);
+			struct FadeCtx { GtkWidget* w; double* a; guint* tid; };
+			auto* fctx = new FadeCtx{backdrop, bd_alpha, &fade_tid};
+			fade_tid = g_timeout_add_full(G_PRIORITY_DEFAULT, 16, +[](gpointer d) -> gboolean {
+				auto* fp = static_cast<FadeCtx*>(d);
+				if (!GTK_IS_WIDGET(fp->w)) { *fp->tid = 0; return G_SOURCE_REMOVE; }
+				*fp->a = std::min(0.60, *fp->a + 0.055);
+				gtk_widget_queue_draw(fp->w);
+				if (*fp->a < 0.60) return G_SOURCE_CONTINUE;
+				*fp->tid = 0;
+				return G_SOURCE_REMOVE;
+			}, fctx, [](gpointer d) { delete static_cast<FadeCtx*>(d); });
+		}
+	}
+
+	GtkWidget* dlg = gtk_dialog_new_with_buttons("Leave Session", backdrop ? GTK_WINDOW(backdrop) : parent, GTK_DIALOG_MODAL,
 		"_Cancel", GTK_RESPONSE_CANCEL, "Loc_k Screen", 5, "_Log Out", 1,
 		"_Suspend", 2, "_Restart", 3, "_Shut Down", 4, nullptr);
 	gtk_window_set_position(GTK_WINDOW(dlg), GTK_WIN_POS_CENTER);
@@ -370,7 +412,10 @@ inline void show_kde_session_dialog(GtkWindow* parent, int default_resp,
 
 	gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
 	if (cd_tid) g_source_remove(cd_tid);
+	if (fade_tid) g_source_remove(fade_tid);
 	gtk_widget_destroy(dlg);
+	if (backdrop && GTK_IS_WIDGET(backdrop)) gtk_widget_destroy(backdrop);
+	delete bd_alpha;
 	if (resp == 5 && on_lock) on_lock();
 	else if (resp == 1 && run_cmd) run_cmd(detect_session_logout_cmd());
 	else if (resp == 2) {

@@ -136,7 +136,7 @@ inline void show_deb_install_dialog(GtkWindow* parent, const std::string& deb_pa
 			gtk_widget_set_sensitive(c->close_btn, TRUE);
 			return;
 		}
-		const gchar* argv[] = {"sudo", "-u", "root", "-S", "-p", "", "apt-get", "install", "-y", "--allow-downgrades", "--", deb_arg.c_str(), nullptr};
+		const gchar* argv[] = {"sudo", "-u", "root", "-S", "-p", "", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--allow-downgrades", "--", deb_arg.c_str(), nullptr};
 		GError* err = nullptr;
 		GSubprocess* sp = g_subprocess_newv(argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE), &err);
 		if (!sp) {

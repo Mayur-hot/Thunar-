@@ -96,6 +96,11 @@ inline void prepare_fluxbox_config() {
 	std::error_code ec;
 	fs::create_directories(dir, ec);
 	fs::path init = dir / "init";
+	if (!fs::is_regular_file(init, ec)) {
+		for (const char* si : {"/usr/share/fluxbox/init", "/etc/X11/fluxbox/init"}) {
+			if (fs::is_regular_file(si, ec)) { fs::copy_file(si, init, ec); break; }
+		}
+	}
 	backup_if_needed(init);
 	std::vector<std::string> lines;
 	if (std::ifstream in{init}) {
@@ -174,7 +179,7 @@ inline bool restore_default_wm_config(const std::string& wm_in) {
 			fs::remove(dir / (std::string(fn) + ".thunarcpp"), ec);
 			fs::remove(dir / fn, ec);
 		}
-		for (const char* si : {"/etc/X11/fluxbox/init", "/usr/share/fluxbox/init"}) {
+		for (const char* si : {"/usr/share/fluxbox/init", "/etc/X11/fluxbox/init"}) {
 			if (fs::is_regular_file(si, ec)) { fs::copy_file(si, dir / "init", fs::copy_options::overwrite_existing, ec); break; }
 		}
 		for (const char* sk : {"/etc/X11/fluxbox/keys", "/usr/share/fluxbox/keys"}) {
@@ -240,18 +245,20 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	std::string lock_f = shell_quote_arg(st_file + ".switching");
 	std::string stop_others =
 		"touch " + lock_f + "; trap 'rm -f " + lock_f + "' EXIT; "
-		"pkill -TERM -x 'openbox|icewm|fluxbox' >/dev/null 2>&1 || true; "
-		"i=0; while pgrep -x 'openbox|icewm|fluxbox' >/dev/null 2>&1 && [ $i -lt 20 ]; do sleep 0.05; i=$((i+1)); done; "
-		"pkill -KILL -x 'openbox|icewm|fluxbox' >/dev/null 2>&1 || true; ";
+		"pkill -TERM -x 'openbox|icewm|icewm-session|fluxbox|startfluxbox' >/dev/null 2>&1 || true; "
+		"i=0; while pgrep -x 'openbox|icewm|icewm-session|fluxbox|startfluxbox' >/dev/null 2>&1 && [ $i -lt 20 ]; do sleep 0.05; i=$((i+1)); done; "
+		"pkill -KILL -x 'openbox|icewm|icewm-session|fluxbox|startfluxbox' >/dev/null 2>&1 || true; ";
 	std::string cmd;
 	if (target == "icewm" && has_program_in_path("icewm")) {
 		prepare_icewm_config();
-		if (!force_launch && detect_running_wm() == "icewm") cmd = cur_env + "icewm --restart";
-		else cmd = cur_env + stop_others + "nohup icewm >/dev/null 2>&1 & sleep 0.2; ";
+		const char* ic_bin = has_program_in_path("icewm-session") ? "icewm-session" : "icewm";
+		if (!force_launch && detect_running_wm() == "icewm") cmd = cur_env + "icewm --restart >/dev/null 2>&1 || pkill -HUP -x icewm";
+		else cmd = cur_env + stop_others + "nohup " + ic_bin + " >/dev/null 2>&1 & sleep 0.2; ";
 	} else if (target == "fluxbox" && has_program_in_path("fluxbox")) {
 		prepare_fluxbox_config();
+		const char* fb_bin = has_program_in_path("startfluxbox") ? "startfluxbox" : "fluxbox";
 		if (!force_launch && detect_running_wm() == "fluxbox") cmd = cur_env + "pkill -USR2 -x fluxbox >/dev/null 2>&1 || true";
-		else cmd = cur_env + stop_others + "nohup fluxbox >/dev/null 2>&1 & sleep 0.2; ";
+		else cmd = cur_env + stop_others + "nohup " + fb_bin + " >/dev/null 2>&1 & sleep 0.2; ";
 	} else if (target == "openbox" && has_program_in_path("openbox")) {
 		if (!force_launch && detect_running_wm() == "openbox") return;
 		cmd = cur_env + stop_others + "nohup openbox >/dev/null 2>&1 & sleep 0.2; ";

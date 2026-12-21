@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(thunarcpp VERSION 1.0.36 LANGUAGES C CXX)
+project(thunarcpp VERSION 1.0.37 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -75,8 +75,13 @@ export XDG_CONFIG_HOME=\${XDG_CONFIG_HOME:-$HOME/.config}
 export XDG_DATA_DIRS=\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 export XDG_CURRENT_DESKTOP=\${XDG_CURRENT_DESKTOP:-XFCE}
 export XDG_SESSION_DESKTOP=\${XDG_SESSION_DESKTOP:-thunarcpp}
-if [ -z \"\$DBUS_SESSION_BUS_ADDRESS\" ] && command -v dbus-launch >/dev/null 2>&1; then
-    eval \"\$(dbus-launch --sh-syntax --exit-with-session)\"
+if [ -z \"\$DBUS_SESSION_BUS_ADDRESS\" ]; then
+    if command -v dbus-run-session >/dev/null 2>&1 && [ -z \"\$TPP_IN_DBUS_RUN\" ]; then
+        export TPP_IN_DBUS_RUN=1
+        exec dbus-run-session -- \"\$0\" \"\$@\"
+    elif command -v dbus-launch >/dev/null 2>&1; then
+        eval \"\$(dbus-launch --sh-syntax --exit-with-session)\"
+    fi
 fi
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
     dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CONFIG_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP >/dev/null 2>&1 || true
@@ -86,7 +91,7 @@ cleanup_wm_backups() {
     trap - EXIT INT TERM HUP
     command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' >/dev/null 2>&1 || true
     pkill -TERM -x 'thunarcpp|thunar-cpp' >/dev/null 2>&1 || true
-    pkill -TERM -x 'openbox|openbox-session|icewm|icewm-session|fluxbox|startfluxbox' >/dev/null 2>&1 || true
+    pkill -TERM -x 'openbox|openbox-session|icewm|icewm-session|fluxbox|startfluxbox|picom|xcompmgr' >/dev/null 2>&1 || true
     rm -f \"\${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-\$UID_VAL\" \"\${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-\$UID_VAL.switching\" >/dev/null 2>&1 || true
     for f in \"$HOME/.icewm/preferences\" \"$HOME/.icewm/keys\" \"$HOME/.fluxbox/init\" \"$HOME/.fluxbox/keys\"; do
         [ -f \"$f.thunarcpp\" ] && mv -f \"$f.thunarcpp\" \"$f\"
@@ -100,22 +105,28 @@ if [ -f \"$INI_FILE\" ]; then
     CFG_WM=$(awk -F= '/^service_window_manager=/{print $2; exit}' \"$INI_FILE\")
     case \"$CFG_WM\" in openbox|icewm|fluxbox) printf '%s' \"$CFG_WM\" > \"$WM_STATE_FILE\" ;; esac
 fi
+launch_icewm() {
+    if command -v icewm-session >/dev/null 2>&1; then icewm-session & else icewm & fi
+}
+launch_fluxbox() {
+    if command -v startfluxbox >/dev/null 2>&1; then startfluxbox & else fluxbox & fi
+}
 start_default_wm() {
     WANT_WM=\"\"
     [ -f \"$WM_STATE_FILE\" ] && WANT_WM=$(cat \"$WM_STATE_FILE\" 2>/dev/null)
     if [ \"$WANT_WM\" = \"icewm\" ] && command -v icewm >/dev/null 2>&1; then
-        icewm &
+        launch_icewm
     elif [ \"$WANT_WM\" = \"fluxbox\" ] && command -v fluxbox >/dev/null 2>&1; then
-        fluxbox &
+        launch_fluxbox
     elif command -v openbox >/dev/null 2>&1; then
         for ob_as in /usr/lib/*/openbox-autostart /usr/libexec/openbox-autostart /usr/lib/openbox/openbox-autostart; do
             [ -x \"$ob_as\" ] && \"$ob_as\" OPENBOX &
         done
         openbox &
     elif command -v icewm >/dev/null 2>&1; then
-        icewm &
+        launch_icewm
     elif command -v fluxbox >/dev/null 2>&1; then
-        fluxbox &
+        launch_fluxbox
     fi
 }
 start_default_wm
@@ -124,7 +135,7 @@ sleep 0.2
 while true; do
     sleep 1
     [ -f \"\${WM_STATE_FILE}.switching\" ] && continue
-    pgrep -x 'openbox|icewm|fluxbox' >/dev/null || start_default_wm
+    pgrep -x 'openbox|icewm|icewm-session|fluxbox|startfluxbox' >/dev/null || start_default_wm
 done
 ")
 install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-xsession" DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -154,7 +165,7 @@ set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "openbox | icewm | fluxbox")
-set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gvfs, x11-xserver-utils, 7zip | p7zip-full, unzip, lxtask")
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gvfs, x11-xserver-utils, 7zip | p7zip-full, unzip, lxtask, picom | xcompmgr")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/postinst" "#!/bin/sh
@@ -190,8 +201,8 @@ set(CPACK_RPM_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_RPM_PACKAGE_SUMMARY "${CPACK_PACKAGE_DESCRIPTION_SUMMARY}")
 set(CPACK_RPM_PACKAGE_LICENSE "GPL-2.0-or-later")
 set(CPACK_RPM_PACKAGE_GROUP "System Environment/Shells")
-set(CPACK_RPM_PACKAGE_REQUIRES "/bin/sh")
-set(CPACK_RPM_PACKAGE_SUGGESTS "openbox, icewm, fluxbox, gvfs, xsetroot, 7zip, p7zip-plugins, unzip")
+set(CPACK_RPM_PACKAGE_REQUIRES "/bin/sh, xdg-utils")
+set(CPACK_RPM_PACKAGE_SUGGESTS "openbox, icewm, fluxbox, gvfs, xsetroot, 7zip, p7zip-plugins, unzip, picom, xcompmgr")
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
     "/usr" "/usr/bin" "/usr/lib" "/usr/lib64" "/usr/lib/udev" "/usr/lib/udev/rules.d" "/usr/share" "/usr/share/applications" "/usr/share/xsessions"

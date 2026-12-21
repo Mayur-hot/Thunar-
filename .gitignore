@@ -3,3 +3,5 @@ build-*/
 *.deb
 *.o
 .cache/
+*.rpm
+*.pkg.tar.zst

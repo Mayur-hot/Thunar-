@@ -442,7 +442,7 @@ struct MpvPreviewPlayer {
 				        "--extraintf=rc", "--rc-unix=" + sock_path, path};
 				if (paused) args.insert(args.begin() + 1, "--start-paused");
 			} else {
-				args = {"mpv", "--no-config", "--input-default-bindings=no", "--vo=x11,gpu", "--idle=yes", "--keep-open=yes",
+				args = {"mpv", "--no-config", "--input-default-bindings=no", "--vo=gpu,xv,x11", "--idle=yes", "--keep-open=yes",
 				        paused ? "--pause=yes" : "--pause=no", "--wid=" + std::to_string(xid),
 				        "--input-ipc-server=" + sock_path, "--", path};
 			}

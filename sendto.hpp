@@ -138,6 +138,10 @@ public:
 		}
 
 		if (item.kind == "mail") {
+			if (!has_program_in_path("xdg-email")) {
+				if (status_cb) status_cb("Mail helper not installed (install xdg-utils)");
+				return;
+			}
 			std::string args;
 			for (const auto& fp : paths) {
 				args += " --attach " + shell_quote_arg(fp);

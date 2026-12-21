@@ -682,6 +682,8 @@ void FileTransferManager::worker_loop() {
 
 				if (fs::is_symlink(item.src, ec)) {
 					ec.clear();
+					if (fs::symlink_status(active_dst, ec).type() == fs::file_type::directory) continue;
+					ec.clear();
 					fs::remove(active_dst, ec);
 					ec.clear();
 					fs::copy_symlink(item.src, active_dst, ec);

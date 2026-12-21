@@ -1,3 +1,4 @@
+#include "network_service.hpp"
 #pragma once
 #include <string>
 #include <cstdint>
@@ -63,8 +64,37 @@ inline GtkWidget* create_self_unreffing_menu() {
 }
 
 inline fs::path openbox_rc_path() {
-	fs::path rc = fs::path(g_get_user_config_dir()) / "openbox/rc.xml";
 	std::error_code ec;
+	if (DIR* dp = opendir("/proc")) {
+		struct dirent* de = nullptr;
+		char cpath[280];
+		while ((de = readdir(dp)) != nullptr) {
+			if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+			std::snprintf(cpath, sizeof(cpath), "/proc/%s/cmdline", de->d_name);
+			int fd = open(cpath, O_RDONLY | O_CLOEXEC);
+			if (fd < 0) continue;
+			char buf[2048];
+			ssize_t nr = read(fd, buf, sizeof(buf) - 1);
+			close(fd);
+			if (nr <= 0) continue;
+			std::vector<std::string> args;
+			for (ssize_t i = 0; i < nr; ) {
+				size_t len = strnlen(buf + i, static_cast<size_t>(nr - i));
+				if (len > 0) args.emplace_back(buf + i, len);
+				i += static_cast<ssize_t>(len) + 1;
+			}
+			if (!args.empty() && fs::path(args[0]).filename() == "openbox") {
+				for (size_t k = 1; k + 1 < args.size(); ++k) {
+					if (args[k] == "--config-file" && fs::is_regular_file(args[k + 1], ec)) {
+						closedir(dp);
+						return fs::weakly_canonical(args[k + 1], ec);
+					}
+				}
+			}
+		}
+		closedir(dp);
+	}
+	fs::path rc = fs::path(g_get_user_config_dir()) / "openbox/rc.xml";
 	if (fs::is_symlink(rc, ec)) {
 		fs::path canon = fs::weakly_canonical(rc, ec);
 		if (!ec && !canon.empty()) rc = canon;
@@ -231,7 +261,7 @@ inline std::vector<StandardPlaceItem> get_standard_places() {
 		const char* p = g_get_user_special_dir(d);
 		return (p && *p && std::string(p) != h) ? std::string(p) : (h + "/" + fallback);
 	};
-	return {
+	std::vector<StandardPlaceItem> out = {
 		{"Home", h, "user-home-symbolic"},
 		{"Desktop", xdg(G_USER_DIRECTORY_DESKTOP, "Desktop"), "user-desktop-symbolic"},
 		{"Downloads", xdg(G_USER_DIRECTORY_DOWNLOAD, "Downloads"), "folder-download-symbolic"},
@@ -243,6 +273,8 @@ inline std::vector<StandardPlaceItem> get_standard_places() {
 		{"File System", "/", "drive-harddisk-symbolic"},
 		{"Trash", "trash:///", "user-trash-symbolic"}
 	};
+	if (network_service::enabled_ref()) out.insert(out.end() - 1, {"Network", "network:///", "network-workgroup-symbolic"});
+	return out;
 }
 
 inline fs::path make_unique_renamed_path(const fs::path& dst, bool force_dir = false) {
@@ -296,6 +328,17 @@ inline std::string get_self_exe_path() {
 	return "thunarcpp";
 }
 
+inline std::string format_compact_file_size(uintmax_t bytes) {
+	if (bytes < 1024) return std::to_string(bytes) + " B";
+	const char* u[] = {"B", "KB", "MB", "GB", "TB"};
+	int i = 0;
+	double v = static_cast<double>(bytes);
+	while (v >= 1024.0 && i < 4) { v /= 1024.0; ++i; }
+	char buf[32];
+	std::snprintf(buf, sizeof(buf), (i >= 2 || v < 10.0) ? "%.1f %s" : "%.0f %s", v, u[i]);
+	return buf;
+}
+
 inline std::string shell_quote_arg(const std::string& arg) {
 	gchar* q = g_shell_quote(arg.c_str());
 	std::string out = q ? q : arg;
@@ -308,8 +351,11 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 	std::string q_sh = shell_quote_arg(eff_sh);
 	std::string q_raw = shell_quote_arg(shell_cmd);
 	std::string q_t = title.empty() ? "" : shell_quote_arg(title);
+	if (const char* env_t = std::getenv("TERMINAL"); env_t && *env_t && has_program_in_path(env_t)) {
+		return shell_quote_arg(env_t) + " -e /bin/sh -c " + q_sh;
+	}
 	if (has_program_in_path("xfce4-terminal")) {
-		return std::string("xfce4-terminal") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " -e " + shell_quote_arg("/bin/sh -c " + q_raw);
+		return std::string("xfce4-terminal") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " -x /bin/sh -c " + q_raw;
 	}
 	if (has_program_in_path("konsole")) {
 		return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;
@@ -317,12 +363,13 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 	if (has_program_in_path("gnome-terminal")) {
 		return std::string("gnome-terminal") + (title.empty() ? "" : (" --title=" + q_t)) + " -- /bin/sh -c " + q_sh;
 	}
+	if (has_program_in_path("kgx")) {
+		return std::string("kgx") + (title.empty() ? "" : (" --title=" + q_t)) + " -e /bin/sh -c " + q_sh;
+	}
 	if (has_program_in_path("mate-terminal")) {
 		return std::string("mate-terminal") + (title.empty() ? "" : (" -t " + q_t)) + " -x /bin/sh -c " + q_sh;
 	}
-	if (has_program_in_path("qterminal")) {
-		return std::string("qterminal -e /bin/sh -c ") + q_sh;
-	}
+	if (has_program_in_path("qterminal")) return std::string("qterminal -e /bin/sh -c ") + q_sh;
 	if (has_program_in_path("kitty")) {
 		return std::string("kitty") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " -- /bin/sh -c " + q_raw;
 	}
@@ -333,10 +380,10 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 		return std::string("ptyxis") + (title.empty() ? "" : (" --title=" + q_t)) + " -- /bin/sh -c " + q_sh;
 	}
 	if (has_program_in_path("sakura")) {
-		return std::string("sakura") + (hold ? " -h" : "") + (title.empty() ? "" : (" -t " + q_t)) + " -x " + shell_quote_arg("/bin/sh -c " + q_raw);
+		return std::string("sakura") + (hold ? " -h" : "") + (title.empty() ? "" : (" -t " + q_t)) + " -x /bin/sh -c " + q_raw;
 	}
 	if (has_program_in_path("wezterm")) return "wezterm start -- /bin/sh -c " + q_sh;
-	for (const char* term : {"xdg-terminal-exec", "lxterminal", "tilix", "terminator", "urxvt", "xterm", "x-terminal-emulator"}) {
+	for (const char* term : {"xdg-terminal-exec", "lxterminal", "tilix", "terminator", "foot", "urxvt", "xterm", "x-terminal-emulator"}) {
 		if (has_program_in_path(term)) {
 			std::string tflag = (!title.empty() && (std::string(term) == "xterm" || std::string(term) == "urxvt")) ? (" -T " + q_t) : "";
 			return std::string(term) + tflag + " -e /bin/sh -c " + q_sh;
@@ -346,7 +393,9 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 }
 
 inline std::string detect_default_terminal_cmd() {
-	for (const char* term : {"xfce4-terminal", "ptyxis", "konsole", "gnome-terminal", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "kitty", "alacritty", "wezterm", "urxvt", "xterm", "x-terminal-emulator"}) {
+	if (const char* env_t = std::getenv("TERMINAL"); env_t && *env_t && has_program_in_path(env_t)) return env_t;
+	if (has_program_in_path("exo-open")) return "exo-open --launch TerminalEmulator";
+	for (const char* term : {"xfce4-terminal", "ptyxis", "konsole", "gnome-terminal", "kgx", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "kitty", "alacritty", "wezterm", "urxvt", "xterm", "x-terminal-emulator"}) {
 		if (has_program_in_path(term)) return term;
 	}
 	return "xterm";

@@ -26,6 +26,7 @@
 #include "filemanager1_service.hpp"
 #include "wm_switcher_service.hpp"
 #include "task_manager_service.hpp"
+#include "compositor_service.hpp"
 #include "wm_theme_gallery.hpp"
 
 namespace fs = std::filesystem;
@@ -1461,6 +1462,122 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_box_pack_start(GTK_BOX(tm_row), tm_cb, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), tm_row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), tm_ent, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* comp_chk = gtk_check_button_new_with_label("Enable Window Compositor Service (Shadows, Fading & RGBA Transparency)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(comp_chk), app->service_compositor);
+	GtkWidget* comp_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_widget_set_margin_start(comp_row, 22);
+	GtkWidget* comp_cb = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(comp_cb), "Auto-detect (picom -> xcompmgr)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(comp_cb), "picom");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(comp_cb), "xcompmgr");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(comp_cb), "Custom Command...");
+	int c_idx = (app->service_compositor_backend == "picom") ? 1 : (app->service_compositor_backend == "xcompmgr" ? 2 : (app->service_compositor_backend == "custom" ? 3 : 0));
+	gtk_combo_box_set_active(GTK_COMBO_BOX(comp_cb), c_idx);
+
+	GtkWidget* comp_pre = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(comp_pre), "Balanced (Shadows + Fade)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(comp_pre), "Minimal (Fade Only)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(comp_pre), "Performance (Transparency Only)");
+	int p_pre = (app->service_compositor_preset == "fade") ? 1 : (app->service_compositor_preset == "minimal" ? 2 : 0);
+	gtk_combo_box_set_active(GTK_COMBO_BOX(comp_pre), p_pre);
+	gtk_widget_set_sensitive(comp_cb, app->service_compositor);
+	gtk_widget_set_sensitive(comp_pre, app->service_compositor && c_idx != 3);
+	gtk_box_pack_start(GTK_BOX(comp_row), gtk_label_new("Compositor:"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(comp_row), comp_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(comp_row), comp_pre, FALSE, FALSE, 0);
+
+	GtkWidget* comp_ent = gtk_entry_new();
+	gtk_widget_set_margin_start(comp_ent, 22);
+	gtk_entry_set_placeholder_text(GTK_ENTRY(comp_ent), "Custom command (e.g. picom --backend glx --vsync)...");
+	gtk_entry_set_text(GTK_ENTRY(comp_ent), app->service_compositor_cmd.c_str());
+	gtk_widget_set_sensitive(comp_ent, app->service_compositor && c_idx == 3);
+
+	GtkWidget* comp_stat = gtk_label_new("");
+	gtk_label_set_line_wrap(GTK_LABEL(comp_stat), TRUE);
+	gtk_widget_set_halign(comp_stat, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(comp_stat, 22);
+	auto upd_comp_stat = [](GtkWidget* lbl) {
+		gchar* esc = g_markup_escape_text(compositor_service::last_status_ref().c_str(), -1);
+		gchar* mk = compositor_service::last_warn_flag_ref()
+			? g_strdup_printf("<span foreground='#f59e0b' weight='bold'>⚠ %s</span>", esc)
+			: g_strdup_printf("<span alpha='78%%'>Status: %s</span>", esc);
+		gtk_label_set_markup(GTK_LABEL(lbl), mk);
+		g_free(esc); g_free(mk);
+	};
+	upd_comp_stat(comp_stat);
+
+	struct CompCtx { AppState* app; GtkWidget *cb, *pre, *ent, *stat; void (*upd)(GtkWidget*); };
+	auto* cctx = new CompCtx{app, comp_cb, comp_pre, comp_ent, comp_stat, upd_comp_stat};
+	g_object_set_data_full(G_OBJECT(svc_vbox), "cctx", cctx, [](gpointer d) { delete static_cast<CompCtx*>(d); });
+
+	g_signal_connect(comp_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* c = static_cast<CompCtx*>(d);
+		bool en = gtk_toggle_button_get_active(b);
+		c->app->service_compositor = en;
+		compositor_service::enabled_ref() = en;
+		bool is_cust = (gtk_combo_box_get_active(GTK_COMBO_BOX(c->cb)) == 3);
+		gtk_widget_set_sensitive(c->cb, en);
+		gtk_widget_set_sensitive(c->pre, en && !is_cust);
+		gtk_widget_set_sensitive(c->ent, en && is_cust);
+		compositor_service::apply();
+		c->upd(c->stat);
+		persist_desktop_prefs_and_refresh(c->app);
+	}), cctx);
+	g_signal_connect(comp_cb, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+		auto* c = static_cast<CompCtx*>(d);
+		int i = gtk_combo_box_get_active(cb);
+		c->app->service_compositor_backend = (i == 1) ? "picom" : (i == 2 ? "xcompmgr" : (i == 3 ? "custom" : "auto"));
+		compositor_service::backend_ref() = c->app->service_compositor_backend;
+		gtk_widget_set_sensitive(c->pre, c->app->service_compositor && i != 3);
+		gtk_widget_set_sensitive(c->ent, c->app->service_compositor && i == 3);
+		compositor_service::apply();
+		c->upd(c->stat);
+		persist_desktop_prefs_and_refresh(c->app);
+	}), cctx);
+	g_signal_connect(comp_pre, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+		auto* c = static_cast<CompCtx*>(d);
+		int i = gtk_combo_box_get_active(cb);
+		c->app->service_compositor_preset = (i == 1) ? "fade" : (i == 2 ? "minimal" : "balanced");
+		compositor_service::preset_ref() = c->app->service_compositor_preset;
+		compositor_service::apply();
+		c->upd(c->stat);
+		persist_desktop_prefs_and_refresh(c->app);
+	}), cctx);
+	g_signal_connect(comp_ent, "changed", G_CALLBACK(+[](GtkEditable* ed, gpointer d) {
+		auto* c = static_cast<CompCtx*>(d);
+		c->app->service_compositor_cmd = gtk_entry_get_text(GTK_ENTRY(ed));
+		compositor_service::custom_cmd_ref() = c->app->service_compositor_cmd;
+		if (c->app->service_compositor && c->app->service_compositor_backend == "custom") {
+			compositor_service::apply();
+			c->upd(c->stat);
+		}
+		persist_desktop_prefs_and_refresh(c->app);
+	}), cctx);
+
+	gtk_box_pack_start(GTK_BOX(svc_vbox), comp_chk, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), comp_row, FALSE, FALSE, 2);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), comp_ent, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), comp_stat, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* net_chk = gtk_check_button_new_with_label("Enable Network Browsing & Connect to Server Service (SMB / SFTP / DNS-SD)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(net_chk), app->service_network);
+	g_signal_connect(net_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_network = gtk_toggle_button_get_active(b);
+		network_service::enabled_ref() = a->service_network;
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), net_chk, FALSE, FALSE, 0);
+
+	GtkWidget* net_desc = gtk_label_new("Adds Network (network:///) and Connect to Server... to the File Manager sidebar and Start Menu for browsing SMB/Windows shares, SFTP/SSH, FTP, and WebDAV via GIO/GVFS.");
+	gtk_label_set_line_wrap(GTK_LABEL(net_desc), TRUE);
+	gtk_widget_set_halign(net_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(net_desc, 22);
+	gtk_widget_set_opacity(net_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), net_desc, FALSE, FALSE, 0);
 
 	GtkWidget* svc_scroll = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(svc_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);

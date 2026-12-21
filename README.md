@@ -1,10 +1,10 @@
-# Thunar++ (`thunar-cpp` v1.0.36)
+# Thunar++ (`thunar-cpp` v1.0.37)
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and Windows 7/11-style desktop environment for X11/XFCE4. It preserves full runtime compatibility with `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding titlebar-mixed tabs, dual-pane split view, virtual archive browsing, Windows 7 Drive & NTFS Partition view, and a live-switchable multi-WM desktop shell.
 
 ---
 
-### ✨ Core Features (Synced with `v1.0.36` Source)
+### ✨ Core Features (Synced with `v1.0.37` Source)
 
 #### File Manager & Browsing
 * **Three View Modes & Viewport-Lazy Thumbnails:** Icon View, Details View (toggleable `Type`, `Date Created`, `Permissions`, and `Owner` columns), and Compact List View with unified zoom (`24px`–`256px`), per-folder view/sort memory (`folder_prefs.ini`), LRU folder caching (`0`–`50` folders), and async thumbnail caching (`~/.cache/thumbnails`).
@@ -18,14 +18,16 @@
 #### Desktop Mode & Taskbar Panel (`thunarcpp -d`)
 * **Windows 7 & Windows 11 Taskbar Styles:** Configurable panel position (`Bottom`, `Top`, `Left`, `Right`), row size (`24px`–`64px`), auto-hide, 3-mode Window Grouping (`Never`, `When Panel is Full`, `Always`), mouse-wheel window cycling (including per-group cycling), 32-bit ARGB System Tray, Workspace Switcher (`1`–`8`), LCD 7-segment Clock & Calendar, CPU & RAM monitor, `nmcli` Wi-Fi/Static IP/DNS manager, and Screenshot toast tool.
 * **Power, Brightness, Night Light & Lock Screen:** Backlight brightness (`logind` / sysfs / `brightnessctl` / `xrandr`), Night Light gamma warmth slider, Touchpad toggle, CPU Power Modes (`Power Saver`, `Balanced`, `Game Mode`), Presentation Mode with D-Bus sleep-inhibit tracking, 7-segment LED battery percentage, one-click power actions, KDE-style Leave Session dialog (with active TTY warning), and native Lock Screen (`Ctrl+Alt+L`).
-* **7 Opt-In Modular Services (`Desktop Properties -> Services`):**
+* **9 Opt-In Modular Services (`Desktop Properties -> Services`):**
   1. **libunity LauncherEntry (`libunity.so.9` shim + D-Bus):** Live green/amber download progress bars on browser taskbar buttons and File/Archive progress dialogs.
   2. **Aero Window Snapping:** Multi-monitor drag-to-edge half/quarter/maximize tiling + optional `Super+Arrow` snapping.
   3. **Folder Color Tags:** Right-click folder tinting (`Blue`, `Green`, `Orange`, `Purple`, `Red`) across file manager and desktop grid.
   4. **Clipboard History:** RAM-only 20-item clipboard snippet history popup in the panel.
   5. **Media Preview Player (`mpv` / `vlc`):** Inline preview player with Minimize-to-Tray mini-player (embedded MP3/FLAC cover art), draggable/resizable/fullscreen Video Picture-in-Picture (PiP), and optional multimedia keyboard keys (`XF86Audio*`).
   6. **Browser "Show in Folder" (`org.freedesktop.FileManager1`):** Opens browser downloads in `Thunar++` and highlights the target file.
-  7. **Live Multi-WM Switcher & Theme Galleries:** Switch live between Openbox, IceWM, and Fluxbox without logging out, with modeless Cairo window border/theme galleries.
+  7. **Live Multi-WM Switcher & Theme Galleries:** Switch live between Openbox, IceWM (`icewm-session`), and Fluxbox (`startfluxbox`) across Ubuntu, Debian, Fedora, openSUSE, and Arch without logging out, with modeless Cairo window border/theme galleries.
+  8. **Window Compositor Service (`picom` / `xcompmgr` / Custom):** Configurable drop shadows, smooth fading, RGBA transparency presets, and KDE-style dimmed logout backdrop across Openbox, IceWM, and Fluxbox.
+  9. **Network Browsing & Connect to Server (`network:///`):** Opt-in GIO/GVFS discovery of local SMB/SFTP/DNS-SD shares plus a built-in **Connect to Server...** dialog (`smb://`, `sftp://`, `ftp://`, `dav://`, `nfs://`).
 
 ---
 
@@ -38,7 +40,7 @@ Thunar++ uses a zero-dependency INI translation system without requiring `gettex
   1. Open `~/.config/thunar-cpp/lang.ini` in any text editor.
   2. Edit the right-hand side of any `Key=Translated Text` entry (keep the left-hand English key unchanged).
   3. Restart Thunar++ (`thunarcpp --reload`) to apply your changes across all windows and the desktop panel.
-* **Right-to-Left (RTL) Support:** Edit the header on line 1 (`# version=1.0.36 keys=... layout=ltr`) to switch UI direction:
+* **Right-to-Left (RTL) Support:** Edit the header on line 1 (`# version=1.0.37 keys=... layout=ltr`) to switch UI direction:
   * `layout=ltr` — Standard Left-to-Right layout (default).
   * `layout=rtl` — Forces full Right-to-Left GTK widget mirroring while keeping file system paths Left-to-Right.
   * `layout=auto` — Automatically switches to RTL when Arabic, Hebrew, Persian, or Urdu characters are detected in your translated values.
@@ -69,7 +71,7 @@ cmake --build build -j
 | `-w`, `--wallpaper <path>` / `--wallpaper=<path>` | Set desktop wallpaper image on startup |
 | `-panel` / `-panel=<mode>` | Override panel mode (`auto`, `override`/`always`, `off`/`never`) |
 | `--debug` | Print all GTK/GLib theme parsing and runtime warnings |
-| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.36`) or CLI help |
+| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.37`) or CLI help |
 
 ---
 
