@@ -1285,12 +1285,17 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 								    norm_app_token(ap.name) == norm_app_token(t->wm_class))) best_ap = &ap;
 							}
 							if (matched_term) {
+								const AppDesktopItem* term_ap = nullptr;
 								for (const auto& ap : installed_win) {
 									std::string elow = to_lower(ap.exec);
-									if (elow.find(" -e ") == std::string::npos && elow.find(" -x ") == std::string::npos && elow.find(matched_term) != std::string::npos) {
-										best_ap = &ap; break;
-									}
+									if (elow.find(" -e ") != std::string::npos || elow.find(" -x ") != std::string::npos) continue;
+									if (elow.find(matched_term) == std::string::npos && to_lower(ap.name) != "terminal") continue;
+									bool has_nw = false;
+									for (const auto& ea : ap.extra_actions) if (to_lower(ea.first).find("new") != std::string::npos) has_nw = true;
+									if (!term_ap || has_nw) term_ap = &ap;
+									if (has_nw) break;
 								}
+								if (term_ap) best_ap = term_ap;
 								spec = best_ap ? (best_ap->name + ";" + best_ap->icon + ";" + best_ap->exec)
 								               : (std::string("Terminal;utilities-terminal;") + matched_term);
 							} else if (best_ap) spec = best_ap->name + ";" + best_ap->icon + ";" + best_ap->exec;
@@ -1337,8 +1342,10 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 							g_idle_add(+[](gpointer)->gboolean{ if(g_panel) rebuild_panel_widgets(g_panel); return G_SOURCE_REMOVE; }, nullptr);
 						})), sp_copy, [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
 						gtk_menu_shell_append(GTK_MENU_SHELL(m), pit);
+						bool has_new_action = false;
 						if (best_ap && !best_ap->extra_actions.empty()) {
 							for (const auto& act : best_ap->extra_actions) {
+								if (to_lower(act.first).find("new") != std::string::npos) has_new_action = true;
 								GtkWidget* ait = gtk_menu_item_new_with_label(act.first.c_str());
 								auto* acmd = new std::string(act.second);
 								g_signal_connect_data(ait, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
@@ -1346,7 +1353,8 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 								})), acmd, [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
 								gtk_menu_shell_append(GTK_MENU_SHELL(m), ait);
 							}
-						} else if (!launch_cmd.empty()) {
+						}
+						if (!has_new_action && !launch_cmd.empty()) {
 							GtkWidget* nit = gtk_menu_item_new_with_label("New Window");
 							auto* cmd_copy = new std::string(std::move(launch_cmd));
 							g_signal_connect_data(nit, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
@@ -3881,19 +3889,24 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 						const AppDesktopItem* matched_ap = nullptr;
 						auto installed_ql = load_installed_apps();
 						for (const auto& ap : installed_ql) {
-							if ((!qcmd_s.empty() && ap.exec == qcmd_s) || (!qname_s.empty() && to_lower(ap.name) == to_lower(qname_s))) {
-								matched_ap = &ap; break;
-							}
+							if ((qcmd_s.empty() || ap.exec != qcmd_s) && (qname_s.empty() || to_lower(ap.name) != to_lower(qname_s))) continue;
+							bool has_nw = false;
+							for (const auto& ea : ap.extra_actions) if (to_lower(ea.first).find("new") != std::string::npos) has_nw = true;
+							if (!matched_ap || has_nw) matched_ap = &ap;
+							if (has_nw) break;
 						}
+						bool ql_has_new = false;
 						if (matched_ap && !matched_ap->extra_actions.empty()) {
 							for (const auto& act : matched_ap->extra_actions) {
+								if (to_lower(act.first).find("new") != std::string::npos) ql_has_new = true;
 								GtkWidget* ait = gtk_menu_item_new_with_label(act.first.c_str());
 								g_signal_connect_data(ait, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
 									spawn_detached_cmd(*static_cast<std::string*>(p));
 								})), new std::string(act.second), [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
 								gtk_menu_shell_append(GTK_MENU_SHELL(m), ait);
 							}
-						} else {
+						}
+						if (!ql_has_new) {
 							GtkWidget* oit = gtk_menu_item_new_with_label((std::string("Open New ") + (!qname_s.empty() ? qname_s : "Window")).c_str());
 							g_signal_connect_data(oit, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
 								std::string cmd = *static_cast<std::string*>(p);
