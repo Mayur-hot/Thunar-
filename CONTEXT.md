@@ -23,7 +23,7 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
 
 ## Recent Features & Hardening (`v1.0.35`)
 
-* **Zero-Dependency `lang.ini` Multi-Language Support (`i18n.hpp`, `main.cpp`, `context_menu.cpp`, `desktop_panel.cpp`, `desktop_props.hpp`, `properties.cpp`):** Auto-generates `~/.config/thunar-cpp/lang.ini` on first startup with a `# version=1.0.35 keys=N` header; on subsequent updates, automatically backs up `lang.ini` (`lang.ini.bak.<old_ver>`), preserves user translations, appends any newly added keys, and displays a Desktop OSD upgrade notice.
+* **Zero-Dependency `lang.ini` Multi-Language Support (`i18n.hpp`, `main.cpp`, `context_menu.cpp`, `desktop_panel.cpp`, `desktop_props.hpp`, `properties.cpp`):** Auto-generates `~/.config/thunar-cpp/lang.ini` on first startup with a `# version=1.0.35 keys=N layout=ltr` header (supports `layout=ltr`, `layout=rtl`, and `layout=auto` Arabic/Hebrew/Persian/Urdu RTL script detection with `GTK_TEXT_DIR_RTL` mirroring while keeping paths LTR); on subsequent updates, automatically backs up `lang.ini` (`lang.ini.bak.<old_ver>`), preserves user translations, appends any newly added keys, and displays a Desktop OSD upgrade notice.
 
 ### Previously in `v1.0.34`
 

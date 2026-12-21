@@ -19,6 +19,19 @@ inline std::unordered_map<std::string, std::string>& map_ref() {
 	return m;
 }
 inline std::string& pending_osd_ref() { static std::string s; return s; }
+inline std::string& layout_mode_ref() { static std::string s = "ltr"; return s; }
+inline bool& is_rtl_ref() { static bool r = false; return r; }
+
+inline bool has_rtl_script(const std::string& s) {
+	for (size_t i = 0; i + 1 < s.size(); ++i) {
+		unsigned char c0 = static_cast<unsigned char>(s[i]);
+		unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+		if (c0 >= 0xD6 && c0 <= 0xDF) return true; // Hebrew & Arabic UTF-8 blocks (U+0590..U+07FF)
+		if (c0 == 0xE0 && c1 >= 0xA0 && c1 <= 0xA3) return true; // Arabic Extended (U+0800..U+08FF)
+		if (c0 == 0xEF && c1 >= 0xAC && c1 <= 0xBF) return true; // Arabic/Hebrew Presentation Forms
+	}
+	return false;
+}
 
 inline std::string escape_val(const std::string& s) {
 	std::string out; out.reserve(s.size());
@@ -55,7 +68,7 @@ inline void init() {
 	fs::create_directories(p.parent_path(), ec);
 	if (!fs::is_regular_file(p, ec)) {
 		std::ostringstream out;
-		out << "# version=" << kLangVersion << " keys=" << defs.size() << "\n";
+		out << "# version=" << kLangVersion << " keys=" << defs.size() << " layout=ltr\n";
 		for (const auto& k : defs) {
 			std::string ek = escape_val(k);
 			out << ek << "=" << ek << "\n";
@@ -78,6 +91,11 @@ inline void init() {
 			file_ver = (sp == std::string::npos) ? first_line.substr(10) : first_line.substr(10, sp - 10);
 			if (size_t kp = first_line.find("keys="); kp != std::string::npos)
 				file_keys_hdr = static_cast<size_t>(std::strtoull(first_line.c_str() + kp + 5, nullptr, 10));
+			if (size_t lp = first_line.find("layout="); lp != std::string::npos) {
+				std::string lm = first_line.substr(lp + 7);
+				if (size_t sp2 = lm.find(' '); sp2 != std::string::npos) lm.resize(sp2);
+				if (lm == "ltr" || lm == "rtl" || lm == "auto") layout_mode_ref() = lm;
+			}
 		} else {
 			raw_lines.push_back(first_line);
 		}
@@ -103,7 +121,7 @@ inline void init() {
 		std::string bak_tag = file_ver.empty() ? "old" : file_ver;
 		fs::copy_file(p, p.string() + ".bak." + bak_tag, fs::copy_options::overwrite_existing, ec);
 		std::ostringstream out;
-		out << "# version=" << kLangVersion << " keys=" << defs.size() << "\n";
+		out << "# version=" << kLangVersion << " keys=" << defs.size() << " layout=" << layout_mode_ref() << "\n";
 		for (const auto& ln : raw_lines) out << ln << "\n";
 		if (!missing.empty()) {
 			out << "\n# Added in v" << kLangVersion << "\n";
@@ -118,6 +136,12 @@ inline void init() {
 		}
 		atomic_write_file(p, out.str());
 	}
+	if (layout_mode_ref() == "rtl") is_rtl_ref() = true;
+	else if (layout_mode_ref() == "auto") {
+		bool found_rtl = false;
+		for (const auto& kv : dict) if (has_rtl_script(kv.second)) { found_rtl = true; break; }
+		is_rtl_ref() = found_rtl;
+	} else is_rtl_ref() = false;
 }
 
 } // namespace i18n

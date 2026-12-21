@@ -8183,6 +8183,7 @@ static void build_fm_window_ui(AppState& app) {
 
 int main(int argc, char* argv[]) {
 	i18n::init();
+	gtk_widget_set_default_direction(i18n::is_rtl_ref() ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR);
 	std::vector<std::string> cli_paths;
 	bool new_window = false;
 	bool desktop_mode = false;
