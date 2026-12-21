@@ -4,7 +4,11 @@ A fast, lightweight C++17 / GTK3 file manager and complete X11 desktop shell (`t
 
 ---
 
-### ✨ What's New in `v1.0.33`
+### ✨ What's New in `v1.0.34`
+* **One-Click Power Menu & Battery Percentage Control (`desktop_panel.cpp`):** Added direct one-click **Log Out**, **Sleep**, **Restart**, and **Shut Down** actions in the Battery/Power popup (keeping confirmation on Start Menu **Log Out...**) and moved **Show Battery Percentage** directly into the Battery popup.
+* **KDE-Style Logout Dimming & Active TTY Warning (`session_dialogs.hpp`):** Added a translucent dimmed desktop backdrop and active TTY/console session warning to the Leave Session confirmation dialog.
+
+### ✨ Previously in `v1.0.33`
 * **Cross-Distro Multi-WM Session & Terminal Support (`CMakeLists.txt`, `xfce_integration.hpp`, `desktop_panel.cpp`):** Initialized `XDG_CURRENT_DESKTOP` and `dbus-update-activation-environment` in `thunarcpp-xsession` for Fedora/openSUSE/Arch login managers, added full `konsole`/`qterminal`/`kitty`/`alacritty`/`wezterm`/`gnome-terminal` support, and matched all terminal windows to taskbar pins.
 * **Zero-RAM Archive Streaming, Service Hardening & Faster Parallel Builds (`archive_vfs.*`, `drive_view.*`, `file_transfer.*`, `window_snap_service.hpp`, `clipboard_service.hpp`):** Streamed `.7z`/`.tar.*` extractions directly to disk without RAM buffering, added weak-pointer/state guards across services, and split heavy headers into parallel `.cpp` translation units with precompiled headers.
 

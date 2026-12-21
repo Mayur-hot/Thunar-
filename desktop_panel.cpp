@@ -3165,14 +3165,6 @@ void show_panel_preferences_dialog(AppState* app) {
 	})), pr);
 	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Start Button:"), 0, 3, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), sbtn_cb, 1, 3, 1, 1);
-	GtkWidget* bp_chk = gtk_check_button_new_with_label("Show battery percentage");
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bp_chk), pr->cfg.show_battery_pct);
-	g_signal_connect(bp_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
-		auto* p = static_cast<PanelRuntime*>(d);
-		p->cfg.show_battery_pct = gtk_toggle_button_get_active(b);
-		p->cfg.save();
-		update_battery_button(p);
-	})), pr);
 	GtkWidget* hid_sm_chk = gtk_check_button_new_with_label("Show hidden Start Menu items");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(hid_sm_chk), pr->cfg.show_hidden_apps);
 	g_signal_connect(hid_sm_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
@@ -3190,8 +3182,7 @@ void show_panel_preferences_dialog(AppState* app) {
 	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Workspaces (1–8):"), 0, 4, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), ws_spin, 1, 4, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), ah_chk, 0, 5, 2, 1);
-	gtk_grid_attach(GTK_GRID(grid), bp_chk, 0, 6, 2, 1);
-	gtk_grid_attach(GTK_GRID(grid), hid_sm_chk, 0, 7, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), hid_sm_chk, 0, 6, 2, 1);
 	gtk_box_pack_start(GTK_BOX(cols_hbox), grid, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(cols_hbox), gtk_separator_new(GTK_ORIENTATION_VERTICAL), FALSE, FALSE, 0);
 
@@ -4282,6 +4273,15 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			})), nl_lbl);
 			gtk_box_pack_start(GTK_BOX(pvb), nl_hdr, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(pvb), nl_sc, FALSE, FALSE, 2);
+			GtkWidget* bp_chk = gtk_check_button_new_with_label("Show Battery Percentage");
+			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bp_chk), pr->cfg.show_battery_pct);
+			g_signal_connect(bp_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer) {
+				if (!g_panel) return;
+				g_panel->cfg.show_battery_pct = gtk_toggle_button_get_active(b);
+				g_panel->cfg.save();
+				update_battery_button(g_panel);
+			})), nullptr);
+			gtk_box_pack_start(GTK_BOX(pvb), bp_chk, FALSE, FALSE, 0);
 			GtkWidget* tp_chk = gtk_check_button_new_with_label("Enable Touchpad");
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tp_chk), pr->cfg.touchpad_enabled);
 			g_signal_connect(tp_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer) {
@@ -4390,28 +4390,35 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_widget_set_no_show_all(inh_box, TRUE);
 			gtk_box_pack_start(GTK_BOX(pvb), inh_box, FALSE, FALSE, 2);
 			gtk_box_pack_start(GTK_BOX(pvb), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
-			auto add_pwr = [&](const char* lbl, int resp_id) {
-				GtkWidget* b = gtk_button_new_with_label(lbl);
+			auto add_pwr_direct = [&](const char* lbl, const char* ico_name, int act_id) {
+				GtkWidget* b = gtk_button_new();
 				gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
-				g_object_set_data(G_OBJECT(b), "resp_id", GINT_TO_POINTER(resp_id));
+				GtkWidget* hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+				gtk_box_pack_start(GTK_BOX(hb), gtk_image_new_from_icon_name(ico_name, GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
+				GtkWidget* l = gtk_label_new(lbl);
+				gtk_widget_set_halign(l, GTK_ALIGN_START);
+				gtk_box_pack_start(GTK_BOX(hb), l, TRUE, TRUE, 0);
+				gtk_container_add(GTK_CONTAINER(b), hb);
+				g_object_set_data(G_OBJECT(b), "act_id", GINT_TO_POINTER(act_id));
 				g_signal_connect(b, "clicked", G_CALLBACK((+[](GtkButton* btn, gpointer) {
 					close_active_panel_popup();
-					int rid = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(btn), "resp_id"));
-					show_kde_session_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr, rid);
+					int aid = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(btn), "act_id"));
+					if (aid == 0) show_desktop_lock_screen();
+					else if (aid == 1) spawn_detached_cmd(detect_session_logout_cmd());
+					else if (aid == 2) {
+						show_desktop_lock_screen();
+						g_timeout_add(250, +[](gpointer) -> gboolean { spawn_detached_cmd("systemctl suspend"); return G_SOURCE_REMOVE; }, nullptr);
+					} else if (aid == 3) spawn_detached_cmd("systemctl reboot");
+					else if (aid == 4) spawn_detached_cmd("systemctl poweroff");
 				})), nullptr);
 				gtk_box_pack_start(GTK_BOX(pvb), b, FALSE, FALSE, 0);
 			};
-			GtkWidget* lk_b = gtk_button_new_with_label("Lock Screen");
-			gtk_button_set_relief(GTK_BUTTON(lk_b), GTK_RELIEF_NONE);
-			g_signal_connect(lk_b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
-				close_active_panel_popup(); show_desktop_lock_screen();
-			})), nullptr);
-			gtk_box_pack_start(GTK_BOX(pvb), lk_b, FALSE, FALSE, 0);
-			add_pwr("Log Out...", 1);
+			add_pwr_direct("Lock Screen", "system-lock-screen-symbolic", 0);
+			add_pwr_direct("Log Out", "system-log-out-symbolic", 1);
 			gtk_box_pack_start(GTK_BOX(pvb), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
-			add_pwr("Suspend...", 2);
-			add_pwr("Restart...", 3);
-			add_pwr("Shut Down...", 4);
+			add_pwr_direct("Sleep", "weather-clear-night-symbolic", 2);
+			add_pwr_direct("Restart", "system-reboot-symbolic", 3);
+			add_pwr_direct("Shut Down", "system-shutdown-symbolic", 4);
 			GtkWidget* bpop = make_panel_popup_window(pvb);
 			g_object_set_data_full(G_OBJECT(pr->bat_btn), "bpop", bpop, reinterpret_cast<GDestroyNotify>(gtk_widget_destroy));
 			g_object_set_data(G_OBJECT(bpop), "pm_stat", pm_stat);
