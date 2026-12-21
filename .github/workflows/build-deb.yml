@@ -61,7 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Build Dependencies
-        run: zypper --non-interactive modifyrepo --disable repo-non-oss repo-openh264 || true; zypper --non-interactive removerepo repo-oss || true; zypper --non-interactive addrepo -f https://kernel.org repo-oss; zypper --non-interactive --gpg-auto-import-keys refresh && zypper --non-interactive install -y cmake gcc-c++ pkg-config rpm-build gtk3-devel glib2-devel zlib-devel binutils
+        run: zypper --non-interactive install -y cmake gcc-c++ pkg-config rpm-build gtk3-devel glib2-devel zlib-devel binutils
       - name: Configure and Build LTO .rpm
         run: |
           cmake -B build-rpm -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr
