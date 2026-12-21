@@ -8441,7 +8441,7 @@ int main(int argc, char* argv[]) {
 	GApplication* single_app = nullptr;
 	GApplication* desk_guard = nullptr;
 	if (desktop_mode) {
-		desk_guard = g_application_new("org.thunarcpp.Desktop", (GLIB_CHECK_VERSION(2,74,0) ? G_APPLICATION_DEFAULT_FLAGS : static_cast<GApplicationFlags>(0)));
+		desk_guard = g_application_new("org.thunarcpp.Desktop", static_cast<GApplicationFlags>(0));
 		if (g_application_register(desk_guard, nullptr, nullptr) && g_application_get_is_remote(desk_guard)) {
 			g_object_unref(desk_guard);
 			return 0;
