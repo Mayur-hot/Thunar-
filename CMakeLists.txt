@@ -27,6 +27,14 @@ pkg_check_modules(DEPS REQUIRED IMPORTED_TARGET gtk+-3.0 gio-2.0 gmodule-2.0 x11
 file(GLOB SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
 set(TARGET_NAME "thunarcpp")
 add_executable(${TARGET_NAME} ${SOURCES})
+set(CMAKE_PCH_INSTANTIATE_TEMPLATES ON)
+target_precompile_headers(${TARGET_NAME} PRIVATE
+    <gtk/gtk.h> <gio/gio.h> <gdk/gdkx.h>
+    <X11/Xlib.h> <X11/Xatom.h> <X11/Xutil.h>
+    <filesystem> <fstream> <sstream> <string> <vector>
+    <unordered_map> <unordered_set> <algorithm> <functional>
+    <memory> <thread> <mutex> <atomic> <chrono>
+)
 
 target_compile_options(${TARGET_NAME} PRIVATE
     -Wall -Wextra -pipe -pthread -fno-exceptions -fno-rtti -fno-semantic-interposition -fmerge-all-constants
@@ -63,6 +71,11 @@ configure_file(thunar-cpp.desktop.in ${CMAKE_CURRENT_BINARY_DIR}/thunar-cpp.desk
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/thunar-cpp.desktop DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/applications)
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-xsession" "#!/bin/sh
+export XDG_CURRENT_DESKTOP=\${XDG_CURRENT_DESKTOP:-XFCE}
+export XDG_SESSION_DESKTOP=\${XDG_SESSION_DESKTOP:-thunarcpp}
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP >/dev/null 2>&1 || true
+fi
 cleanup_wm_backups() {
     trap - EXIT INT TERM HUP
     command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' >/dev/null 2>&1 || true
@@ -77,7 +90,7 @@ trap cleanup_wm_backups EXIT INT TERM HUP
 start_default_wm() {
     if command -v openbox >/dev/null 2>&1; then
         for ob_as in /usr/lib/*/openbox-autostart /usr/libexec/openbox-autostart /usr/lib/openbox/openbox-autostart; do
-            [ -x "$ob_as" ] && "$ob_as" OPENBOX &
+            [ -x \"$ob_as\" ] && \"$ob_as\" OPENBOX &
         done
         openbox &
     elif command -v icewm >/dev/null 2>&1; then
@@ -86,10 +99,11 @@ start_default_wm() {
         fluxbox &
     fi
 }
-(command -v thunar-cpp >/dev/null 2>&1 && thunarcpp -d) &
 start_default_wm
+sleep 0.2
+(command -v thunarcpp >/dev/null 2>&1 && thunarcpp -d || (command -v thunar-cpp >/dev/null 2>&1 && thunar-cpp -d)) &
 while true; do
-    sleep 2
+    sleep 1
     pgrep -x 'openbox|icewm|fluxbox' >/dev/null || start_default_wm
 done
 ")

@@ -31,6 +31,7 @@ inline GtkWidget*& preview_win_ref() { static GtkWidget* w = nullptr; return w; 
 inline bool& enabled_ref() { static bool e = false; return e; }
 inline bool& key_enabled_ref() { static bool e = false; return e; }
 inline guint& timer_id_ref() { static guint id = 0; return id; }
+inline Window& active_drag_win_ref() { static Window w = None; return w; }
 
 inline GdkRectangle get_usable_workarea(int px = -1, int py = -1) {
 	GdkRectangle wa{0, 0, 1024, 768};
@@ -161,7 +162,7 @@ inline gboolean poll_mouse_drag(gpointer) {
 	int rx = 0, ry = 0, wx = 0, wy = 0; unsigned int mask = 0;
 	XQueryPointer(dpy, root, &rr, &cr, &rx, &ry, &wx, &wy, &mask);
 
-	static Window drag_win = None;
+	Window& drag_win = active_drag_win_ref();
 	static int start_wx = 0, start_wy = 0, start_ww = 0, start_wh = 0;
 	static bool moved = false, fast_mode = false;
 	static SnapZone cur_zone = SnapZone::NONE;
@@ -231,6 +232,7 @@ inline void stop_runtime() {
 	enabled_ref() = false;
 	if (timer_id_ref() != 0) { g_source_remove(timer_id_ref()); timer_id_ref() = 0; }
 	if (preview_win_ref() && GTK_IS_WIDGET(preview_win_ref())) { gtk_widget_destroy(preview_win_ref()); preview_win_ref() = nullptr; }
+	active_drag_win_ref() = None;
 	saved_geoms().clear();
 	last_zones().clear();
 }
@@ -266,7 +268,8 @@ inline void snap_active_window_key(int dir) {
 	if (aw != None && get_win_rect(dpy, aw, wx, wy, ww, wh)) {
 		GdkRectangle wa = get_usable_workarea(wx + ww / 2, wy + wh / 2);
 		auto& last_z = last_zones();
-		SnapZone cur = last_z[aw], nxt = SnapZone::NONE;
+		auto lit = last_z.find(aw);
+		SnapZone cur = (lit != last_z.end()) ? lit->second : SnapZone::NONE, nxt = SnapZone::NONE;
 		if (dir == 0) nxt = (cur == SnapZone::LEFT) ? SnapZone::TOP_LEFT : ((cur == SnapZone::TOP_LEFT) ? SnapZone::BOTTOM_LEFT : SnapZone::LEFT);
 		else if (dir == 1) nxt = (cur == SnapZone::RIGHT) ? SnapZone::TOP_RIGHT : ((cur == SnapZone::TOP_RIGHT) ? SnapZone::BOTTOM_RIGHT : SnapZone::RIGHT);
 		else if (dir == 2) nxt = SnapZone::MAXIMIZE;

@@ -107,7 +107,6 @@ public:
 				if (ec || st.type() == fs::file_type::not_found) continue;
 				fs::path dst = make_unique_renamed_path(desk / ("Link to " + src.filename().string()), true);
 				ec.clear();
-				ec.clear();
 				bool is_dir = fs::is_directory(src, ec);
 				ec.clear();
 				if (is_dir) fs::create_directory_symlink(src, dst, ec);

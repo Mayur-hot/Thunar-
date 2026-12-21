@@ -424,6 +424,7 @@ inline void show_wm_theme_gallery_dialog(GtkWindow* parent, const char* title,
 		gtk_label_set_text(c->cnt, (std::to_string(shown) + " / " + std::to_string(c->items.size())).c_str());
 		if (sel_tp) { gtk_icon_view_select_path(c->iv, sel_tp); gtk_icon_view_scroll_to_path(c->iv, sel_tp, FALSE, 0.5f, 0.5f); gtk_tree_path_free(sel_tp); update_inspector(c, sel_idx); }
 		else if (!c->items.empty()) update_inspector(c, 0);
+		else gtk_label_set_text(c->meta_lbl, "No themes found.");
 		c->populating = false;
 	};
 	refill(ctx);

@@ -154,8 +154,7 @@ struct MpvPreviewPlayer {
 			gtk_widget_realize(video_area);
 			GdkWindow* gw = gtk_widget_get_window(video_area);
 			Window xid = (gw && GDK_IS_X11_WINDOW(gw)) ? GDK_WINDOW_XID(gw) : 0;
-			const char* rdir = g_get_user_runtime_dir();
-			sock_path = std::string(rdir ? rdir : "/tmp") + "/tpp-media-" + std::to_string(getpid()) + "-" + std::to_string(g_get_monotonic_time()) + ".sock";
+			sock_path = "/tmp/tpp-m-" + std::to_string(getpid()) + "-" + std::to_string(g_get_monotonic_time()) + ".sock";
 			std::vector<std::string> args;
 			if (active_backend == "vlc") {
 				const char* vbin = media_preview_service::has_bin("cvlc") ? "cvlc" : "vlc";
@@ -259,7 +258,7 @@ struct MpvPreviewPlayer {
 		play_btn = gtk_button_new_from_icon_name("media-playback-start-symbolic", GTK_ICON_SIZE_MENU);
 		GtkWidget* next_b = gtk_button_new_from_icon_name("media-skip-forward-symbolic", GTK_ICON_SIZE_MENU);
 		GtkWidget* ext_b = gtk_button_new_from_icon_name("external-link-symbolic", GTK_ICON_SIZE_MENU);
-		gtk_widget_set_tooltip_text(ext_b, "Open in MPV Window");
+		gtk_widget_set_tooltip_text(ext_b, "Open in External Player Window");
 		g_signal_connect_swapped(prev_b, "clicked", G_CALLBACK(+[](MpvPreviewPlayer* s){ s->play_track(s->cur_idx - 1); }), this);
 		g_signal_connect_swapped(play_btn, "clicked", G_CALLBACK(+[](MpvPreviewPlayer* s){ s->toggle_pause(); }), this);
 		g_signal_connect_swapped(next_b, "clicked", G_CALLBACK(+[](MpvPreviewPlayer* s){ s->play_track(s->cur_idx + 1); }), this);

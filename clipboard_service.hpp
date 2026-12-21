@@ -65,8 +65,10 @@ inline void show_popup_menu(GtkWidget* btn, GdkEventButton* ev) {
 }
 
 inline void attach_panel_button(GtkWidget* btn) {
+	if (panel_btn_ref()) g_object_remove_weak_pointer(G_OBJECT(panel_btn_ref()), reinterpret_cast<gpointer*>(&panel_btn_ref()));
 	panel_btn_ref() = btn;
 	if (!btn) return;
+	g_object_add_weak_pointer(G_OBJECT(btn), reinterpret_cast<gpointer*>(&panel_btn_ref()));
 	if (GtkWidget* ch = gtk_bin_get_child(GTK_BIN(btn))) gtk_widget_show(ch);
 	gtk_widget_set_no_show_all(btn, TRUE);
 	gtk_widget_set_visible(btn, enabled_ref());

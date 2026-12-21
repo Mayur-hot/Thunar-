@@ -6,6 +6,7 @@
 #include "window_snap_service.hpp"
 #include "clipboard_service.hpp"
 #include "task_manager_service.hpp"
+#include "wm_switcher_service.hpp"
 #include <gdk/gdkx.h>
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
@@ -663,9 +664,10 @@ static bool pin_matches_wm_class(const char* qcmd, const char* qname, const char
 		(wcls.find("firefox") != std::string::npos || wcls.find("chrom") != std::string::npos ||
 		 wcls.find("brave") != std::string::npos || wcls.find("edge") != std::string::npos ||
 		 wcls.find("opera") != std::string::npos || wcls.find("vivaldi") != std::string::npos);
-	bool is_term = (cmd_k.find("terminal") != std::string::npos || name_k == "terminal") &&
-		(wcls.find("terminal") != std::string::npos || wcls == "alacritty" ||
-		 wcls == "kitty" || wcls == "xterm" || wcls == "urxvt");
+	bool is_term = (cmd_k.find("terminal") != std::string::npos || cmd_k == "konsole" || name_k == "terminal") &&
+		(wcls.find("terminal") != std::string::npos || wcls == "konsole" || wcls == "qterminal" ||
+		 wcls == "alacritty" || wcls == "kitty" || wcls == "wezterm" || wcls == "tilix" ||
+		 wcls == "terminator" || wcls == "xterm" || wcls == "urxvt");
 	return is_tpp || is_web || is_term || hit_cls(cmd_k) || (!name_k.empty() && wcls == name_k) || hit_cls(icon_k);
 }
 
@@ -1737,8 +1739,11 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	auto* expanded_cats = new std::unordered_set<std::string>{"Favorites"};
 	g_object_set_data_full(G_OBJECT(pop), "exp_cats", expanded_cats, [](gpointer d) { delete static_cast<std::unordered_set<std::string>*>(d); });
 
-	auto fill_apps = [app_list, expanded_cats](const std::string& q_raw) {
-		if (!GTK_IS_LIST_BOX(app_list)) return;
+	auto app_list_weak = std::make_shared<GtkWidget*>(app_list);
+	g_object_add_weak_pointer(G_OBJECT(app_list), reinterpret_cast<gpointer*>(app_list_weak.get()));
+	auto fill_apps = [app_list_weak, expanded_cats](const std::string& q_raw) {
+		GtkWidget* app_list = *app_list_weak;
+		if (!app_list || !GTK_IS_LIST_BOX(app_list)) return;
 		g_object_set_data(G_OBJECT(app_list), "hover_row", nullptr);
 		GList* ch = gtk_container_get_children(GTK_CONTAINER(app_list));
 		for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
@@ -2209,11 +2214,18 @@ static int query_brightness_percent(std::string* out_dev = nullptr, uint64_t* ou
 }
 
 static void apply_night_light_pct(int pct) {
-	pct = std::clamp(pct, 30, 100);
-	double t = (100 - pct) / 70.0;
-	char gbuf[48]; std::snprintf(gbuf, sizeof(gbuf), "1.00:%.2f:%.2f", 1.0 - 0.24 * t, 1.0 - 0.52 * t);
-	std::string cmd = std::string("for o in $(xrandr --query 2>/dev/null | awk '/ connected/{print $1}'); do xrandr --output \"$o\" --gamma ") + gbuf + "; done";
-	spawn_detached_cmd(cmd);
+	static int target_nl = 100;
+	static guint nl_tid = 0;
+	target_nl = std::clamp(pct, 30, 100);
+	if (nl_tid != 0) g_source_remove(nl_tid);
+	nl_tid = g_timeout_add(50, +[](gpointer) -> gboolean {
+		nl_tid = 0;
+		double t = (100 - target_nl) / 70.0;
+		char gbuf[48]; std::snprintf(gbuf, sizeof(gbuf), "1.00:%.2f:%.2f", 1.0 - 0.24 * t, 1.0 - 0.52 * t);
+		std::string cmd = std::string("for o in $(xrandr --query 2>/dev/null | awk '/ connected/{print $1}'); do xrandr --output \"$o\" --gamma ") + gbuf + "; done";
+		spawn_detached_cmd(cmd);
+		return G_SOURCE_REMOVE;
+	}, nullptr);
 }
 
 static void set_brightness_percent(int pct) {
@@ -4159,7 +4171,6 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_button_set_relief(GTK_BUTTON(sb), GTK_RELIEF_NONE);
 			pr->sysmon_lbl = gtk_label_new("CPU 0%  RAM 0%");
 			gtk_container_add(GTK_CONTAINER(sb), pr->sysmon_lbl);
-			const std::string kHtopCmd = build_terminal_exec_cmd("command -v htop >/dev/null 2>&1 && exec htop || exec top", false, "htop");
 			gtk_widget_set_tooltip_text(sb, "Left-click: Toggle htop / Task Manager • Right-click: Options");
 			g_signal_connect(sb, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
 				if (g_panel) {
@@ -4328,18 +4339,10 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				gtk_widget_set_sensitive(rw->second, allow && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(rw->first)));
 				if (GtkWidget* pop = gtk_widget_get_toplevel(GTK_WIDGET(cb)); GTK_IS_WIDGET(pop)) {
 					if (GtkWidget* ps = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(pop), "pm_stat"))) {
-						std::string gov, epp, prof;
-						std::ifstream fg("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"); std::getline(fg, gov);
-						std::ifstream fe("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"); std::getline(fe, epp);
-						std::ifstream fp("/sys/firmware/acpi/platform_profile"); std::getline(fp, prof);
 						std::string st = format_power_status_line();
 						gtk_label_set_text(GTK_LABEL(ps), st.c_str());
 						g_timeout_add(300, +[](gpointer d) -> gboolean {
 							if (GTK_IS_LABEL(d)) {
-								std::string g2, e2, p2;
-								std::ifstream fg2("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"); std::getline(fg2, g2);
-								std::ifstream fe2("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"); std::getline(fe2, e2);
-								std::ifstream fp2("/sys/firmware/acpi/platform_profile"); std::getline(fp2, p2);
 								std::string s2 = format_power_status_line();
 								gtk_label_set_text(GTK_LABEL(d), s2.c_str());
 							}
@@ -4424,10 +4427,6 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			g_object_set_data(G_OBJECT(bpop), "inh_box", inh_box);
 			g_signal_connect(pr->bat_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
 				if (GtkWidget* ps = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "pm_stat"))) {
-					std::string gov, epp, prof;
-					std::ifstream fg("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"); std::getline(fg, gov);
-					std::ifstream fe("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"); std::getline(fe, epp);
-					std::ifstream fp("/sys/firmware/acpi/platform_profile"); std::getline(fp, prof);
 					std::string st = format_power_status_line();
 					gtk_label_set_text(GTK_LABEL(ps), st.c_str());
 				}
@@ -4942,6 +4941,7 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode) {
 }
 
 void destroy_desktop_panel() {
+	wm_switcher_service::on_wm_switched_ref() = nullptr;
 	unity_service::stop();
 	window_snap_service::stop_runtime();
 	clipboard_service::set_enabled(false);

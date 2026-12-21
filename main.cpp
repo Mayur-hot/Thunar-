@@ -218,6 +218,7 @@ static void populate_search_results(AppState* app, TabContext* tab, const std::v
 void populate_directory(AppState* app, TabContext* tab, const std::string& path);
 TabContext* get_active_tab(AppState* app);
 void update_addressbar(AppState* app, const std::string& path);
+GtkWidget* add_menu_item(GtkWidget* menu, const char* label, GCallback cb, gpointer data, const char* icon_name);
 
 static bool is_trash_non_empty(bool force_refresh = false) {
 	static guint64 last_ts = 0;
@@ -5713,12 +5714,7 @@ static void spawn_inproc_fm_window(AppState* base_app, const std::string& target
 	create_new_tab(fm, target_dir);
 	if (!select_file.empty()) { if (TabContext* t = get_active_tab(fm)) restore_selected_paths(fm, t, {select_file}); }
 	gtk_widget_show_all(fm->window);
-	if (GdkWindow* gw = gtk_widget_get_window(fm->window); gw && GDK_IS_X11_WINDOW(gw) && !target_dir.empty()) {
-		Display* dp = GDK_WINDOW_XDISPLAY(gw);
-		XChangeProperty(dp, GDK_WINDOW_XID(gw), XInternAtom(dp, "_TPP_LAUNCH_URI", False),
-		                XInternAtom(dp, "UTF8_STRING", False), 8, PropModeReplace,
-		                reinterpret_cast<const unsigned char*>(target_dir.c_str()), static_cast<int>(target_dir.size()));
-	}
+	if (!target_dir.empty()) stamp_x11_launch_uri(fm->window, target_dir.c_str(), static_cast<int>(target_dir.size()));
 	if (fm->preview_text_scroll) gtk_widget_hide(fm->preview_text_scroll);
 	apply_side_pane_mode(fm, fm->config.side_pane_mode, false);
 	if (fm->config.show_preview_pane) toggle_preview_pane(fm, true, false);
@@ -8588,14 +8584,7 @@ int main(int argc, char* argv[]) {
 			}
 		}
 	}
-	if (drive_view_mode && app.window) {
-		if (GdkWindow* gw = gtk_widget_get_window(app.window); gw && GDK_IS_X11_WINDOW(gw)) {
-			Display* dp = GDK_WINDOW_XDISPLAY(gw);
-			XChangeProperty(dp, GDK_WINDOW_XID(gw), XInternAtom(dp, "_TPP_LAUNCH_URI", False),
-			                XInternAtom(dp, "UTF8_STRING", False), 8, PropModeReplace,
-			                reinterpret_cast<const unsigned char*>("computer:///"), 12);
-		}
-	}
+	if (drive_view_mode && app.window) stamp_x11_launch_uri(app.window, "computer:///", 12);
 	if (app.preview_text_scroll) gtk_widget_hide(app.preview_text_scroll);
 	if (!app.desktop_mode) {
 		apply_side_pane_mode(&app, app.config.side_pane_mode, false);
