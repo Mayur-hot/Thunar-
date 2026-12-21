@@ -295,6 +295,9 @@ void DesktopPanelConfig::load() {
 		for (auto qa : quick_apps) {
 			std::string home_bn = fs::path(g_get_home_dir()).filename().string();
 			if (home_bn.empty()) home_bn = "Home";
+			if (qa.find("htop") != std::string::npos && (qa.find("terminal") != std::string::npos || qa.find("konsole") != std::string::npos || qa.find("kitty") != std::string::npos || qa.find("alacritty") != std::string::npos || qa.find("wezterm") != std::string::npos || qa.find("xterm") != std::string::npos)) {
+				qa = "Terminal;utilities-terminal;" + detect_default_terminal_cmd();
+			}
 			if (qa.find("-driveview") != std::string::npos) qa = "Computer;computer;thunarcpp -driveview";
 			else if ((qa.find("thunarcpp") != std::string::npos || qa.find("thunar++") != std::string::npos || qa.find("thunar-cpp") != std::string::npos) && qa.find(' ') == std::string::npos) qa = home_bn + ";system-file-manager;thunarcpp";
 			size_t t1 = qa.find(';'), t2 = (t1 == std::string::npos) ? std::string::npos : qa.find(';', t1 + 1);
@@ -677,12 +680,14 @@ static std::vector<PanelRuntime::TrackedWin> find_running_windows_for_pin(PanelR
 	std::vector<PanelRuntime::TrackedWin> out;
 	if (!pr) return out;
 	bool want_dv = (qcmd && std::strstr(qcmd, "-driveview") != nullptr);
-	std::string want_lbl = (qname && *qname && std::strcmp(qname, "Thunar++") != 0) ? to_lower(qname) : "";
+	bool want_trash = (qcmd && std::strstr(qcmd, "trash:///") != nullptr);
 	for (const auto& tw : pr->all_tracked_wins) {
 		if (!pin_matches_wm_class(qcmd, qname, qicon, tw.wm_class)) continue;
 		if (tw.wm_class.find("thunar") != std::string::npos) {
-			if (want_dv != (tw.title.rfind("Computer", 0) == 0)) continue;
-			if (!want_dv && !want_lbl.empty() && to_lower(tw.title).rfind(want_lbl, 0) != 0) continue;
+			bool is_comp = (tw.title == "Computer" || tw.title.rfind("Computer - ", 0) == 0);
+			bool is_tr = (tw.title == "Trash" || tw.title.rfind("Trash - ", 0) == 0);
+			if (want_dv != is_comp) continue;
+			if (want_trash != is_tr) continue;
 		}
 		out.push_back(tw);
 	}
@@ -1253,6 +1258,10 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 								spec = (hbn.empty() ? "Home" : hbn) + ";system-file-manager;thunarcpp";
 							}
 						} else {
+							const char* matched_term = nullptr;
+							for (const char* tb : {"xfce4-terminal","konsole","gnome-terminal","mate-terminal","qterminal","kitty","alacritty","wezterm","lxterminal","tilix","terminator","xterm"}) {
+								if (t->wm_class.find(tb) != std::string::npos) { matched_term = tb; break; }
+							}
 							std::string proc_bin;
 							if (GdkDisplay* gd = gdk_display_get_default(); gd && GDK_IS_X11_DISPLAY(gd)) {
 								Display* dp = gdk_x11_display_get_xdisplay(gd);
@@ -1275,7 +1284,16 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 								if (!best_ap && ((!ap.wm_class.empty() && norm_app_token(ap.wm_class) == norm_app_token(t->wm_class)) ||
 								    norm_app_token(ap.name) == norm_app_token(t->wm_class))) best_ap = &ap;
 							}
-							if (best_ap) spec = best_ap->name + ";" + best_ap->icon + ";" + best_ap->exec;
+							if (matched_term) {
+								for (const auto& ap : installed_win) {
+									std::string elow = to_lower(ap.exec);
+									if (elow.find(" -e ") == std::string::npos && elow.find(" -x ") == std::string::npos && elow.find(matched_term) != std::string::npos) {
+										best_ap = &ap; break;
+									}
+								}
+								spec = best_ap ? (best_ap->name + ";" + best_ap->icon + ";" + best_ap->exec)
+								               : (std::string("Terminal;utilities-terminal;") + matched_term);
+							} else if (best_ap) spec = best_ap->name + ";" + best_ap->icon + ";" + best_ap->exec;
 							if (spec.empty()) {
 								bool use_bin = (!proc_bin.empty() && proc_bin.rfind("/snap/", 0) != 0 && proc_bin.rfind("/tmp/.mount_", 0) != 0);
 								std::string run_cmd = use_bin ? ("\"" + proc_bin + "\"") : t->wm_class;
