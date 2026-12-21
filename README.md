@@ -1,9 +1,3 @@
-## Thunar++ `v1.0.31`
-
-A fast, lightweight C++17 / GTK3 file manager and complete X11 desktop shell (`thunarcpp -d`) with a Windows 7 / 11 style taskbar, Start Menu, desktop icon grid, drive analyzer, archive VFS, and embedded `mpv` media previewer.
-
----
-
 ### ✨ What's New in `v1.0.34`
 * **Configurable Window Grouping (`desktop_panel.hpp/.cpp`):** Added **Window Grouping** (`Never`, `When Panel is Full`, `Always`) in **Panel Preferences** for both Windows 7 and Windows 11 panel styles, complete with a group window switcher popup and **Close All Windows** right-click action.
 * **One-Click Power Menu & Battery Percentage Control (`desktop_panel.cpp`):** Added direct one-click **Log Out**, **Sleep**, **Restart**, and **Shut Down** actions in the Battery/Power popup (keeping confirmation on Start Menu **Log Out...**) and moved **Show Battery Percentage** directly into the Battery popup.
