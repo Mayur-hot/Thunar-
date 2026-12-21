@@ -95,6 +95,7 @@ struct AppState {
 	bool service_clipboard = false;
 	bool service_media_preview = false;
 	std::string service_media_backend = "mpv";
+	bool service_media_keys = false;
 	bool service_filemanager1 = false;
 	std::string service_window_manager = "auto";
 	std::string service_task_manager = "auto";

@@ -294,7 +294,7 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 	std::string q_raw = shell_quote_arg(shell_cmd);
 	std::string q_t = title.empty() ? "" : shell_quote_arg(title);
 	if (has_program_in_path("xfce4-terminal")) {
-		return std::string("xfce4-terminal") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " -x /bin/sh -c " + q_raw;
+		return std::string("xfce4-terminal") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " -e " + shell_quote_arg("/bin/sh -c " + q_raw);
 	}
 	if (has_program_in_path("konsole")) {
 		return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;

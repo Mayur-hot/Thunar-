@@ -291,6 +291,10 @@ public:
 		cmd = std::move(expanded);
 
 		std::string work_dir = fs::is_directory(paths[0], ec) ? paths[0] : fs::path(paths[0]).parent_path().string();
+		if (cmd.find("exo-open") != std::string::npos && cmd.find("TerminalEmulator") != std::string::npos && !has_program_in_path("exo-open")) {
+			std::string cd_cmd = work_dir.empty() ? "exec $SHELL" : ("cd " + shell_quote_arg(work_dir) + " && exec $SHELL");
+			cmd = build_terminal_exec_cmd(cd_cmd, false);
+		}
 		gchar** argv = nullptr;
 		if (g_shell_parse_argv(cmd.c_str(), nullptr, &argv, nullptr)) {
 			g_spawn_async(work_dir.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
@@ -387,7 +391,8 @@ static void show_uca_edit_dialog(SettingsDialogCtx* ctx, int edit_idx) {
 	gtk_entry_set_text(GTK_ENTRY(e_icon), cur.icon.c_str());
 
 	GtkWidget* e_cmd = gtk_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(e_cmd), "e.g. xfce4-terminal --working-directory=%f");
+	std::string uca_ph = "e.g. " + build_terminal_exec_cmd("cd %f && exec $SHELL");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(e_cmd), uca_ph.c_str());
 	gtk_entry_set_text(GTK_ENTRY(e_cmd), cur.command.c_str());
 
 	GtkWidget* e_pat = gtk_entry_new();

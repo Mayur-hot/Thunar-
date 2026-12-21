@@ -3119,7 +3119,7 @@ static void sync_preview_trash_state(AppState* app) {
 		gtk_widget_set_visible(app->preview_revealer, vis);
 	}
 	if (app->search_btn) gtk_widget_set_sensitive(app->search_btn, !in_trash);
-	if (in_trash && app->search_bar && gtk_revealer_get_reveal_child(GTK_REVEALER(app->search_bar))) {
+	if (in_trash && app->search_bar && GTK_IS_REVEALER(app->search_bar) && gtk_revealer_get_reveal_child(GTK_REVEALER(app->search_bar))) {
 		app->search_engine.cancel();
 		gtk_revealer_set_reveal_child(GTK_REVEALER(app->search_bar), FALSE);
 		if (app->search_btn) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->search_btn), FALSE);
@@ -3173,7 +3173,7 @@ static void set_preview_gicon(AppState* app, GIcon* gi) {
 static void update_preview_pane(AppState* app, const std::string& filepath) {
 	sync_preview_trash_state(app);
 	if (!app) return;
-	if (!app->preview_revealer || !gtk_revealer_get_reveal_child(GTK_REVEALER(app->preview_revealer))) return;
+	if (!app->preview_revealer || !GTK_IS_REVEALER(app->preview_revealer) || !gtk_revealer_get_reveal_child(GTK_REVEALER(app->preview_revealer))) return;
 	bool sync_sel = (g_object_get_data(G_OBJECT(app->window), "mpv_sync_sel") != nullptr);
 	gtk_widget_hide(app->preview_text_scroll);
 	if (!sync_sel) { app->media_player.stop(); gtk_widget_show(app->preview_image); set_preview_icon(app, nullptr); }
@@ -3499,7 +3499,7 @@ static void update_selection_statusbar(AppState* app, TabContext* tab) {
 		update_statusbar(app, single_path);
 		return;
 	}
-	if (app->preview_revealer && gtk_revealer_get_reveal_child(GTK_REVEALER(app->preview_revealer))) {
+	if (app->preview_revealer && GTK_IS_REVEALER(app->preview_revealer) && gtk_revealer_get_reveal_child(GTK_REVEALER(app->preview_revealer))) {
 		gtk_widget_hide(app->preview_text_scroll);
 		set_preview_icon(app, "document-multiple");
 		gtk_label_set_text(GTK_LABEL(app->preview_title), (std::to_string(count) + " items selected").c_str());
@@ -4688,6 +4688,7 @@ static void save_desktop_prefs(AppState* app) {
 	out << "service_clipboard=" << (app->service_clipboard ? "true" : "false") << "\n"
 	    << "service_media_preview=" << (app->service_media_preview ? "true" : "false") << "\n"
 	    << "service_media_backend=" << app->service_media_backend << "\n"
+	    << "service_media_keys=" << (app->service_media_keys ? "true" : "false") << "\n"
 	    << "service_filemanager1=" << (app->service_filemanager1 ? "true" : "false") << "\n"
 	    << "service_window_manager=" << app->service_window_manager << "\n"
 	    << "service_task_manager=" << app->service_task_manager << "\n"
@@ -4750,6 +4751,8 @@ void load_desktop_prefs(AppState* app) {
 			app->service_media_preview = (line.substr(22) == "true");
 		} else if (line.rfind("service_media_backend=", 0) == 0) {
 			std::string b = line.substr(22); if (b == "mpv" || b == "vlc") app->service_media_backend = b;
+		} else if (line.rfind("service_media_keys=", 0) == 0) {
+			app->service_media_keys = (line.substr(19) == "true");
 		} else if (line.rfind("service_filemanager1=", 0) == 0) {
 			app->service_filemanager1 = (line.substr(21) == "true");
 		} else if (line.rfind("service_window_manager=", 0) == 0) {
@@ -5149,7 +5152,7 @@ static gboolean on_sidebar_list_button_press(GtkWidget* list_box, GdkEventButton
 				GtkWidget* dlg = gtk_dialog_new_with_buttons("Add Application to Sidebar", GTK_WINDOW(a->window), GTK_DIALOG_MODAL, "_Cancel", GTK_RESPONSE_CANCEL, "_Add", GTK_RESPONSE_ACCEPT, nullptr);
 				GtkWidget* box = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
 				GtkWidget* en = gtk_entry_new(); gtk_entry_set_placeholder_text(GTK_ENTRY(en), "Label (e.g. Terminal)");
-				GtkWidget* ec = gtk_entry_new(); gtk_entry_set_placeholder_text(GTK_ENTRY(ec), "Command (e.g. xfce4-terminal)");
+				GtkWidget* ec = gtk_entry_new(); std::string sb_ph = "Command (e.g. " + detect_default_terminal_cmd() + ")"; gtk_entry_set_placeholder_text(GTK_ENTRY(ec), sb_ph.c_str());
 				gtk_box_pack_start(GTK_BOX(box), en, FALSE, FALSE, 4);
 				gtk_box_pack_start(GTK_BOX(box), ec, FALSE, FALSE, 4);
 				gtk_widget_show_all(dlg);
@@ -5981,7 +5984,7 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 	bool ctrl = (event->state & GDK_CONTROL_MASK) != 0;
 	bool shift = (event->state & GDK_SHIFT_MASK) != 0;
 
-	if (event->keyval == GDK_KEY_F12 && app->term_revealer) {
+	if (event->keyval == GDK_KEY_F12 && app->term_revealer && GTK_IS_REVEALER(app->term_revealer)) {
 		bool vis = !gtk_revealer_get_reveal_child(GTK_REVEALER(app->term_revealer));
 		gtk_revealer_set_reveal_child(GTK_REVEALER(app->term_revealer), vis);
 		if (vis && app->term_entry) gtk_widget_grab_focus(app->term_entry);
@@ -5992,7 +5995,7 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 		return TRUE;
 	}
 	if (event->keyval == GDK_KEY_F3) {
-		bool active = gtk_revealer_get_reveal_child(GTK_REVEALER(app->search_bar));
+		bool active = (app->search_bar && GTK_IS_REVEALER(app->search_bar) && gtk_revealer_get_reveal_child(GTK_REVEALER(app->search_bar)));
 		toggle_search_bar(app, !active);
 		return TRUE;
 	}
@@ -6315,7 +6318,7 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 		return TRUE;
 	}
 	if (ctrl && !shift && (event->keyval == GDK_KEY_p || event->keyval == GDK_KEY_P)) {
-		bool vis = app->preview_revealer && gtk_revealer_get_reveal_child(GTK_REVEALER(app->preview_revealer));
+		bool vis = (app->preview_revealer && GTK_IS_REVEALER(app->preview_revealer) && gtk_revealer_get_reveal_child(GTK_REVEALER(app->preview_revealer)));
 		toggle_preview_pane(app, !vis);
 		return TRUE;
 	}
@@ -6329,7 +6332,7 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 		return TRUE;
 	}
 	if ((event->state & GDK_CONTROL_MASK) && (event->keyval == GDK_KEY_f || event->keyval == GDK_KEY_F)) {
-		bool active = gtk_revealer_get_reveal_child(GTK_REVEALER(app->search_bar));
+		bool active = (app->search_bar && GTK_IS_REVEALER(app->search_bar) && gtk_revealer_get_reveal_child(GTK_REVEALER(app->search_bar)));
 		toggle_search_bar(app, !active);
 		return TRUE;
 	}
@@ -7240,6 +7243,8 @@ static void build_fm_window_ui(AppState& app) {
 		a->sel_span_btn = nullptr;
 		a->statusbar = nullptr;
 		a->preview_revealer = nullptr;
+		a->search_bar = nullptr;
+		a->term_revealer = nullptr;
 		a->arc_banner = nullptr;
 		a->arc_banner_lbl = nullptr;
 		a->arc_install_btn = nullptr;
@@ -7956,8 +7961,9 @@ static void build_fm_window_ui(AppState& app) {
 			if (match) {
 				g_object_set_data(G_OBJECT(app.window), "mpv_sync_sel", GINT_TO_POINTER(1));
 				GtkTreePath* tp = gtk_tree_model_get_path(GTK_TREE_MODEL(tab->store), &it);
-				if (tab->icon_view) { gtk_icon_view_unselect_all(GTK_ICON_VIEW(tab->icon_view)); gtk_icon_view_select_path(GTK_ICON_VIEW(tab->icon_view), tp); gtk_icon_view_scroll_to_path(GTK_ICON_VIEW(tab->icon_view), tp, FALSE, 0.5f, 0.5f); }
-				if (tab->tree_view) { GtkTreeSelection* sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(tab->tree_view)); gtk_tree_selection_unselect_all(sel); gtk_tree_selection_select_path(sel, tp); gtk_tree_view_scroll_to_cell(GTK_TREE_VIEW(tab->tree_view), tp, nullptr, FALSE, 0.5f, 0.5f); }
+				if (tab->icon_view && gtk_icon_view_get_model(GTK_ICON_VIEW(tab->icon_view))) { gtk_icon_view_unselect_all(GTK_ICON_VIEW(tab->icon_view)); gtk_icon_view_select_path(GTK_ICON_VIEW(tab->icon_view), tp); gtk_icon_view_scroll_to_path(GTK_ICON_VIEW(tab->icon_view), tp, FALSE, 0.5f, 0.5f); }
+				if (tab->compact_view && gtk_icon_view_get_model(GTK_ICON_VIEW(tab->compact_view))) { gtk_icon_view_unselect_all(GTK_ICON_VIEW(tab->compact_view)); gtk_icon_view_select_path(GTK_ICON_VIEW(tab->compact_view), tp); gtk_icon_view_scroll_to_path(GTK_ICON_VIEW(tab->compact_view), tp, FALSE, 0.5f, 0.5f); }
+				if (tab->tree_view && gtk_tree_view_get_model(GTK_TREE_VIEW(tab->tree_view))) { GtkTreeSelection* sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(tab->tree_view)); gtk_tree_selection_unselect_all(sel); gtk_tree_selection_select_path(sel, tp); gtk_tree_view_scroll_to_cell(GTK_TREE_VIEW(tab->tree_view), tp, nullptr, FALSE, 0.5f, 0.5f); }
 				gtk_tree_path_free(tp);
 				g_object_set_data(G_OBJECT(app.window), "mpv_sync_sel", nullptr);
 				break;
@@ -8142,7 +8148,7 @@ static void build_fm_window_ui(AppState& app) {
 	g_signal_connect(app.search_btn, "toggled", G_CALLBACK((+[](GtkToggleButton* btn, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		bool active = gtk_toggle_button_get_active(btn);
-		if (gtk_revealer_get_reveal_child(GTK_REVEALER(a->search_bar)) != active)
+		if (a->search_bar && GTK_IS_REVEALER(a->search_bar) && gtk_revealer_get_reveal_child(GTK_REVEALER(a->search_bar)) != active)
 			toggle_search_bar(a, active);
 	})), &app);
 
@@ -8351,6 +8357,15 @@ int main(int argc, char* argv[]) {
 		clipboard_service::set_enabled(app.service_clipboard);
 	media_preview_service::enabled_ref() = app.service_media_preview;
 	media_preview_service::backend_ref() = app.service_media_backend;
+	media_preview_service::keys_enabled_ref() = app.service_media_keys;
+	media_preview_service::on_media_osd_ref() = [](const std::string& msg) {
+		if (g_primary_app) show_desktop_osd(g_primary_app, msg);
+	};
+	media_preview_service::on_restore_request_ref() = [](const std::string& fpath) {
+		if (g_primary_app && g_primary_app->desktop_mode)
+			spawn_inproc_fm_window(g_primary_app, fs::path(fpath).parent_path().string(), fpath);
+		else open_new_window_for_path(fs::path(fpath).parent_path().string());
+	};
 	filemanager1_service::open_cb_ref() = [](const std::string& dir, const std::string& sel) {
 		if (g_primary_app && g_primary_app->desktop_mode) spawn_inproc_fm_window(g_primary_app, dir, sel);
 		else open_new_window_for_path(dir);

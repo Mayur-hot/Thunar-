@@ -1326,8 +1326,18 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_widget_set_margin_start(mprev_desc, 22);
 	gtk_widget_set_opacity(mprev_desc, 0.78);
 
+	GtkWidget* mkeys_chk = gtk_check_button_new_with_label("Enable Multimedia Keyboard Support (Play/Pause, Next/Prev, Volume Keys)");
+	gtk_widget_set_margin_start(mkeys_chk, 22);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mkeys_chk), app->service_media_keys);
+	g_signal_connect(mkeys_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_media_keys = gtk_toggle_button_get_active(b);
+		media_preview_service::keys_enabled_ref() = a->service_media_keys;
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), mprev_chk, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), mprev_row, FALSE, FALSE, 2);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), mkeys_chk, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), mprev_desc, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 

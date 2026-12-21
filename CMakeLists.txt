@@ -81,14 +81,27 @@ cleanup_wm_backups() {
     command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' >/dev/null 2>&1 || true
     pkill -TERM -x 'thunarcpp|thunar-cpp' >/dev/null 2>&1 || true
     pkill -TERM -x 'openbox|openbox-session|icewm|icewm-session|fluxbox|startfluxbox' >/dev/null 2>&1 || true
+    rm -f \"\${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-$UID\" \"\${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-$UID.switching\" >/dev/null 2>&1 || true
     for f in \"$HOME/.icewm/preferences\" \"$HOME/.icewm/keys\" \"$HOME/.fluxbox/init\" \"$HOME/.fluxbox/keys\"; do
         [ -f \"$f.thunarcpp\" ] && mv -f \"$f.thunarcpp\" \"$f\"
     done
     exit 0
 }
 trap cleanup_wm_backups EXIT INT TERM HUP
+WM_STATE_FILE=\"\${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-$UID\"
+INI_FILE=\"\${XDG_CONFIG_HOME:-$HOME/.config}/thunar-cpp/desktop.ini\"
+if [ -f \"$INI_FILE\" ]; then
+    CFG_WM=$(awk -F= '/^service_window_manager=/{print $2; exit}' \"$INI_FILE\")
+    case \"$CFG_WM\" in openbox|icewm|fluxbox) printf '%s' \"$CFG_WM\" > \"$WM_STATE_FILE\" ;; esac
+fi
 start_default_wm() {
-    if command -v openbox >/dev/null 2>&1; then
+    WANT_WM=\"\"
+    [ -f \"$WM_STATE_FILE\" ] && WANT_WM=$(cat \"$WM_STATE_FILE\" 2>/dev/null)
+    if [ \"$WANT_WM\" = \"icewm\" ] && command -v icewm >/dev/null 2>&1; then
+        icewm &
+    elif [ \"$WANT_WM\" = \"fluxbox\" ] && command -v fluxbox >/dev/null 2>&1; then
+        fluxbox &
+    elif command -v openbox >/dev/null 2>&1; then
         for ob_as in /usr/lib/*/openbox-autostart /usr/libexec/openbox-autostart /usr/lib/openbox/openbox-autostart; do
             [ -x \"$ob_as\" ] && \"$ob_as\" OPENBOX &
         done
@@ -104,6 +117,7 @@ sleep 0.2
 (command -v thunarcpp >/dev/null 2>&1 && thunarcpp -d || (command -v thunar-cpp >/dev/null 2>&1 && thunar-cpp -d)) &
 while true; do
     sleep 1
+    [ -f \"\${WM_STATE_FILE}.switching\" ] && continue
     pgrep -x 'openbox|icewm|fluxbox' >/dev/null || start_default_wm
 done
 ")

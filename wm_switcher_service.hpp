@@ -231,7 +231,11 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 		g_free(qc);
 	}
 
-	const char* stop_others =
+	std::string st_file = std::string(g_get_user_runtime_dir()) + "/thunarcpp-active-wm-" + std::to_string(getuid());
+	atomic_write_file(st_file, target);
+	std::string lock_f = shell_quote_arg(st_file + ".switching");
+	std::string stop_others =
+		"touch " + lock_f + "; trap 'rm -f " + lock_f + "' EXIT; "
 		"pkill -TERM -x 'openbox|icewm|fluxbox' >/dev/null 2>&1 || true; "
 		"i=0; while pgrep -x 'openbox|icewm|fluxbox' >/dev/null 2>&1 && [ $i -lt 20 ]; do sleep 0.05; i=$((i+1)); done; "
 		"pkill -KILL -x 'openbox|icewm|fluxbox' >/dev/null 2>&1 || true; ";
@@ -239,14 +243,14 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	if (target == "icewm" && has_program_in_path("icewm")) {
 		prepare_icewm_config();
 		if (!force_launch && detect_running_wm() == "icewm") cmd = cur_env + "icewm --restart";
-		else cmd = cur_env + stop_others + "nohup icewm --replace >/dev/null 2>&1 &";
+		else cmd = cur_env + stop_others + "nohup icewm >/dev/null 2>&1 & sleep 0.2; ";
 	} else if (target == "fluxbox" && has_program_in_path("fluxbox")) {
 		prepare_fluxbox_config();
 		if (!force_launch && detect_running_wm() == "fluxbox") cmd = cur_env + "pkill -USR2 -x fluxbox >/dev/null 2>&1 || true";
-		else cmd = cur_env + stop_others + "nohup fluxbox >/dev/null 2>&1 &";
+		else cmd = cur_env + stop_others + "nohup fluxbox >/dev/null 2>&1 & sleep 0.2; ";
 	} else if (target == "openbox" && has_program_in_path("openbox")) {
 		if (!force_launch && detect_running_wm() == "openbox") return;
-		cmd = cur_env + stop_others + "nohup openbox --replace >/dev/null 2>&1 &";
+		cmd = cur_env + stop_others + "nohup openbox >/dev/null 2>&1 & sleep 0.2; ";
 	} else {
 		return;
 	}

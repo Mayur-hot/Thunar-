@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <cstdio>
+#include <fstream>
 #include <cstring>
 #include <cmath>
 #include "xfce_integration.hpp"
@@ -38,7 +39,11 @@ inline bool is_mpv_video_ext(const std::string& ext_in) {
 
 namespace media_preview_service {
 inline bool& enabled_ref() { static bool e = false; return e; }
+inline bool& keys_enabled_ref() { static bool e = false; return e; }
 inline std::string& backend_ref() { static std::string b = "mpv"; return b; }
+inline std::function<void(bool active)>& on_tray_state_ref() { static std::function<void(bool)> cb; return cb; }
+inline std::function<void(const std::string& path)>& on_restore_request_ref() { static std::function<void(const std::string&)> cb; return cb; }
+inline std::function<void(const std::string& msg)>& on_media_osd_ref() { static std::function<void(const std::string&)> cb; return cb; }
 inline bool has_bin(const char* name) { return has_program_in_path(name); }
 inline bool has_backend(const std::string& b) {
 	return (b == "vlc") ? (has_bin("cvlc") || has_bin("vlc")) : has_bin("mpv");
@@ -58,6 +63,14 @@ struct MpvPreviewPlayer {
 	GtkWidget* track_lbl = nullptr;
 	GPid pid = 0;
 	std::string active_backend;
+	bool minimized_to_tray = false;
+	GtkWidget* tray_seek_scale = nullptr;
+	GtkWidget* tray_time_lbl = nullptr;
+	GtkWidget* tray_play_btn = nullptr;
+	GtkWidget* tray_title_lbl = nullptr;
+	GtkWidget* tray_art_img = nullptr;
+	GtkWidget* pip_win = nullptr;
+	GtkWidget* pip_video_area = nullptr;
 	std::string sock_path;
 	std::vector<std::string> playlist;
 	int cur_idx = 0;
@@ -69,7 +82,77 @@ struct MpvPreviewPlayer {
 	std::function<void(bool)> on_autoplay_changed;
 	std::function<void(const std::string&)> on_track_changed;
 	std::shared_ptr<bool> alive = std::make_shared<bool>(true);
-	~MpvPreviewPlayer() { *alive = false; stop(); }
+	~MpvPreviewPlayer() {
+		*alive = false;
+		if (minimized_to_tray) transfer_to_tray_singleton();
+		else stop();
+	}
+
+	static MpvPreviewPlayer& tray_singleton() { static MpvPreviewPlayer inst; return inst; }
+
+	static GdkPixbuf* decode_art_bytes(const unsigned char* data, size_t len, int sz) {
+		if (!data || len < 16 || len > (8ULL << 20)) return nullptr;
+		GdkPixbufLoader* ldr = gdk_pixbuf_loader_new();
+		gdk_pixbuf_loader_set_size(ldr, sz, sz);
+		GdkPixbuf* out = nullptr;
+		if (gdk_pixbuf_loader_write(ldr, data, len, nullptr) && gdk_pixbuf_loader_close(ldr, nullptr)) {
+			if (GdkPixbuf* pb = gdk_pixbuf_loader_get_pixbuf(ldr)) out = GDK_PIXBUF(g_object_ref(pb));
+		}
+		g_object_unref(ldr);
+		return out;
+	}
+
+	static GdkPixbuf* extract_embedded_art(const std::string& media_path, int sz) {
+		std::ifstream f(media_path, std::ios::binary);
+		if (!f) return nullptr;
+		unsigned char h[10] = {0};
+		if (!f.read(reinterpret_cast<char*>(h), 10)) return nullptr;
+		if (std::memcmp(h, "ID3", 3) == 0 && (h[3] == 3 || h[3] == 4)) {
+			size_t tsz = ((h[6]&0x7F)<<21)|((h[7]&0x7F)<<14)|((h[8]&0x7F)<<7)|(h[9]&0x7F);
+			size_t lim = std::min<size_t>(tsz, 4ULL << 20);
+			std::vector<unsigned char> b(lim);
+			if (!f.read(reinterpret_cast<char*>(b.data()), lim)) return nullptr;
+			for (size_t i = 0; i + 10 <= lim; ) {
+				if (b[i] == 0) break;
+				size_t fsz = (h[3] == 4) ? (((b[i+4]&0x7F)<<21)|((b[i+5]&0x7F)<<14)|((b[i+6]&0x7F)<<7)|(b[i+7]&0x7F))
+				                         : ((size_t(b[i+4])<<24)|(size_t(b[i+5])<<16)|(size_t(b[i+6])<<8)|b[i+7]);
+				size_t p = i + 10;
+				if (fsz == 0 || p + fsz > lim) break;
+				if (std::memcmp(&b[i], "APIC", 4) == 0 && fsz > 16) {
+					for (size_t k = p + 1; k + 16 < p + fsz; ++k)
+						if ((b[k] == 0xFF && b[k+1] == 0xD8 && b[k+2] == 0xFF) || (b[k] == 0x89 && b[k+1] == 'P' && b[k+2] == 'N' && b[k+3] == 'G'))
+							return decode_art_bytes(&b[k], (p + fsz) - k, sz);
+				}
+				i = p + fsz;
+			}
+		} else if (std::memcmp(h, "fLaC", 4) == 0) {
+			f.seekg(4);
+			for (bool last = false; f && !last; ) {
+				unsigned char bh[4]; if (!f.read(reinterpret_cast<char*>(bh), 4)) break;
+				last = (bh[0] & 0x80) != 0; uint8_t bt = bh[0] & 0x7F;
+				size_t bl = (size_t(bh[1])<<16)|(size_t(bh[2])<<8)|bh[3];
+				if (bt == 6 && bl > 32 && bl <= (4ULL << 20)) {
+					std::vector<unsigned char> b(bl); f.read(reinterpret_cast<char*>(b.data()), bl);
+					auto r32 = [&](size_t o) { return (size_t(b[o])<<24)|(size_t(b[o+1])<<16)|(size_t(b[o+2])<<8)|b[o+3]; };
+					size_t o = 4; if (o + 4 <= bl) o += 4 + r32(o); if (o + 4 <= bl) o += 4 + r32(o); o += 16;
+					if (o + 4 <= bl) { size_t ilen = r32(o); o += 4; if (o + ilen <= bl) return decode_art_bytes(&b[o], ilen, sz); }
+				} else f.seekg(bl, std::ios::cur);
+			}
+		}
+		return nullptr;
+	}
+
+	static GdkPixbuf* load_album_art(const std::string& media_path, int sz) {
+		fs::path mp(media_path), dir = mp.parent_path();
+		std::error_code ec;
+		for (const char* name : {"cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "album.jpg", "Cover.jpg", "Folder.jpg"}) {
+			fs::path cand = dir / name;
+			if (fs::is_regular_file(cand, ec))
+				if (GdkPixbuf* pb = gdk_pixbuf_new_from_file_at_scale(cand.c_str(), sz, sz, TRUE, nullptr)) return pb;
+		}
+		if (GdkPixbuf* epb = extract_embedded_art(media_path, sz)) return epb;
+		return gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), is_mpv_video_ext(mp.extension().string()) ? "video-x-generic" : "audio-x-generic", sz, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
+	}
 
 	static std::string fmt_t(double sec) {
 		if (sec < 0 || std::isnan(sec)) sec = 0;
@@ -103,7 +186,193 @@ struct MpvPreviewPlayer {
 
 	static MpvPreviewPlayer*& active_player() { static MpvPreviewPlayer* ap = nullptr; return ap; }
 
+	void ensure_pip_window(bool show_vid) {
+		if (!show_vid) {
+			if (pip_win && GTK_IS_WIDGET(pip_win)) { gtk_widget_destroy(pip_win); pip_win = nullptr; pip_video_area = nullptr; }
+			return;
+		}
+		if (!pip_win || !GTK_IS_WIDGET(pip_win)) {
+			pip_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+			gtk_window_set_title(GTK_WINDOW(pip_win), "Thunar++ PiP");
+			gtk_window_set_decorated(GTK_WINDOW(pip_win), FALSE);
+			gtk_window_set_keep_above(GTK_WINDOW(pip_win), TRUE);
+			gtk_window_set_skip_taskbar_hint(GTK_WINDOW(pip_win), TRUE);
+			gtk_window_set_resizable(GTK_WINDOW(pip_win), TRUE);
+			gtk_widget_set_size_request(pip_win, 220, 124);
+			gtk_window_set_default_size(GTK_WINDOW(pip_win), 340, 195);
+			GdkRectangle mg{0, 0, 1024, 768};
+			if (GdkDisplay* gd = gdk_display_get_default()) {
+				GdkMonitor* mn = gdk_display_get_primary_monitor(gd);
+				if (!mn && gdk_display_get_n_monitors(gd) > 0) mn = gdk_display_get_monitor(gd, 0);
+				if (mn) gdk_monitor_get_geometry(mn, &mg);
+			}
+			gtk_window_move(GTK_WINDOW(pip_win), mg.x + mg.width - 356, mg.y + mg.height - 250);
+			GtkWidget* frame = gtk_frame_new(nullptr);
+			GtkWidget* pip_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+			GtkWidget* pip_hdr = gtk_event_box_new();
+			gtk_widget_add_events(pip_hdr, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
+			GtkWidget* hdr_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+			gtk_container_set_border_width(GTK_CONTAINER(hdr_hbox), 2);
+			GtkWidget* hdr_lbl = gtk_label_new("Picture-in-Picture (Drag to move)");
+			gtk_widget_set_halign(hdr_lbl, GTK_ALIGN_START);
+			gtk_label_set_ellipsize(GTK_LABEL(hdr_lbl), PANGO_ELLIPSIZE_END);
+			GtkWidget* hdr_fs = gtk_button_new_from_icon_name("view-fullscreen-symbolic", GTK_ICON_SIZE_MENU);
+			gtk_button_set_relief(GTK_BUTTON(hdr_fs), GTK_RELIEF_NONE);
+			gtk_widget_set_tooltip_text(hdr_fs, "Full Screen (Press Esc to exit)");
+			auto enter_pip_fs = +[](GtkWidget* w, gpointer) {
+				GtkWindow* tw = GTK_WINDOW(gtk_widget_get_toplevel(w));
+				if (GtkWidget* hb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(tw), "pip_hdr_ref"))) gtk_widget_hide(hb);
+				gtk_window_fullscreen(tw);
+				g_object_set_data(G_OBJECT(tw), "pip_fs", GINT_TO_POINTER(1));
+			};
+			g_signal_connect(hdr_fs, "clicked", G_CALLBACK(enter_pip_fs), nullptr);
+			auto on_pip_key = +[](GtkWidget* w, GdkEventKey* ev, gpointer) -> gboolean {
+				if (ev->keyval == GDK_KEY_Escape && g_object_get_data(G_OBJECT(w), "pip_fs")) {
+					gtk_window_unfullscreen(GTK_WINDOW(w));
+					g_object_set_data(G_OBJECT(w), "pip_fs", nullptr);
+					if (GtkWidget* hb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(w), "pip_hdr_ref"))) gtk_widget_show(hb);
+					return TRUE;
+				}
+				return FALSE;
+			};
+			g_signal_connect(pip_win, "key-press-event", G_CALLBACK(on_pip_key), nullptr);
+			GtkWidget* hdr_cls = gtk_button_new_from_icon_name("window-close-symbolic", GTK_ICON_SIZE_MENU);
+			gtk_button_set_relief(GTK_BUTTON(hdr_cls), GTK_RELIEF_NONE);
+			g_signal_connect_swapped(hdr_cls, "clicked", G_CALLBACK(+[](MpvPreviewPlayer* self){ self->stop(); }), this);
+			gtk_box_pack_start(GTK_BOX(hdr_hbox), hdr_lbl, TRUE, TRUE, 4);
+			gtk_box_pack_end(GTK_BOX(hdr_hbox), hdr_cls, FALSE, FALSE, 0);
+			gtk_box_pack_end(GTK_BOX(hdr_hbox), hdr_fs, FALSE, FALSE, 0);
+			gtk_container_add(GTK_CONTAINER(pip_hdr), hdr_hbox);
+			g_object_set_data(G_OBJECT(pip_win), "pip_hdr_ref", pip_hdr);
+			auto hdr_press = +[](GtkWidget* w, GdkEventButton* ev, gpointer) -> gboolean {
+				if (ev->type == GDK_BUTTON_PRESS && ev->button == 1) {
+					GtkWidget* top = gtk_widget_get_toplevel(w);
+					int wx = 0, wy = 0; gtk_window_get_position(GTK_WINDOW(top), &wx, &wy);
+					g_object_set_data(G_OBJECT(w), "drag_on", GINT_TO_POINTER(1));
+					g_object_set_data(G_OBJECT(w), "dx", GINT_TO_POINTER(static_cast<int>(ev->x_root) - wx));
+					g_object_set_data(G_OBJECT(w), "dy", GINT_TO_POINTER(static_cast<int>(ev->y_root) - wy));
+					return TRUE;
+				}
+				return FALSE;
+			};
+			auto hdr_rel = +[](GtkWidget* w, GdkEventButton*, gpointer) -> gboolean {
+				g_object_set_data(G_OBJECT(w), "drag_on", nullptr); return FALSE;
+			};
+			auto hdr_mot = +[](GtkWidget* w, GdkEventMotion* ev, gpointer) -> gboolean {
+				if (g_object_get_data(G_OBJECT(w), "drag_on")) {
+					int dx = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "dx"));
+					int dy = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "dy"));
+					gtk_window_move(GTK_WINDOW(gtk_widget_get_toplevel(w)), static_cast<int>(ev->x_root) - dx, static_cast<int>(ev->y_root) - dy);
+					return TRUE;
+				}
+				return FALSE;
+			};
+			g_signal_connect(pip_hdr, "button-press-event", G_CALLBACK(hdr_press), nullptr);
+			g_signal_connect(pip_hdr, "button-release-event", G_CALLBACK(hdr_rel), nullptr);
+			g_signal_connect(pip_hdr, "motion-notify-event", G_CALLBACK(hdr_mot), nullptr);
+			pip_video_area = gtk_event_box_new();
+			gtk_widget_add_events(pip_video_area, GDK_BUTTON_PRESS_MASK | GDK_POINTER_MOTION_MASK | GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
+			auto on_pip_motion = +[](GtkWidget* w, GdkEventMotion* ev, gpointer) -> gboolean {
+				int aw = gtk_widget_get_allocated_width(w), ah = gtk_widget_get_allocated_height(w), m = 10;
+				bool l = ev->x <= m, r = ev->x >= aw - m, t = ev->y <= m, b = ev->y >= ah - m;
+				const char* cn = (t&&l)?"nw-resize":(t&&r)?"ne-resize":(b&&l)?"sw-resize":(b&&r)?"se-resize":l?"w-resize":r?"e-resize":t?"n-resize":b?"s-resize":"default";
+				if (GdkWindow* gw = gtk_widget_get_window(w))
+					if (GdkCursor* cur = gdk_cursor_new_from_name(gdk_window_get_display(gw), cn)) { gdk_window_set_cursor(gw, cur); g_object_unref(cur); }
+				return FALSE;
+			};
+			auto on_pip_press = +[](GtkWidget* w, GdkEventButton* ev, gpointer) -> gboolean {
+				GtkWindow* top = GTK_WINDOW(gtk_widget_get_toplevel(w));
+				if (ev->type == GDK_BUTTON_PRESS && ev->button == 1) {
+					int aw = gtk_widget_get_allocated_width(w), ah = gtk_widget_get_allocated_height(w), m = 10;
+					bool l = ev->x <= m, r = ev->x >= aw - m, t = ev->y <= m, b = ev->y >= ah - m;
+					if (l || r || t || b) {
+						GdkWindowEdge ed = (t&&l)?GDK_WINDOW_EDGE_NORTH_WEST:(t&&r)?GDK_WINDOW_EDGE_NORTH_EAST:(b&&l)?GDK_WINDOW_EDGE_SOUTH_WEST:(b&&r)?GDK_WINDOW_EDGE_SOUTH_EAST:l?GDK_WINDOW_EDGE_WEST:r?GDK_WINDOW_EDGE_EAST:t?GDK_WINDOW_EDGE_NORTH:GDK_WINDOW_EDGE_SOUTH;
+						gtk_window_begin_resize_drag(top, ed, ev->button, static_cast<gint>(ev->x_root), static_cast<gint>(ev->y_root), ev->time);
+					} else {
+						gtk_window_begin_move_drag(top, ev->button, static_cast<gint>(ev->x_root), static_cast<gint>(ev->y_root), ev->time);
+					}
+					return TRUE;
+				}
+				return FALSE;
+			};
+			auto on_pip_scroll = +[](GtkWidget* w, GdkEventScroll* ev, gpointer) -> gboolean {
+				GtkWindow* top = GTK_WINDOW(gtk_widget_get_toplevel(w));
+				int cw = 0, ch = 0; gtk_window_get_size(top, &cw, &ch);
+				int dw = (ev->direction == GDK_SCROLL_UP || (ev->direction == GDK_SCROLL_SMOOTH && ev->delta_y < 0)) ? 40
+				       : (ev->direction == GDK_SCROLL_DOWN || (ev->direction == GDK_SCROLL_SMOOTH && ev->delta_y > 0)) ? -40 : 0;
+				if (dw != 0) {
+					int nw = std::clamp(cw + dw, 220, 880);
+					gtk_window_resize(top, nw, (nw * 9) / 16);
+					return TRUE;
+				}
+				return FALSE;
+			};
+			g_signal_connect(pip_video_area, "motion-notify-event", G_CALLBACK(on_pip_motion), nullptr);
+			g_signal_connect(pip_video_area, "button-press-event", G_CALLBACK(on_pip_press), nullptr);
+			g_signal_connect(pip_video_area, "scroll-event", G_CALLBACK(on_pip_scroll), nullptr);
+			gtk_box_pack_start(GTK_BOX(pip_vbox), pip_hdr, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(pip_vbox), pip_video_area, TRUE, TRUE, 0);
+			gtk_container_add(GTK_CONTAINER(frame), pip_vbox);
+			gtk_container_add(GTK_CONTAINER(pip_win), frame);
+			g_signal_connect(pip_win, "delete-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer d) -> gboolean {
+				static_cast<MpvPreviewPlayer*>(d)->stop(); return TRUE;
+			}), this);
+		}
+		gtk_widget_show_all(pip_win);
+	}
+
+	void transfer_to_tray_singleton() {
+		MpvPreviewPlayer& ts = tray_singleton();
+		if (&ts == this || pid == 0 || playlist.empty()) return;
+		double cur_pos = seek_scale ? gtk_range_get_value(GTK_RANGE(seek_scale)) : 0.0;
+		bool was_paused = paused;
+		std::string path = playlist[cur_idx];
+		bool is_vid = is_mpv_video_ext(fs::path(path).extension().string());
+		std::vector<std::string> pl = playlist;
+		int idx = cur_idx;
+		stop();
+		ts.stop();
+		ts.playlist = std::move(pl);
+		ts.cur_idx = idx;
+		ts.autoplay = !was_paused;
+		ts.minimized_to_tray = true;
+		ts.ensure_pip_window(is_vid);
+		ts.video_area = ts.pip_video_area;
+		ts.play_track(idx);
+		if (cur_pos > 1.0) {
+			std::string seek_cmd = (ts.active_backend == "vlc")
+				? ("seek " + std::to_string(static_cast<int>(cur_pos)))
+				: ("{\"command\":[\"seek\"," + std::to_string(cur_pos) + ",\"absolute\"]}");
+			auto* scmd = new std::string(std::move(seek_cmd));
+			g_timeout_add_full(G_PRIORITY_DEFAULT, 350, +[](gpointer d) -> gboolean {
+				auto* c = static_cast<std::string*>(d);
+				tray_singleton().ipc_cmd(*c);
+				return G_SOURCE_REMOVE;
+			}, scmd, [](gpointer d){ delete static_cast<std::string*>(d); });
+		}
+		if (media_preview_service::on_tray_state_ref()) media_preview_service::on_tray_state_ref()(true);
+	}
+
+	void sync_tray_widgets() {
+		if (playlist.empty()) return;
+		const std::string& path = playlist[cur_idx];
+		if (tray_title_lbl && GTK_IS_LABEL(tray_title_lbl)) {
+			std::string fn = fs::path(path).filename().string();
+			if (playlist.size() > 1) fn = "[" + std::to_string(cur_idx + 1) + "/" + std::to_string(playlist.size()) + "] " + fn;
+			gtk_label_set_text(GTK_LABEL(tray_title_lbl), fn.c_str());
+		}
+		if (tray_play_btn && GTK_IS_BUTTON(tray_play_btn))
+			gtk_button_set_image(GTK_BUTTON(tray_play_btn), gtk_image_new_from_icon_name(paused ? "media-playback-start-symbolic" : "media-playback-pause-symbolic", GTK_ICON_SIZE_BUTTON));
+		if (tray_art_img && GTK_IS_IMAGE(tray_art_img)) {
+			if (GdkPixbuf* pb = load_album_art(path, 72)) { gtk_image_set_from_pixbuf(GTK_IMAGE(tray_art_img), pb); g_object_unref(pb); }
+		}
+	}
+
 	void stop() {
+		minimized_to_tray = false;
+		ensure_pip_window(false);
+		if (&tray_singleton() == this && media_preview_service::on_tray_state_ref())
+			media_preview_service::on_tray_state_ref()(false);
 		if (active_player() == this) active_player() = nullptr;
 		if (poll_id) { g_source_remove(poll_id); poll_id = 0; }
 		if (pid > 0) {
@@ -127,18 +396,26 @@ struct MpvPreviewPlayer {
 		else ipc_cmd(std::string("{\"command\":[\"set_property\",\"pause\",") + (paused ? "true" : "false") + "]}");
 		if (play_btn) gtk_button_set_image(GTK_BUTTON(play_btn),
 			gtk_image_new_from_icon_name(paused ? "media-playback-start-symbolic" : "media-playback-pause-symbolic", GTK_ICON_SIZE_MENU));
+		if (tray_play_btn && GTK_IS_BUTTON(tray_play_btn)) gtk_button_set_image(GTK_BUTTON(tray_play_btn),
+			gtk_image_new_from_icon_name(paused ? "media-playback-start-symbolic" : "media-playback-pause-symbolic", GTK_ICON_SIZE_BUTTON));
 	}
 
 	void play_track(int idx) {
 		if (playlist.empty() || !media_preview_service::is_ready()) return;
-		if (active_player() && active_player() != this) active_player()->stop();
+		if (this != &tray_singleton() && tray_singleton().minimized_to_tray) return;
+		if (active_player() && active_player() != this && !active_player()->minimized_to_tray) active_player()->stop();
 		active_player() = this;
 		cur_idx = (idx + static_cast<int>(playlist.size())) % static_cast<int>(playlist.size());
 		const std::string& path = playlist[cur_idx];
 		bool is_vid = is_mpv_video_ext(fs::path(path).extension().string());
-		gtk_widget_show(container);
-		gtk_widget_show_all(container);
-		if (video_box) gtk_widget_set_visible(video_box, is_vid);
+		if (minimized_to_tray) {
+			ensure_pip_window(is_vid);
+			video_area = pip_video_area;
+		} else if (container) {
+			gtk_widget_show(container);
+			gtk_widget_show_all(container);
+			if (video_box) gtk_widget_set_visible(video_box, is_vid);
+		}
 		if (track_lbl) {
 			std::string fn = fs::path(path).filename().string();
 			if (playlist.size() > 1) fn = "[" + std::to_string(cur_idx + 1) + "/" + std::to_string(playlist.size()) + "] " + fn;
@@ -151,8 +428,11 @@ struct MpvPreviewPlayer {
 		if (pid != 0 && active_backend != want_be) stop();
 		if (pid == 0) {
 			active_backend = want_be;
-			gtk_widget_realize(video_area);
-			GdkWindow* gw = gtk_widget_get_window(video_area);
+			GdkWindow* gw = nullptr;
+			if (video_area && GTK_IS_WIDGET(video_area)) {
+				gtk_widget_realize(video_area);
+				gw = gtk_widget_get_window(video_area);
+			}
 			Window xid = (gw && GDK_IS_X11_WINDOW(gw)) ? GDK_WINDOW_XID(gw) : 0;
 			sock_path = "/tmp/tpp-m-" + std::to_string(getpid()) + "-" + std::to_string(g_get_monotonic_time()) + ".sock";
 			std::vector<std::string> args;
@@ -162,7 +442,7 @@ struct MpvPreviewPlayer {
 				        "--extraintf=rc", "--rc-unix=" + sock_path, path};
 				if (paused) args.insert(args.begin() + 1, "--start-paused");
 			} else {
-				args = {"mpv", "--no-config", "--vo=x11,gpu", "--idle=yes", "--keep-open=yes",
+				args = {"mpv", "--no-config", "--input-default-bindings=no", "--vo=x11,gpu", "--idle=yes", "--keep-open=yes",
 				        paused ? "--pause=yes" : "--pause=no", "--wid=" + std::to_string(xid),
 				        "--input-ipc-server=" + sock_path, "--", path};
 			}
@@ -189,9 +469,15 @@ struct MpvPreviewPlayer {
 		}
 		if (on_track_changed) on_track_changed(path);
 
+		sync_tray_widgets();
+		start_poll_loop();
+	}
+
+	void start_poll_loop() {
 		if (!poll_id) poll_id = g_timeout_add(300, +[](gpointer d) -> gboolean {
 			auto* self = static_cast<MpvPreviewPlayer*>(d);
-			if (!self->pid || !self->container || !gtk_widget_get_visible(self->container)) return G_SOURCE_CONTINUE;
+			if (!self->pid) return G_SOURCE_CONTINUE;
+			if (!self->minimized_to_tray && (!self->container || !gtk_widget_get_visible(self->container))) return G_SOURCE_CONTINUE;
 			double dur = 0, pos = 0;
 			if (self->active_backend == "vlc") {
 				std::string r_dur = self->ipc_cmd("get_length", true);
@@ -209,11 +495,14 @@ struct MpvPreviewPlayer {
 				if (auto p = r_pos.find("\"data\":"); p != std::string::npos) pos = std::atof(r_pos.c_str() + p + 7);
 			}
 			if (dur > 0.1) self->duration = dur;
-			if (!self->seeking && self->seek_scale && self->duration > 0.1) {
-				gtk_range_set_range(GTK_RANGE(self->seek_scale), 0.0, self->duration);
-				gtk_range_set_value(GTK_RANGE(self->seek_scale), std::clamp(pos, 0.0, self->duration));
+			if (!self->seeking && self->duration > 0.1) {
+				double cpos = std::clamp(pos, 0.0, self->duration);
+				if (self->seek_scale && GTK_IS_RANGE(self->seek_scale)) { gtk_range_set_range(GTK_RANGE(self->seek_scale), 0.0, self->duration); gtk_range_set_value(GTK_RANGE(self->seek_scale), cpos); }
+				if (self->tray_seek_scale && GTK_IS_RANGE(self->tray_seek_scale)) { gtk_range_set_range(GTK_RANGE(self->tray_seek_scale), 0.0, self->duration); gtk_range_set_value(GTK_RANGE(self->tray_seek_scale), cpos); }
 			}
-			if (self->time_lbl) gtk_label_set_text(GTK_LABEL(self->time_lbl), (fmt_t(pos) + " / " + fmt_t(self->duration)).c_str());
+			std::string tstr = fmt_t(pos) + " / " + fmt_t(self->duration);
+			if (self->time_lbl && GTK_IS_LABEL(self->time_lbl)) gtk_label_set_text(GTK_LABEL(self->time_lbl), tstr.c_str());
+			if (self->tray_time_lbl && GTK_IS_LABEL(self->tray_time_lbl)) gtk_label_set_text(GTK_LABEL(self->tray_time_lbl), tstr.c_str());
 			if (!self->paused && self->duration > 0.5 && pos >= self->duration - 0.35 && self->playlist.size() > 1)
 				self->play_track(self->cur_idx + 1);
 			return G_SOURCE_CONTINUE;
@@ -288,9 +577,13 @@ struct MpvPreviewPlayer {
 				}, ew, [](gpointer d) { delete static_cast<ExtWatch*>(d); });
 			}
 		})), this);
+		GtkWidget* tray_b = gtk_button_new_from_icon_name("go-bottom-symbolic", GTK_ICON_SIZE_MENU);
+		gtk_widget_set_tooltip_text(tray_b, "Minimize Player to System Tray");
+		g_signal_connect_swapped(tray_b, "clicked", G_CALLBACK(+[](MpvPreviewPlayer* s){ s->transfer_to_tray_singleton(); }), this);
 		gtk_box_pack_start(GTK_BOX(ctrl), prev_b, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(ctrl), play_btn, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(ctrl), next_b, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(ctrl), tray_b, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(ctrl), ext_b, FALSE, FALSE, 0);
 
 		GtkWidget* ap_chk = gtk_check_button_new_with_label("Autoplay");
@@ -315,5 +608,87 @@ struct MpvPreviewPlayer {
 			self->container = self->video_box = self->video_area = self->seek_scale = self->time_lbl = self->play_btn = self->track_lbl = nullptr;
 		}), this);
 		return container;
+	}
+
+	GtkWidget* build_tray_popup_widget(const std::function<void()>& on_close_pop = nullptr) {
+		GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+		gtk_container_set_border_width(GTK_CONTAINER(box), 10);
+		gtk_widget_set_size_request(box, 280, -1);
+
+		GtkWidget* top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+		tray_art_img = gtk_image_new_from_icon_name("audio-x-generic", GTK_ICON_SIZE_DIALOG);
+		gtk_image_set_pixel_size(GTK_IMAGE(tray_art_img), 72);
+		g_object_add_weak_pointer(G_OBJECT(tray_art_img), reinterpret_cast<gpointer*>(&tray_art_img));
+
+		GtkWidget* info_vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+		tray_title_lbl = gtk_label_new("No Track Playing");
+		gtk_label_set_line_wrap(GTK_LABEL(tray_title_lbl), TRUE);
+		gtk_label_set_max_width_chars(GTK_LABEL(tray_title_lbl), 22);
+		gtk_widget_set_halign(tray_title_lbl, GTK_ALIGN_START);
+		g_object_add_weak_pointer(G_OBJECT(tray_title_lbl), reinterpret_cast<gpointer*>(&tray_title_lbl));
+
+		tray_time_lbl = gtk_label_new("00:00 / 00:00");
+		gtk_widget_set_halign(tray_time_lbl, GTK_ALIGN_START);
+		g_object_add_weak_pointer(G_OBJECT(tray_time_lbl), reinterpret_cast<gpointer*>(&tray_time_lbl));
+
+		gtk_box_pack_start(GTK_BOX(info_vb), tray_title_lbl, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(info_vb), tray_time_lbl, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(top), tray_art_img, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(top), info_vb, TRUE, TRUE, 0);
+
+		tray_seek_scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, std::max(1.0, duration), 1);
+		gtk_scale_set_draw_value(GTK_SCALE(tray_seek_scale), FALSE);
+		g_object_add_weak_pointer(G_OBJECT(tray_seek_scale), reinterpret_cast<gpointer*>(&tray_seek_scale));
+		g_signal_connect(tray_seek_scale, "button-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton*, gpointer d) -> gboolean {
+			static_cast<MpvPreviewPlayer*>(d)->seeking = true; return FALSE;
+		}), this);
+		g_signal_connect(tray_seek_scale, "button-release-event", G_CALLBACK(+[](GtkWidget* w, GdkEventButton*, gpointer d) -> gboolean {
+			auto* self = static_cast<MpvPreviewPlayer*>(d);
+			self->seeking = false;
+			double v = gtk_range_get_value(GTK_RANGE(w));
+			if (self->active_backend == "vlc") self->ipc_cmd("seek " + std::to_string(static_cast<int>(v)));
+			else self->ipc_cmd(R"({"command":["seek",)" + std::to_string(v) + R"(,"absolute"]})");
+			return FALSE;
+		}), this);
+
+		GtkWidget* ctrl = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+		gtk_widget_set_halign(ctrl, GTK_ALIGN_CENTER);
+		GtkWidget* prev_b = gtk_button_new_from_icon_name("media-skip-backward-symbolic", GTK_ICON_SIZE_BUTTON);
+		tray_play_btn = gtk_button_new_from_icon_name(paused ? "media-playback-start-symbolic" : "media-playback-pause-symbolic", GTK_ICON_SIZE_BUTTON);
+		g_object_add_weak_pointer(G_OBJECT(tray_play_btn), reinterpret_cast<gpointer*>(&tray_play_btn));
+		GtkWidget* next_b = gtk_button_new_from_icon_name("media-skip-forward-symbolic", GTK_ICON_SIZE_BUTTON);
+		GtkWidget* stop_b = gtk_button_new_from_icon_name("media-playback-stop-symbolic", GTK_ICON_SIZE_BUTTON);
+		GtkWidget* open_b = gtk_button_new_from_icon_name("folder-open-symbolic", GTK_ICON_SIZE_BUTTON);
+		gtk_widget_set_tooltip_text(open_b, "Show Track in File Manager");
+
+		g_signal_connect_swapped(prev_b, "clicked", G_CALLBACK(+[](MpvPreviewPlayer* s){ s->play_track(s->cur_idx - 1); }), this);
+		g_signal_connect_swapped(tray_play_btn, "clicked", G_CALLBACK(+[](MpvPreviewPlayer* s){ s->toggle_pause(); }), this);
+		g_signal_connect_swapped(next_b, "clicked", G_CALLBACK(+[](MpvPreviewPlayer* s){ s->play_track(s->cur_idx + 1); }), this);
+		auto* close_cb_ptr = new std::function<void()>(on_close_pop);
+		g_signal_connect_data(stop_b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+			auto* cb = static_cast<std::function<void()>*>(d);
+			if (*cb) (*cb)();
+			MpvPreviewPlayer::tray_singleton().stop();
+		})), close_cb_ptr, [](gpointer d, GClosure*){ delete static_cast<std::function<void()>*>(d); }, static_cast<GConnectFlags>(0));
+		auto* open_cb_ptr = new std::function<void()>(on_close_pop);
+		g_signal_connect_data(open_b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+			auto* cb = static_cast<std::function<void()>*>(d);
+			if (*cb) (*cb)();
+			auto& ts = MpvPreviewPlayer::tray_singleton();
+			if (!ts.playlist.empty() && media_preview_service::on_restore_request_ref())
+				media_preview_service::on_restore_request_ref()(ts.playlist[ts.cur_idx]);
+		})), open_cb_ptr, [](gpointer d, GClosure*){ delete static_cast<std::function<void()>*>(d); }, static_cast<GConnectFlags>(0));
+
+		gtk_box_pack_start(GTK_BOX(ctrl), prev_b, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(ctrl), tray_play_btn, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(ctrl), next_b, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(ctrl), stop_b, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(ctrl), open_b, FALSE, FALSE, 0);
+
+		gtk_box_pack_start(GTK_BOX(box), top, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(box), tray_seek_scale, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(box), ctrl, FALSE, FALSE, 2);
+		sync_tray_widgets();
+		return box;
 	}
 };

@@ -12,6 +12,7 @@
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
+#include <X11/XF86keysym.h>
 #include <cairo-xlib.h>
 #include <gtk/gtkx.h>
 #include <filesystem>
@@ -297,6 +298,11 @@ void DesktopPanelConfig::load() {
 			if (home_bn.empty()) home_bn = "Home";
 			if (qa.find("htop") != std::string::npos && (qa.find("terminal") != std::string::npos || qa.find("konsole") != std::string::npos || qa.find("kitty") != std::string::npos || qa.find("alacritty") != std::string::npos || qa.find("wezterm") != std::string::npos || qa.find("xterm") != std::string::npos)) {
 				qa = "Terminal;utilities-terminal;" + detect_default_terminal_cmd();
+			} else if (qa.rfind("Terminal;", 0) == 0) {
+				size_t c2 = qa.rfind(';');
+				std::string cur_tbin = (c2 != std::string::npos) ? qa.substr(c2 + 1) : "";
+				if (!cur_tbin.empty() && !has_program_in_path(cur_tbin.c_str()))
+					qa = "Terminal;utilities-terminal;" + detect_default_terminal_cmd();
 			}
 			if (qa.find("-driveview") != std::string::npos) qa = "Computer;computer;thunarcpp -driveview";
 			else if ((qa.find("thunarcpp") != std::string::npos || qa.find("thunar++") != std::string::npos || qa.find("thunar-cpp") != std::string::npos) && qa.find(' ') == std::string::npos) qa = home_bn + ";system-file-manager;thunarcpp";
@@ -2879,6 +2885,32 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 			g_idle_add(+[](gpointer) -> gboolean { show_desktop_lock_screen(); return G_SOURCE_REMOVE; }, nullptr);
 			return GDK_FILTER_REMOVE;
 		}
+		if (media_preview_service::keys_enabled_ref()) {
+			if (ks == XF86XK_AudioPlay || ks == XF86XK_AudioPause || ks == XF86XK_AudioStop || ks == XF86XK_AudioNext || ks == XF86XK_AudioPrev) {
+				g_idle_add(+[](gpointer d) -> gboolean {
+					KeySym k = static_cast<KeySym>(reinterpret_cast<uintptr_t>(d));
+					if (auto* ap = MpvPreviewPlayer::active_player()) {
+						std::string fn = ap->playlist.empty() ? "Media" : fs::path(ap->playlist[ap->cur_idx]).filename().string();
+						if (k == XF86XK_AudioStop) { ap->stop(); if (g_panel && g_panel->app) show_desktop_osd(g_panel->app, "⏹ Stopped"); }
+						else if (k == XF86XK_AudioNext) { ap->play_track(ap->cur_idx + 1); fn = fs::path(ap->playlist[ap->cur_idx]).filename().string(); if (g_panel && g_panel->app) show_desktop_osd(g_panel->app, "⏭ " + fn); }
+						else if (k == XF86XK_AudioPrev) { ap->play_track(ap->cur_idx - 1); fn = fs::path(ap->playlist[ap->cur_idx]).filename().string(); if (g_panel && g_panel->app) show_desktop_osd(g_panel->app, "⏮ " + fn); }
+						else { ap->toggle_pause(); if (g_panel && g_panel->app) show_desktop_osd(g_panel->app, (ap->paused ? "⏸ " : "▶ ") + fn); }
+					}
+					return G_SOURCE_REMOVE;
+				}, reinterpret_cast<gpointer>(static_cast<uintptr_t>(ks)));
+				return GDK_FILTER_REMOVE;
+			}
+			if (ks == XF86XK_AudioRaiseVolume || ks == XF86XK_AudioLowerVolume || ks == XF86XK_AudioMute) {
+				g_idle_add(+[](gpointer d) -> gboolean {
+					KeySym k = static_cast<KeySym>(reinterpret_cast<uintptr_t>(d));
+					if (k == XF86XK_AudioMute) toggle_volume_mute();
+					else set_volume_percent(query_volume_percent() + (k == XF86XK_AudioRaiseVolume ? 5 : -5));
+					if (g_panel && g_panel->vol_btn) update_volume_button(g_panel, true);
+					return G_SOURCE_REMOVE;
+				}, reinterpret_cast<gpointer>(static_cast<uintptr_t>(ks)));
+				return GDK_FILTER_REMOVE;
+			}
+		}
 		if ((ks == XK_e || ks == XK_E) && (st & Mod4Mask) && !(st & (ControlMask | Mod1Mask))) {
 			pr->super_armed = false;
 			g_idle_add(+[](gpointer) -> gboolean {
@@ -2991,6 +3023,11 @@ static void setup_super_keygrab(PanelRuntime* pr, bool enable) {
 	KeyCode kc_run = XKeysymToKeycode(dpy, XK_r);
 	KeyCode kc_d = XKeysymToKeycode(dpy, XK_d);
 	KeyCode kc_arr[4] = {XKeysymToKeycode(dpy, XK_Left), XKeysymToKeycode(dpy, XK_Right), XKeysymToKeycode(dpy, XK_Up), XKeysymToKeycode(dpy, XK_Down)};
+	KeyCode kc_aud[8] = {
+		XKeysymToKeycode(dpy, XF86XK_AudioPlay), XKeysymToKeycode(dpy, XF86XK_AudioPause), XKeysymToKeycode(dpy, XF86XK_AudioStop),
+		XKeysymToKeycode(dpy, XF86XK_AudioNext), XKeysymToKeycode(dpy, XF86XK_AudioPrev),
+		XKeysymToKeycode(dpy, XF86XK_AudioRaiseVolume), XKeysymToKeycode(dpy, XF86XK_AudioLowerVolume), XKeysymToKeycode(dpy, XF86XK_AudioMute)
+	};
 	unsigned int masks[8] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask, Mod1Mask, Mod1Mask | LockMask, Mod1Mask | Mod2Mask, Mod1Mask | LockMask | Mod2Mask};
 	unsigned int sup_masks[8] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask, Mod4Mask, Mod4Mask | LockMask, Mod4Mask | Mod2Mask, Mod4Mask | LockMask | Mod2Mask};
 	if (enable) {
@@ -3029,7 +3066,10 @@ static void setup_super_keygrab(PanelRuntime* pr, bool enable) {
 				XGrabKey(dpy, kc_d, m | Mod4Mask, root, False, GrabModeAsync, GrabModeAsync);
 				XGrabKey(dpy, kc_d, m | ControlMask | Mod1Mask, root, False, GrabModeAsync, GrabModeAsync);
 			}
-			if (!(m & Mod1Mask)) for (KeyCode ka : kc_arr) if (ka) XGrabKey(dpy, ka, m | Mod4Mask, root, False, GrabModeAsync, GrabModeAsync);
+			if (!(m & Mod1Mask)) {
+				for (KeyCode ka : kc_arr) if (ka) XGrabKey(dpy, ka, m | Mod4Mask, root, False, GrabModeAsync, GrabModeAsync);
+				for (KeyCode km : kc_aud) if (km) XGrabKey(dpy, km, m, root, False, GrabModeAsync, GrabModeAsync);
+			}
 		}
 		if (groot) gdk_window_add_filter(groot, x11_root_super_filter, pr);
 	} else {
@@ -3047,7 +3087,10 @@ static void setup_super_keygrab(PanelRuntime* pr, bool enable) {
 				XUngrabKey(dpy, kc_d, m | Mod4Mask, root);
 				XUngrabKey(dpy, kc_d, m | ControlMask | Mod1Mask, root);
 			}
-			if (!(m & Mod1Mask)) for (KeyCode ka : kc_arr) if (ka) XUngrabKey(dpy, ka, m | Mod4Mask, root);
+			if (!(m & Mod1Mask)) {
+				for (KeyCode ka : kc_arr) if (ka) XUngrabKey(dpy, ka, m | Mod4Mask, root);
+				for (KeyCode km : kc_aud) if (km) XUngrabKey(dpy, km, m, root);
+			}
 		}
 	}
 	XSync(dpy, False);
@@ -4301,6 +4344,25 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			})), pr);
 			update_volume_button(pr);
 			gtk_box_pack_start(GTK_BOX(pr->box), pr->vol_btn, FALSE, FALSE, 0);
+			GtkWidget* mtray_btn = gtk_button_new();
+			gtk_button_set_relief(GTK_BUTTON(mtray_btn), GTK_RELIEF_NONE);
+			GtkWidget* mtray_ico = gtk_image_new_from_icon_name("multimedia-player-symbolic", GTK_ICON_SIZE_MENU);
+			gtk_image_set_pixel_size(GTK_IMAGE(mtray_ico), std::clamp(pr->cfg.size - 14, 16, 40));
+			gtk_widget_show(mtray_ico);
+			gtk_container_add(GTK_CONTAINER(mtray_btn), mtray_ico);
+			gtk_widget_set_tooltip_text(mtray_btn, "Media Player (Minimized to Tray)");
+			gtk_widget_set_no_show_all(mtray_btn, TRUE);
+			gtk_widget_set_visible(mtray_btn, MpvPreviewPlayer::tray_singleton().minimized_to_tray);
+			GtkWidget* mpop = make_panel_popup_window(MpvPreviewPlayer::tray_singleton().build_tray_popup_widget([]() { close_active_panel_popup(); }));
+			g_object_set_data_full(G_OBJECT(mtray_btn), "mpop", mpop, reinterpret_cast<GDestroyNotify>(gtk_widget_destroy));
+			g_signal_connect(mtray_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) { toggle_panel_popup_window(GTK_WIDGET(b), GTK_WIDGET(d)); })), mpop);
+			auto mtray_weak = std::make_shared<GtkWidget*>(mtray_btn);
+			g_object_add_weak_pointer(G_OBJECT(mtray_btn), reinterpret_cast<gpointer*>(mtray_weak.get()));
+			media_preview_service::on_tray_state_ref() = [mtray_weak](bool act) {
+				if (*mtray_weak && GTK_IS_WIDGET(*mtray_weak)) gtk_widget_set_visible(*mtray_weak, act);
+				if (!act) close_active_panel_popup();
+			};
+			gtk_box_pack_start(GTK_BOX(pr->box), mtray_btn, FALSE, FALSE, 0);
 		} else if (item.id == "sysmon") {
 			GtkWidget* sb = gtk_button_new();
 			gtk_button_set_relief(GTK_BUTTON(sb), GTK_RELIEF_NONE);

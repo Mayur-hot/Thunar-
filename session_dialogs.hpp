@@ -317,32 +317,6 @@ inline std::string detect_other_logged_in_ttys() {
 inline void show_kde_session_dialog(GtkWindow* parent, int default_resp,
                                     const std::function<void()>& on_lock,
                                     const std::function<void(const std::string&)>& run_cmd) {
-	GdkDisplay* gd = gdk_display_get_default();
-	GdkRectangle mg{0, 0, 1024, 768};
-	if (gd) {
-		GdkMonitor* mn = gdk_display_get_primary_monitor(gd);
-		if (!mn && gdk_display_get_n_monitors(gd) > 0) mn = gdk_display_get_monitor(gd, 0);
-		if (mn) gdk_monitor_get_geometry(mn, &mg);
-	}
-	GtkWidget* dim = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_decorated(GTK_WINDOW(dim), FALSE);
-	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(dim), TRUE);
-	gtk_window_set_skip_pager_hint(GTK_WINDOW(dim), TRUE);
-	gtk_window_set_accept_focus(GTK_WINDOW(dim), FALSE);
-	gtk_window_set_keep_above(GTK_WINDOW(dim), TRUE);
-	gtk_window_stick(GTK_WINDOW(dim));
-	gtk_widget_set_app_paintable(dim, TRUE);
-	if (GdkScreen* scr = gtk_widget_get_screen(dim))
-		if (GdkVisual* rgba = gdk_screen_get_rgba_visual(scr)) gtk_widget_set_visual(dim, rgba);
-	g_signal_connect(dim, "draw", G_CALLBACK(+[](GtkWidget*, cairo_t* cr, gpointer) -> gboolean {
-		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-		cairo_set_source_rgba(cr, 0.04, 0.06, 0.10, 0.58);
-		cairo_paint(cr);
-		return FALSE;
-	}), nullptr);
-	gtk_window_set_default_size(GTK_WINDOW(dim), mg.width, mg.height);
-	gtk_window_move(GTK_WINDOW(dim), mg.x, mg.y);
-	gtk_widget_show_all(dim);
 	GtkWidget* dlg = gtk_dialog_new_with_buttons("Leave Session", parent, GTK_DIALOG_MODAL,
 		"_Cancel", GTK_RESPONSE_CANCEL, "Loc_k Screen", 5, "_Log Out", 1,
 		"_Suspend", 2, "_Restart", 3, "_Shut Down", 4, nullptr);
@@ -395,7 +369,6 @@ inline void show_kde_session_dialog(GtkWindow* parent, int default_resp,
 	gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
 	if (cd_tid) g_source_remove(cd_tid);
 	gtk_widget_destroy(dlg);
-	if (GTK_IS_WIDGET(dim)) gtk_widget_destroy(dim);
 	if (resp == 5 && on_lock) on_lock();
 	else if (resp == 1 && run_cmd) run_cmd(detect_session_logout_cmd());
 	else if (resp == 2) {

@@ -313,7 +313,23 @@ struct Win7DesktopGrid {
 
 	void show_osd(const std::string& msg) {
 		if (osd_timer_id != 0) { g_source_remove(osd_timer_id); osd_timer_id = 0; }
-		if (osd_win && GTK_IS_WIDGET(osd_win)) { gtk_widget_destroy(osd_win); osd_win = nullptr; }
+		if (osd_win && GTK_IS_WIDGET(osd_win)) {
+			if (GtkWidget* lbl = gtk_bin_get_child(GTK_BIN(osd_win)); GTK_IS_LABEL(lbl)) {
+				gchar* esc = g_markup_escape_text(msg.c_str(), -1);
+				gchar* mk = g_strdup_printf("<span foreground='#ffffff' weight='bold'>%s</span>", esc);
+				gtk_label_set_markup(GTK_LABEL(lbl), mk);
+				g_free(esc); g_free(mk);
+				gtk_widget_queue_draw(osd_win);
+				osd_timer_id = g_timeout_add(1800, +[](gpointer ptr) -> gboolean {
+					auto* g = static_cast<Win7DesktopGrid*>(ptr);
+					g->osd_timer_id = 0;
+					if (g->osd_win && GTK_IS_WIDGET(g->osd_win)) { gtk_widget_destroy(g->osd_win); g->osd_win = nullptr; }
+					return G_SOURCE_REMOVE;
+				}, this);
+				return;
+			}
+			gtk_widget_destroy(osd_win); osd_win = nullptr;
+		}
 		osd_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 		gtk_window_set_decorated(GTK_WINDOW(osd_win), FALSE);
 		gtk_window_set_skip_taskbar_hint(GTK_WINDOW(osd_win), TRUE);
