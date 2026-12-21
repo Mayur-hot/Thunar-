@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(thunarcpp VERSION 1.0.34 LANGUAGES C CXX)
+project(thunarcpp VERSION 1.0.35 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

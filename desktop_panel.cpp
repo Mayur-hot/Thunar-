@@ -2,6 +2,7 @@
 #include "x11_utils.hpp"
 #include "session_dialogs.hpp"
 #include "desktop_panel.hpp"
+#include "i18n.hpp"
 #include "unity_service.hpp"
 #include "window_snap_service.hpp"
 #include "clipboard_service.hpp"
@@ -1161,7 +1162,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 						})), ctx, [](gpointer p, GClosure*) { delete static_cast<std::pair<Window, int>*>(p); }, static_cast<GConnectFlags>(0));
 						gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
 					};
-					add_w("Minimize", 1); add_w("Maximize / Restore", 2); add_w("Always on Top", 3);
+					add_w(tr("Minimize"), 1); add_w("Maximize / Restore", 2); add_w(tr("Always on Top"), 3);
 					if (GdkDisplay* gd = gdk_display_get_default(); gd && GDK_IS_X11_DISPLAY(gd)) {
 						Display* dp = gdk_x11_display_get_xdisplay(gd);
 						Window rt = DefaultRootWindow(dp);
@@ -1819,7 +1820,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 		gtk_box_pack_start(GTK_BOX(h), l, TRUE, TRUE, 0); gtk_container_add(GTK_CONTAINER(b), h);
 		return b;
 	};
-	GtkWidget* run_btn = make_place_btn("Run...", "system-run-symbolic");
+	GtkWidget* run_btn = make_place_btn(tr("Run..."), "system-run-symbolic");
 	g_signal_connect(run_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
 		close_active_panel_popup();
 		g_idle_add(+[](gpointer) -> gboolean { show_run_command_dialog(); return G_SOURCE_REMOVE; }, nullptr);
@@ -1830,11 +1831,11 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 		auto* x = static_cast<std::pair<GtkWidget*, AppState*>*>(d);
 		close_active_panel_popup(); show_panel_preferences_dialog(x->second);
 	})), p_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<GtkWidget*, AppState*>*>(d); }, static_cast<GConnectFlags>(0));
-	GtkWidget* sm_lk = make_place_btn("Lock Screen", "system-lock-screen-symbolic");
+	GtkWidget* sm_lk = make_place_btn(tr("Lock Screen"), "system-lock-screen-symbolic");
 	g_signal_connect(sm_lk, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		gtk_widget_hide(GTK_WIDGET(d)); g_active_panel_popup = nullptr; show_desktop_lock_screen();
 	})), pop);
-	GtkWidget* lo_btn = make_place_btn("Log Out...", "system-log-out-symbolic");
+	GtkWidget* lo_btn = make_place_btn(tr("Log Out..."), "system-log-out-symbolic");
 	g_signal_connect(lo_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		gtk_widget_hide(GTK_WIDGET(d)); g_active_panel_popup = nullptr;
 		show_kde_session_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr, 1);
@@ -3673,7 +3674,7 @@ static void show_edit_quick_app_dialog(const std::string& old_spec, const std::s
 	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Command:"), 0, 2, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), e_cmd, 1, 2, 1, 1);
 	GtkWidget* cat_cb = gtk_combo_box_text_new();
-	for (const char* cn : {"Accessories", "Development", "Graphics", "Internet", "Multimedia", "Office", "Settings", "System"})
+	for (const char* cn : {"Accessories", "Development", "Graphics", "Internet", "Multimedia", "Office", tr("Settings"), "System"})
 		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(cat_cb), cn);
 	gtk_combo_box_set_active(GTK_COMBO_BOX(cat_cb), 0);
 	GtkWidget* term_chk = gtk_check_button_new_with_label("Run in Terminal");
@@ -3830,7 +3831,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			GtkWidget* pico = gtk_image_new_from_icon_name("folder-symbolic", GTK_ICON_SIZE_MENU);
 			gtk_image_set_pixel_size(GTK_IMAGE(pico), std::clamp(pr->cfg.size - 14, 16, 40));
 			gtk_box_pack_start(GTK_BOX(ph), pico, FALSE, FALSE, 0);
-			if (!vert) gtk_box_pack_start(GTK_BOX(ph), gtk_label_new("Places"), FALSE, FALSE, 0);
+			if (!vert) gtk_box_pack_start(GTK_BOX(ph), gtk_label_new(tr("Places")), FALSE, FALSE, 0);
 			gtk_container_add(GTK_CONTAINER(pb), ph);
 			GtkWidget* pvb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2); gtk_container_set_border_width(GTK_CONTAINER(pvb), 6);
 			GtkWidget* ppop = make_panel_popup_window(pvb);
@@ -4009,7 +4010,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			GtkWidget* b = gtk_button_new();
 			gtk_widget_set_size_request(b, vert ? -1 : 4, vert ? 4 : -1);
 			gtk_style_context_add_class(gtk_widget_get_style_context(b), "tpp-show-desk");
-			gtk_widget_set_tooltip_text(b, "Show Desktop");
+			gtk_widget_set_tooltip_text(b, tr("Show Desktop"));
 			g_signal_connect(b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) { x11_toggle_show_desktop(); })), nullptr);
 			gtk_box_pack_end(GTK_BOX(pr->box), b, FALSE, FALSE, 0);
 		} else if (item.id == "window_buttons") {
@@ -4479,7 +4480,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			})), nl_lbl);
 			gtk_box_pack_start(GTK_BOX(pvb), nl_hdr, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(pvb), nl_sc, FALSE, FALSE, 2);
-			GtkWidget* bp_chk = gtk_check_button_new_with_label("Show Battery Percentage");
+			GtkWidget* bp_chk = gtk_check_button_new_with_label(tr("Show Battery Percentage"));
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bp_chk), pr->cfg.show_battery_pct);
 			g_signal_connect(bp_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer) {
 				if (!g_panel) return;
@@ -4502,9 +4503,9 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_box_pack_start(GTK_BOX(pvb), tp_chk, FALSE, FALSE, 0);
 			GtkWidget* pm_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 			GtkWidget* pm_cb = gtk_combo_box_text_new();
-			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(pm_cb), "Power Saver");
-			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(pm_cb), "Balanced (Normal)");
-			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(pm_cb), "Game Mode (Performance)");
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(pm_cb), tr("Power Saver"));
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(pm_cb), tr("Balanced (Normal)"));
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(pm_cb), tr("Game Mode (Performance)"));
 			int pm_idx = (pr->cfg.power_mode == "power-saver") ? 0 : (pr->cfg.power_mode == "performance" ? 2 : 1);
 			gtk_combo_box_set_active(GTK_COMBO_BOX(pm_cb), pm_idx);
 			gtk_box_pack_start(GTK_BOX(pm_row), gtk_label_new("Power Mode:"), FALSE, FALSE, 0);
@@ -4621,13 +4622,13 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			};
 			GtkWidget* pwr_row1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
 			gtk_box_set_homogeneous(GTK_BOX(pwr_row1), TRUE);
-			gtk_box_pack_start(GTK_BOX(pwr_row1), make_pwr_btn("Lock", "Lock Screen", "system-lock-screen-symbolic", 0), TRUE, TRUE, 0);
-			gtk_box_pack_start(GTK_BOX(pwr_row1), make_pwr_btn("Sleep", "Suspend / Sleep", "weather-clear-night-symbolic", 2), TRUE, TRUE, 0);
-			gtk_box_pack_start(GTK_BOX(pwr_row1), make_pwr_btn("Log Out", "Log Out of Session", "system-log-out-symbolic", 1), TRUE, TRUE, 0);
+			gtk_box_pack_start(GTK_BOX(pwr_row1), make_pwr_btn("Lock", tr("Lock Screen"), "system-lock-screen-symbolic", 0), TRUE, TRUE, 0);
+			gtk_box_pack_start(GTK_BOX(pwr_row1), make_pwr_btn(tr("Sleep"), "Suspend / Sleep", "weather-clear-night-symbolic", 2), TRUE, TRUE, 0);
+			gtk_box_pack_start(GTK_BOX(pwr_row1), make_pwr_btn(tr("Log Out"), "Log Out of Session", "system-log-out-symbolic", 1), TRUE, TRUE, 0);
 			GtkWidget* pwr_row2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
 			gtk_box_set_homogeneous(GTK_BOX(pwr_row2), TRUE);
-			gtk_box_pack_start(GTK_BOX(pwr_row2), make_pwr_btn("Restart", "Restart System", "system-reboot-symbolic", 3), TRUE, TRUE, 0);
-			gtk_box_pack_start(GTK_BOX(pwr_row2), make_pwr_btn("Shut Down", "Shut Down System", "system-shutdown-symbolic", 4), TRUE, TRUE, 0);
+			gtk_box_pack_start(GTK_BOX(pwr_row2), make_pwr_btn(tr("Restart"), "Restart System", "system-reboot-symbolic", 3), TRUE, TRUE, 0);
+			gtk_box_pack_start(GTK_BOX(pwr_row2), make_pwr_btn(tr("Shut Down"), "Shut Down System", "system-shutdown-symbolic", 4), TRUE, TRUE, 0);
 			gtk_box_pack_start(GTK_BOX(pvb), pwr_row1, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(pvb), pwr_row2, FALSE, FALSE, 0);
 			GtkWidget* bpop = make_panel_popup_window(pvb);
@@ -4936,13 +4937,13 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode) {
 				if (auto* a = static_cast<PanelRuntime*>(p)->app) show_desktop_properties_dialog(a);
 			})), rt);
 			gtk_menu_shell_append(GTK_MENU_SHELL(m), dp_it);
-			GtkWidget* pp_it = gtk_menu_item_new_with_label("Panel Preferences...");
+			GtkWidget* pp_it = gtk_menu_item_new_with_label(tr("Panel Preferences..."));
 			g_signal_connect(pp_it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
 				show_panel_preferences_dialog(static_cast<PanelRuntime*>(p)->app);
 			})), rt);
 			gtk_menu_shell_append(GTK_MENU_SHELL(m), pp_it);
 			gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-			GtkWidget* sd_it = gtk_menu_item_new_with_label("Show Desktop");
+			GtkWidget* sd_it = gtk_menu_item_new_with_label(tr("Show Desktop"));
 			g_signal_connect(sd_it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
 				x11_toggle_show_desktop();
 			})), nullptr);

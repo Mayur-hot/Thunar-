@@ -21,7 +21,11 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
 
 ---
 
-## Recent Features & Hardening (`v1.0.34`)
+## Recent Features & Hardening (`v1.0.35`)
+
+* **Zero-Dependency `lang.ini` Multi-Language Support (`i18n.hpp`, `main.cpp`, `context_menu.cpp`, `desktop_panel.cpp`, `desktop_props.hpp`, `properties.cpp`):** Auto-generates `~/.config/thunar-cpp/lang.ini` on first startup with a `# version=1.0.35 keys=N` header; on subsequent updates, automatically backs up `lang.ini` (`lang.ini.bak.<old_ver>`), preserves user translations, appends any newly added keys, and displays a Desktop OSD upgrade notice.
+
+### Previously in `v1.0.34`
 
 * **Media Preview Tray Mini-Player, Video PiP, Embedded Cover Art & Multimedia Keys (`media_preview_service.hpp`, `desktop_panel.cpp`, `desktop_props.hpp`, `main.cpp`, `desktop_grid.hpp`):** Added **Minimize to System Tray** on the inline preview player (with a panel Media Player popup showing embedded MP3/FLAC cover art, seekbar, and transport controls that stays active while browsing folders), a draggable/resizable/fullscreen-capable floating **Picture-in-Picture (PiP)** window for videos, opt-in **Enable Multimedia Keyboard Support** (`XF86AudioPlay/Pause/Stop/Next/Prev/Volume/Mute`) in **Desktop Properties -> Services**, flicker-free in-place Desktop OSD updates, and `GtkTreeView`/`GtkRevealer` null-safety guards.
 * **Cross-Distro Multi-WM Watchdog & Terminal Hardening (`CMakeLists.txt`, `wm_switcher_service.hpp`, `desktop_panel.cpp`, `main.cpp`, `uca_and_plugins_ui.hpp`, `xfce_integration.hpp`):** Persisted active WM state (`thunarcpp-active-wm-$UID`) with `.switching` lock coordination so `thunarcpp-xsession` honors `service_window_manager` on login and never races live Openbox/IceWM/Fluxbox switches; replaced hardcoded `xfce4-terminal` placeholders/fallbacks with cross-distro `detect_default_terminal_cmd()` and `exo-open` resolution.

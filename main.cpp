@@ -1,3 +1,4 @@
+#include "i18n.hpp"
 #include <cstdio>
 #include <atomic>
 #include <thread>
@@ -1450,9 +1451,9 @@ static void update_empty_folder_overlay(AppState* app, TabContext* tab) {
 		gtk_widget_hide(tab->empty_box);
 		return;
 	}
-	const char* msg = (tab->current_path == "trash:///") ? "Trash is Empty"
+	const char* msg = (tab->current_path == "trash:///") ? tr("Trash is Empty")
 		: ((!app->search_query.empty() || !app->pattern_filter.empty() || app->search_date_mode != 0)
-			? "No Matching Items" : "This Folder is Empty");
+			? tr("No Matching Items") : tr("This Folder is Empty"));
 	gtk_label_set_text(GTK_LABEL(tab->empty_lbl), msg);
 	gtk_widget_show(tab->empty_box);
 }
@@ -3273,7 +3274,7 @@ static void update_preview_pane(AppState* app, const std::string& filepath) {
 			return;
 		}
 		set_preview_icon(app, "folder");
-		gtk_label_set_text(GTK_LABEL(app->preview_title), "No file selected");
+		gtk_label_set_text(GTK_LABEL(app->preview_title), tr("No file selected"));
 		gtk_label_set_text(GTK_LABEL(app->preview_meta), "Select a single file or folder to preview.");
 		return;
 	}
@@ -4227,7 +4228,7 @@ static gboolean on_tab_header_button_press(GtkWidget*, GdkEventButton* event, gp
 		})), nullptr);
 		auto* tctx = static_cast<TabContext*>(g_object_get_data(G_OBJECT(td->page_widget), "tab_ctx"));
 		bool is_pinned = (tctx && tctx->pinned);
-		add_menu_item(menu, is_pinned ? "Unpin Tab" : "Pin Tab", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+		add_menu_item(menu, is_pinned ? tr("Unpin Tab") : tr("Pin Tab"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* data = static_cast<TabHeaderData*>(d);
 			auto* tc = static_cast<TabContext*>(g_object_get_data(G_OBJECT(data->page_widget), "tab_ctx"));
 			set_tab_pinned(data->app, data->page_widget, !(tc && tc->pinned));
@@ -4247,8 +4248,8 @@ static gboolean on_tab_header_button_press(GtkWidget*, GdkEventButton* event, gp
 		}
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 		add_menu_item(menu, "Close", G_CALLBACK(on_tab_close_this), td, "window-close-symbolic");
-		add_menu_item(menu, "Close All", G_CALLBACK(on_tab_close_all), td, "window-close-symbolic");
-		add_menu_item(menu, "Close All Except This", G_CALLBACK(on_tab_close_others), td, "window-close-symbolic");
+		add_menu_item(menu, tr("Close All"), G_CALLBACK(on_tab_close_all), td, "window-close-symbolic");
+		add_menu_item(menu, tr("Close All Except This"), G_CALLBACK(on_tab_close_others), td, "window-close-symbolic");
 		gtk_widget_show_all(menu);
 		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
 		return TRUE;
@@ -4320,7 +4321,7 @@ static void rebuild_titlebar_tabs(AppState* app, TabContext* explicit_active) {
 					gtk_label_set_text(GTK_LABEL(lbl), title.c_str());
 			}
 			if (pc && pc->next && GTK_IS_BUTTON(pc->next->data)) {
-				gtk_widget_set_tooltip_text(GTK_WIDGET(pc->next->data), (tc && tc->pinned) ? "Unpin Tab" : "Close Tab");
+				gtk_widget_set_tooltip_text(GTK_WIDGET(pc->next->data), (tc && tc->pinned) ? tr("Unpin Tab") : "Close Tab");
 				if (GtkWidget* img = gtk_bin_get_child(GTK_BIN(pc->next->data)); img && GTK_IS_IMAGE(img))
 					gtk_image_set_from_icon_name(GTK_IMAGE(img), (tc && tc->pinned) ? "view-pin-symbolic" : "window-close-symbolic", GTK_ICON_SIZE_MENU);
 			}
@@ -4997,7 +4998,7 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 	gtk_widget_set_opacity(tab->empty_box, 0.55);
 	GtkWidget* eico = gtk_image_new_from_icon_name("folder-open-symbolic", GTK_ICON_SIZE_DIALOG);
 	gtk_image_set_pixel_size(GTK_IMAGE(eico), 48);
-	tab->empty_lbl = gtk_label_new("This Folder is Empty");
+	tab->empty_lbl = gtk_label_new(tr("This Folder is Empty"));
 	gtk_widget_show(eico);
 	gtk_widget_show(tab->empty_lbl);
 	gtk_box_pack_start(GTK_BOX(tab->empty_box), eico, FALSE, FALSE, 0);
@@ -5219,7 +5220,7 @@ static gboolean on_sidebar_list_button_press(GtkWidget* list_box, GdkEventButton
 
 		if (p_str == "trash:///") {
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-			GtkWidget* empty_item = add_menu_item(menu, "Empty Trash", G_CALLBACK((+[](GtkMenuItem*, gpointer mdata) {
+			GtkWidget* empty_item = add_menu_item(menu, tr("Empty Trash"), G_CALLBACK((+[](GtkMenuItem*, gpointer mdata) {
 				auto* m = static_cast<MenuActionData*>(mdata);
 				empty_trash_bin(m->app);
 			})), act, "user-trash-symbolic");
@@ -7003,8 +7004,8 @@ struct TbDlgCtx {
 
 static void tb_fill(GtkListStore* st, const std::string& layout) {
 	static const std::unordered_map<std::string, const char*> L = {
-		{"back", "Back"}, {"fwd", "Forward"}, {"up", "Up"},
-		{"new_win", "New Window"}, {"split", "Split View"},
+		{"back", tr("Back")}, {"fwd", tr("Forward")}, {"up", tr("Up")},
+		{"new_win", tr("New Window")}, {"split", "Split View"},
 		{"path", "Location Bar"}, {"search", "Search"}, {"arrange", "Arrange"},
 		{"sel_span", "Select Between (⇄)"},
 		{"view", "View"}, {"preview", "Panes"}, {"settings", "Settings"}, {"hidden", "Hidden Files"},
@@ -7307,7 +7308,7 @@ static void build_fm_window_ui(AppState& app) {
 	gtk_widget_set_tooltip_text(new_win_btn, "New Window (Ctrl+N)");
 	app.split_btn = gtk_toggle_button_new();
 	gtk_button_set_image(GTK_BUTTON(app.split_btn), gtk_image_new_from_icon_name("view-dual-symbolic", GTK_ICON_SIZE_BUTTON));
-	gtk_widget_set_tooltip_text(app.split_btn, "Toggle Split View (F4)");
+	gtk_widget_set_tooltip_text(app.split_btn, tr("Toggle Split View (F4)"));
 	g_signal_connect(app.split_btn, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		bool act = gtk_toggle_button_get_active(b);
@@ -7319,12 +7320,12 @@ static void build_fm_window_ui(AppState& app) {
 	const char* init_vico = (app.config.view_mode == "details") ? "view-list-symbolic"
 		: ((app.config.view_mode == "compact") ? "view-column-symbolic" : "view-grid-symbolic");
 	gtk_button_set_image(GTK_BUTTON(app.view_menu_btn), gtk_image_new_from_icon_name(init_vico, GTK_ICON_SIZE_BUTTON));
-	gtk_widget_set_tooltip_text(app.view_menu_btn, "View Options");
+	gtk_widget_set_tooltip_text(app.view_menu_btn, tr("View Options"));
 	gtk_menu_button_set_popup(GTK_MENU_BUTTON(app.view_menu_btn), create_view_dropdown_menu(&app));
 
 	GtkWidget* arrange_menu_btn = gtk_menu_button_new();
 	gtk_button_set_image(GTK_BUTTON(arrange_menu_btn), gtk_image_new_from_icon_name("view-sort-ascending-symbolic", GTK_ICON_SIZE_BUTTON));
-	gtk_widget_set_tooltip_text(arrange_menu_btn, "Arrange Items");
+	gtk_widget_set_tooltip_text(arrange_menu_btn, tr("Arrange Items"));
 	gtk_menu_button_set_popup(GTK_MENU_BUTTON(arrange_menu_btn), create_arrange_dropdown_menu(&app));
 
 	app.path_stack = gtk_stack_new();
@@ -7438,7 +7439,7 @@ static void build_fm_window_ui(AppState& app) {
 
 	app.hidden_btn = gtk_toggle_button_new();
 	gtk_button_set_image(GTK_BUTTON(app.hidden_btn), gtk_image_new_from_icon_name("view-reveal-symbolic", GTK_ICON_SIZE_BUTTON));
-	gtk_widget_set_tooltip_text(app.hidden_btn, "Show Hidden Files (Ctrl+H)");
+	gtk_widget_set_tooltip_text(app.hidden_btn, tr("Show Hidden Files (Ctrl+H)"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.hidden_btn), app.config.show_hidden);
 
 	app.sel_span_btn = gtk_button_new_from_icon_name("object-flip-horizontal-symbolic", GTK_ICON_SIZE_BUTTON);
@@ -7451,7 +7452,7 @@ static void build_fm_window_ui(AppState& app) {
 
 	app.search_btn = gtk_toggle_button_new();
 	gtk_button_set_image(GTK_BUTTON(app.search_btn), gtk_image_new_from_icon_name("system-search-symbolic", GTK_ICON_SIZE_BUTTON));
-	gtk_widget_set_tooltip_text(app.search_btn, "Search Files (Ctrl+F)");
+	gtk_widget_set_tooltip_text(app.search_btn, tr("Search Files (Ctrl+F)"));
 
 	GtkWidget* settings_btn = gtk_button_new_from_icon_name("emblem-system-symbolic", GTK_ICON_SIZE_BUTTON);
 	gtk_widget_set_tooltip_text(settings_btn, "Settings (Right-click: Toolbar Order)");
@@ -7912,7 +7913,7 @@ static void build_fm_window_ui(AppState& app) {
 		}
 		return FALSE;
 	})), &app);
-	app.preview_title = gtk_label_new("No file selected");
+	app.preview_title = gtk_label_new(tr("No file selected"));
 	gtk_label_set_line_wrap(GTK_LABEL(app.preview_title), TRUE);
 	gtk_label_set_line_wrap_mode(GTK_LABEL(app.preview_title), PANGO_WRAP_WORD_CHAR);
 	gtk_label_set_width_chars(GTK_LABEL(app.preview_title), 1);
@@ -8181,6 +8182,7 @@ static void build_fm_window_ui(AppState& app) {
 }
 
 int main(int argc, char* argv[]) {
+	i18n::init();
 	std::vector<std::string> cli_paths;
 	bool new_window = false;
 	bool desktop_mode = false;
@@ -8641,6 +8643,16 @@ int main(int argc, char* argv[]) {
 
 		set_desktop_wallpaper_live(&app, app.desktop_wallpaper);
 		init_desktop_panel(&app, cli_panel_mode);
+	if (!i18n::pending_osd_ref().empty()) {
+		std::string msg = i18n::pending_osd_ref();
+		i18n::pending_osd_ref().clear();
+		auto* mptr = new std::string(std::move(msg));
+		g_timeout_add_full(G_PRIORITY_DEFAULT, 800, +[](gpointer d) -> gboolean {
+			auto* m = static_cast<std::string*>(d);
+			if (g_primary_app) show_desktop_osd(g_primary_app, *m);
+			return G_SOURCE_REMOVE;
+		}, mptr, [](gpointer d){ delete static_cast<std::string*>(d); });
+	}
 		if (g_win7_desk) g_win7_desk->reload();
 
 		GFile* dgf = g_file_new_for_path(app.desktop_dir.c_str());

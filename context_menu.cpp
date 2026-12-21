@@ -9,6 +9,7 @@
 #include <vector>
 #include <gtk/gtk.h>
 #include "app_state.hpp"
+#include "i18n.hpp"
 #include "desktop_props.hpp"
 #include "desktop_panel.hpp"
 #include "archive_vfs.hpp"
@@ -298,7 +299,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		add_menu_item(menu, "Open Trash", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
 			open_new_window_for_path("trash:///");
 		})), nullptr, "document-open-symbolic");
-		add_menu_item(menu, "Empty Trash", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+		add_menu_item(menu, tr("Empty Trash"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			auto* wp = new std::pair<AppState*, GtkWidget*>(m->app, m->app ? m->app->window : nullptr);
 			if (wp->second) g_object_add_weak_pointer(G_OBJECT(wp->second), reinterpret_cast<gpointer*>(&wp->second));
@@ -347,7 +348,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		return;
 	}
 	if (!is_background && !multi && app->desktop_mode && filepaths[0].rfind("unmounted://", 0) == 0) {
-		add_menu_item(menu, "Mount Volume", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+		add_menu_item(menu, tr("Mount Volume"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			mount_unmounted_desktop_uri(m->app, m->paths[0], false);
 		})), act, "media-mount-symbolic");
@@ -361,17 +362,17 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 	}
 	bool can_eject_vol = false;
 	if (!is_background && !multi && app->desktop_mode && is_mounted_volume_root(filepaths[0], &can_eject_vol)) {
-		add_menu_item(menu, "Open", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+		add_menu_item(menu, tr("Open"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			open_new_window_for_path(m->paths[0]);
 		})), act, "document-open-symbolic");
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-		add_menu_item(menu, "Unmount Volume", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+		add_menu_item(menu, tr("Unmount Volume"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			eject_or_unmount_path_volume(m->app, m->paths[0], false);
 		})), act, "media-eject-symbolic");
 		if (can_eject_vol) {
-			add_menu_item(menu, "Eject Volume", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			add_menu_item(menu, tr("Eject Volume"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
 				eject_or_unmount_path_volume(m->app, m->paths[0], true);
 			})), act, "media-eject-symbolic");
@@ -389,7 +390,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 	if (cur_tab && cur_tab->current_path.rfind("archive://", 0) == 0) {
 		if (!is_background) {
 			if (!multi) {
-				add_menu_item(menu, "Open", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
+				add_menu_item(menu, tr("Open"), G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 					auto* m = static_cast<MenuActionData*>(d);
 					TabContext* t = get_active_tab(m->app);
 					if (!t) return;
@@ -440,7 +441,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 					delete_archive_uris_async(m->app, m->paths);
 				}), act, "edit-delete-symbolic");
 			} else {
-				add_menu_item(menu, "Create Folder...", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
+				add_menu_item(menu, tr("Create Folder..."), G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 					auto* m = static_cast<MenuActionData*>(d);
 					if (TabContext* t = get_active_tab(m->app)) create_folder_in_archive_prompt(m->app, t->current_path);
 				}), act, "folder-new-symbolic");
@@ -476,7 +477,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 				}, req);
 			})), act, "edit-undo-symbolic");
 		}
-		add_menu_item(menu, "Empty Trash", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+		add_menu_item(menu, tr("Empty Trash"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			auto* wp = new std::pair<AppState*, GtkWidget*>(m->app, m->app ? m->app->window : nullptr);
 			if (wp->second) g_object_add_weak_pointer(G_OBJECT(wp->second), reinterpret_cast<gpointer*>(&wp->second));
@@ -500,7 +501,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		} else {
 			std::string open_lbl = multi
 				? ("Open " + std::to_string(filepaths.size()) + " Items")
-				: (is_single_dir ? "Open" : get_default_app_label_for_file(filepaths[0]));
+				: (is_single_dir ? tr("Open") : get_default_app_label_for_file(filepaths[0]));
 			add_menu_item(menu, open_lbl.c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
 				TabContext* tab = get_active_tab(m->app);
@@ -529,11 +530,11 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 				})), act, "folder-open-symbolic");
 			}
 			if (is_single_dir && !app->desktop_mode) {
-				add_menu_item(menu, "Open in New Tab", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				add_menu_item(menu, tr("Open in New Tab"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 					auto* m = static_cast<MenuActionData*>(d);
 					create_new_tab(m->app, m->paths[0]);
 				})), act, "tab-new-symbolic");
-				add_menu_item(menu, "Open in New Window", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				add_menu_item(menu, tr("Open in New Window"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 					auto* m = static_cast<MenuActionData*>(d);
 					open_new_window_for_path(m->paths[0]);
 				})), act, "window-new-symbolic");
@@ -564,12 +565,12 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
-		add_menu_item(menu, "Cut", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+		add_menu_item(menu, tr("Cut"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			set_system_file_clipboard(m->app, m->paths, true);
 		})), act, "edit-cut-symbolic");
 
-		add_menu_item(menu, "Copy", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+		add_menu_item(menu, tr("Copy"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			set_system_file_clipboard(m->app, m->paths, false);
 		})), act, "edit-copy-symbolic");
@@ -606,7 +607,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			for (const auto& fp : filepaths) if (fp.empty() || fp[0] != '/' || !fs::is_directory(fp, fc_ec)) { all_dirs = false; break; }
 			if (all_dirs) {
 				GtkWidget* fc_sub = gtk_menu_new();
-				GtkWidget* fc_root = add_menu_item(menu, "Folder Color", nullptr, nullptr, "preferences-color-symbolic");
+				GtkWidget* fc_root = add_menu_item(menu, tr("Folder Color"), nullptr, nullptr, "preferences-color-symbolic");
 				gtk_menu_item_set_submenu(GTK_MENU_ITEM(fc_root), fc_sub);
 				struct FColCtx { AppState* app; std::vector<std::string> paths; std::string col; };
 				for (const auto& opt : std::vector<std::pair<const char*, const char*>>{{"Blue","blue"},{"Green","green"},{"Orange","orange"},{"Purple","purple"},{"Red","red"},{"Default",""}}) {
@@ -623,7 +624,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 
 		if (!app->sendto_mgr.items.empty()) {
 			GtkWidget* sendto_sub = gtk_menu_new();
-			GtkWidget* sendto_root = add_menu_item(menu, "Send To", nullptr, nullptr, "document-send-symbolic");
+			GtkWidget* sendto_root = add_menu_item(menu, tr("Send To"), nullptr, nullptr, "document-send-symbolic");
 			gtk_menu_item_set_submenu(GTK_MENU_ITEM(sendto_root), sendto_sub);
 
 			bool has_any_dir = false;
@@ -670,11 +671,11 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 
 		if (!app->thunarx_host.has_archive_plugin()) {
 			if (!multi && is_archive_file(filepaths[0]) && can_extract_archive(filepaths[0])) {
-				add_menu_item(menu, "Extract Here", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				add_menu_item(menu, tr("Extract Here"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 					auto* m = static_cast<MenuActionData*>(d);
 					extract_archive_win(m->app, GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx, m->paths[0], fs::path(m->paths[0]).parent_path().string());
 				})), act, "package-x-generic-symbolic");
-				add_menu_item(menu, "Extract To...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				add_menu_item(menu, tr("Extract To..."), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 					auto* m = static_cast<MenuActionData*>(d);
 					show_extract_to_dialog_win(m->app, GTK_WINDOW(m->app->window), GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx, m->paths[0]);
 				})), act, "folder-open-symbolic");
@@ -692,7 +693,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			}
 		}
 		if (can_ren) {
-		std::string ren_lbl = multi ? ("Bulk Rename (" + std::to_string(filepaths.size()) + " items)...") : "Rename...";
+		std::string ren_lbl = multi ? ("Bulk Rename (" + std::to_string(filepaths.size()) + " items)...") : tr("Rename...");
 		add_menu_item(menu, ren_lbl.c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			if (m->paths.size() == 1) {
@@ -708,7 +709,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			if (!can_trash_path(fp)) { all_can_trash = false; break; }
 		}
 		if (all_can_trash) {
-			std::string trash_lbl = multi ? ("Move " + std::to_string(filepaths.size()) + " Items to Trash") : "Move to Trash";
+			std::string trash_lbl = multi ? ("Move " + std::to_string(filepaths.size()) + " Items to Trash") : tr("Move to Trash");
 			add_menu_item(menu, trash_lbl.c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
 				perform_delete_paths(m->app, m->paths, false);
@@ -799,7 +800,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			})), act, "bookmark-new-symbolic");
 		}
 
-		GtkWidget* paste_item = add_menu_item(menu, "Paste", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+		GtkWidget* paste_item = add_menu_item(menu, tr("Paste"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			do_paste(m->app);
 		})), act, "edit-paste-symbolic");
@@ -812,12 +813,12 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		})), act, "edit-select-all-symbolic");
 
 		if (!app->desktop_mode) {
-			add_menu_item(menu, "Filter by Pattern...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			add_menu_item(menu, tr("Filter by Pattern..."), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
 				show_filter_by_pattern_dialog(m->app);
 			})), act, "edit-find-symbolic");
 
-			GtkWidget* clr_item = add_menu_item(menu, "Clear Filter", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			GtkWidget* clr_item = add_menu_item(menu, tr("Clear Filter"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
 				clear_pattern_filter(m->app);
 			})), act, "edit-clear-symbolic");
@@ -987,7 +988,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			auto* m = static_cast<MenuActionData*>(d);
 			show_panel_preferences_dialog(m->app);
 		})), act, "preferences-system-windows-symbolic");
-		add_menu_item(menu, "Desktop Properties...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+		add_menu_item(menu, tr("Desktop Properties..."), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			AppState* ap = m->app;
 			g_idle_add(+[](gpointer ptr) -> gboolean {

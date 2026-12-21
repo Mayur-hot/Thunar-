@@ -1,0 +1,170 @@
+#pragma once
+#include <string>
+#include <vector>
+#include <unordered_map>
+#include <unordered_set>
+#include <fstream>
+#include <sstream>
+#include <filesystem>
+#include "xfce_integration.hpp"
+
+namespace fs = std::filesystem;
+
+namespace i18n {
+
+inline constexpr const char* kLangVersion = "1.0.35";
+
+inline std::unordered_map<std::string, std::string>& map_ref() {
+	static std::unordered_map<std::string, std::string> m;
+	return m;
+}
+inline std::string& pending_osd_ref() { static std::string s; return s; }
+
+inline std::string escape_val(const std::string& s) {
+	std::string out; out.reserve(s.size());
+	for (char c : s) {
+		if (c == '\n') out += "\\n";
+		else if (c == '\r') continue;
+		else out += c;
+	}
+	return out;
+}
+
+inline std::string unescape_val(const std::string& s) {
+	std::string out; out.reserve(s.size());
+	for (size_t i = 0; i < s.size(); ++i) {
+		if (s[i] == '\\' && i + 1 < s.size() && s[i + 1] == 'n') { out += '\n'; ++i; }
+		else out += s[i];
+	}
+	return out;
+}
+
+inline const std::vector<std::string>& default_keys();
+
+inline fs::path lang_ini_path() {
+	return ThunarConfig::get_ini_path().parent_path() / "lang.ini";
+}
+
+inline void init() {
+	auto& dict = map_ref();
+	dict.clear();
+	const auto& defs = default_keys();
+	fs::path p = lang_ini_path();
+	std::error_code ec;
+
+	fs::create_directories(p.parent_path(), ec);
+	if (!fs::is_regular_file(p, ec)) {
+		std::ostringstream out;
+		out << "# version=" << kLangVersion << " keys=" << defs.size() << "\n";
+		for (const auto& k : defs) {
+			std::string ek = escape_val(k);
+			out << ek << "=" << ek << "\n";
+			dict[k] = k;
+		}
+		atomic_write_file(p, out.str());
+		return;
+	}
+
+	std::ifstream in(p);
+	std::string first_line, line, file_ver;
+	size_t file_keys_hdr = 0;
+	std::vector<std::string> raw_lines;
+	std::unordered_set<std::string> seen_keys;
+
+	if (std::getline(in, first_line)) {
+		while (!first_line.empty() && (first_line.back() == '\r' || first_line.back() == '\n')) first_line.pop_back();
+		if (first_line.rfind("# version=", 0) == 0) {
+			size_t sp = first_line.find(' ', 10);
+			file_ver = (sp == std::string::npos) ? first_line.substr(10) : first_line.substr(10, sp - 10);
+			if (size_t kp = first_line.find("keys="); kp != std::string::npos)
+				file_keys_hdr = static_cast<size_t>(std::strtoull(first_line.c_str() + kp + 5, nullptr, 10));
+		} else {
+			raw_lines.push_back(first_line);
+		}
+	}
+	while (std::getline(in, line)) {
+		while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+		raw_lines.push_back(line);
+	}
+	for (const auto& ln : raw_lines) {
+		if (ln.empty() || ln[0] == '#' || ln[0] == ';') continue;
+		size_t eq = ln.find('=');
+		if (eq == std::string::npos || eq == 0) continue;
+		std::string k = unescape_val(ln.substr(0, eq));
+		std::string v = unescape_val(ln.substr(eq + 1));
+		seen_keys.insert(k);
+		dict[k] = v.empty() ? k : v;
+	}
+
+	std::vector<std::string> missing;
+	for (const auto& k : defs) if (!seen_keys.count(k)) missing.push_back(k);
+
+	if (file_ver != kLangVersion || file_keys_hdr < defs.size() || !missing.empty()) {
+		std::string bak_tag = file_ver.empty() ? "old" : file_ver;
+		fs::copy_file(p, p.string() + ".bak." + bak_tag, fs::copy_options::overwrite_existing, ec);
+		std::ostringstream out;
+		out << "# version=" << kLangVersion << " keys=" << defs.size() << "\n";
+		for (const auto& ln : raw_lines) out << ln << "\n";
+		if (!missing.empty()) {
+			out << "\n# Added in v" << kLangVersion << "\n";
+			for (const auto& mk : missing) {
+				std::string em = escape_val(mk);
+				out << em << "=" << em << "\n";
+				dict[mk] = mk;
+			}
+			pending_osd_ref() = "Language file upgraded to v" + std::string(kLangVersion) + " (+" + std::to_string(missing.size()) + " new keys)";
+		} else {
+			pending_osd_ref() = "Language file upgraded to v" + std::string(kLangVersion);
+		}
+		atomic_write_file(p, out.str());
+	}
+}
+
+} // namespace i18n
+
+inline const char* tr(const char* key) {
+	if (!key || !*key) return "";
+	auto& m = i18n::map_ref();
+	auto it = m.find(key);
+	return (it != m.end()) ? it->second.c_str() : key;
+}
+
+inline std::string tr_str(const std::string& key) {
+	auto& m = i18n::map_ref();
+	auto it = m.find(key);
+	return (it != m.end()) ? it->second : key;
+}
+
+inline const std::vector<std::string>& i18n::default_keys() {
+	static const std::vector<std::string> keys = {
+		// File & Desktop Context Menus
+		"Open", "Open in New Tab", "Open in New Window", "Open With", "Open With Other Application...",
+		"Execute Program", "Extract Here", "Extract To...", "Compress...",
+		"Create Folder...", "Create Empty File", "Create Document", "Create Link",
+		"Cut", "Copy", "Copy Path", "Paste", "Send To",
+		"Rename...", "Bulk Rename...", "Move to Trash", "Delete Permanently",
+		"Restore", "Empty Trash", "Mount Volume", "Unmount Volume", "Eject Volume",
+		"Folder Color", "Properties", "Select All", "Select by Pattern...", "Filter by Pattern...", "Clear Filter",
+		// Desktop Menu & Desktop Properties
+		"Arrange Desktop Icons", "Arrange by Name", "Arrange by Size", "Arrange by Date", "Arrange by Type",
+		"Icon Alignment", "Align Left", "Align Top", "Align Right",
+		"Refresh Desktop", "Desktop Properties...", "Open Terminal Here",
+		"Desktop Properties", "Wallpaper & Icons", "Appearance & Themes", "Services",
+		"Desktop Icons", "Computer", "User's Home", "Trash", "Mounted Volumes", "Unmounted Volumes",
+		// Start Menu & Taskbar Panel
+		"All Applications", "Places", "Settings", "Run...", "Lock Screen", "Log Out...",
+		"Search applications...", "Home", "Desktop", "Downloads", "Documents", "Pictures", "Music", "Videos", "File System",
+		"Power Saver", "Balanced (Normal)", "Game Mode (Performance)", "Night Light", "Brightness",
+		"Show Battery Percentage", "Sleep", "Restart", "Shut Down", "Log Out",
+		"Panel Preferences...", "Task Manager", "Show Desktop", "Close Window", "Close All Windows",
+		"Minimize", "Maximize", "Restore Window", "Move to Workspace", "Always on Top",
+		// File Manager Toolbar, Search, Tabs & Dialogs
+		"Back", "Forward", "Up", "New Window", "Toggle Split View (F4)", "View Options", "Arrange Items",
+		"Show Hidden Files (Ctrl+H)", "Search Files (Ctrl+F)", "Side & Preview Panes",
+		"Icon View", "Details View", "Compact List View", "Zoom In", "Zoom Out", "Normal Size",
+		"This Folder is Empty", "Trash is Empty", "No Matching Items", "No file selected",
+		"Pin Tab", "Unpin Tab", "Close", "Close All", "Close All Except This",
+		"General", "Permissions", "Checksums", "Cancel", "Save", "Apply", "Reset to Defaults"
+	};
+	return keys;
+}

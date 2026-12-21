@@ -17,6 +17,7 @@
 #include <condition_variable>
 #include <atomic>
 #include "app_state.hpp"
+#include "i18n.hpp"
 #include "win7_theme.hpp"
 #include "unity_service.hpp"
 #include "window_snap_service.hpp"
@@ -421,7 +422,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 
 	GtkWidget* win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	active_win = win;
-	gtk_window_set_title(GTK_WINDOW(win), "Desktop Properties");
+	gtk_window_set_title(GTK_WINDOW(win), tr("Desktop Properties"));
 	gtk_window_set_icon_name(GTK_WINDOW(win), "preferences-desktop-wallpaper");
 	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
 	gtk_window_set_default_size(GTK_WINDOW(win), 580, 460);
@@ -454,11 +455,11 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		gtk_box_pack_start(GTK_BOX(gen_vbox), chk, FALSE, FALSE, 0);
 	};
 
-	add_icon_toggle("Computer", &app->desktop_show_computer);
+	add_icon_toggle(tr("Computer"), &app->desktop_show_computer);
 	add_icon_toggle("User Directory (Home)", &app->desktop_show_user);
-	add_icon_toggle("Trash", &app->desktop_show_trash);
-	add_icon_toggle("Mounted Volumes", &app->desktop_show_mounted);
-	add_icon_toggle("Unmounted Volumes", &app->desktop_show_unmounted);
+	add_icon_toggle(tr("Trash"), &app->desktop_show_trash);
+	add_icon_toggle(tr("Mounted Volumes"), &app->desktop_show_mounted);
+	add_icon_toggle(tr("Unmounted Volumes"), &app->desktop_show_unmounted);
 
 	gtk_box_pack_start(GTK_BOX(gen_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 	GtkWidget* ico_sz_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -1477,11 +1478,11 @@ inline void show_desktop_properties_dialog(AppState* app) {
 				gtk_adjustment_set_value(va, target);
 		}
 	}), &saved_svc_scroll);
-	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), svc_scroll, gtk_label_new("Services"));
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), svc_scroll, gtk_label_new(tr("Services")));
 
 	// Bottom Close button
 	GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	GtkWidget* close_btn = gtk_button_new_with_label("Close");
+	GtkWidget* close_btn = gtk_button_new_with_label(tr("Close"));
 	g_signal_connect_swapped(close_btn, "clicked", G_CALLBACK(gtk_widget_destroy), win);
 	gtk_box_pack_end(GTK_BOX(btn_box), close_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(outer), btn_box, FALSE, FALSE, 0);

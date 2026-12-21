@@ -1,3 +1,4 @@
+#include "i18n.hpp"
 #include <cerrno>
 #include <atomic>
 #include <memory>
@@ -319,7 +320,7 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 		add_prop_row("Capacity:", format_bytes_human(free_cap) + " free of " + format_bytes_human(real_tot));
 	}
 
-	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), gen_grid, gtk_label_new("General"));
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), gen_grid, gtk_label_new(tr("General")));
 
 	GtkWidget* perm_grid = gtk_grid_new();
 	gtk_grid_set_row_spacing(GTK_GRID(perm_grid), 10);
@@ -393,7 +394,7 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 	}), pctx);
 
 	if (is_sym) gtk_widget_set_sensitive(perm_grid, FALSE);
-	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), perm_grid, gtk_label_new("Permissions"));
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), perm_grid, gtk_label_new(tr("Permissions")));
 
 	struct HashCalcState {
 		std::string filepath;
@@ -518,7 +519,7 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 			}, poll_hs, [](gpointer pd) { delete static_cast<std::shared_ptr<HashCalcState>*>(pd); });
 		}), h_holder, [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<HashCalcState>*>(d); }, static_cast<GConnectFlags>(0));
 
-		gtk_notebook_append_page(GTK_NOTEBOOK(notebook), hgrid, gtk_label_new("Checksums"));
+		gtk_notebook_append_page(GTK_NOTEBOOK(notebook), hgrid, gtk_label_new(tr("Checksums")));
 	}
 
 	app_append_property_pages(app, GTK_NOTEBOOK(notebook), {filepath});
@@ -673,7 +674,7 @@ void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const st
 
 	GtkWidget* m_notebook = gtk_notebook_new();
 	gtk_container_set_border_width(GTK_CONTAINER(m_notebook), 8);
-	gtk_notebook_append_page(GTK_NOTEBOOK(m_notebook), grid, gtk_label_new("General"));
+	gtk_notebook_append_page(GTK_NOTEBOOK(m_notebook), grid, gtk_label_new(tr("General")));
 	app_append_property_pages(app, GTK_NOTEBOOK(m_notebook), paths);
 	gtk_box_pack_start(GTK_BOX(content), m_notebook, TRUE, TRUE, 0);
 	gtk_widget_show_all(dialog);

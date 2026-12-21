@@ -1,4 +1,7 @@
-### ✨ What's New in `v1.0.34`
+### ✨ What's New in `v1.0.35`
+* **Zero-Dependency `lang.ini` Multi-Language Support (`i18n.hpp`, `main.cpp`, `context_menu.cpp`, `desktop_panel.cpp`, `desktop_props.hpp`, `properties.cpp`):** Auto-creates `~/.config/thunar-cpp/lang.ini` on first launch so users can customize or translate all UI menus, panels, and dialogs without external i18n dependencies; automatically backs up (`lang.ini.bak.<ver>`), merges new keys, and shows an OSD notification on version upgrades.
+
+### ✨ Previously in `v1.0.34`
 * **Media Preview Minimize-to-Tray, Video PiP & Multimedia Keys (`media_preview_service.hpp`, `desktop_panel.cpp`, `desktop_props.hpp`):** Minimize audio playback into a panel tray mini-player (with embedded MP3/FLAC album art & seekbar) or detach videos into a draggable, resizable, fullscreen-capable **Picture-in-Picture (PiP)** window while browsing; added opt-in **Multimedia Keyboard Support** (`Play/Pause`, `Next/Prev`, `Volume/Mute`) with flicker-free Desktop OSD feedback.
 * **Cross-Distro Multi-WM Session & Terminal Hardening (`CMakeLists.txt`, `wm_switcher_service.hpp`, `uca_and_plugins_ui.hpp`):** Added `.switching` lock coordination and `desktop.ini` WM persistence in `thunarcpp-xsession` plus cross-distro terminal auto-detection across Ubuntu, Debian, Fedora, openSUSE, and Arch.
 * **Configurable Window Grouping (`desktop_panel.hpp/.cpp`):** Added **Window Grouping** (`Never`, `When Panel is Full`, `Always`) in **Panel Preferences** for both Windows 7 and Windows 11 panel styles, complete with a group window switcher popup and **Close All Windows** right-click action.
