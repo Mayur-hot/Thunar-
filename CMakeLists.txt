@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(thunarcpp VERSION 1.0.35 LANGUAGES C CXX)
+project(thunarcpp VERSION 1.0.36 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -71,24 +71,30 @@ configure_file(thunar-cpp.desktop.in ${CMAKE_CURRENT_BINARY_DIR}/thunar-cpp.desk
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/thunar-cpp.desktop DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/applications)
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-xsession" "#!/bin/sh
+export XDG_CONFIG_HOME=\${XDG_CONFIG_HOME:-$HOME/.config}
+export XDG_DATA_DIRS=\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 export XDG_CURRENT_DESKTOP=\${XDG_CURRENT_DESKTOP:-XFCE}
 export XDG_SESSION_DESKTOP=\${XDG_SESSION_DESKTOP:-thunarcpp}
-if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP >/dev/null 2>&1 || true
+if [ -z \"\$DBUS_SESSION_BUS_ADDRESS\" ] && command -v dbus-launch >/dev/null 2>&1; then
+    eval \"\$(dbus-launch --sh-syntax --exit-with-session)\"
 fi
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CONFIG_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP >/dev/null 2>&1 || true
+fi
+UID_VAL=\${UID:-\$(id -u)}
 cleanup_wm_backups() {
     trap - EXIT INT TERM HUP
     command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' >/dev/null 2>&1 || true
     pkill -TERM -x 'thunarcpp|thunar-cpp' >/dev/null 2>&1 || true
     pkill -TERM -x 'openbox|openbox-session|icewm|icewm-session|fluxbox|startfluxbox' >/dev/null 2>&1 || true
-    rm -f \"\${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-$UID\" \"\${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-$UID.switching\" >/dev/null 2>&1 || true
+    rm -f \"\${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-\$UID_VAL\" \"\${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-\$UID_VAL.switching\" >/dev/null 2>&1 || true
     for f in \"$HOME/.icewm/preferences\" \"$HOME/.icewm/keys\" \"$HOME/.fluxbox/init\" \"$HOME/.fluxbox/keys\"; do
         [ -f \"$f.thunarcpp\" ] && mv -f \"$f.thunarcpp\" \"$f\"
     done
     exit 0
 }
 trap cleanup_wm_backups EXIT INT TERM HUP
-WM_STATE_FILE=\"\${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-$UID\"
+WM_STATE_FILE=\"\${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-\$UID_VAL\"
 INI_FILE=\"\${XDG_CONFIG_HOME:-$HOME/.config}/thunar-cpp/desktop.ini\"
 if [ -f \"$INI_FILE\" ]; then
     CFG_WM=$(awk -F= '/^service_window_manager=/{print $2; exit}' \"$INI_FILE\")
@@ -148,7 +154,7 @@ set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "openbox | icewm | fluxbox")
-set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gvfs, x11-xserver-utils, p7zip-full, unzip, lxtask")
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gvfs, x11-xserver-utils, 7zip | p7zip-full, unzip, lxtask")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/postinst" "#!/bin/sh
@@ -185,7 +191,7 @@ set(CPACK_RPM_PACKAGE_SUMMARY "${CPACK_PACKAGE_DESCRIPTION_SUMMARY}")
 set(CPACK_RPM_PACKAGE_LICENSE "GPL-2.0-or-later")
 set(CPACK_RPM_PACKAGE_GROUP "System Environment/Shells")
 set(CPACK_RPM_PACKAGE_REQUIRES "/bin/sh")
-set(CPACK_RPM_PACKAGE_SUGGESTS "openbox, icewm, fluxbox, gvfs, xsetroot")
+set(CPACK_RPM_PACKAGE_SUGGESTS "openbox, icewm, fluxbox, gvfs, xsetroot, 7zip, p7zip-plugins, unzip")
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
     "/usr" "/usr/bin" "/usr/lib" "/usr/lib64" "/usr/lib/udev" "/usr/lib/udev/rules.d" "/usr/share" "/usr/share/applications" "/usr/share/xsessions"

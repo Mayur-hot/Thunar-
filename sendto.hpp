@@ -123,9 +123,13 @@ public:
 				if (i > 0) all_f += " ";
 				all_f += shell_quote_arg(paths[i]);
 			}
-			std::string cmd = "if command -v blueman-sendto >/dev/null 2>&1; then blueman-sendto " + all_f +
-				"; elif command -v bluetooth-sendto >/dev/null 2>&1; then bluetooth-sendto " + all_f +
-				"; else exit 127; fi";
+			const char* bt_bin = has_program_in_path("blueman-sendto") ? "blueman-sendto"
+			                   : (has_program_in_path("bluetooth-sendto") ? "bluetooth-sendto" : nullptr);
+			if (!bt_bin) {
+				if (status_cb) status_cb("Bluetooth send tool not installed (install blueman or bluez-tools)");
+				return;
+			}
+			std::string cmd = std::string(bt_bin) + " " + all_f;
 			gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 			if (g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr)) {
 				if (status_cb) status_cb("Sending " + std::to_string(paths.size()) + " item(s) via Bluetooth...");

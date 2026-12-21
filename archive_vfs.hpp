@@ -29,6 +29,7 @@ std::pair<std::string, std::string> split_archive_uri(const std::string& uri);
 std::string sanitize_archive_relpath(const std::string& raw);
 std::string make_archive_uri(const std::string& arc_file, const std::string& inner = "");
 bool has_cli(const char* bin);
+std::string detect_7z_cli();
 bool is_browsable_archive(const std::string& path);
 bool try_list_cached_folder(const std::string& arc_path, const std::string& inner_dir, std::vector<ArchiveEntry>& out);
 std::vector<ArchiveEntry> list_folder_entries(const std::string& arc_path, const std::string& inner_dir);

@@ -66,8 +66,10 @@ inline void prepare_icewm_config() {
 	atomic_write_file(pref, out.str());
 
 	fs::path keys = dir / "keys";
-	if (!fs::is_regular_file(keys, ec) && fs::is_regular_file("/etc/X11/icewm/keys", ec)) {
-		fs::copy_file("/etc/X11/icewm/keys", keys, ec);
+	if (!fs::is_regular_file(keys, ec)) {
+		for (const char* sk : {"/etc/X11/icewm/keys", "/usr/share/icewm/keys"}) {
+			if (fs::is_regular_file(sk, ec)) { fs::copy_file(sk, keys, ec); break; }
+		}
 	}
 	if (fs::is_regular_file(keys, ec)) {
 		backup_if_needed(keys);
@@ -156,10 +158,12 @@ inline bool restore_default_wm_config(const std::string& wm_in) {
 			fs::remove(dir / (std::string(fn) + ".thunarcpp"), ec);
 			fs::remove(dir / fn, ec);
 		}
-		if (fs::is_regular_file("/etc/X11/icewm/preferences", ec))
-			fs::copy_file("/etc/X11/icewm/preferences", dir / "preferences", fs::copy_options::overwrite_existing, ec);
-		if (fs::is_regular_file("/etc/X11/icewm/keys", ec))
-			fs::copy_file("/etc/X11/icewm/keys", dir / "keys", fs::copy_options::overwrite_existing, ec);
+		for (const char* sp : {"/etc/X11/icewm/preferences", "/usr/share/icewm/preferences"}) {
+			if (fs::is_regular_file(sp, ec)) { fs::copy_file(sp, dir / "preferences", fs::copy_options::overwrite_existing, ec); break; }
+		}
+		for (const char* sk : {"/etc/X11/icewm/keys", "/usr/share/icewm/keys"}) {
+			if (fs::is_regular_file(sk, ec)) { fs::copy_file(sk, dir / "keys", fs::copy_options::overwrite_existing, ec); break; }
+		}
 		if (selected_wm_ref() == "icewm" || detect_running_wm() == "icewm") prepare_icewm_config();
 		if (detect_running_wm() == "icewm") g_spawn_command_line_async("icewm --restart", nullptr);
 		return true;

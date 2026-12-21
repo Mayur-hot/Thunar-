@@ -37,7 +37,7 @@ inline bool verify_linux_user_password(const std::string& pw) {
 	if (pid < 0) return false;
 	if (pid == 0) {
 		setenv("LC_ALL", "C", 1);
-		execlp("su", "su", "-c", "true", u, nullptr);
+		execlp("su", "su", u, "-s", "/bin/sh", "-c", "true", nullptr);
 		_exit(127);
 	}
 	struct pollfd pfd{mfd, POLLIN, 0};
@@ -91,8 +91,10 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 		if (!mn && gdk_display_get_n_monitors(gd) > 0) mn = gdk_display_get_monitor(gd, 0);
 		if (mn) gdk_monitor_get_geometry(mn, &mg);
 	}
+	while (GtkWidget* gr = gtk_grab_get_current()) gtk_grab_remove(gr);
 	GtkWidget* win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	lock_win_ref() = win;
+	gtk_grab_add(win);
 	gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
 	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(win), TRUE);
 	gtk_window_set_skip_pager_hint(GTK_WINDOW(win), TRUE);

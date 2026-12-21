@@ -5651,10 +5651,8 @@ void open_new_window_for_path(const std::string& target_dir) {
 		spawn_inproc_fm_window(g_primary_app, target_dir);
 		return;
 	}
-	char exe_path[4096] = {0};
-	ssize_t len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
-	if (len <= 0) return;
-	exe_path[len] = '\0';
+	std::string exe_str = get_self_exe_path();
+	char* exe_path = const_cast<char*>(exe_str.c_str());
 	if (target_dir == "computer:///") {
 		gchar* argv_dv[] = { exe_path, const_cast<gchar*>("-driveview"), nullptr };
 		g_spawn_async(nullptr, argv_dv, nullptr, G_SPAWN_DEFAULT, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
@@ -7089,7 +7087,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.34"
+#define THUNAR_CPP_VERSION "1.0.36"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -7146,11 +7144,7 @@ static void build_fm_window_ui(AppState& app) {
 		};
 		g_signal_connect(app.window, "map-event", G_CALLBACK(strip_desk_decor), nullptr);
 		g_signal_connect(app.window, "configure-event", G_CALLBACK(strip_desk_decor), nullptr);
-		GdkDisplay* disp = gdk_display_get_default();
-		GdkMonitor* mon = disp ? gdk_display_get_primary_monitor(disp) : nullptr;
-		if (!mon && disp && gdk_display_get_n_monitors(disp) > 0) mon = gdk_display_get_monitor(disp, 0);
-		GdkRectangle wa{0, 0, 1024, 768};
-		if (mon) gdk_monitor_get_workarea(mon, &wa);
+		GdkRectangle wa = get_primary_monitor_rect(true);
 		gtk_window_set_default_size(GTK_WINDOW(app.window), wa.width, wa.height);
 		gtk_window_move(GTK_WINDOW(app.window), wa.x, wa.y);
 		if (GdkScreen* scr = gdk_screen_get_default()) {

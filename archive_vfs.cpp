@@ -92,6 +92,10 @@ std::string make_archive_uri(const std::string& arc_file, const std::string& inn
 }
 
 bool has_cli(const char* bin) { return has_program_in_path(bin); }
+std::string detect_7z_cli() {
+	for (const char* b : {"7z", "7zz", "7za"}) if (has_cli(b)) return b;
+	return "";
+}
 
 std::string lower_fname(const std::string& path) {
 	return to_lower(fs::path(path).filename().string());
@@ -112,9 +116,9 @@ bool is_browsable_archive(const std::string& path) {
 	if (str_ends(low, ".zip") || str_ends(low, ".tar") || str_ends(low, ".tar.gz") || str_ends(low, ".tgz")) return true;
 	if (is_deb_archive(low)) return has_cli("dpkg-deb") || (has_cli("ar") && has_cli("tar"));
 	if (is_ext_tar_archive(low)) return has_cli("tar");
-	if (is_7z_cli_archive(low)) return has_cli("7z");
-	if (str_ends(low, ".rar")) return has_cli("unrar") || has_cli("rar") || has_cli("7z");
-	if (str_ends(low, ".squashfs") || str_ends(low, ".sb")) return has_cli("unsquashfs") || has_cli("7z");
+	if (is_7z_cli_archive(low)) return !detect_7z_cli().empty();
+	if (str_ends(low, ".rar")) return has_cli("unrar") || has_cli("rar") || !detect_7z_cli().empty();
+	if (str_ends(low, ".squashfs") || str_ends(low, ".sb")) return has_cli("unsquashfs") || !detect_7z_cli().empty();
 	return false;
 }
 
@@ -352,7 +356,7 @@ bool read_rar_or_sqfs_entries(const std::string& arc_path, bool is_sqfs, std::ve
 		return true;
 	}
 	std::string pw = get_archive_password(arc_path); std::string pflag = "-p" + (pw.empty() ? "-" : pw);
-	if (has_cli("7z") && spawn_argv_capture({"7z", "l", "-slt", pflag, "--", arc_path}, raw)) {
+	if (std::string zbin = detect_7z_cli(); !zbin.empty() && spawn_argv_capture({zbin, "l", "-slt", pflag, "--", arc_path}, raw)) {
 		parse_7z_slt(raw, out);
 		return true;
 	}
@@ -552,7 +556,7 @@ bool extract_single_entry(const std::string& arc_path, const std::string& inner_
 	std::string low = lower_fname(arc_path);
 	if (str_ends(low, ".squashfs") || str_ends(low, ".sb")) {
 		if (has_cli("unsquashfs") && spawn_argv_capture({"unsquashfs", "-cat", "--", arc_path, inner_target}, out_bytes)) return true;
-		if (has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", "-p-", "--", arc_path, inner_target}, out_bytes)) return true;
+		if (std::string zbin = detect_7z_cli(); !zbin.empty() && spawn_argv_capture({zbin, "x", "-so", "-p-", "--", arc_path, inner_target}, out_bytes)) return true;
 		return false;
 	}
 	if (is_deb_archive(low)) {
@@ -590,13 +594,13 @@ bool extract_single_entry(const std::string& arc_path, const std::string& inner_
 	}
 	if (is_7z_cli_archive(low)) {
 		std::string pw = get_archive_password(arc_path); std::string pflag = "-p" + (pw.empty() ? "-" : pw);
-		return has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", pflag, "--", arc_path, inner_target}, out_bytes);
+		std::string zbin = detect_7z_cli(); return !zbin.empty() && spawn_argv_capture({zbin, "x", "-so", pflag, "--", arc_path, inner_target}, out_bytes);
 	}
 	if (str_ends(low, ".rar")) {
 		std::string pw = get_archive_password(arc_path); std::string pflag = "-p" + (pw.empty() ? "-" : pw);
 		if (has_cli("unrar") && spawn_argv_capture({"unrar", "p", "-inul", pflag, "--", arc_path, inner_target}, out_bytes)) return true;
 		if (has_cli("rar") && spawn_argv_capture({"rar", "p", "-inul", pflag, "--", arc_path, inner_target}, out_bytes)) return true;
-		if (has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", pflag, "--", arc_path, inner_target}, out_bytes)) return true;
+		if (std::string zbin = detect_7z_cli(); !zbin.empty() && spawn_argv_capture({zbin, "x", "-so", pflag, "--", arc_path, inner_target}, out_bytes)) return true;
 		return false;
 	}
 	if (str_ends(low, ".zip")) {
@@ -630,7 +634,7 @@ bool extract_single_entry(const std::string& arc_path, const std::string& inner_
 			}
 			std::string pw = get_archive_password(arc_path);
 			std::string pflag = "-p" + (pw.empty() ? "-" : pw);
-			return has_cli("7z") && spawn_argv_capture({"7z", "x", "-so", pflag, arc_path, inner_target}, out_bytes);
+			std::string zbin = detect_7z_cli(); return !zbin.empty() && spawn_argv_capture({zbin, "x", "-so", pflag, arc_path, inner_target}, out_bytes);
 		}
 	}
 	gzFile gz = gzopen(arc_path.c_str(), "rb");
@@ -717,6 +721,7 @@ size_t extract_uris_to_dir(
 		}
 		if (!has_match) continue;
 		std::string base_name = inner.empty() ? fs::path(arc_f).stem().string() : fs::path(inner).filename().string();
+		if (inner.empty() && str_ends(to_lower(base_name), ".tar") && base_name.size() > 4) base_name.resize(base_name.size() - 4);
 		fs::path top_dst = dst_root / base_name;
 		if (fs::symlink_status(top_dst, ec).type() != fs::file_type::not_found) {
 			if (conflict_mode == ArcConflictMode::SKIP) continue;
@@ -810,7 +815,7 @@ size_t extract_uris_to_dir(
 								else {
 									if (is_7z_cli_archive(low_a)) {
 										std::string pw = get_archive_password(arc_f);
-										ok_w = spawn_argv_to_fd({"7z", "x", "-so", "-p" + (pw.empty() ? "-" : pw), "--", arc_f, e.inner_path}, wfd);
+										ok_w = spawn_argv_to_fd({detect_7z_cli(), "x", "-so", "-p" + (pw.empty() ? "-" : pw), "--", arc_f, e.inner_path}, wfd);
 									} else {
 										ok_w = spawn_argv_to_fd({"tar", "-xf", arc_f, "-O", "--", e.inner_path}, wfd) ||
 										       spawn_argv_to_fd({"tar", "-xf", arc_f, "-O", "--", "./" + e.inner_path}, wfd);

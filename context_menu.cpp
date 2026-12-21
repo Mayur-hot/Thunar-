@@ -94,7 +94,7 @@ static bool can_extract_archive(const std::string& path) {
 	if (ends_with_ci(low, ".bz2")) return archive_vfs::has_cli("bunzip2") || archive_vfs::has_cli("bzip2");
 	if (ends_with_ci(low, ".rar")) return archive_vfs::has_cli("unrar") || archive_vfs::has_cli("rar");
 	if (ends_with_ci(low, ".zip")) return archive_vfs::has_cli("unzip");
-	if (ends_with_ci(low, ".7z")) return archive_vfs::has_cli("7z");
+	if (ends_with_ci(low, ".7z")) return !archive_vfs::detect_7z_cli().empty();
 	return false;
 }
 
@@ -182,7 +182,7 @@ void extract_archive_win(AppState* app, GtkStatusbar* statusbar, guint status_ct
 	} else if (ends_with_ci(low, ".zip")) {
 		cmd = "unzip -o " + q_arc + " -d " + q_dir;
 	} else if (ends_with_ci(low, ".7z")) {
-		cmd = "7z x -y " + shell_quote_arg("-o" + target_dir) + " " + q_arc;
+		cmd = archive_vfs::detect_7z_cli() + " x -y " + shell_quote_arg("-o" + target_dir) + " " + q_arc;
 	} else if (ends_with_ci(low, ".rar")) {
 		std::string dir_slash = target_dir;
 		if (dir_slash.empty() || dir_slash.back() != '/') dir_slash += '/';
@@ -231,7 +231,7 @@ void show_compress_dialog_win(AppState* app, GtkWindow* parent, GtkStatusbar* st
 	if (archive_vfs::has_cli("zip")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".zip");
 	if (archive_vfs::has_cli("tar") && archive_vfs::has_cli("gzip")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".tar.gz");
 	if (archive_vfs::has_cli("tar")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".tar.xz");
-	if (archive_vfs::has_cli("7z")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".7z");
+	if (!archive_vfs::detect_7z_cli().empty()) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".7z");
 	if (archive_vfs::has_cli("rar")) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".rar");
 	if (!gtk_tree_model_iter_n_children(gtk_combo_box_get_model(GTK_COMBO_BOX(fmt_combo)), nullptr)) {
 		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt_combo), ".tar.gz");
@@ -268,7 +268,7 @@ void show_compress_dialog_win(AppState* app, GtkWindow* parent, GtkStatusbar* st
 			else if (ext == ".tar.gz") cmd = "tar -czf " + q_out + " --" + items_arg;
 			else if (ext == ".tar.xz") cmd = "tar -cJf " + q_out + " --" + items_arg;
 			else if (ext == ".rar") cmd = (same_parent ? "rar a -r " : "rar a -r -ep1 ") + q_out + " --" + items_arg;
-			else cmd = "7z a " + q_out + " --" + items_arg;
+			else cmd = archive_vfs::detect_7z_cli() + " a " + q_out + " --" + items_arg;
 
 			spawn_archive_cmd(app, statusbar, status_ctx, parent_dir.string(), cmd,
 			                  "Compressing to " + stem + ext + "...",
@@ -306,7 +306,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			g_idle_add(+[](gpointer ptr) -> gboolean { std::unique_ptr<std::pair<AppState*, GtkWidget*>> h(static_cast<std::pair<AppState*, GtkWidget*>*>(ptr)); if (h->second) { g_object_remove_weak_pointer(G_OBJECT(h->second), reinterpret_cast<gpointer*>(&h->second)); if (h->first && h->first->window == h->second) empty_trash_bin(h->first); } return G_SOURCE_REMOVE; }, wp);
 		})), act, "user-trash-symbolic");
 		gtk_widget_show_all(menu);
-		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
+		safe_popup_menu_at_pointer(menu, event);
 		return;
 	}
 	if (!is_background && !multi && app->desktop_mode && (filepaths[0] == "computer:///" || filepaths[0] == "/")) {
@@ -344,7 +344,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			show_multi_properties_dialog(m->app, {"/"});
 		})), act, "document-properties-symbolic");
 		gtk_widget_show_all(menu);
-		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
+		safe_popup_menu_at_pointer(menu, event);
 		return;
 	}
 	if (!is_background && !multi && app->desktop_mode && filepaths[0].rfind("unmounted://", 0) == 0) {
@@ -357,7 +357,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			mount_unmounted_desktop_uri(m->app, m->paths[0], true);
 		})), act, "document-open-symbolic");
 		gtk_widget_show_all(menu);
-		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
+		safe_popup_menu_at_pointer(menu, event);
 		return;
 	}
 	bool can_eject_vol = false;
@@ -383,7 +383,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			show_multi_properties_dialog(m->app, m->paths);
 		})), act, "document-properties-symbolic");
 		gtk_widget_show_all(menu);
-		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
+		safe_popup_menu_at_pointer(menu, event);
 		return;
 	}
 
@@ -460,7 +460,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			show_extract_to_dialog_win(m->app, GTK_WINDOW(m->app->window), GTK_STATUSBAR(m->app->statusbar), m->app->status_ctx, m->paths[0]);
 		}), arc_act, "package-x-generic-symbolic");
 		gtk_widget_show_all(menu);
-		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
+		safe_popup_menu_at_pointer(menu, event);
 		return;
 	}
 
@@ -484,7 +484,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			g_idle_add(+[](gpointer ptr) -> gboolean { std::unique_ptr<std::pair<AppState*, GtkWidget*>> h(static_cast<std::pair<AppState*, GtkWidget*>*>(ptr)); if (h->second) { g_object_remove_weak_pointer(G_OBJECT(h->second), reinterpret_cast<gpointer*>(&h->second)); if (h->first && h->first->window == h->second) empty_trash_bin(h->first); } return G_SOURCE_REMOVE; }, wp);
 		})), act, "user-trash-symbolic");
 		gtk_widget_show_all(menu);
-		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
+		safe_popup_menu_at_pointer(menu, event);
 		return;
 	}
 
@@ -516,7 +516,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 					}
 				}
 			})), act, "document-open-symbolic");
-			if (!multi && !is_single_dir && to_lower(fs::path(filepaths[0]).extension().string()) == ".deb") {
+			if (!multi && !is_single_dir && to_lower(fs::path(filepaths[0]).extension().string()) == ".deb" && archive_vfs::has_cli("apt-get")) {
 				add_menu_item(menu, "Install Package...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 					auto* m = static_cast<MenuActionData*>(d);
 					show_deb_install_dialog(GTK_WINDOW(m->app->window), m->paths[0]);
@@ -1005,5 +1005,5 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 	}
 
 	gtk_widget_show_all(menu);
-	gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)event);
+	safe_popup_menu_at_pointer(menu, event);
 }

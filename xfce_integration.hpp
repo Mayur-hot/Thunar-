@@ -47,6 +47,12 @@ inline std::unordered_set<std::string> scan_running_proc_comms() {
 	return procs;
 }
 
+inline void safe_popup_menu_at_pointer(GtkWidget* menu, GdkEventButton* ev) {
+	if (!menu || !GTK_IS_MENU(menu)) return;
+	GdkEvent* gev = (ev && ev->window && GDK_IS_WINDOW(ev->window)) ? reinterpret_cast<GdkEvent*>(ev) : nullptr;
+	gtk_menu_popup_at_pointer(GTK_MENU(menu), gev);
+}
+
 inline GtkWidget* create_self_unreffing_menu() {
 	GtkWidget* m = gtk_menu_new();
 	g_object_ref_sink(m);
@@ -281,6 +287,15 @@ inline bool is_archive_filename(const std::string& filename) {
 	return false;
 }
 
+inline std::string get_self_exe_path() {
+	static std::string cached;
+	if (!cached.empty()) return cached;
+	char buf[4096] = {0};
+	ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+	if (len > 0) { buf[len] = '\0'; return cached = std::string(buf, len); }
+	return "thunarcpp";
+}
+
 inline std::string shell_quote_arg(const std::string& arg) {
 	gchar* q = g_shell_quote(arg.c_str());
 	std::string out = q ? q : arg;
@@ -314,8 +329,14 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 	if (has_program_in_path("alacritty")) {
 		return std::string("alacritty") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " -e /bin/sh -c " + q_raw;
 	}
+	if (has_program_in_path("ptyxis")) {
+		return std::string("ptyxis") + (title.empty() ? "" : (" --title=" + q_t)) + " -- /bin/sh -c " + q_sh;
+	}
+	if (has_program_in_path("sakura")) {
+		return std::string("sakura") + (hold ? " -h" : "") + (title.empty() ? "" : (" -t " + q_t)) + " -x " + shell_quote_arg("/bin/sh -c " + q_raw);
+	}
 	if (has_program_in_path("wezterm")) return "wezterm start -- /bin/sh -c " + q_sh;
-	for (const char* term : {"lxterminal", "tilix", "terminator", "urxvt", "xterm", "x-terminal-emulator"}) {
+	for (const char* term : {"xdg-terminal-exec", "lxterminal", "tilix", "terminator", "urxvt", "xterm", "x-terminal-emulator"}) {
 		if (has_program_in_path(term)) {
 			std::string tflag = (!title.empty() && (std::string(term) == "xterm" || std::string(term) == "urxvt")) ? (" -T " + q_t) : "";
 			return std::string(term) + tflag + " -e /bin/sh -c " + q_sh;
@@ -325,7 +346,7 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 }
 
 inline std::string detect_default_terminal_cmd() {
-	for (const char* term : {"xfce4-terminal", "konsole", "gnome-terminal", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "kitty", "alacritty", "wezterm", "urxvt", "xterm", "x-terminal-emulator"}) {
+	for (const char* term : {"xfce4-terminal", "ptyxis", "konsole", "gnome-terminal", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "kitty", "alacritty", "wezterm", "urxvt", "xterm", "x-terminal-emulator"}) {
 		if (has_program_in_path(term)) return term;
 	}
 	return "xterm";

@@ -243,8 +243,11 @@ inline bool restore_default_openbox_rc() {
 	fs::path rc = openbox_rc_path();
 	fs::path bak = backup_rc_path();
 	fs::remove(bak, ec);
-	fs::path sys_rc("/etc/xdg/openbox/rc.xml");
-	if (!fs::is_regular_file(sys_rc, ec)) return false;
+	fs::path sys_rc;
+	for (const char* cand : {"/etc/xdg/openbox/rc.xml", "/usr/share/openbox/rc.xml"}) {
+		if (fs::is_regular_file(cand, ec)) { sys_rc = cand; break; }
+	}
+	if (sys_rc.empty()) return false;
 	fs::create_directories(rc.parent_path(), ec);
 	fs::copy_file(sys_rc, rc, fs::copy_options::overwrite_existing, ec);
 	if (ec) return false;

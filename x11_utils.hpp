@@ -8,6 +8,16 @@
 #include <cstring>
 #include <unordered_map>
 
+inline GdkRectangle get_primary_monitor_rect(bool workarea = false) {
+	GdkRectangle r{0, 0, 1024, 768};
+	if (GdkDisplay* gd = gdk_display_get_default()) {
+		GdkMonitor* mn = gdk_display_get_primary_monitor(gd);
+		if (!mn && gdk_display_get_n_monitors(gd) > 0) mn = gdk_display_get_monitor(gd, 0);
+		if (mn) { if (workarea) gdk_monitor_get_workarea(mn, &r); else gdk_monitor_get_geometry(mn, &r); }
+	}
+	return r;
+}
+
 inline void stamp_x11_launch_uri(GtkWidget* win, const char* uri, int len = -1) {
 	if (!win || !uri || !*uri) return;
 	GdkWindow* gw = gtk_widget_get_window(win);
@@ -171,6 +181,7 @@ inline GdkPixbuf* x11_get_window_icon(Display* dpy, Window w, int sz) {
 	GdkPixbuf* out = nullptr;
 	if (best && bw <= 512 && bh <= 512) {
 		GdkPixbuf* raw = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, bw, bh);
+		if (raw) {
 		guchar* dst = gdk_pixbuf_get_pixels(raw);
 		int rs = gdk_pixbuf_get_rowstride(raw);
 		for (unsigned long y = 0; y < bh; ++y) {
@@ -183,6 +194,7 @@ inline GdkPixbuf* x11_get_window_icon(Display* dpy, Window w, int sz) {
 		}
 		out = gdk_pixbuf_scale_simple(raw, sz, sz, GDK_INTERP_BILINEAR);
 		g_object_unref(raw);
+		}
 	}
 	XFree(data);
 	if (gd) gdk_x11_display_error_trap_pop_ignored(gd);

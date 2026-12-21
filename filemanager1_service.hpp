@@ -33,9 +33,7 @@ inline void set_enabled(bool en) {
 		fs::remove(svc_file, ec);
 		return;
 	}
-	char exe[4096] = {0};
-	ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
-	std::string bin = (len > 0) ? std::string(exe, len) : "thunarcpp";
+	std::string bin = get_self_exe_path();
 	std::string qbin = (bin.find(' ') != std::string::npos) ? ("\"" + bin + "\"") : bin;
 	atomic_write_file(svc_file, "[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=" + qbin + " %U\n");
 	if (owner_id_ref() != 0) return;
