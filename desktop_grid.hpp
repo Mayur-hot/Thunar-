@@ -32,6 +32,7 @@ void launch_local_file_uri(const std::string& path);
 bool mount_unmounted_desktop_uri(AppState* app, const std::string& uri, bool open_after);
 void perform_delete_paths(AppState* app, const std::vector<std::string>& paths, bool permanent);
 void show_rename_dialog(AppState* app, const std::string& filepath);
+void change_zoom(AppState* app, int delta);
 
 struct Win7DesktopItem {
 	std::string path;
@@ -905,6 +906,29 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 	gtk_widget_set_app_paintable(grid->fixed, TRUE);
 	gtk_widget_add_events(grid->fixed, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
 	gtk_container_add(GTK_CONTAINER(grid->scroll), grid->fixed);
+	gtk_widget_add_events(grid->scroll, GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
+	gtk_widget_add_events(grid->fixed, GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
+	auto on_desk_scroll = +[](GtkWidget*, GdkEventScroll* ev, gpointer d) -> gboolean {
+		if (!(ev->state & GDK_CONTROL_MASK)) return FALSE;
+		auto* g = static_cast<Win7DesktopGrid*>(d);
+		if (!g || !g->app) return FALSE;
+		int step = 0;
+		if (ev->direction == GDK_SCROLL_UP) step = 16;
+		else if (ev->direction == GDK_SCROLL_DOWN) step = -16;
+		else if (ev->direction == GDK_SCROLL_SMOOTH) {
+			if (ev->delta_y <= -0.25) step = 16;
+			else if (ev->delta_y >= 0.25) step = -16;
+		}
+		if (step == 0) return FALSE;
+		static guint64 last_zoom_us = 0;
+		guint64 now_us = g_get_monotonic_time();
+		if (now_us - last_zoom_us < 120000ULL) return TRUE;
+		last_zoom_us = now_us;
+		change_zoom(g->app, step);
+		return TRUE;
+	};
+	g_signal_connect(grid->scroll, "scroll-event", G_CALLBACK(on_desk_scroll), grid);
+	g_signal_connect(grid->fixed, "scroll-event", G_CALLBACK(on_desk_scroll), grid);
 
 	g_signal_connect(grid->fixed, "draw", G_CALLBACK((+[](GtkWidget* w, cairo_t* cr, gpointer d) -> gboolean {
 		auto* g = static_cast<Win7DesktopGrid*>(d);
