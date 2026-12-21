@@ -21,6 +21,7 @@ struct DesktopPanelConfig {
 	bool show_date = false;
 	bool show_battery_pct = false;
 	bool win11_style = false;
+	std::string window_grouping = "none"; // "none", "full", "always"
 	bool show_hidden_apps = false;
 	std::unordered_set<std::string> hidden_apps;
 	int brightness_pct = -1;

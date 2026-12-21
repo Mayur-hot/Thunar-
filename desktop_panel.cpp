@@ -226,6 +226,7 @@ void DesktopPanelConfig::load() {
 		else if (line.rfind("show_date=", 0) == 0) show_date = (line.substr(10) == "1");
 		else if (line.rfind("show_battery_pct=", 0) == 0) show_battery_pct = (line.substr(17) == "1");
 		else if (line.rfind("win11_style=", 0) == 0) win11_style = (line.substr(12) == "1");
+		else if (line.rfind("window_grouping=", 0) == 0) { std::string wg = line.substr(16); if (wg == "none" || wg == "full" || wg == "always") window_grouping = wg; }
 		else if (line.rfind("show_hidden_apps=", 0) == 0) show_hidden_apps = (line.substr(17) == "1");
 		else if (line.rfind("hidden_apps=", 0) == 0) {
 			std::stringstream hs(line.substr(12)); std::string h;
@@ -314,6 +315,7 @@ void DesktopPanelConfig::save() const {
 	out << "show_date=" << (show_date ? "1" : "0") << "\n";
 	out << "show_battery_pct=" << (show_battery_pct ? "1" : "0") << "\n";
 	out << "win11_style=" << (win11_style ? "1" : "0") << "\n";
+	out << "window_grouping=" << window_grouping << "\n";
 	out << "show_hidden_apps=" << (show_hidden_apps ? "1" : "0") << "\n";
 	if (!hidden_apps.empty()) {
 		out << "hidden_apps="; bool first_h = true;
@@ -949,6 +951,51 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 			auto ib = std::find(pr->task_order.begin(), pr->task_order.end(), b.w);
 			return ia < ib;
 		});
+		bool do_group = (pr->cfg.window_grouping == "always");
+		if (pr->cfg.window_grouping == "full" && items.size() > 1) {
+			bool vert_p = (pr->cfg.position == "left" || pr->cfg.position == "right");
+			int pan_alloc = pr->win ? (vert_p ? gtk_widget_get_allocated_height(pr->win) : gtk_widget_get_allocated_width(pr->win)) : 1024;
+			int avail = pr->cfg.win11_style ? 440 : std::max(260, pan_alloc - 340);
+			int per_btn = vert_p ? (pr->cfg.size + 4) : (pr->cfg.win11_style ? (pr->cfg.size + 10) : 167);
+			do_group = (static_cast<int>(items.size()) * per_btn > avail);
+		}
+		struct GroupMeta { std::vector<PanelRuntime::TrackedWin> wins; std::string app_name; };
+		std::unordered_map<Window, GroupMeta> grp_map;
+		if (do_group) {
+			std::vector<TaskEntry> grouped;
+			std::unordered_map<std::string, size_t> gidx;
+			for (const auto& it : items) {
+				std::string gk = it.wm_class.empty() ? ("win:" + std::to_string(it.w)) : it.wm_class;
+				auto fit = gidx.find(gk);
+				if (fit == gidx.end()) {
+					size_t idx = grouped.size();
+					gidx[gk] = idx;
+					grouped.push_back(it);
+					std::string an = it.wm_class;
+					if (an.find("thunar") != std::string::npos) an = "Thunar++";
+					else if (!an.empty()) an[0] = static_cast<char>(g_ascii_toupper(an[0]));
+					else an = it.title;
+					grp_map[it.w] = {{{it.w, it.title, it.wm_class}}, std::move(an)};
+				} else {
+					TaskEntry& rep = grouped[fit->second];
+					Window old_rep = rep.w;
+					auto& gm = grp_map[old_rep];
+					if (it.w == active_w) rep.w = it.w;
+					if (it.urgent) rep.urgent = true;
+					gm.wins.push_back({it.w, it.title, it.wm_class});
+					if (rep.w != old_rep) {
+						GroupMeta moved = std::move(gm);
+						grp_map.erase(old_rep);
+						grp_map[rep.w] = std::move(moved);
+					}
+				}
+			}
+			for (auto& rep : grouped) {
+				const auto& gm = grp_map[rep.w];
+				if (gm.wins.size() > 1) rep.title = gm.app_name + " (" + std::to_string(gm.wins.size()) + ")";
+			}
+			items = std::move(grouped);
+		}
 		std::unordered_map<std::string, int> cls_totals, cls_idx;
 		for (const auto& it : items) if (!it.wm_class.empty()) cls_totals[it.wm_class]++;
 		std::vector<int> inst_num(items.size(), 0);
@@ -956,8 +1003,11 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 			if (!items[i].wm_class.empty() && cls_totals[items[i].wm_class] > 1)
 				inst_num[i] = ++cls_idx[items[i].wm_class];
 		}
-		std::string list_sig;
-		for (size_t i = 0; i < items.size(); ++i) list_sig += std::to_string(items[i].w) + ":" + std::to_string(inst_num[i]) + (items[i].urgent ? "!" : "") + ";";
+		std::string list_sig = do_group ? "G|" : "U|";
+		for (size_t i = 0; i < items.size(); ++i) {
+			size_t gcnt = (do_group && grp_map.count(items[i].w)) ? grp_map[items[i].w].wins.size() : 1;
+			list_sig += std::to_string(items[i].w) + ":" + std::to_string(inst_num[i]) + ":" + std::to_string(gcnt) + (items[i].urgent ? "!" : "") + ";";
+		}
 		if (!force && list_sig == pr->last_task_sig) {
 			GList* ch = gtk_container_get_children(GTK_CONTAINER(pr->task_box));
 			size_t idx = 0;
@@ -1045,8 +1095,16 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 			g_object_set_data_full(G_OBJECT(btn), "wm_cls", g_strdup(kv.wm_class.c_str()), g_free);
 			g_object_set_data_full(G_OBJECT(btn), "win_title", g_strdup(kv.title.c_str()), g_free);
 			unity_service::attach_task_button(btn);
-			struct TaskData { Window w; std::string wm_class; };
-			auto* td = new TaskData{w, kv.wm_class};
+			struct TaskData { Window w; std::string wm_class; std::vector<PanelRuntime::TrackedWin> group_wins; };
+			std::vector<PanelRuntime::TrackedWin> gwins;
+			if (auto git = grp_map.find(w); git != grp_map.end() && git->second.wins.size() > 1) {
+				gwins = git->second.wins;
+				if (vert) {
+					GtkWidget* bl = gtk_label_new(std::to_string(gwins.size()).c_str());
+					gtk_box_pack_start(GTK_BOX(bh), bl, FALSE, FALSE, 1);
+				}
+			}
+			auto* td = new TaskData{w, kv.wm_class, std::move(gwins)};
 			g_object_set_data_full(G_OBJECT(btn), "task_data", td, [](gpointer d) { delete static_cast<TaskData*>(d); });
 			g_signal_connect(btn, "button-press-event", G_CALLBACK((+[](GtkWidget* bw, GdkEventButton* ev, gpointer d) -> gboolean {
 				auto* t = static_cast<TaskData*>(d);
@@ -1227,6 +1285,9 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 						auto& qa = g_panel->cfg.quick_apps;
 						bool pinned = (std::find(qa.begin(), qa.end(), spec) != qa.end());
 						std::string launch_cmd = (best_ap && !best_ap->new_win_exec.empty()) ? best_ap->new_win_exec : "";
+						for (const char* tb : {"xfce4-terminal","konsole","gnome-terminal","mate-terminal","qterminal","kitty","alacritty","wezterm","lxterminal","tilix","terminator","xterm"}) {
+							if (t->wm_class.find(tb) != std::string::npos) { launch_cmd = tb; break; }
+						}
 						if (launch_cmd.empty()) {
 							if (size_t s1 = spec.find(';'); s1 != std::string::npos) {
 								if (size_t s2 = spec.find(';', s1 + 1); s2 != std::string::npos) launch_cmd = spec.substr(s2 + 1);
@@ -1277,14 +1338,52 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 						}
 					}
 					gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
+					if (t->group_wins.size() > 1) {
+						std::string ca_lbl = "Close All Windows (" + std::to_string(t->group_wins.size()) + ")";
+						GtkWidget* ca_it = gtk_menu_item_new_with_label(ca_lbl.c_str());
+						auto* gwins_copy = new std::vector<PanelRuntime::TrackedWin>(t->group_wins);
+						g_signal_connect_data(ca_it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
+							auto* vec = static_cast<std::vector<PanelRuntime::TrackedWin>*>(p);
+							if (GdkDisplay* gd = gdk_display_get_default(); gd && GDK_IS_X11_DISPLAY(gd)) {
+								gdk_x11_display_error_trap_push(gd);
+								Display* dpy = gdk_x11_display_get_xdisplay(gd);
+								Atom a_cl = XInternAtom(dpy, "_NET_CLOSE_WINDOW", False);
+								for (const auto& gw : *vec) {
+									XEvent xev{}; xev.xclient.type = ClientMessage; xev.xclient.window = gw.w;
+									xev.xclient.message_type = a_cl; xev.xclient.format = 32; xev.xclient.data.l[0] = CurrentTime; xev.xclient.data.l[1] = 2;
+									XSendEvent(dpy, DefaultRootWindow(dpy), False, SubstructureRedirectMask | SubstructureNotifyMask, &xev);
+								}
+								XFlush(dpy);
+								gdk_x11_display_error_trap_pop_ignored(gd);
+							}
+							g_timeout_add(180, +[](gpointer)->gboolean{ if(g_panel) refresh_window_buttons(g_panel, true); return G_SOURCE_REMOVE; }, nullptr);
+						})), gwins_copy, [](gpointer p, GClosure*){ delete static_cast<std::vector<PanelRuntime::TrackedWin>*>(p); }, static_cast<GConnectFlags>(0));
+						gtk_menu_shell_append(GTK_MENU_SHELL(m), ca_it);
+					}
 					add_w("Close", 4);
 					gtk_widget_show_all(m); gtk_menu_popup_at_pointer(GTK_MENU(m), reinterpret_cast<GdkEvent*>(ev));
 					return TRUE;
 				}
 				return FALSE;
 			})), td);
-			g_signal_connect(btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
-				x11_activate_or_min_window(static_cast<TaskData*>(d)->w);
+			g_signal_connect(btn, "clicked", G_CALLBACK((+[](GtkButton* bw, gpointer d) {
+				auto* t = static_cast<TaskData*>(d);
+				if (t->group_wins.size() <= 1) { x11_activate_or_min_window(t->w); return; }
+				GtkWidget* menu = create_self_unreffing_menu();
+				for (size_t i = 0; i < t->group_wins.size(); ++i) {
+					const auto& gw = t->group_wins[i];
+					std::string lbl = (g_panel && gw.w == g_panel->last_active_win ? "✓ " : "    ") + gw.title;
+					GtkWidget* it = gtk_menu_item_new_with_label(lbl.c_str());
+					g_signal_connect(it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer wp) {
+						x11_activate_or_min_window(static_cast<Window>(reinterpret_cast<uintptr_t>(wp)));
+					})), reinterpret_cast<gpointer>(static_cast<uintptr_t>(gw.w)));
+					gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+				}
+				gtk_widget_show_all(menu);
+				bool is_top = (g_panel && g_panel->cfg.position == "top");
+				gtk_menu_popup_at_widget(GTK_MENU(menu), GTK_WIDGET(bw),
+					is_top ? GDK_GRAVITY_SOUTH_WEST : GDK_GRAVITY_NORTH_WEST,
+					is_top ? GDK_GRAVITY_NORTH_WEST : GDK_GRAVITY_SOUTH_WEST, nullptr);
 			})), td);
 			static const GtkTargetEntry task_dnd[] = {{ const_cast<gchar*>("tpp-task-btn"), GTK_TARGET_SAME_APP, 1 }};
 			gtk_drag_source_set(btn, GDK_BUTTON1_MASK, task_dnd, 1, GDK_ACTION_MOVE);
@@ -3151,6 +3250,20 @@ void show_panel_preferences_dialog(AppState* app) {
 	})), pr);
 	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Panel Style:"), 0, 2, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), sty_cb, 1, 2, 1, 1);
+	GtkWidget* grp_cb = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(grp_cb), "Never (Separate Buttons)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(grp_cb), "When Panel is Full");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(grp_cb), "Always (Grouped)");
+	int g_idx = (pr->cfg.window_grouping == "full") ? 1 : (pr->cfg.window_grouping == "always" ? 2 : 0);
+	gtk_combo_box_set_active(GTK_COMBO_BOX(grp_cb), g_idx);
+	g_signal_connect(grp_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* p = static_cast<PanelRuntime*>(d);
+		int i = gtk_combo_box_get_active(cb);
+		p->cfg.window_grouping = (i == 1) ? "full" : (i == 2 ? "always" : "none");
+		p->cfg.save(); refresh_window_buttons(p, true);
+	})), pr);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Window Grouping:"), 0, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), grp_cb, 1, 3, 1, 1);
 	GtkWidget* sbtn_cb = gtk_combo_box_text_new();
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sbtn_cb), "Icon + Text");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sbtn_cb), "Icon Only");
@@ -3163,8 +3276,8 @@ void show_panel_preferences_dialog(AppState* app) {
 		p->cfg.start_style = (idx == 1) ? "icon" : (idx == 2) ? "text" : "icon_text";
 		p->cfg.save(); rebuild_panel_widgets(p);
 	})), pr);
-	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Start Button:"), 0, 3, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), sbtn_cb, 1, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Start Button:"), 0, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), sbtn_cb, 1, 4, 1, 1);
 	GtkWidget* hid_sm_chk = gtk_check_button_new_with_label("Show hidden Start Menu items");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(hid_sm_chk), pr->cfg.show_hidden_apps);
 	g_signal_connect(hid_sm_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
@@ -3179,10 +3292,10 @@ void show_panel_preferences_dialog(AppState* app) {
 		set_x11_desktop_count(gtk_spin_button_get_value_as_int(sb));
 		g_timeout_add(80, +[](gpointer x)->gboolean{ rebuild_panel_widgets(static_cast<PanelRuntime*>(x)); return G_SOURCE_REMOVE; }, p);
 	})), pr);
-	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Workspaces (1–8):"), 0, 4, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), ws_spin, 1, 4, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), ah_chk, 0, 5, 2, 1);
-	gtk_grid_attach(GTK_GRID(grid), hid_sm_chk, 0, 6, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Workspaces (1–8):"), 0, 5, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), ws_spin, 1, 5, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), ah_chk, 0, 6, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), hid_sm_chk, 0, 7, 2, 1);
 	gtk_box_pack_start(GTK_BOX(cols_hbox), grid, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(cols_hbox), gtk_separator_new(GTK_ORIENTATION_VERTICAL), FALSE, FALSE, 0);
 
