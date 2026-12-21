@@ -67,7 +67,7 @@ cleanup_wm_backups() {
     trap - EXIT INT TERM HUP
     command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' >/dev/null 2>&1 || true
     pkill -TERM -x 'thunarcpp|thunar-cpp' >/dev/null 2>&1 || true
-    pkill -TERM -x 'openbox|icewm|fluxbox' >/dev/null 2>&1 || true
+    pkill -TERM -x 'openbox|openbox-session|icewm|icewm-session|fluxbox|startfluxbox' >/dev/null 2>&1 || true
     for f in \"$HOME/.icewm/preferences\" \"$HOME/.icewm/keys\" \"$HOME/.fluxbox/init\" \"$HOME/.fluxbox/keys\"; do
         [ -f \"$f.thunarcpp\" ] && mv -f \"$f.thunarcpp\" \"$f\"
     done
@@ -76,7 +76,7 @@ cleanup_wm_backups() {
 trap cleanup_wm_backups EXIT INT TERM HUP
 start_default_wm() {
     if command -v openbox >/dev/null 2>&1; then
-        for ob_as in /usr/lib/x86_64-linux-gnu/openbox-autostart /usr/libexec/openbox-autostart /usr/lib/openbox/openbox-autostart; do
+        for ob_as in /usr/lib/*/openbox-autostart /usr/libexec/openbox-autostart /usr/lib/openbox/openbox-autostart; do
             [ -x "$ob_as" ] && "$ob_as" OPENBOX &
         done
         openbox &
@@ -156,6 +156,8 @@ set(CPACK_RPM_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_RPM_PACKAGE_SUMMARY "${CPACK_PACKAGE_DESCRIPTION_SUMMARY}")
 set(CPACK_RPM_PACKAGE_LICENSE "GPL-2.0-or-later")
 set(CPACK_RPM_PACKAGE_GROUP "System Environment/Shells")
+set(CPACK_RPM_PACKAGE_REQUIRES "/bin/sh")
+set(CPACK_RPM_PACKAGE_SUGGESTS "openbox, icewm, fluxbox, gvfs, xsetroot")
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
     "/usr" "/usr/bin" "/usr/lib" "/usr/lib64" "/usr/lib/udev" "/usr/lib/udev/rules.d" "/usr/share" "/usr/share/applications" "/usr/share/xsessions"

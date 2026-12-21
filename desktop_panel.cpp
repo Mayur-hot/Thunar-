@@ -39,6 +39,7 @@ void open_new_window_for_path(const std::string& target_dir);
 void show_desktop_osd(AppState* app, const std::string& msg);
 void show_desktop_properties_dialog(AppState* app);
 static void show_run_command_dialog();
+static void show_edit_quick_app_dialog(const std::string& old_spec, const std::string& desktop_id = "", bool create_new = false);
 
 static std::string g_cached_root_pw;
 static guint64 g_cached_root_ts = 0;
@@ -283,7 +284,7 @@ void DesktopPanelConfig::load() {
 		quick_apps = {
 			"Computer;computer;thunarcpp -driveview",
 			"Thunar++;system-file-manager;thunarcpp",
-			"Terminal;utilities-terminal;xfce4-terminal || x-terminal-emulator",
+			"Terminal;utilities-terminal;" + detect_default_terminal_cmd(),
 			"Web Browser;web-browser;x-www-browser"
 		};
 	} else {
@@ -363,6 +364,7 @@ bool is_external_panel_running() {
 }
 
 struct AppDesktopItem {
+	std::string desktop_id;
 	std::string name;
 	std::string exec;
 	std::string new_win_exec;
@@ -425,9 +427,7 @@ static void scan_installed_apps_into(std::vector<AppDesktopItem>& cache) {
 			if (g_key_file_get_boolean(kf, "Desktop Entry", "X-KDE-SubstituteUID", nullptr) && clean_exec.rfind("pkexec", 0) != 0)
 				clean_exec = "pkexec " + clean_exec;
 			if (g_key_file_get_boolean(kf, "Desktop Entry", "Terminal", nullptr)) {
-				gchar* qt = g_shell_quote(clean_exec.c_str());
-				clean_exec = std::string("(command -v xfce4-terminal >/dev/null 2>&1 && xfce4-terminal -x /bin/sh -c ") + qt + " || x-terminal-emulator -e /bin/sh -c " + qt + ")";
-				g_free(qt);
+				clean_exec = build_terminal_exec_cmd(clean_exec, false);
 			}
 			std::string cats = kf_str(kf, "Desktop Entry", "Categories"), norm_cat = "Accessories";
 			for (const auto& kv : std::vector<std::pair<const char*, const char*>>{{"Development","Development"},{"Graphics","Graphics"},{"Network","Internet"},{"WebBrowser","Internet"},{"Audio","Multimedia"},{"Video","Multimedia"},{"Office","Office"},{"Settings","Settings"},{"System","System"}})
@@ -444,7 +444,7 @@ static void scan_installed_apps_into(std::vector<AppDesktopItem>& cache) {
 				if (!an.empty() && !ae.empty()) extra_acts.emplace_back(std::move(an), std::move(ae));
 			}
 			g_strfreev(grps);
-			cache.push_back({std::move(name), std::move(clean_exec), std::move(nw_exec), kf_str(kf, "Desktop Entry", "Icon"), kf_str(kf, "Desktop Entry", "Comment", true), std::move(norm_cat), kf_str(kf, "Desktop Entry", "StartupWMClass"), std::move(extra_acts)});
+			cache.push_back({id, std::move(name), std::move(clean_exec), std::move(nw_exec), kf_str(kf, "Desktop Entry", "Icon"), kf_str(kf, "Desktop Entry", "Comment", true), std::move(norm_cat), kf_str(kf, "Desktop Entry", "StartupWMClass"), std::move(extra_acts)});
 			g_key_file_free(kf);
 		}
 	}
@@ -659,14 +659,14 @@ static bool pin_matches_wm_class(const char* qcmd, const char* qname, const char
 	};
 	bool is_tpp = (cmd_k.find("thunar") != std::string::npos &&
 		(wcls.find("thunarcpp") != std::string::npos || wcls.find("thunar cpp") != std::string::npos || wcls == "thunar"));
-	bool is_web = (cmd_k.find("browser") != std::string::npos || name_k == "web browser") &&
+	bool is_web = (cmd_k == "x www browser" || cmd_k == "www browser" || cmd_k == "web browser" || name_k == "web browser") &&
 		(wcls.find("firefox") != std::string::npos || wcls.find("chrom") != std::string::npos ||
 		 wcls.find("brave") != std::string::npos || wcls.find("edge") != std::string::npos ||
 		 wcls.find("opera") != std::string::npos || wcls.find("vivaldi") != std::string::npos);
 	bool is_term = (cmd_k.find("terminal") != std::string::npos || name_k == "terminal") &&
 		(wcls.find("terminal") != std::string::npos || wcls == "alacritty" ||
 		 wcls == "kitty" || wcls == "xterm" || wcls == "urxvt");
-	return is_tpp || is_web || is_term || hit_cls(cmd_k) || hit_cls(name_k) || hit_cls(icon_k);
+	return is_tpp || is_web || is_term || hit_cls(cmd_k) || (!name_k.empty() && wcls == name_k) || hit_cls(icon_k);
 }
 
 static std::vector<PanelRuntime::TrackedWin> find_running_windows_for_pin(PanelRuntime* pr, const char* qcmd, const char* qname, const char* qicon) {
@@ -1145,6 +1145,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 					}
 					if (g_panel && !t->wm_class.empty()) {
 						std::string spec;
+						auto installed_win = load_installed_apps();
 						const AppDesktopItem* best_ap = nullptr;
 						bool is_comp_win = false;
 						if (GdkDisplay* gd = gdk_display_get_default(); gd && GDK_IS_X11_DISPLAY(gd)) {
@@ -1206,7 +1207,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 								}
 							}
 							std::string pbase = to_lower(fs::path(proc_bin).filename().string());
-							for (const auto& ap : load_installed_apps()) {
+							for (const auto& ap : installed_win) {
 								std::string elow = to_lower(ap.exec);
 								if (elow.find(" -e ") != std::string::npos) continue;
 								std::string ebin = to_lower(fs::path(elow.substr(0, elow.find(' '))).filename().string());
@@ -1255,12 +1256,20 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 							g_idle_add(+[](gpointer)->gboolean{ if(g_panel) rebuild_panel_widgets(g_panel); return G_SOURCE_REMOVE; }, nullptr);
 						})), sp_copy, [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
 						gtk_menu_shell_append(GTK_MENU_SHELL(m), pit);
-						if (!launch_cmd.empty()) {
+						if (best_ap && !best_ap->extra_actions.empty()) {
+							for (const auto& act : best_ap->extra_actions) {
+								GtkWidget* ait = gtk_menu_item_new_with_label(act.first.c_str());
+								auto* acmd = new std::string(act.second);
+								g_signal_connect_data(ait, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
+									spawn_detached_cmd(*static_cast<std::string*>(p));
+								})), acmd, [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
+								gtk_menu_shell_append(GTK_MENU_SHELL(m), ait);
+							}
+						} else if (!launch_cmd.empty()) {
 							GtkWidget* nit = gtk_menu_item_new_with_label("New Window");
 							auto* cmd_copy = new std::string(std::move(launch_cmd));
 							g_signal_connect_data(nit, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
-								std::string cmd = *static_cast<std::string*>(p);
-								spawn_detached_cmd(cmd);
+								spawn_detached_cmd(*static_cast<std::string*>(p));
 							})), cmd_copy, [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
 							gtk_menu_shell_append(GTK_MENU_SHELL(m), nit);
 						}
@@ -1708,8 +1717,20 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	gtk_widget_set_valign(ref_btn, GTK_ALIGN_CENTER);
 	gtk_button_set_relief(GTK_BUTTON(ref_btn), GTK_RELIEF_NONE);
 	gtk_widget_set_tooltip_text(ref_btn, "Reload Installed Applications");
+	GtkWidget* add_app_btn = gtk_button_new_from_icon_name("list-add-symbolic", GTK_ICON_SIZE_MENU);
+	gtk_widget_set_valign(add_app_btn, GTK_ALIGN_CENTER);
+	gtk_button_set_relief(GTK_BUTTON(add_app_btn), GTK_RELIEF_NONE);
+	gtk_widget_set_tooltip_text(add_app_btn, "Add Custom App to Start Menu...");
+	g_signal_connect(add_app_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
+		close_active_panel_popup();
+		g_idle_add(+[](gpointer) -> gboolean {
+			show_edit_quick_app_dialog("", "", true);
+			return G_SOURCE_REMOVE;
+		}, nullptr);
+	})), nullptr);
 	gtk_box_pack_start(GTK_BOX(srow), search, TRUE, TRUE, 0);
 	gtk_box_pack_end(GTK_BOX(srow), ref_btn, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(srow), add_app_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox), hbox, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox), srow, FALSE, FALSE, 0);
 
@@ -1762,6 +1783,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 			g_object_set_data_full(G_OBJECT(row), "exec_cmd", g_strdup(item.exec.c_str()), g_free);
 			std::string spec = item.name + ";" + item.icon + ";" + item.exec;
 			g_object_set_data_full(G_OBJECT(row), "pin_spec", g_strdup(spec.c_str()), g_free);
+			if (!item.desktop_id.empty()) g_object_set_data_full(G_OBJECT(row), "desktop_id", g_strdup(item.desktop_id.c_str()), g_free);
 
 			gtk_list_box_insert(GTK_LIST_BOX(app_list), row, -1);
 		};
@@ -1780,7 +1802,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 			                 : (g_panel ? g_panel->cfg.quick_apps : std::vector<std::string>{});
 			for (const auto& sp : favs) {
 				size_t t1 = sp.find(';'), t2 = (t1 == std::string::npos) ? std::string::npos : sp.find(';', t1 + 1);
-				if (t2 != std::string::npos) fav_items.push_back({sp.substr(0, t1), sp.substr(t2 + 1), "", sp.substr(t1 + 1, t2 - t1 - 1), "", "Favorites", "", {}});
+				if (t2 != std::string::npos) fav_items.push_back({"", sp.substr(0, t1), sp.substr(t2 + 1), "", sp.substr(t1 + 1, t2 - t1 - 1), "", "Favorites", "", {}});
 			}
 			if (!fav_items.empty()) {
 				add_hdr("Favorites", "emblem-favorite-symbolic", fav_items.size());
@@ -1825,7 +1847,8 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 		GtkListBoxRow* rw = gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), static_cast<gint>(ev->y));
 		const char* sp = rw ? static_cast<const char*>(g_object_get_data(G_OBJECT(rw), "pin_spec")) : nullptr;
 		if (!sp) return TRUE;
-		std::string spec_s(sp);
+		const char* did = static_cast<const char*>(g_object_get_data(G_OBJECT(rw), "desktop_id"));
+		std::string spec_s(sp), desk_id(did ? did : "");
 		GtkWidget* pop_w = GTK_WIDGET(d);
 		g_object_set_data(G_OBJECT(pop_w), "ctx_menu_open", GINT_TO_POINTER(1));
 		GtkWidget* m = gtk_menu_new(); g_object_ref_sink(m);
@@ -1913,6 +1936,46 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 			g_idle_add(+[](gpointer)->gboolean{ if(g_panel) rebuild_panel_widgets(g_panel); return G_SOURCE_REMOVE; }, nullptr);
 		})), pcopy, [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), pit);
+		gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
+		GtkWidget* eit = gtk_menu_item_new_with_label("Edit Shortcut...");
+		auto* ecopy = new std::pair<std::string, std::string>(spec_s, desk_id);
+		g_signal_connect_data(eit, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
+			auto* pr = static_cast<std::pair<std::string, std::string>*>(p);
+			std::string sp_c = pr->first, id_c = pr->second;
+			close_active_panel_popup();
+			g_idle_add(+[](gpointer d) -> gboolean {
+				std::unique_ptr<std::pair<std::string, std::string>> h(static_cast<std::pair<std::string, std::string>*>(d));
+				show_edit_quick_app_dialog(h->first, h->second);
+				return G_SOURCE_REMOVE;
+			}, new std::pair<std::string, std::string>(std::move(sp_c), std::move(id_c)));
+		})), ecopy, [](gpointer p, GClosure*){ delete static_cast<std::pair<std::string, std::string>*>(p); }, static_cast<GConnectFlags>(0));
+		gtk_menu_shell_append(GTK_MENU_SHELL(m), eit);
+		if (!desk_id.empty()) {
+			const char* hm = std::getenv("HOME");
+			fs::path user_f = fs::path(hm ? hm : "/tmp") / ".local/share/applications" / desk_id;
+			std::error_code uec;
+			if (fs::is_regular_file(user_f, uec)) {
+				bool is_custom = (desk_id.rfind("thunarcpp-custom-", 0) == 0);
+				GtkWidget* rit = gtk_menu_item_new_with_label(is_custom ? "Delete Custom App" : "Reset Override");
+				auto* rcopy = new std::pair<std::string, std::string>(spec_s, user_f.string());
+				g_signal_connect_data(rit, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
+					auto* pr = static_cast<std::pair<std::string, std::string>*>(p);
+					std::error_code rec;
+					fs::remove(pr->second, rec);
+					if (g_panel) {
+						auto& fv = g_panel->cfg.favorite_apps;
+						fv.erase(std::remove(fv.begin(), fv.end(), pr->first), fv.end());
+						auto& qa = g_panel->cfg.quick_apps;
+						qa.erase(std::remove(qa.begin(), qa.end(), pr->first), qa.end());
+						g_panel->cfg.save();
+					}
+					(void)load_installed_apps(true);
+					close_active_panel_popup();
+					g_idle_add(+[](gpointer)->gboolean{ if(g_panel) rebuild_panel_widgets(g_panel); return G_SOURCE_REMOVE; }, nullptr);
+				})), rcopy, [](gpointer p, GClosure*){ delete static_cast<std::pair<std::string, std::string>*>(p); }, static_cast<GConnectFlags>(0));
+				gtk_menu_shell_append(GTK_MENU_SHELL(m), rit);
+			}
+		}
 		gtk_widget_show_all(m); gtk_menu_popup_at_pointer(GTK_MENU(m), reinterpret_cast<GdkEvent*>(ev));
 		return TRUE;
 	})), pop);
@@ -2657,9 +2720,7 @@ static void show_run_command_dialog() {
 			} else if (!in_term && (expanded.rfind("http://", 0) == 0 || expanded.rfind("https://", 0) == 0 || expanded.rfind("file://", 0) == 0)) {
 				g_app_info_launch_default_for_uri(expanded.c_str(), nullptr, nullptr);
 			} else if (in_term) {
-				gchar* qt = g_shell_quote(cmd.c_str());
-				spawn_detached_cmd(std::string("(command -v xfce4-terminal >/dev/null 2>&1 && xfce4-terminal --hold -x /bin/sh -c ") + qt + " || x-terminal-emulator -e /bin/sh -c " + qt + ")");
-				g_free(qt);
+				spawn_detached_cmd(build_terminal_exec_cmd(cmd, true));
 			} else {
 				spawn_detached_cmd(cmd);
 			}
@@ -3313,17 +3374,34 @@ static std::string show_system_icon_grid_picker(GtkWindow* parent) {
 	return picked;
 }
 
-static void show_edit_quick_app_dialog(const std::string& old_spec) {
+static void show_edit_quick_app_dialog(const std::string& old_spec, const std::string& desktop_id, bool create_new) {
 	if (!g_panel) return;
-	size_t t1 = old_spec.find(';'), t2 = (t1 == std::string::npos) ? std::string::npos : old_spec.find(';', t1 + 1);
-	if (t2 == std::string::npos) return;
-	std::string cur_name = old_spec.substr(0, t1);
-	std::string cur_icon = old_spec.substr(t1 + 1, t2 - t1 - 1);
-	std::string cur_cmd = old_spec.substr(t2 + 1);
+	std::string cur_name, cur_icon = "application-x-executable", cur_cmd;
+	bool cur_term = false;
+	if (!create_new) {
+		size_t t1 = old_spec.find(';'), t2 = (t1 == std::string::npos) ? std::string::npos : old_spec.find(';', t1 + 1);
+		if (t2 == std::string::npos) return;
+		cur_name = old_spec.substr(0, t1);
+		cur_icon = old_spec.substr(t1 + 1, t2 - t1 - 1);
+		cur_cmd = old_spec.substr(t2 + 1);
+		if (!desktop_id.empty()) {
+			const char* hm = std::getenv("HOME");
+			std::vector<fs::path> sdirs = {fs::path(hm ? hm : "/tmp") / ".local/share/applications", "/usr/share/applications", "/usr/local/share/applications"};
+			GKeyFile* tkf = g_key_file_new();
+			std::error_code tec;
+			for (const auto& d : sdirs) {
+				if (fs::is_regular_file(d / desktop_id, tec) && g_key_file_load_from_file(tkf, (d / desktop_id).c_str(), G_KEY_FILE_NONE, nullptr)) {
+					cur_term = g_key_file_get_boolean(tkf, "Desktop Entry", "Terminal", nullptr);
+					break;
+				}
+			}
+			g_key_file_free(tkf);
+		}
+	}
 
 	GtkWindow* par = g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr;
-	GtkWidget* dlg = gtk_dialog_new_with_buttons("Edit Pinned Shortcut", par, GTK_DIALOG_MODAL,
-		"_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_ACCEPT, nullptr);
+	GtkWidget* dlg = gtk_dialog_new_with_buttons(create_new ? "Add Custom App" : "Edit Shortcut", par, GTK_DIALOG_MODAL,
+		"_Cancel", GTK_RESPONSE_CANCEL, create_new ? "_Create" : "_Save", GTK_RESPONSE_ACCEPT, nullptr);
 	gtk_window_set_position(GTK_WINDOW(dlg), GTK_WIN_POS_CENTER);
 	gtk_window_set_keep_above(GTK_WINDOW(dlg), TRUE);
 	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
@@ -3409,6 +3487,22 @@ static void show_edit_quick_app_dialog(const std::string& old_spec) {
 	gtk_grid_attach(GTK_GRID(grid), ibox, 1, 1, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Command:"), 0, 2, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), e_cmd, 1, 2, 1, 1);
+	GtkWidget* cat_cb = gtk_combo_box_text_new();
+	for (const char* cn : {"Accessories", "Development", "Graphics", "Internet", "Multimedia", "Office", "Settings", "System"})
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(cat_cb), cn);
+	gtk_combo_box_set_active(GTK_COMBO_BOX(cat_cb), 0);
+	GtkWidget* term_chk = gtk_check_button_new_with_label("Run in Terminal");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(term_chk), cur_term);
+	GtkWidget* fav_chk = gtk_check_button_new_with_label("Add to Favorites");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fav_chk), TRUE);
+	if (create_new) {
+		gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Category:"), 0, 3, 1, 1);
+		gtk_grid_attach(GTK_GRID(grid), cat_cb, 1, 3, 1, 1);
+		gtk_grid_attach(GTK_GRID(grid), term_chk, 1, 4, 1, 1);
+		gtk_grid_attach(GTK_GRID(grid), fav_chk, 1, 5, 1, 1);
+	} else if (!desktop_id.empty()) {
+		gtk_grid_attach(GTK_GRID(grid), term_chk, 1, 3, 1, 1);
+	}
 
 	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), grid, TRUE, TRUE, 0);
 	gtk_widget_show_all(dlg);
@@ -3420,13 +3514,54 @@ static void show_edit_quick_app_dialog(const std::string& old_spec) {
 		for (char& ch : ni) if (ch == ';' || ch == '|') ch = ' ';
 		for (char& ch : nc) if (ch == '|') ch = ' ';
 		if (!nn.empty() && !nc.empty()) {
+			bool run_term = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(term_chk));
+			std::string eff_cmd = run_term ? build_terminal_exec_cmd(nc, false) : nc;
+			std::string new_spec = nn + ";" + ni + ";" + eff_cmd;
+			bool panel_dirty = false;
 			auto& qa = g_panel->cfg.quick_apps;
-			auto it = std::find(qa.begin(), qa.end(), old_spec);
-			if (it != qa.end()) {
-				*it = nn + ";" + ni + ";" + nc;
-				g_panel->cfg.save();
-				g_idle_add(+[](gpointer)->gboolean{ if(g_panel) rebuild_panel_widgets(g_panel); return G_SOURCE_REMOVE; }, nullptr);
+			if (auto it = std::find(qa.begin(), qa.end(), old_spec); it != qa.end()) { *it = new_spec; panel_dirty = true; }
+			auto& fv = g_panel->cfg.favorite_apps;
+			if (auto fit = std::find(fv.begin(), fv.end(), old_spec); fit != fv.end()) { *fit = new_spec; panel_dirty = true; }
+			std::string target_id = create_new ? ("thunarcpp-custom-" + std::to_string(g_get_monotonic_time()) + ".desktop") : desktop_id;
+			if (create_new && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(fav_chk))) {
+				if (!g_panel->cfg.favorites_init) { g_panel->cfg.favorite_apps = g_panel->cfg.quick_apps; g_panel->cfg.favorites_init = true; }
+				g_panel->cfg.favorite_apps.push_back(new_spec);
+				panel_dirty = true;
 			}
+			if (!target_id.empty()) {
+				const char* hm = std::getenv("HOME");
+				fs::path user_dir = fs::path(hm ? hm : "/tmp") / ".local/share/applications";
+				fs::path dst_file = user_dir / target_id;
+				std::vector<fs::path> search_dirs = {user_dir, "/usr/share/applications", "/usr/local/share/applications"};
+				GKeyFile* kf = g_key_file_new();
+				std::error_code ec;
+				for (const auto& d : search_dirs) {
+					if (fs::is_regular_file(d / desktop_id, ec) && g_key_file_load_from_file(kf, (d / desktop_id).c_str(), G_KEY_FILE_KEEP_COMMENTS, nullptr)) break;
+				}
+				g_key_file_set_string(kf, "Desktop Entry", "Type", "Application");
+				g_key_file_set_string(kf, "Desktop Entry", "Name", nn.c_str());
+				g_key_file_set_string(kf, "Desktop Entry", "Icon", ni.c_str());
+				g_key_file_set_string(kf, "Desktop Entry", "Exec", nc.c_str());
+				g_key_file_set_boolean(kf, "Desktop Entry", "Terminal", run_term ? TRUE : FALSE);
+				if (create_new) {
+					gchar* cat_s = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(cat_cb));
+					const char* xdg_c = (cat_s && std::strcmp(cat_s, "Internet") == 0) ? "Network;"
+					                  : (cat_s && std::strcmp(cat_s, "Multimedia") == 0) ? "AudioVideo;"
+					                  : (cat_s && std::strcmp(cat_s, "Accessories") == 0) ? "Utility;"
+					                  : (cat_s ? cat_s : "Utility");
+					g_key_file_set_string(kf, "Desktop Entry", "Categories", xdg_c);
+					g_free(cat_s);
+				}
+				gsize out_len = 0;
+				if (gchar* kdata = g_key_file_to_data(kf, &out_len, nullptr)) {
+					atomic_write_file(dst_file, std::string(kdata, out_len));
+					g_free(kdata);
+				}
+				g_key_file_free(kf);
+				(void)load_installed_apps(true);
+			}
+			if (panel_dirty) g_panel->cfg.save();
+			g_idle_add(+[](gpointer)->gboolean{ if(g_panel) rebuild_panel_widgets(g_panel); return G_SOURCE_REMOVE; }, nullptr);
 		}
 	}
 	gtk_widget_destroy(dlg);
@@ -3608,18 +3743,36 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 						const char* qc = static_cast<const char*>(g_object_get_data(G_OBJECT(btn), "qcmd"));
 						const char* qs = static_cast<const char*>(g_object_get_data(G_OBJECT(btn), "qspec"));
 						GtkWidget* m = create_self_unreffing_menu();
-						GtkWidget* oit = gtk_menu_item_new_with_label((std::string("Open New ") + (qn && *qn ? qn : "Window")).c_str());
-						g_signal_connect_data(oit, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
-							std::string cmd = *static_cast<std::string*>(p);
-							if (cmd.find("thunarcpp") != std::string::npos || cmd.find("thunar-cpp") != std::string::npos) {
-								bool is_dv = (cmd.find("-driveview") != std::string::npos);
-								char self_exe[4096] = {0};
-								ssize_t len = readlink("/proc/self/exe", self_exe, sizeof(self_exe) - 1);
-								if (len > 0) { self_exe[len] = '\0'; cmd = std::string("\"") + self_exe + (is_dv ? "\" -driveview" : "\" -n"); }
+						std::string qcmd_s = qc ? qc : "", qname_s = qn ? qn : "";
+						const AppDesktopItem* matched_ap = nullptr;
+						auto installed_ql = load_installed_apps();
+						for (const auto& ap : installed_ql) {
+							if ((!qcmd_s.empty() && ap.exec == qcmd_s) || (!qname_s.empty() && to_lower(ap.name) == to_lower(qname_s))) {
+								matched_ap = &ap; break;
 							}
-							spawn_detached_cmd(cmd);
-						})), new std::string(qc ? qc : ""), [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
-						gtk_menu_shell_append(GTK_MENU_SHELL(m), oit);
+						}
+						if (matched_ap && !matched_ap->extra_actions.empty()) {
+							for (const auto& act : matched_ap->extra_actions) {
+								GtkWidget* ait = gtk_menu_item_new_with_label(act.first.c_str());
+								g_signal_connect_data(ait, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
+									spawn_detached_cmd(*static_cast<std::string*>(p));
+								})), new std::string(act.second), [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
+								gtk_menu_shell_append(GTK_MENU_SHELL(m), ait);
+							}
+						} else {
+							GtkWidget* oit = gtk_menu_item_new_with_label((std::string("Open New ") + (!qname_s.empty() ? qname_s : "Window")).c_str());
+							g_signal_connect_data(oit, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
+								std::string cmd = *static_cast<std::string*>(p);
+								if (cmd.find("thunarcpp") != std::string::npos || cmd.find("thunar-cpp") != std::string::npos) {
+									bool is_dv = (cmd.find("-driveview") != std::string::npos);
+									char self_exe[4096] = {0};
+									ssize_t len = readlink("/proc/self/exe", self_exe, sizeof(self_exe) - 1);
+									if (len > 0) { self_exe[len] = '\0'; cmd = std::string("\"") + self_exe + (is_dv ? "\" -driveview" : "\" -n"); }
+								}
+								spawn_detached_cmd(cmd);
+							})), new std::string(qcmd_s), [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
+							gtk_menu_shell_append(GTK_MENU_SHELL(m), oit);
+						}
 						GtkWidget* eit = gtk_menu_item_new_with_label("Edit Shortcut...");
 						g_signal_connect_data(eit, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
 							std::string sp = *static_cast<std::string*>(p);
@@ -4006,7 +4159,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_button_set_relief(GTK_BUTTON(sb), GTK_RELIEF_NONE);
 			pr->sysmon_lbl = gtk_label_new("CPU 0%  RAM 0%");
 			gtk_container_add(GTK_CONTAINER(sb), pr->sysmon_lbl);
-			static constexpr const char* kHtopCmd = "(command -v xfce4-terminal >/dev/null 2>&1 && xfce4-terminal -T htop -e 'sh -c \"command -v htop >/dev/null 2>&1 && exec htop || exec top\"') || x-terminal-emulator -e top";
+			const std::string kHtopCmd = build_terminal_exec_cmd("command -v htop >/dev/null 2>&1 && exec htop || exec top", false, "htop");
 			gtk_widget_set_tooltip_text(sb, "Left-click: Toggle htop / Task Manager • Right-click: Options");
 			g_signal_connect(sb, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
 				if (g_panel) {
@@ -4019,7 +4172,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 						}
 					}
 				}
-				spawn_detached_cmd(kHtopCmd);
+				spawn_detached_cmd(build_terminal_exec_cmd("command -v htop >/dev/null 2>&1 && exec htop || exec top", false, "htop"));
 			})), nullptr);
 			gtk_widget_add_events(sb, GDK_BUTTON_PRESS_MASK);
 			g_signal_connect(sb, "button-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventButton* ev, gpointer) -> gboolean {
@@ -4027,7 +4180,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				GtkWidget* m = create_self_unreffing_menu();
 				GtkWidget* i1 = gtk_menu_item_new_with_label("Open htop in Terminal");
 				g_signal_connect(i1, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
-					spawn_detached_cmd(kHtopCmd);
+					spawn_detached_cmd(build_terminal_exec_cmd("command -v htop >/dev/null 2>&1 && exec htop || exec top", false, "htop"));
 				})), nullptr);
 				GtkWidget* i2 = gtk_menu_item_new_with_label(("Open " + task_manager_service::menu_label()).c_str());
 				g_signal_connect(i2, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {

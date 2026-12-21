@@ -12,7 +12,7 @@ inline std::string auto_detect_command() {
 	for (const char* bin : {"lxtask", "xfce4-taskmanager", "mate-system-monitor", "gnome-system-monitor", "plasma-systemmonitor", "ksysguard"}) {
 		if (has_program_in_path(bin)) return bin;
 	}
-	return "(command -v xfce4-terminal >/dev/null 2>&1 && xfce4-terminal -T htop -e 'sh -c \"command -v htop >/dev/null 2>&1 && exec htop || exec top\"') || x-terminal-emulator -e top";
+	return build_terminal_exec_cmd("command -v htop >/dev/null 2>&1 && exec htop || exec top", false, "htop");
 }
 
 inline bool is_mode_installed(const std::string& m) {
@@ -37,7 +37,7 @@ inline std::string resolve_command(std::string* out_warning = nullptr) {
 		return auto_detect_command();
 	}
 	if (m == "htop") {
-		return "(command -v xfce4-terminal >/dev/null 2>&1 && xfce4-terminal -T htop -e 'sh -c \"command -v htop >/dev/null 2>&1 && exec htop || exec top\"') || x-terminal-emulator -e top";
+		return build_terminal_exec_cmd("command -v htop >/dev/null 2>&1 && exec htop || exec top", false, "htop");
 	}
 	if (m == "ksysmonitor") {
 		if (has_program_in_path("plasma-systemmonitor")) return "plasma-systemmonitor";

@@ -23,6 +23,7 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
 ## Recent Features & Hardening (`v1.0.32`)
 
 * **Zero-Dependency Runtime `libthunarx-3` (`thunarx_host.hpp/.cpp`), Configurable Task Manager Service (`task_manager_service.hpp`), and Live-Inspector WM Theme Gallery (`wm_theme_gallery.hpp`):** Replaced compile-time `libthunarx-3` linkage with `GModule` runtime symbol resolution, added Task Manager Service selection in **Desktop Properties -> Services**, added `udevadm` reload/trigger hooks in `CMakeLists.txt`, disabled Fluxbox `workspacewarping`, fixed Power Mode dropdown focus-out & Panel Preferences layering, and cleared the X11 root window to black on logout.
+* **Start Menu Shortcut Editor, `.desktop` Action Priority & Cross-Distro Terminal/Session Polish (`desktop_panel.cpp`, `xfce_integration.hpp`, `task_manager_service.hpp`, `CMakeLists.txt`):** Added **Edit Shortcut...**, **+ Add Custom App...** (with Category & **Run in Terminal** toggle), and **Reset Override / Delete Custom App** in the Start Menu; prioritized `[Desktop Action ...]` entries on taskbar Window List and Pinned Quick Launch context menus with fallback; added cross-distro terminal auto-detection (`build_terminal_exec_cmd`); and hardened `thunarcpp-xsession` multiarch `openbox-autostart` lookup and sequential WM handoff.
 
 ### Earlier in `v1.0.31`
 

@@ -283,6 +283,39 @@ inline std::string shell_quote_arg(const std::string& arg) {
 	return out;
 }
 
+inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool hold = false, const std::string& title = "") {
+	std::string q_sh = shell_quote_arg(shell_cmd);
+	std::string q_t = title.empty() ? "" : shell_quote_arg(title);
+	if (has_program_in_path("xfce4-terminal")) {
+		return std::string("xfce4-terminal") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " -x /bin/sh -c " + q_sh;
+	}
+	if (has_program_in_path("konsole")) {
+		return std::string("konsole") + (hold ? " --hold" : "") + " -e /bin/sh -c " + q_sh;
+	}
+	if (has_program_in_path("gnome-terminal")) {
+		return "gnome-terminal -- /bin/sh -c " + q_sh;
+	}
+	if (has_program_in_path("mate-terminal")) {
+		return std::string("mate-terminal") + (title.empty() ? "" : (" -t " + q_t)) + " -x /bin/sh -c " + q_sh;
+	}
+	for (const char* term : {"lxterminal", "tilix", "terminator", "alacritty", "kitty", "urxvt", "xterm", "x-terminal-emulator"}) {
+		if (has_program_in_path(term)) {
+			std::string tflag = (!title.empty() && std::string(term) == "xterm") ? (" -T " + q_t) : "";
+			std::string hflag = (hold && std::string(term) == "xterm") ? " -hold" : "";
+			return std::string(term) + hflag + tflag + " -e /bin/sh -c " + q_sh;
+		}
+	}
+	return "xterm -e /bin/sh -c " + q_sh;
+}
+
+inline std::string detect_default_terminal_cmd() {
+	for (const char* term : {"xfce4-terminal", "konsole", "gnome-terminal", "mate-terminal", "lxterminal", "tilix", "terminator", "alacritty", "kitty", "urxvt", "xterm", "x-terminal-emulator"}) {
+		if (has_program_in_path(term)) return term;
+	}
+	return "xterm";
+}
+
+
 inline std::string detect_thunarx_extensions_dir() {
 	std::vector<std::string> candidates;
 #ifdef THUNARX_EXTENSIONS_DIR
