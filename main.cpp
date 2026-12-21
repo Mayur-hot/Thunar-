@@ -8183,7 +8183,6 @@ static void build_fm_window_ui(AppState& app) {
 
 int main(int argc, char* argv[]) {
 	i18n::init();
-	gtk_widget_set_default_direction(i18n::is_rtl_ref() ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR);
 	std::vector<std::string> cli_paths;
 	bool new_window = false;
 	bool desktop_mode = false;
@@ -8328,6 +8327,7 @@ int main(int argc, char* argv[]) {
 	char* gtk_argv_buf[] = { argv[0], nullptr };
 	char** gtk_argv = gtk_argv_buf;
 	gtk_init(&gtk_argc, &gtk_argv);
+	gtk_widget_set_default_direction(i18n::is_rtl_ref() ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR);
 	if (!debug_mode) g_log_set_writer_func(+[](GLogLevelFlags level, const GLogField* fields, gsize n_fields, gpointer) -> GLogWriterOutput {
 		const char* dom = nullptr;
 		const char* msg = nullptr;
