@@ -4390,14 +4390,14 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_widget_set_no_show_all(inh_box, TRUE);
 			gtk_box_pack_start(GTK_BOX(pvb), inh_box, FALSE, FALSE, 2);
 			gtk_box_pack_start(GTK_BOX(pvb), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
-			auto add_pwr_direct = [&](const char* lbl, const char* ico_name, int act_id) {
+			auto make_pwr_btn = [&](const char* lbl, const char* tip, const char* ico_name, int act_id) -> GtkWidget* {
 				GtkWidget* b = gtk_button_new();
 				gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
-				GtkWidget* hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+				gtk_widget_set_tooltip_text(b, tip);
+				GtkWidget* hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+				gtk_widget_set_halign(hb, GTK_ALIGN_CENTER);
 				gtk_box_pack_start(GTK_BOX(hb), gtk_image_new_from_icon_name(ico_name, GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
-				GtkWidget* l = gtk_label_new(lbl);
-				gtk_widget_set_halign(l, GTK_ALIGN_START);
-				gtk_box_pack_start(GTK_BOX(hb), l, TRUE, TRUE, 0);
+				gtk_box_pack_start(GTK_BOX(hb), gtk_label_new(lbl), FALSE, FALSE, 0);
 				gtk_container_add(GTK_CONTAINER(b), hb);
 				g_object_set_data(G_OBJECT(b), "act_id", GINT_TO_POINTER(act_id));
 				g_signal_connect(b, "clicked", G_CALLBACK((+[](GtkButton* btn, gpointer) {
@@ -4411,14 +4411,19 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					} else if (aid == 3) spawn_detached_cmd("systemctl reboot");
 					else if (aid == 4) spawn_detached_cmd("systemctl poweroff");
 				})), nullptr);
-				gtk_box_pack_start(GTK_BOX(pvb), b, FALSE, FALSE, 0);
+				return b;
 			};
-			add_pwr_direct("Lock Screen", "system-lock-screen-symbolic", 0);
-			add_pwr_direct("Log Out", "system-log-out-symbolic", 1);
-			gtk_box_pack_start(GTK_BOX(pvb), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
-			add_pwr_direct("Sleep", "weather-clear-night-symbolic", 2);
-			add_pwr_direct("Restart", "system-reboot-symbolic", 3);
-			add_pwr_direct("Shut Down", "system-shutdown-symbolic", 4);
+			GtkWidget* pwr_row1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+			gtk_box_set_homogeneous(GTK_BOX(pwr_row1), TRUE);
+			gtk_box_pack_start(GTK_BOX(pwr_row1), make_pwr_btn("Lock", "Lock Screen", "system-lock-screen-symbolic", 0), TRUE, TRUE, 0);
+			gtk_box_pack_start(GTK_BOX(pwr_row1), make_pwr_btn("Sleep", "Suspend / Sleep", "weather-clear-night-symbolic", 2), TRUE, TRUE, 0);
+			gtk_box_pack_start(GTK_BOX(pwr_row1), make_pwr_btn("Log Out", "Log Out of Session", "system-log-out-symbolic", 1), TRUE, TRUE, 0);
+			GtkWidget* pwr_row2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+			gtk_box_set_homogeneous(GTK_BOX(pwr_row2), TRUE);
+			gtk_box_pack_start(GTK_BOX(pwr_row2), make_pwr_btn("Restart", "Restart System", "system-reboot-symbolic", 3), TRUE, TRUE, 0);
+			gtk_box_pack_start(GTK_BOX(pwr_row2), make_pwr_btn("Shut Down", "Shut Down System", "system-shutdown-symbolic", 4), TRUE, TRUE, 0);
+			gtk_box_pack_start(GTK_BOX(pvb), pwr_row1, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(pvb), pwr_row2, FALSE, FALSE, 0);
 			GtkWidget* bpop = make_panel_popup_window(pvb);
 			g_object_set_data_full(G_OBJECT(pr->bat_btn), "bpop", bpop, reinterpret_cast<GDestroyNotify>(gtk_widget_destroy));
 			g_object_set_data(G_OBJECT(bpop), "pm_stat", pm_stat);
