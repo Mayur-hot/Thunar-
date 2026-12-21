@@ -183,8 +183,8 @@ jobs:
             'pkgdesc="Fast C++17 / GTK3 File Manager & Desktop Icon Manager"' \
             "arch=('x86_64')" \
             "license=('GPL-2.0-or-later')" \
-            "depends=('gtk3' 'glib2' 'zlib' 'thunar')" \
-            "optdepends=('openbox: X11 window manager' 'icewm: X11 window manager' 'fluxbox: X11 window manager' 'gvfs: trash and volume support')" \
+            "depends=('gtk3' 'glib2' 'zlib')" \
+            "optdepends=('thunar: optional thunarx-3 plugin support' 'openbox: X11 window manager' 'icewm: X11 window manager' 'fluxbox: X11 window manager' 'gvfs: trash and volume support')" \
             'build() {' \
             '  cmake -S "$GITHUB_WORKSPACE" -B "$srcdir/build" -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr' \
             '  cmake --build "$srcdir/build" -j' \
