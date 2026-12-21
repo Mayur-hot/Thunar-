@@ -831,6 +831,7 @@ inline GtkWidget* build_help_tab_widget() {
 		{"Ctrl+D", "Add Current Folder to GTK3 Bookmarks"},
 		{"Alt+Left / Alt+Right / Alt+Up", "Back / Forward / Parent Directory (also BackSpace & Mouse 8/9)"},
 		{"Delete / Shift+Delete", "Move to Trash / Permanently Delete"},
+		{"Super+P / XF86Display", "Open Multi-Monitor Display Mode Switcher (PC Screen Only / Duplicate / Extend / Second Screen)"},
 		{"Arrow Keys (Desktop Mode)", "Navigate Desktop Grid Icons (Shift extends selection, Enter opens)"},
 		{"Type Any Characters", "Type-Ahead Jump-to-File (Esc or 1.2s timeout resets)"}
 	};
