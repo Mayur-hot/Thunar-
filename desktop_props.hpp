@@ -24,6 +24,7 @@
 #include "clipboard_service.hpp"
 #include "filemanager1_service.hpp"
 #include "wm_switcher_service.hpp"
+#include "task_manager_service.hpp"
 #include "wm_theme_gallery.hpp"
 
 namespace fs = std::filesystem;
@@ -1396,6 +1397,59 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_widget_set_margin_start(wm_desc, 22);
 	gtk_widget_set_opacity(wm_desc, 0.78);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), wm_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* tm_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget* tm_lbl = gtk_label_new(nullptr);
+	gtk_label_set_markup(GTK_LABEL(tm_lbl), "<b>Task Manager Service (Panel Right-Click):</b>");
+	GtkWidget* tm_cb = gtk_combo_box_text_new();
+	const std::vector<std::pair<const char*, const char*>> all_tm_opts = {
+		{"auto", "Auto-detect Installed"},
+		{"lxtask", "lxtask"},
+		{"xfce4-taskmanager", "xfce4-taskmanager"},
+		{"mate-system-monitor", "mate-system-monitor"},
+		{"gnome-system-monitor", "gnome-system-monitor"},
+		{"ksysmonitor", "ksysmonitor (plasma-systemmonitor / ksysguard)"},
+		{"htop", "htop / top (Terminal)"},
+		{"custom", "Custom Command..."}
+	};
+	std::vector<std::string> tm_ids;
+	int sel_tm = 0;
+	for (const auto& opt : all_tm_opts) {
+		if (!task_manager_service::is_mode_installed(opt.first) && app->service_task_manager != opt.first) continue;
+		if (app->service_task_manager == opt.first) sel_tm = static_cast<int>(tm_ids.size());
+		tm_ids.emplace_back(opt.first);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(tm_cb), opt.second);
+	}
+	gtk_combo_box_set_active(GTK_COMBO_BOX(tm_cb), sel_tm);
+	GtkWidget* tm_ent = gtk_entry_new();
+	gtk_widget_set_margin_start(tm_ent, 22);
+	gtk_entry_set_placeholder_text(GTK_ENTRY(tm_ent), "Custom command (e.g. btop, mate-system-monitor)...");
+	gtk_entry_set_text(GTK_ENTRY(tm_ent), app->service_task_manager_cmd.c_str());
+	gtk_widget_set_sensitive(tm_ent, app->service_task_manager == "custom");
+
+	struct TmCtx { AppState* app; GtkWidget* ent; std::vector<std::string> ids; };
+	auto* tm_ctx = new TmCtx{app, tm_ent, std::move(tm_ids)};
+	g_signal_connect_data(tm_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* pr = static_cast<TmCtx*>(d);
+		int i = gtk_combo_box_get_active(cb);
+		if (i >= 0 && i < static_cast<int>(pr->ids.size())) {
+			pr->app->service_task_manager = pr->ids[i];
+			task_manager_service::mode_ref() = pr->ids[i];
+			gtk_widget_set_sensitive(pr->ent, pr->ids[i] == "custom");
+			persist_desktop_prefs_and_refresh(pr->app);
+		}
+	})), tm_ctx, [](gpointer d, GClosure*) { delete static_cast<TmCtx*>(d); }, static_cast<GConnectFlags>(0));
+	g_signal_connect(tm_ent, "changed", G_CALLBACK(+[](GtkEditable* ed, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_task_manager_cmd = gtk_entry_get_text(GTK_ENTRY(ed));
+		task_manager_service::custom_cmd_ref() = a->service_task_manager_cmd;
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(tm_row), tm_lbl, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(tm_row), tm_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), tm_row, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), tm_ent, FALSE, FALSE, 0);
 
 	GtkWidget* svc_scroll = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(svc_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);

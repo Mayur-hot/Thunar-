@@ -60,7 +60,8 @@ static std::string compute_bulk_new_name(BulkRenameCtx* ctx, const fs::path& p, 
 		ThunarxRenamer* ren = ctx->active_renamers[active_page - 1];
 		ThunarxFileInfo* fi = cpp_thunarx_file_info_new(p.string());
 		std::string orig_full = p.filename().string();
-		gchar* res = thunarx_renamer_process(ren, fi, orig_full.c_str(), static_cast<guint>(index));
+		const auto* api = get_thunarx_api();
+		gchar* res = (api && fi) ? api->renamer_process(ren, fi, orig_full.c_str(), static_cast<guint>(index)) : nullptr;
 		g_object_unref(fi);
 		if (res) {
 			std::string s(res);
@@ -232,7 +233,8 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 			ThunarxRenamer* ren = host->renamers[idx];
 			g_object_ref(ren);
 			ctx->active_renamers.push_back(ren);
-			const gchar* rname = thunarx_renamer_get_name(ren);
+			const auto* api = get_thunarx_api();
+			const gchar* rname = api ? api->renamer_get_name(ren) : nullptr;
 			gtk_notebook_append_page(GTK_NOTEBOOK(notebook), GTK_WIDGET(ren), gtk_label_new(rname ? rname : "Plugin Renamer"));
 			g_signal_connect_swapped(ren, "changed", G_CALLBACK(refresh_bulk_preview), ctx);
 		}

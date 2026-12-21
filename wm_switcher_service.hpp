@@ -101,12 +101,14 @@ inline void prepare_fluxbox_config() {
 		while (std::getline(in, ln)) {
 			while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
 			if (ln.rfind("session.screen0.toolbar.visible:", 0) == 0 ||
-			    ln.rfind("session.screen0.edgeSnapThreshold:", 0) == 0) continue;
+			    ln.rfind("session.screen0.edgeSnapThreshold:", 0) == 0 ||
+			    ln.rfind("session.screen0.workspacewarping:", 0) == 0) continue;
 			lines.push_back(ln);
 		}
 	}
 	lines.push_back("session.screen0.toolbar.visible:\tfalse");
 	lines.push_back("session.screen0.edgeSnapThreshold:\t0");
+	lines.push_back("session.screen0.workspacewarping:\tfalse");
 	std::ostringstream out;
 	for (const auto& l : lines) out << l << "\n";
 	atomic_write_file(init, out.str());

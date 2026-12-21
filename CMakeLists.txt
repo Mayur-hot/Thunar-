@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(thunarcpp VERSION 1.0.31 LANGUAGES C CXX)
+project(thunarcpp VERSION 1.0.32 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,8 +22,7 @@ endif()
 
 find_package(ZLIB REQUIRED)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(DEPS REQUIRED IMPORTED_TARGET thunarx-3 gtk+-3.0 gio-2.0 gmodule-2.0 x11)
-pkg_get_variable(THUNARX_EXTDIR thunarx-3 extensionsdir)
+pkg_check_modules(DEPS REQUIRED IMPORTED_TARGET gtk+-3.0 gio-2.0 gmodule-2.0 x11)
 
 file(GLOB SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
 set(TARGET_NAME "thunarcpp")
@@ -37,10 +36,6 @@ target_compile_options(${TARGET_NAME} PRIVATE
     $<$<CONFIG:MinSizeRel>:-Os -flto=auto>
     $<$<CONFIG:Debug>:-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all>
 )
-if(THUNARX_EXTDIR)
-    target_compile_definitions(${TARGET_NAME} PRIVATE THUNARX_EXTENSIONS_DIR="${THUNARX_EXTDIR}")
-endif()
-
 target_link_libraries(${TARGET_NAME} PRIVATE PkgConfig::DEPS ZLIB::ZLIB pthread)
 target_link_options(${TARGET_NAME} PRIVATE
     -pthread -Wl,--gc-sections,--as-needed,-O1
@@ -70,6 +65,7 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/thunar-cpp.desktop DESTINATION ${CMAKE
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-xsession" "#!/bin/sh
 cleanup_wm_backups() {
     trap - EXIT INT TERM HUP
+    command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' >/dev/null 2>&1 || true
     pkill -TERM -x 'thunarcpp|thunar-cpp' >/dev/null 2>&1 || true
     pkill -TERM -x 'openbox|icewm|fluxbox' >/dev/null 2>&1 || true
     for f in \"$HOME/.icewm/preferences\" \"$HOME/.icewm/keys\" \"$HOME/.fluxbox/init\" \"$HOME/.fluxbox/keys\"; do
@@ -135,6 +131,10 @@ if [ \"$1\" = \"configure\" ] && [ -d /etc/xdg/openbox ]; then
     if ! grep -qF \"thunarcpp -d\" \"$AUTOSTART\"; then
         printf '\n# Start Thunar++ Desktop & Panel in Openbox\n(command -v thunar-cpp >/dev/null 2>&1 && thunarcpp -d) &\n' >> \"$AUTOSTART\"
     fi
+fi
+if [ \"$1\" = \"configure\" ] && command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules >/dev/null 2>&1 || true
+    udevadm trigger --subsystem-match=cpu --subsystem-match=acpi >/dev/null 2>&1 || true
 fi
 exit 0
 ")

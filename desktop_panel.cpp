@@ -5,6 +5,7 @@
 #include "unity_service.hpp"
 #include "window_snap_service.hpp"
 #include "clipboard_service.hpp"
+#include "task_manager_service.hpp"
 #include <gdk/gdkx.h>
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
@@ -1344,9 +1345,17 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 		}
 		g_list_free(qch);
 	}
+	GList* tchildren = gtk_container_get_children(GTK_CONTAINER(pr->task_box));
+	bool has_tasks = (tchildren != nullptr);
+	g_list_free(tchildren);
 	gtk_widget_show_all(pr->task_box);
-	if (GtkWidget* tsc_p = gtk_widget_get_parent(pr->task_box)) gtk_widget_set_visible(tsc_p, !pr->last_task_sig.empty());
-	if (!pr->last_task_sig.empty())
+	if (GtkWidget* tsc_p = gtk_widget_get_parent(pr->task_box)) {
+		gtk_widget_set_no_show_all(tsc_p, FALSE);
+		gtk_widget_show(tsc_p);
+		gtk_widget_queue_resize(tsc_p);
+	}
+	if (pr->box) gtk_widget_queue_resize(pr->box);
+	if (has_tasks)
 	if (GtkWidget* top = gtk_widget_get_toplevel(pr->task_box); GTK_IS_WINDOW(top) && gtk_widget_get_realized(top)) {
 		int wx = 0, wy = 0;
 		gtk_window_get_position(GTK_WINDOW(top), &wx, &wy);
@@ -2321,7 +2330,19 @@ static bool is_sleep_inhibited() {
 	return g_presentation_mode || game_mode || !g_dbus_inhibits.empty();
 }
 
-static void apply_power_mode(const std::string& mode) {
+static std::string format_power_status_line() {
+	std::string gov, epp, prof;
+	std::ifstream fg("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"); std::getline(fg, gov);
+	std::ifstream fe("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"); std::getline(fe, epp);
+	std::ifstream fp("/sys/firmware/acpi/platform_profile"); std::getline(fp, prof);
+	std::string state = (gov == "performance" || epp == "performance") ? "Max Boost"
+	                  : (epp == "power" || prof == "low-power") ? "Low Power" : "Dynamic Scaling";
+	return state + "  (" + (gov.empty() ? "default" : gov) +
+	       (epp.empty() ? "" : (" / " + epp)) +
+	       (prof.empty() ? "" : (" / " + prof)) + ")";
+}
+
+static void apply_power_mode(const std::string& mode, bool interactive_auth = true) {
 	const char* prof = (mode == "power-saver" || mode == "performance") ? mode.c_str() : "balanced";
 	auto set_dbus_prof = [](GDBusConnection* bus, const char* p) {
 		if (!bus) return;
@@ -2352,7 +2373,11 @@ static void apply_power_mode(const std::string& mode) {
 		}, new std::string(std::move(pcopy)));
 	}
 	const char* acpi_p = (mode == "power-saver") ? "low-power" : (mode == "performance" ? "performance" : "balanced");
-	if (std::ofstream fa{"/sys/firmware/acpi/platform_profile"}; fa.is_open()) fa << acpi_p;
+	bool sys_ok = false, need_root = false;
+	if (fs::exists("/sys/firmware/acpi/platform_profile")) {
+		if (std::ofstream fa{"/sys/firmware/acpi/platform_profile"}; fa << acpi_p) sys_ok = true;
+		else need_root = true;
+	}
 	const char* epp = (mode == "power-saver") ? "power" : (mode == "performance" ? "performance" : "balance_performance");
 	const char* gov = (mode == "power-saver") ? "powersave" : (mode == "performance" ? "performance" : "schedutil");
 	std::error_code ec;
@@ -2362,8 +2387,41 @@ static void apply_power_mode(const std::string& mode) {
 			std::string fn = de.path().filename().string();
 			if (fn.rfind("cpu", 0) != 0 || fn.size() < 4 || !g_ascii_isdigit(fn[3])) continue;
 			fs::path cpuf = de.path() / "cpufreq";
-			if (std::ofstream fe{cpuf / "energy_performance_preference"}; fe.is_open()) fe << epp;
-			if (std::ofstream fg{cpuf / "scaling_governor"}; fg.is_open()) fg << gov;
+			if (fs::exists(cpuf / "energy_performance_preference", ec)) {
+				if (std::ofstream fe{cpuf / "energy_performance_preference"}; fe << epp) sys_ok = true;
+				else need_root = true;
+			}
+			if (fs::exists(cpuf / "scaling_governor", ec)) {
+				std::string avail, target_g = gov;
+				{ std::ifstream fav{cpuf / "scaling_available_governors"}; std::getline(fav, avail); }
+				if (!avail.empty() && avail.find(target_g) == std::string::npos) {
+					target_g = (avail.find("ondemand") != std::string::npos) ? "ondemand" : "powersave";
+				}
+				if (std::ofstream fg{cpuf / "scaling_governor"}; fg << target_g) sys_ok = true;
+				else need_root = true;
+			}
+		}
+	}
+	if (!sys_ok && need_root && interactive_auth) {
+		std::string inner = std::string("[ -w /sys/firmware/acpi/platform_profile ] && echo ") + acpi_p + " > /sys/firmware/acpi/platform_profile || true; " +
+			"for d in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do " +
+			"[ -w \"$d/energy_performance_preference\" ] && echo " + epp + " > \"$d/energy_performance_preference\" || true; " +
+			"if [ -w \"$d/scaling_governor\" ]; then " +
+			"if grep -qw " + gov + " \"$d/scaling_available_governors\" 2>/dev/null; then echo " + gov + " > \"$d/scaling_governor\"; " +
+			"elif grep -qw ondemand \"$d/scaling_available_governors\" 2>/dev/null; then echo ondemand > \"$d/scaling_governor\"; " +
+			"else echo powersave > \"$d/scaling_governor\"; fi; fi; done";
+		gchar* qi = g_shell_quote(inner.c_str());
+		std::string full_cmd = std::string("/bin/sh -c ") + qi;
+		g_free(qi);
+		if (geteuid() == 0) {
+			spawn_detached_cmd(full_cmd);
+		} else {
+			GtkWindow* par = (g_panel && g_panel->win) ? GTK_WINDOW(g_panel->win) : nullptr;
+			std::string pass;
+			if (prompt_root_auth_password(par, "Set CPU Power Mode (" + mode + ")", pass)) {
+				(void)sudo_verify_and_launch(pass, full_cmd);
+				explicit_bzero(pass.data(), pass.size());
+			}
 		}
 	}
 }
@@ -2955,14 +3013,26 @@ static void set_x11_desktop_count(int cnt) {
 }
 
 void show_panel_preferences_dialog(AppState* app) {
+	static GtkWidget* active_pref_dlg = nullptr;
+	if (active_pref_dlg && GTK_IS_WINDOW(active_pref_dlg)) { gtk_window_present(GTK_WINDOW(active_pref_dlg)); return; }
 	if (!g_panel) return;
 	PanelRuntime* pr = g_panel;
-	GtkWindow* par = (app && app->window) ? GTK_WINDOW(app->window) : GTK_WINDOW(pr->win);
+	GtkWindow* par = (app && app->window && !app->desktop_mode) ? GTK_WINDOW(app->window) : nullptr;
 	GtkWidget* dlg = gtk_dialog_new();
+	active_pref_dlg = dlg;
+	g_signal_connect(dlg, "destroy", G_CALLBACK(+[](GtkWidget* w, gpointer) { if (active_pref_dlg == w) active_pref_dlg = nullptr; }), nullptr);
 	gtk_window_set_title(GTK_WINDOW(dlg), "Panel Preferences");
-	if (par) gtk_window_set_transient_for(GTK_WINDOW(dlg), par);
-	gtk_window_set_modal(GTK_WINDOW(dlg), TRUE);
-	gtk_window_set_default_size(GTK_WINDOW(dlg), 560, 420);
+	gtk_window_set_icon_name(GTK_WINDOW(dlg), "preferences-system-windows");
+	gtk_window_set_type_hint(GTK_WINDOW(dlg), GDK_WINDOW_TYPE_HINT_NORMAL);
+	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(dlg), FALSE);
+	gtk_window_set_position(GTK_WINDOW(dlg), GTK_WIN_POS_CENTER);
+	gtk_window_set_keep_above(GTK_WINDOW(dlg), TRUE);
+	if (par) { gtk_window_set_transient_for(GTK_WINDOW(dlg), par); gtk_window_set_modal(GTK_WINDOW(dlg), TRUE); }
+	gtk_window_set_default_size(GTK_WINDOW(dlg), 560, 430);
+	g_signal_connect(dlg, "map-event", G_CALLBACK(+[](GtkWidget* w, GdkEvent*, gpointer) -> gboolean {
+		gtk_window_present(GTK_WINDOW(w));
+		return FALSE;
+	}), nullptr);
 	GtkWidget* vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
 	gtk_container_set_border_width(GTK_CONTAINER(vbox), 12);
 	GtkWidget* cols_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
@@ -3604,7 +3674,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			
 			GtkWidget* tsc = gtk_scrolled_window_new(nullptr, nullptr);
 			gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(tsc), GTK_POLICY_EXTERNAL, GTK_POLICY_EXTERNAL);
-			gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(tsc), pr->cfg.win11_style);
+			gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(tsc), TRUE);
 			gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(tsc), GTK_SHADOW_NONE);
 			gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(tsc), 8);
 			if (pr->cfg.win11_style) gtk_scrolled_window_set_max_content_width(GTK_SCROLLED_WINDOW(tsc), 460);
@@ -3959,9 +4029,9 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				g_signal_connect(i1, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
 					spawn_detached_cmd(kHtopCmd);
 				})), nullptr);
-				GtkWidget* i2 = gtk_menu_item_new_with_label("Open GUI Task Manager (lxtask)");
+				GtkWidget* i2 = gtk_menu_item_new_with_label(("Open " + task_manager_service::menu_label()).c_str());
 				g_signal_connect(i2, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
-					spawn_detached_cmd("lxtask 2>/dev/null || xfce4-taskmanager 2>/dev/null || mate-system-monitor");
+					{ std::string warn; std::string cmd = task_manager_service::resolve_command(&warn); if (!warn.empty() && g_panel && g_panel->app) show_desktop_osd(g_panel->app, warn); spawn_detached_cmd(cmd); }
 				})), nullptr);
 				gtk_menu_shell_append(GTK_MENU_SHELL(m), i1);
 				gtk_menu_shell_append(GTK_MENU_SHELL(m), i2);
@@ -4070,6 +4140,10 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_box_pack_start(GTK_BOX(pm_row), gtk_label_new("Power Mode:"), FALSE, FALSE, 0);
 			gtk_box_pack_end(GTK_BOX(pm_row), pm_cb, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(pvb), pm_row, FALSE, FALSE, 2);
+			GtkWidget* pm_stat = gtk_label_new("");
+			gtk_widget_set_halign(pm_stat, GTK_ALIGN_START);
+			gtk_widget_set_opacity(pm_stat, 0.78);
+			gtk_box_pack_start(GTK_BOX(pvb), pm_stat, FALSE, FALSE, 0);
 
 			GtkWidget* pres_chk = gtk_check_button_new_with_label("Presentation Mode (Keep Awake)");
 			GtkWidget* slp_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -4099,6 +4173,27 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				bool allow = !is_sleep_inhibited();
 				gtk_widget_set_sensitive(rw->first, allow);
 				gtk_widget_set_sensitive(rw->second, allow && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(rw->first)));
+				if (GtkWidget* pop = gtk_widget_get_toplevel(GTK_WIDGET(cb)); GTK_IS_WIDGET(pop)) {
+					if (GtkWidget* ps = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(pop), "pm_stat"))) {
+						std::string gov, epp, prof;
+						std::ifstream fg("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"); std::getline(fg, gov);
+						std::ifstream fe("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"); std::getline(fe, epp);
+						std::ifstream fp("/sys/firmware/acpi/platform_profile"); std::getline(fp, prof);
+						std::string st = format_power_status_line();
+						gtk_label_set_text(GTK_LABEL(ps), st.c_str());
+						g_timeout_add(300, +[](gpointer d) -> gboolean {
+							if (GTK_IS_LABEL(d)) {
+								std::string g2, e2, p2;
+								std::ifstream fg2("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"); std::getline(fg2, g2);
+								std::ifstream fe2("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"); std::getline(fe2, e2);
+								std::ifstream fp2("/sys/firmware/acpi/platform_profile"); std::getline(fp2, p2);
+								std::string s2 = format_power_status_line();
+								gtk_label_set_text(GTK_LABEL(d), s2.c_str());
+							}
+							return G_SOURCE_REMOVE;
+						}, ps);
+					}
+				}
 			})), pm_pair);
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(pres_chk), g_presentation_mode);
 			auto* slp_pair = new std::pair<GtkWidget*, GtkWidget*>(slp_chk, slp_spin);
@@ -4163,11 +4258,26 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			add_pwr("Shut Down...", 4);
 			GtkWidget* bpop = make_panel_popup_window(pvb);
 			g_object_set_data_full(G_OBJECT(pr->bat_btn), "bpop", bpop, reinterpret_cast<GDestroyNotify>(gtk_widget_destroy));
+			g_object_set_data(G_OBJECT(bpop), "pm_stat", pm_stat);
+			g_signal_connect(pm_cb, "notify::popup-shown", G_CALLBACK((+[](GObject* obj, GParamSpec*, gpointer d) {
+				gboolean shown = FALSE;
+				g_object_get(obj, "popup-shown", &shown, nullptr);
+				g_object_set_data(G_OBJECT(d), "ctx_menu_open", shown ? GINT_TO_POINTER(1) : nullptr);
+				if (!shown && GTK_IS_WINDOW(d) && gtk_widget_get_visible(GTK_WIDGET(d))) gtk_window_present(GTK_WINDOW(d));
+			})), bpop);
 			g_object_set_data(G_OBJECT(bpop), "br_scale", br_sc);
 			g_object_set_data(G_OBJECT(bpop), "br_label", br_lbl);
 			g_object_set_data(G_OBJECT(bpop), "tp_chk", tp_chk);
 			g_object_set_data(G_OBJECT(bpop), "inh_box", inh_box);
 			g_signal_connect(pr->bat_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
+				if (GtkWidget* ps = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "pm_stat"))) {
+					std::string gov, epp, prof;
+					std::ifstream fg("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"); std::getline(fg, gov);
+					std::ifstream fe("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"); std::getline(fe, epp);
+					std::ifstream fp("/sys/firmware/acpi/platform_profile"); std::getline(fp, prof);
+					std::string st = format_power_status_line();
+					gtk_label_set_text(GTK_LABEL(ps), st.c_str());
+				}
 				if (GtkWidget* ib = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "inh_box"))) {
 					GList* ch = gtk_container_get_children(GTK_CONTAINER(ib));
 					for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
@@ -4467,9 +4577,9 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode) {
 				x11_toggle_show_desktop();
 			})), nullptr);
 			gtk_menu_shell_append(GTK_MENU_SHELL(m), sd_it);
-			GtkWidget* tm_it = gtk_menu_item_new_with_label("Task Manager (lxtask)");
+			GtkWidget* tm_it = gtk_menu_item_new_with_label(task_manager_service::menu_label().c_str());
 			g_signal_connect(tm_it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
-				spawn_detached_cmd("lxtask 2>/dev/null || xfce4-taskmanager 2>/dev/null || mate-system-monitor 2>/dev/null || gnome-system-monitor 2>/dev/null || xfce4-terminal -e top 2>/dev/null || x-terminal-emulator -e top");
+				{ std::string warn; std::string cmd = task_manager_service::resolve_command(&warn); if (!warn.empty() && g_panel && g_panel->app) show_desktop_osd(g_panel->app, warn); spawn_detached_cmd(cmd); }
 			})), nullptr);
 			gtk_menu_shell_append(GTK_MENU_SHELL(m), tm_it);
 			gtk_widget_show_all(m);
@@ -4667,7 +4777,7 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode) {
 		g_spawn_async(nullptr, mav, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
 		update_volume_button(pr);
 	}
-	apply_power_mode(pr->cfg.power_mode);
+	apply_power_mode(pr->cfg.power_mode, false);
 	apply_auto_sleep_dpms(pr->cfg.auto_sleep_enabled, pr->cfg.auto_sleep_mins);
 	if (!pr->cfg.touchpad_enabled) {
 		spawn_detached_cmd("for id in $(xinput list --id-only 2>/dev/null); do xinput list-props $id 2>/dev/null | grep -qiE 'Touchpad|Synaptics|ELAN|FocalTech' && xinput set-prop $id 'Device Enabled' 0 2>/dev/null; done; xfconf-query -c pointers -p /SynPS2_Synaptics_TouchPad/Properties/Device_Enabled -s 0 2>/dev/null || true; gsettings set org.gnome.desktop.peripherals.touchpad send-events disabled 2>/dev/null || true");

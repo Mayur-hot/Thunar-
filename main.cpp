@@ -42,6 +42,7 @@ namespace fs = std::filesystem;
 #include "clipboard_service.hpp"
 #include "filemanager1_service.hpp"
 #include "wm_switcher_service.hpp"
+#include "task_manager_service.hpp"
 #include "drive_view.hpp"
 #include "archive_vfs.hpp"
 #include "archive_ui.hpp"
@@ -4687,7 +4688,9 @@ static void save_desktop_prefs(AppState* app) {
 	    << "service_media_preview=" << (app->service_media_preview ? "true" : "false") << "\n"
 	    << "service_media_backend=" << app->service_media_backend << "\n"
 	    << "service_filemanager1=" << (app->service_filemanager1 ? "true" : "false") << "\n"
-	    << "service_window_manager=" << app->service_window_manager << "\n";
+	    << "service_window_manager=" << app->service_window_manager << "\n"
+	    << "service_task_manager=" << app->service_task_manager << "\n"
+	    << "service_task_manager_cmd=" << app->service_task_manager_cmd << "\n";
 	if (!app->desktop_output.empty()) out << "display_output=" << app->desktop_output << "\n";
 	if (!app->desktop_res_mode.empty()) out << "display_mode=" << app->desktop_res_mode << "\n";
 	if (app->desktop_dpi >= 48.0 && app->desktop_dpi <= 480.0) out << "display_dpi=" << app->desktop_dpi << "\n";
@@ -4751,6 +4754,10 @@ void load_desktop_prefs(AppState* app) {
 		} else if (line.rfind("service_window_manager=", 0) == 0) {
 			std::string wm = line.substr(23);
 			if (wm == "auto" || wm == "openbox" || wm == "icewm" || wm == "fluxbox") app->service_window_manager = wm;
+		} else if (line.rfind("service_task_manager=", 0) == 0) {
+			app->service_task_manager = line.substr(21);
+		} else if (line.rfind("service_task_manager_cmd=", 0) == 0) {
+			app->service_task_manager_cmd = line.substr(25);
 		} else if (line.rfind("display_output=", 0) == 0) {
 			app->desktop_output = line.substr(15);
 		} else if (line.rfind("display_mode=", 0) == 0) {
@@ -7082,7 +7089,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.31"
+#define THUNAR_CPP_VERSION "1.0.32"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -8355,6 +8362,8 @@ int main(int argc, char* argv[]) {
 	filemanager1_service::set_enabled(app.service_filemanager1);
 	wm_switcher_service::on_wm_switched_ref() = []() { resync_desktop_panel_wm(); };
 	if (app.service_window_manager != "auto") wm_switcher_service::switch_to_wm(app.service_window_manager, false);
+	task_manager_service::mode_ref() = app.service_task_manager;
+	task_manager_service::custom_cmd_ref() = app.service_task_manager_cmd;
 		const char* want_xdg = app.service_libunity ? "Unity" : "XFCE";
 		if (!xdg_cur || !*xdg_cur || std::strcmp(xdg_cur, "XFCE") == 0 || std::strcmp(xdg_cur, "Unity") == 0) {
 			setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
@@ -8668,7 +8677,16 @@ int main(int argc, char* argv[]) {
 	}
 	if (startup_idle_id != 0) g_source_remove(startup_idle_id);
 	filemanager1_service::stop();
-	if (desktop_mode) wm_switcher_service::restore_all_wm_backups();
+	if (desktop_mode) {
+		if (GdkDisplay* gd = gdk_display_get_default(); gd && GDK_IS_X11_DISPLAY(gd)) {
+			Display* dpy = gdk_x11_display_get_xdisplay(gd);
+			Window root = DefaultRootWindow(dpy);
+			XSetWindowBackground(dpy, root, BlackPixel(dpy, DefaultScreen(dpy)));
+			XClearWindow(dpy, root);
+			XFlush(dpy);
+		}
+		wm_switcher_service::restore_all_wm_backups();
+	}
 	destroy_desktop_panel();
 	app.search_engine.cancel();
 	app.transfer_mgr.on_batch_finished = nullptr;
