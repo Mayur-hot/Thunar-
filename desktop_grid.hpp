@@ -77,8 +77,13 @@ struct Win7DesktopGrid {
 		return ThunarConfig::get_ini_path().parent_path() / "desktop_grid.ini";
 	}
 
+	bool is_safe_mode() const {
+		return app && app->window && g_object_get_data(G_OBJECT(app->window), "tpp_safe_mode") != nullptr;
+	}
+
 	std::unordered_map<std::string, std::pair<int, int>> load_saved_coords() const {
 		std::unordered_map<std::string, std::pair<int, int>> out;
+		if (is_safe_mode()) return out;
 		std::istringstream mem_in(grid_disk_file().dirty ? grid_disk_file().pending : std::string());
 		std::ifstream file_in;
 		if (!grid_disk_file().dirty) file_in.open(grid_ini_path());
@@ -132,6 +137,7 @@ struct Win7DesktopGrid {
 	}
 
 	void save_coords() const {
+		if (is_safe_mode()) return;
 		auto merged = load_saved_coords();
 		for (const auto& it : items) if (it.col >= 0 && it.row >= 0) merged[it.path] = {it.col, it.row};
 		write_coords_map(merged);
@@ -1014,6 +1020,24 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 				cairo_set_line_width(cr, 1.0);
 				cairo_stroke(cr);
 			}
+		}
+
+		if (g->is_safe_mode()) {
+			int pt = 0, pb = 0, pl = 0, pr = 0;
+			get_desktop_panel_insets(&pt, &pb, &pl, &pr);
+			const char* wm_txt = "Safe Mode";
+			cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+			cairo_set_font_size(cr, 13.0);
+			cairo_text_extents_t ext{};
+			cairo_text_extents(cr, wm_txt, &ext);
+			double tx = scr_w - pr - ext.width - 18.0;
+			double ty = scr_h - pb - 16.0;
+			cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.65);
+			cairo_move_to(cr, tx + 1.0, ty + 1.0);
+			cairo_show_text(cr, wm_txt);
+			cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.78);
+			cairo_move_to(cr, tx, ty);
+			cairo_show_text(cr, wm_txt);
 		}
 		cairo_restore(cr);
 		return FALSE;

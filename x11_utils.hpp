@@ -198,7 +198,7 @@ inline GdkPixbuf* x11_get_window_icon(Display* dpy, Window w, int sz) {
 	static Display* ic_dpy = nullptr; static Atom a_icon = None;
 	if (ic_dpy != dpy) { ic_dpy = dpy; a_icon = XInternAtom(dpy, "_NET_WM_ICON", False); }
 	Atom actual; int fmt; unsigned long n, after; unsigned char* data = nullptr;
-	if (XGetWindowProperty(dpy, w, a_icon, 0, 65536, False, XA_CARDINAL, &actual, &fmt, &n, &after, &data) != Success || !data) {
+	if (XGetWindowProperty(dpy, w, a_icon, 0, 262144, False, XA_CARDINAL, &actual, &fmt, &n, &after, &data) != Success || !data) {
 		if (gd) gdk_x11_display_error_trap_pop_ignored(gd);
 		return nullptr;
 	}

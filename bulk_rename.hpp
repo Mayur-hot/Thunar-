@@ -290,8 +290,11 @@ static bool show_bulk_rename_dialog(GtkWindow* parent, const std::vector<std::st
 				ec.clear();
 				auto est = fs::symlink_status(final_dst, ec);
 				if (est.type() != fs::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) {
-					conflict_msg = "Destination already exists on disk: " + new_name;
-					break;
+					std::error_code eq_ec;
+					if (!fs::equivalent(p, final_dst, eq_ec)) {
+						conflict_msg = "Destination already exists on disk: " + new_name;
+						break;
+					}
 				}
 			}
 			if (new_name != p.filename().string()) {

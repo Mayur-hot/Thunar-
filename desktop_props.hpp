@@ -1678,6 +1678,12 @@ inline void show_desktop_properties_dialog(AppState* app) {
 
 	// Bottom Close button
 	GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	if (app->window && g_object_get_data(G_OBJECT(app->window), "tpp_safe_mode")) {
+		GtkWidget* safe_lbl = gtk_label_new(nullptr);
+		gtk_label_set_markup(GTK_LABEL(safe_lbl), "<span foreground='#f59e0b' weight='bold'>⚠ Safe Mode Active</span>");
+		gtk_widget_set_tooltip_text(safe_lbl, "Running with clean default settings (user configs, services, and plugins are skipped)");
+		gtk_box_pack_start(GTK_BOX(btn_box), safe_lbl, FALSE, FALSE, 4);
+	}
 	GtkWidget* close_btn = gtk_button_new_with_label(tr("Close"));
 	g_signal_connect_swapped(close_btn, "clicked", G_CALLBACK(gtk_widget_destroy), win);
 	gtk_box_pack_end(GTK_BOX(btn_box), close_btn, FALSE, FALSE, 0);

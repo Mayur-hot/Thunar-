@@ -860,7 +860,7 @@ inline GtkWidget* build_help_tab_widget() {
 	gtk_text_view_set_top_margin(GTK_TEXT_VIEW(ft), 10);
 	gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(ft), 10);
 	gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(ft)),
-		"Thunar++ (thunar-cpp v1.0.39) — Fast C++17 / GTK3 / GIO File & Desktop Manager\n\n"
+		"Thunar++ (thunar-cpp v1.0.40) — Fast C++17 / GTK3 / GIO File & Desktop Manager\n\n"
 		"• Views & Viewport-Lazy Thumbnails:\n"
 		"  Icon View, Details View (with toggleable Type, Date Created, Permissions & Owner columns), and Compact List View with unified zoom and D-Bus tumblerd thumbnail batching.\n\n"
 		"• Windows 7 Drive & NTFS Partition View (-driveview / computer:///):\n"
@@ -881,7 +881,7 @@ inline GtkWidget* build_help_tab_widget() {
 	GtkWidget* ab = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
 	gtk_container_set_border_width(GTK_CONTAINER(ab), 24);
 	GtkWidget* tl = gtk_label_new(nullptr);
-	gtk_label_set_markup(GTK_LABEL(tl), "<span size='xx-large' weight='bold'>Thunar++ (v1.0.39)</span>");
+	gtk_label_set_markup(GTK_LABEL(tl), "<span size='xx-large' weight='bold'>Thunar++ (v1.0.40)</span>");
 	GtkWidget* sub = gtk_label_new("Lightweight C++17 / GTK3 / GIO File Manager & Desktop Icon Manager for XFCE4");
 	gtk_label_set_line_wrap(GTK_LABEL(sub), TRUE);
 	GtkWidget* au = gtk_label_new(nullptr);
@@ -898,12 +898,27 @@ inline GtkWidget* build_help_tab_widget() {
 
 
 inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, PluginConfigManager* pcfg, UcaManager* uca, SendToManager* sendto, ThunarConfig* tcfg = nullptr, std::function<void()> on_cfg_changed = nullptr, bool open_help_tab = false) {
-	GtkWidget* dialog = gtk_dialog_new_with_buttons("Thunar Plugins & Custom Actions (uca.xml)", parent,
-		GTK_DIALOG_MODAL, "_Close", GTK_RESPONSE_CLOSE, nullptr);
+	static GtkWidget* active_settings_dlg = nullptr;
+	if (active_settings_dlg && GTK_IS_WINDOW(active_settings_dlg)) {
+		if (open_help_tab) {
+			if (GtkWidget* nb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(active_settings_dlg), "settings_nb")); GTK_IS_NOTEBOOK(nb))
+				gtk_notebook_set_current_page(GTK_NOTEBOOK(nb), gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb)) - 1);
+		}
+		gtk_window_present(GTK_WINDOW(active_settings_dlg));
+		return;
+	}
+	GtkWidget* dialog = gtk_dialog_new_with_buttons("Thunar++ Settings", parent,
+		static_cast<GtkDialogFlags>(0), "_Close", GTK_RESPONSE_CLOSE, nullptr);
+	active_settings_dlg = dialog;
+	g_signal_connect(dialog, "destroy", G_CALLBACK(+[](GtkWidget* w, gpointer) { if (active_settings_dlg == w) active_settings_dlg = nullptr; }), nullptr);
+	gtk_window_set_icon_name(GTK_WINDOW(dialog), gtk_icon_theme_has_icon(gtk_icon_theme_get_default(), "preferences-system") ? "preferences-system" : "emblem-system");
+	gtk_window_set_type_hint(GTK_WINDOW(dialog), GDK_WINDOW_TYPE_HINT_NORMAL);
+	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(dialog), FALSE);
 	gtk_window_set_default_size(GTK_WINDOW(dialog), 640, 460);
 	GtkWidget* content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
 
 	GtkWidget* notebook = gtk_notebook_new();
+	g_object_set_data(G_OBJECT(dialog), "settings_nb", notebook);
 	gtk_container_set_border_width(GTK_CONTAINER(notebook), 8);
 	gtk_box_pack_start(GTK_BOX(content), notebook, TRUE, TRUE, 0);
 
@@ -1271,6 +1286,6 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_help_tab_widget(), gtk_label_new("Help"));
 	gtk_widget_show_all(dialog);
 	if (open_help_tab) gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook), gtk_notebook_get_n_pages(GTK_NOTEBOOK(notebook)) - 1);
-	gtk_dialog_run(GTK_DIALOG(dialog));
-	gtk_widget_destroy(dialog);
+	g_signal_connect(dialog, "response", G_CALLBACK(+[](GtkDialog* d, gint, gpointer) { gtk_widget_destroy(GTK_WIDGET(d)); }), nullptr);
+	gtk_window_present(GTK_WINDOW(dialog));
 }

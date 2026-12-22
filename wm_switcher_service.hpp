@@ -90,7 +90,7 @@ inline void prepare_icewm_config() {
 		while (std::getline(kin, ln)) {
 			std::string low = to_lower(ln);
 			if (low.find("super+e") != std::string::npos || low.find("super+r") != std::string::npos ||
-			    low.find("super+d") != std::string::npos || low.find("ctrl+alt+d") != std::string::npos) {
+			    low.find("super+d") != std::string::npos || low.find("ctrl+alt+d") != std::string::npos || low.find("print") != std::string::npos) {
 				kout << "# " << ln << "\n";
 			} else {
 				kout << ln << "\n";
@@ -135,7 +135,7 @@ inline void prepare_fluxbox_config() {
 
 	fs::path keys = dir / "keys";
 	if (!fs::is_regular_file(keys, ec)) {
-		for (const char* sys_k : {"/usr/share/fluxbox/keys", "/etc/X11/fluxbox/keys"}) {
+		for (const char* sys_k : {"/usr/share/fluxbox/keys", "/usr/local/share/fluxbox/keys", "/etc/X11/fluxbox/keys", "/etc/xdg/fluxbox/keys"}) {
 			if (fs::is_regular_file(sys_k, ec)) { fs::copy_file(sys_k, keys, ec); break; }
 		}
 	}
@@ -147,7 +147,7 @@ inline void prepare_fluxbox_config() {
 		while (std::getline(kin, ln)) {
 			std::string low = to_lower(ln);
 			if (low.find("mod4 e") != std::string::npos || low.find("mod4 r") != std::string::npos ||
-			    low.find("mod4 d") != std::string::npos || low.find("control mod1 d") != std::string::npos) {
+			    low.find("mod4 d") != std::string::npos || low.find("control mod1 d") != std::string::npos || low.find("print") != std::string::npos) {
 				kout << "! " << ln << "\n";
 			} else {
 				kout << ln << "\n";
@@ -260,11 +260,14 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	std::string lock_f = shell_quote_arg(st_file + ".switching");
 	std::string stop_others =
 		"[ -f " + lock_f + " ] && exit 0; touch " + lock_f + "; trap 'rm -f " + lock_f + "' EXIT; "
-		"for w in openbox icewm icewm-session icewmtray icewmbg fluxbox startfluxbox; do pkill -TERM -f \"(^|/)($w)([[:space:]]|$)\" >/dev/null 2>&1 || true; done; "
+		"for w in openbox icewm icewmtray icewmbg fluxbox; do pkill -TERM -x \"$w\" >/dev/null 2>&1 || true; done; "
+		"for w in openbox-session icewm-session startfluxbox; do pkill -TERM -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 || true; done; "
 		"i=0; while [ $i -lt 20 ]; do "
-		"alive=0; for w in openbox icewm icewm-session icewmtray icewmbg fluxbox startfluxbox; do pgrep -f \"(^|/)($w)([[:space:]]|$)\" >/dev/null 2>&1 && alive=1; done; "
+		"alive=0; for w in openbox icewm icewmtray icewmbg fluxbox; do pgrep -x \"$w\" >/dev/null 2>&1 && alive=1; done; "
+		"for w in openbox-session icewm-session startfluxbox; do pgrep -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 && alive=1; done; "
 		"[ \"$alive\" -eq 0 ] && break; sleep 0.05; i=$((i+1)); done; "
-		"for w in openbox icewm icewm-session icewmtray icewmbg fluxbox startfluxbox; do pkill -KILL -f \"(^|/)($w)([[:space:]]|$)\" >/dev/null 2>&1 || true; done; ";
+		"for w in openbox icewm icewmtray icewmbg fluxbox; do pkill -KILL -x \"$w\" >/dev/null 2>&1 || true; done; "
+		"for w in openbox-session icewm-session startfluxbox; do pkill -KILL -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 || true; done; ";
 	std::string cmd;
 	if (target == "icewm" && has_program_in_path("icewm")) {
 		prepare_icewm_config();

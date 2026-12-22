@@ -37,6 +37,7 @@ struct DesktopPanelConfig {
 	std::vector<std::string> quick_apps;
 	std::vector<std::string> favorite_apps;
 	bool favorites_init = false;
+	bool safe_mode = false;
 	std::vector<PanelPluginItem> plugins;
 
 	static std::vector<PanelPluginItem> default_plugins();

@@ -116,7 +116,7 @@ bool is_hidden_system_partition(const std::string& dev_path, const std::string& 
 	    part_type == "0x14" || part_type == "0x16") return true;
 	if (!pflags.empty()) {
 		uint64_t fl = std::strtoull(pflags.c_str(), nullptr, 0);
-		if (fl & ((1ULL << 62) | (1ULL << 63) | 0x1ULL)) return true; // GPT Hidden / No-Automount / System
+		if (fl & ((1ULL << 62) | (1ULL << 63))) return true; // GPT Hidden / No-Automount
 	}
 	std::string tag = part_name + " " + fs_label;
 	for (char& c : tag) c = static_cast<char>(g_ascii_tolower(c));
@@ -651,7 +651,7 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 					gtk_menu_shell_append(GTK_MENU_SHELL(menu), hd_chk);
 				}
 				gtk_widget_show_all(menu);
-				gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent*>(ev));
+				safe_popup_menu_at_pointer(menu, ev);
 				return TRUE;
 			}
 			return FALSE;

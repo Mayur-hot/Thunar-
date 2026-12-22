@@ -192,6 +192,7 @@ struct AppState {
 	std::unordered_map<uint32_t, std::string> gid_cache;
 	int icon_cache_size = 0;
 	std::unordered_map<std::string, std::pair<GdkPixbuf*, GdkPixbuf*>> icon_cache;
+	std::unordered_map<std::string, std::pair<GdkPixbuf*, GdkPixbuf*>> thumb_cache;
 	std::string last_crumb_path;
 
 	struct DirCacheEntry {
@@ -222,6 +223,7 @@ struct TabContext {
 	GtkWidget* stack = nullptr;
 	GFileMonitor* dir_monitor = nullptr;
 	guint monitor_timer = 0;
+	guint64 last_populated_us = 0;
 	GtkWidget* icon_scroll = nullptr;
 	GtkWidget* list_scroll = nullptr;
 	GtkWidget* compact_scroll = nullptr;

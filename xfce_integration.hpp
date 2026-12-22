@@ -50,8 +50,25 @@ inline std::unordered_set<std::string> scan_running_proc_comms() {
 
 inline void safe_popup_menu_at_pointer(GtkWidget* menu, GdkEventButton* ev) {
 	if (!menu || !GTK_IS_MENU(menu)) return;
-	GdkEvent* gev = (ev && ev->window && GDK_IS_WINDOW(ev->window)) ? reinterpret_cast<GdkEvent*>(ev) : nullptr;
-	gtk_menu_popup_at_pointer(GTK_MENU(menu), gev);
+	if (ev && ev->window && GDK_IS_WINDOW(ev->window)) {
+		gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent*>(ev));
+		return;
+	}
+	if (GdkDisplay* gd = gdk_display_get_default()) {
+		if (GdkSeat* seat = gdk_display_get_default_seat(gd)) {
+			if (GdkDevice* ptr = gdk_seat_get_pointer(seat)) {
+				GdkScreen* scr = nullptr;
+				gint px = 0, py = 0;
+				gdk_device_get_position(ptr, &scr, &px, &py);
+				GdkWindow* rw = scr ? gdk_screen_get_root_window(scr) : gdk_get_default_root_window();
+				if (rw && GDK_IS_WINDOW(rw)) {
+					GdkRectangle rect{px, py, 1, 1};
+					gtk_menu_popup_at_rect(GTK_MENU(menu), rw, &rect, GDK_GRAVITY_SOUTH_EAST, GDK_GRAVITY_NORTH_WEST, nullptr);
+					return;
+				}
+			}
+		}
+	}
 }
 
 inline GtkWidget* create_self_unreffing_menu() {
@@ -355,7 +372,7 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 		return shell_quote_arg(env_t) + " -e /bin/sh -c " + q_sh;
 	}
 	if (has_program_in_path("xfce4-terminal")) {
-		return std::string("xfce4-terminal") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " -x /bin/sh -c " + q_raw;
+		return std::string("xfce4-terminal") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " -e /bin/sh -c " + q_sh;
 	}
 	if (has_program_in_path("konsole")) {
 		return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;
@@ -367,7 +384,7 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 		return std::string("kgx") + (title.empty() ? "" : (" --title=" + q_t)) + " -e /bin/sh -c " + q_sh;
 	}
 	if (has_program_in_path("mate-terminal")) {
-		return std::string("mate-terminal") + (title.empty() ? "" : (" -t " + q_t)) + " -x /bin/sh -c " + q_sh;
+		return std::string("mate-terminal") + (title.empty() ? "" : (" -t " + q_t)) + " -e /bin/sh -c " + q_sh;
 	}
 	if (has_program_in_path("qterminal")) return std::string("qterminal -e /bin/sh -c ") + q_sh;
 	if (has_program_in_path("kitty")) {

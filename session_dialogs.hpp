@@ -72,9 +72,9 @@ inline std::string detect_session_logout_cmd() {
 	if (procs.count("xfce4-session")) return "xfce4-session-logout --logout";
 	if (procs.count("lxsession")) return "lxsession-logout";
 	if (procs.count("mate-session")) return "mate-session-save --logout";
-	if (procs.count("openbox") || procs.count("openbox-session")) return "openbox --exit 2>/dev/null || pkill -TERM -f '(^|/)openbox(-session)?([[:space:]]|$)' 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
-	if (procs.count("icewm") || procs.count("icewm-session")) return "pkill -TERM -f '(^|/)icewm(-session)?([[:space:]]|$)' 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
-	if (procs.count("fluxbox") || procs.count("startfluxbox")) return "fluxbox-remote exit 2>/dev/null || pkill -TERM -f '(^|/)(start)?fluxbox([[:space:]]|$)' 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
+	if (procs.count("openbox") || procs.count("openbox-session")) return "openbox --exit 2>/dev/null || pkill -TERM -x openbox 2>/dev/null || pkill -TERM -f '(^|/)openbox-session($|[[:space:]])' 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
+	if (procs.count("icewm") || procs.count("icewm-session")) return "pkill -TERM -x icewm 2>/dev/null || pkill -TERM -f '(^|/)icewm-session($|[[:space:]])' 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
+	if (procs.count("fluxbox") || procs.count("startfluxbox")) return "fluxbox-remote exit 2>/dev/null || pkill -TERM -x fluxbox 2>/dev/null || pkill -TERM -f '(^|/)startfluxbox($|[[:space:]])' 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
 	if (procs.count("i3")) return "i3-msg exit";
 	return "openbox --exit 2>/dev/null || xfce4-session-logout --logout 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\" 2>/dev/null || loginctl terminate-user \"${USER:-$(id -un)}\"";
 }

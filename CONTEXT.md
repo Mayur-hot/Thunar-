@@ -1,4 +1,4 @@
-# Thunar++ (`thunar-cpp` v1.0.39) — Project Context & Architecture
+# Thunar++ (`thunar-cpp` v1.0.40) — Project Context & Architecture
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and desktop icon/wallpaper manager built as a modern replacement and companion for XFCE4 Thunar and `xfdesktop`. It preserves full compatibility with native `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding Opera/Chromium-style titlebar-mixed tabs, dual-pane split view, a lazy-loaded directory tree side pane, a Windows 7 Drive & NTFS Partition view, in-place archive browsing, LRU directory caching, viewport-lazy thumbnail decoding, POSIX sequential I/O transfers, a Windows 7-style interactive desktop icon grid, and instant type-ahead navigation.
 
@@ -21,7 +21,13 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
 
 ---
 
-## Recent Features & Hardening (`v1.0.39`)
+## Recent Features & Hardening (`v1.0.40`)
+
+* **Microphone Slider & Built-In PulseAudio / PipeWire Audio Mixer (`desktop_panel.cpp`):** Added a microphone volume/mute slider with async caching to the panel Volume popup plus a modeless 3-tab **`pavucontrol`-style Audio Mixer** (`Playback` per-app streams, `Output Devices`, and `Input Devices` with exclusive Default device selection).
+* **Live Panel Window Titles, `Print`/`Alt+Print` Capture & Safe Mode Watermark (`desktop_panel.cpp`, `desktop_grid.hpp`, `desktop_props.hpp`, `main.cpp`):** Added live X11 `_NET_WM_NAME` / `WM_NAME` tracking on panel window buttons (without overwriting client event masks), grabbed both `XK_Print` and `XK_Sys_Req` (`Alt+Print`) while stripping WM `Print` conflicts, added Safe Mode config/grid isolation with a desktop corner watermark and badges, made Settings modeless with `preferences-system` icon, and eliminated `Gdk-CRITICAL` popup assertions.
+* **In-Place File Deletion, RAM Thumbnail Cache & Cross-Distro Session/Terminal Hardening (`main.cpp`, `app_state.hpp`, `CMakeLists.txt`, `xfce_integration.hpp`, `wm_switcher_service.hpp`, `session_dialogs.hpp`, `bulk_rename.hpp`, `archive_vfs.cpp`, `drive_view.cpp`, `x11_utils.hpp`):** Replaced double directory reloads on delete with instant in-place row removal, added RAM thumbnail caching with stale eviction, fixed `xfce4-terminal -e` quoting + `procps`/`dbus` packaging deps, fixed escaped-colon Wi-Fi SSID parsing, and allowed case-only bulk renames on FAT32/NTFS.
+
+### Previously in `v1.0.39`
 
 * **Cross-Distro Multi-WM Session, XDG Autostart & Terminal Hardening (`CMakeLists.txt`, `wm_switcher_service.hpp`, `xfce_integration.hpp`, `session_dialogs.hpp`):** Fixed `xfce4-terminal -x /bin/sh -c` and `lxterminal` quoting; added XDG-compliant `run_xdg_autostart()` in `thunarcpp-xsession` with `~/.config/autostart` precedence; avoided Linux 15-char `pgrep`/`pkill -x` truncation; added non-systemd D-Bus activation fallbacks; and tracked reloaded `thunarcpp -d` PIDs across `--reload`.
 * **Live-Resolution Screenshot, Region Selection & Dynamic Panel Grouping (`desktop_panel.cpp`, `x11_utils.hpp`, `desktop_grid.hpp`, `session_dialogs.hpp`, `media_preview_service.hpp`):** Switched root capture to live `XGetWindowAttributes` + bounded `XGetImage`, added Region rubberband capture, fixed the post-capture toast rendering and **Open Folder** file selection, and dynamically adapted taskbar window grouping and widths across resolution changes.

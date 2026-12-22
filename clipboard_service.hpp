@@ -60,7 +60,7 @@ inline void show_popup_menu(GtkWidget* btn, GdkEventButton* ev) {
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), clr);
 	}
 	gtk_widget_show_all(menu);
-	if (ev) gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent*>(ev));
+	if (ev) safe_popup_menu_at_pointer(menu, ev);
 	else gtk_menu_popup_at_widget(GTK_MENU(menu), btn, GDK_GRAVITY_NORTH_WEST, GDK_GRAVITY_SOUTH_WEST, nullptr);
 }
 

@@ -465,12 +465,20 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 			gtk_button_set_label(GTK_BUTTON(hs->calc_btn), "Calculating...");
 			auto worker_hs = hs;
 			std::thread([worker_hs]() {
+				int fd = open(worker_hs->filepath.c_str(), O_RDONLY | O_CLOEXEC);
+				if (fd < 0) {
+					if (!worker_hs->cancel.load()) {
+						std::lock_guard<std::mutex> lk(worker_hs->mtx);
+						worker_hs->md5 = worker_hs->sha1 = worker_hs->sha256 = "Error: Unreadable file";
+					}
+					worker_hs->done.store(true);
+					return;
+				}
 				GChecksum* c_md5 = g_checksum_new(G_CHECKSUM_MD5);
 				GChecksum* c_sha1 = g_checksum_new(G_CHECKSUM_SHA1);
 				GChecksum* c_sha256 = g_checksum_new(G_CHECKSUM_SHA256);
-				int fd = open(worker_hs->filepath.c_str(), O_RDONLY | O_CLOEXEC);
-				bool read_ok = (fd >= 0);
-				if (fd >= 0) {
+				bool read_ok = true;
+				{
 					posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
 					std::vector<guchar> buf(131072);
 					while (!worker_hs->cancel.load()) {

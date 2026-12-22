@@ -140,7 +140,7 @@ bool read_zip_entries(const std::string& arc_path, std::vector<ArchiveEntry>& ou
 	uint16_t cnt = r16(&tail[eocd + 10]);
 	uint32_t cd_sz = r32(&tail[eocd + 12]);
 	uint32_t cd_off = r32(&tail[eocd + 16]);
-	if (uint64_t(cd_off) + cd_sz > fsz) return false;
+	if (cd_sz > (64U << 20) || uint64_t(cd_off) + cd_sz > fsz) return false;
 	std::vector<uint8_t> cd(cd_sz);
 	in.seekg(cd_off);
 	in.read(reinterpret_cast<char*>(cd.data()), cd_sz);
