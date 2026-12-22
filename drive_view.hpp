@@ -69,27 +69,43 @@ inline bool is_gvolume_user_hidden(GVolume* vol, bool show_hidden_drives = false
 	return (it != m.end() && it->second.hidden);
 }
 
-inline void trigger_lazy_automount_volumes(GVolumeMonitor* shared_vmon = nullptr) {
+inline std::unordered_set<std::string>& automount_attempted_ids() {
+	static std::unordered_set<std::string> s;
+	return s;
+}
+
+inline void trigger_lazy_automount_volumes(GVolumeMonitor* shared_vmon = nullptr, bool force_retry = false) {
 	GVolumeMonitor* vmon = shared_vmon ? G_VOLUME_MONITOR(g_object_ref(shared_vmon)) : g_volume_monitor_get();
+	if (!vmon) return;
 	GList* vols = g_volume_monitor_get_volumes(vmon);
-	const auto& m = get_drive_prefs_map();
+	const auto m = get_drive_prefs_map();
+	auto& attempted = automount_attempted_ids();
 	for (GList* l = vols; l != nullptr; l = l->next) {
 		GVolume* vol = G_VOLUME(l->data);
+		if (!vol || !G_IS_VOLUME(vol)) continue;
 		GMount* mnt = g_volume_get_mount(vol);
 		if (mnt) { g_object_unref(mnt); continue; }
-		if (!g_volume_can_mount(vol) || g_object_get_data(G_OBJECT(vol), "tpp_automounted") || g_object_get_data(G_OBJECT(vol), "tpp_mounting")) continue;
+		if (!g_volume_can_mount(vol)) continue;
 		std::string id = get_gvolume_pref_id(vol);
+		if (id.empty()) continue;
 		auto it = m.find(id);
-		if (it != m.end() && it->second.automount && !it->second.hidden) {
-			g_object_set_data(G_OBJECT(vol), "tpp_automounted", GINT_TO_POINTER(1));
-			g_object_set_data(G_OBJECT(vol), "tpp_mounting", GINT_TO_POINTER(1));
-			g_volume_mount(vol, G_MOUNT_MOUNT_NONE, nullptr, nullptr, +[](GObject* src, GAsyncResult* res, gpointer) {
-				GError* err = nullptr;
-				g_volume_mount_finish(G_VOLUME(src), res, &err);
-				if (err) g_error_free(err);
-				g_object_set_data(src, "tpp_mounting", nullptr);
-			}, nullptr);
-		}
+		if (it == m.end() || !it->second.automount || it->second.hidden) continue;
+		if (!force_retry && attempted.count(id)) continue;
+		attempted.insert(id);
+		GMountOperation* op = g_mount_operation_new();
+		g_mount_operation_set_anonymous(op, TRUE);
+		g_signal_connect(op, "ask-password", G_CALLBACK(+[](GMountOperation* o, const gchar*, const gchar*, const gchar*, GAskPasswordFlags, gpointer) {
+			g_mount_operation_reply(o, G_MOUNT_OPERATION_ABORTED);
+		}), nullptr);
+		g_signal_connect(op, "ask-question", G_CALLBACK(+[](GMountOperation* o, const gchar*, const gchar**, gpointer) {
+			g_mount_operation_reply(o, G_MOUNT_OPERATION_ABORTED);
+		}), nullptr);
+		g_volume_mount(vol, G_MOUNT_MOUNT_NONE, op, nullptr, +[](GObject* src, GAsyncResult* res, gpointer) {
+			GError* err = nullptr;
+			g_volume_mount_finish(G_VOLUME(src), res, &err);
+			if (err) g_error_free(err);
+		}, nullptr);
+		g_object_unref(op);
 	}
 	g_list_free_full(vols, g_object_unref);
 	g_object_unref(vmon);

@@ -167,7 +167,7 @@ inline void apply_win7_or_system_theme(const std::string& theme_id, bool = false
 			"gtk-application-prefer-dark-theme", cur_dark,
 			nullptr);
 		g_free(cur_thm);
-		css = "iconview.view:selected, treeview.view:selected { border-radius: 10px; } .tpp-panel list > row:hover, .tpp-panel list > row.tpp-row-hover { background-color: rgba(53, 132, 228, 0.24); border-radius: 4px; }";
+		css = ".tpp-panel { background-color: @theme_bg_color; color: @theme_fg_color; border-top: 1px solid alpha(@theme_fg_color, 0.18); border-bottom: 1px solid alpha(@theme_fg_color, 0.18); } iconview.view:selected, treeview.view:selected { border-radius: 10px; } .tpp-panel list > row:hover, .tpp-panel list > row.tpp-row-hover { background-color: rgba(53, 132, 228, 0.24); border-radius: 4px; }";
 		theme_provider = gtk_css_provider_new();
 		gtk_css_provider_load_from_data(theme_provider, css.c_str(), -1, nullptr);
 		gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(theme_provider), GTK_STYLE_PROVIDER_PRIORITY_USER);

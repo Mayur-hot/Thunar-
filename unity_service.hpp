@@ -205,13 +205,13 @@ inline bool ensure_libunity_shim(bool enable) {
 	if (!enable) {
 		if (clean_ld.empty()) unsetenv("LD_LIBRARY_PATH");
 		else setenv("LD_LIBRARY_PATH", clean_ld.c_str(), 1);
-		g_spawn_command_line_async("dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH", nullptr);
+		g_spawn_command_line_async("dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH 2>/dev/null; [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH", nullptr);
 		return true;
 	}
 	g_mkdir_with_parents(dir.c_str(), 0755);
 	std::string next_ld = clean_ld.empty() ? dir : (dir + ":" + clean_ld);
 	setenv("LD_LIBRARY_PATH", next_ld.c_str(), 1);
-	g_spawn_command_line_async("dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH", nullptr);
+	g_spawn_command_line_async("dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH 2>/dev/null; [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH", nullptr);
 	return g_file_test(so_path.c_str(), G_FILE_TEST_EXISTS);
 }
 
@@ -221,19 +221,6 @@ inline void set_window_progress(uintptr_t xid, bool visible, double progress, bo
 		win_entries().erase(xid);
 	} else {
 		auto& st = win_entries()[xid];
-		st.progress = std::clamp(progress, 0.0, 1.0);
-		st.progress_visible = visible;
-		st.urgent = urgent;
-	}
-	refresh_task_buttons_visuals();
-}
-
-inline void set_app_progress(const std::string& app_key, bool visible, double progress, bool urgent = false) {
-	std::string key = normalize_app_key(app_key);
-	if (!visible && !urgent) {
-		entries().erase(key);
-	} else {
-		auto& st = entries()[key];
 		st.progress = std::clamp(progress, 0.0, 1.0);
 		st.progress_visible = visible;
 		st.urgent = urgent;

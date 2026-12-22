@@ -161,7 +161,7 @@ struct Win7DesktopGrid {
 		get_desktop_panel_insets(&pt, &pb, &pl, &pr);
 		int avail_w = (scroll ? gtk_widget_get_allocated_width(scroll) : 0);
 		if (avail_w <= 100 && app && app->window) avail_w = gtk_widget_get_allocated_width(app->window);
-		if (avail_w <= 100) avail_w = 1024;
+		if (avail_w <= 100) avail_w = get_primary_monitor_rect(false).width;
 		int x0 = pad_x + pl, y0 = pad_y + pt;
 		int usable_w = std::max(cell_w, avail_w - pl - pr);
 		if (app && app->desktop_align == "right") {
@@ -178,7 +178,7 @@ struct Win7DesktopGrid {
 	int compute_max_cols() const {
 		int avail_w = (scroll ? gtk_widget_get_allocated_width(scroll) : 0);
 		if (avail_w <= 100 && app && app->window) avail_w = gtk_widget_get_allocated_width(app->window);
-		if (avail_w <= 100) avail_w = 1024;
+		if (avail_w <= 100) avail_w = get_primary_monitor_rect(false).width;
 		return std::max(1, (avail_w - pad_x * 2) / cell_w);
 	}
 
@@ -186,7 +186,7 @@ struct Win7DesktopGrid {
 		int max_cols = compute_max_cols();
 		int avail_w = (scroll ? gtk_widget_get_allocated_width(scroll) : 0);
 		if (avail_w <= 100 && app && app->window) avail_w = gtk_widget_get_allocated_width(app->window);
-		if (avail_w <= 100) avail_w = 1024;
+		if (avail_w <= 100) avail_w = get_primary_monitor_rect(false).width;
 		if (app && app->desktop_align == "top") {
 			int tc = std::clamp(static_cast<int>((px - pad_x) / cell_w), 0, max_cols - 1);
 			int tr = std::clamp(static_cast<int>((py - pad_y) / cell_h), 0, std::max(0, max_rows - 1));

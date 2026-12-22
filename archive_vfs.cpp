@@ -21,21 +21,6 @@
 
 namespace fs = std::filesystem;
 
-/* ArchiveEntry in header */
-#if 0
-struct ArchiveEntry {
-	std::string name;
-	std::string inner_path; // e.g. "src/main.cpp"
-	bool is_dir = false;
-	uint64_t size = 0;
-	uint64_t comp_size = 0;
-	time_t mtime = 0;
-	uint16_t method = 0;
-	uint16_t gp_flag = 0;
-	uint32_t lhoff = 0;
-};
-
-#endif
 
 namespace archive_vfs {
 

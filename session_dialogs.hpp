@@ -72,9 +72,9 @@ inline std::string detect_session_logout_cmd() {
 	if (procs.count("xfce4-session")) return "xfce4-session-logout --logout";
 	if (procs.count("lxsession")) return "lxsession-logout";
 	if (procs.count("mate-session")) return "mate-session-save --logout";
-	if (procs.count("openbox")) return "openbox --exit 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
-	if (procs.count("icewm") || procs.count("icewm-session")) return "pkill -TERM -x icewm-session 2>/dev/null || pkill -TERM -x icewm 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
-	if (procs.count("fluxbox") || procs.count("startfluxbox")) return "fluxbox-remote exit 2>/dev/null || pkill -TERM -x fluxbox 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
+	if (procs.count("openbox") || procs.count("openbox-session")) return "openbox --exit 2>/dev/null || pkill -TERM -f '(^|/)openbox(-session)?([[:space:]]|$)' 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
+	if (procs.count("icewm") || procs.count("icewm-session")) return "pkill -TERM -f '(^|/)icewm(-session)?([[:space:]]|$)' 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
+	if (procs.count("fluxbox") || procs.count("startfluxbox")) return "fluxbox-remote exit 2>/dev/null || pkill -TERM -f '(^|/)(start)?fluxbox([[:space:]]|$)' 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
 	if (procs.count("i3")) return "i3-msg exit";
 	return "openbox --exit 2>/dev/null || xfce4-session-logout --logout 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\" 2>/dev/null || loginctl terminate-user \"${USER:-$(id -un)}\"";
 }
@@ -335,9 +335,13 @@ inline void show_kde_session_dialog(GtkWindow* parent, int default_resp,
 			gtk_window_set_accept_focus(GTK_WINDOW(backdrop), FALSE);
 			gtk_window_set_keep_above(GTK_WINDOW(backdrop), TRUE);
 			gtk_window_stick(GTK_WINDOW(backdrop));
-			G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-			int sw = gdk_screen_get_width(scr), sh = gdk_screen_get_height(scr);
-			G_GNUC_END_IGNORE_DEPRECATIONS
+			GdkRectangle mr = get_primary_monitor_rect(false);
+			int sw = mr.width, sh = mr.height;
+			if (GdkDisplay* gd = gdk_display_get_default(); gd && GDK_IS_X11_DISPLAY(gd)) {
+				Display* dpy = gdk_x11_display_get_xdisplay(gd);
+				XWindowAttributes ra{};
+				if (XGetWindowAttributes(dpy, DefaultRootWindow(dpy), &ra) && ra.width > 0 && ra.height > 0) { sw = ra.width; sh = ra.height; }
+			}
 			gtk_window_set_default_size(GTK_WINDOW(backdrop), sw, sh);
 			gtk_window_move(GTK_WINDOW(backdrop), 0, 0);
 			g_signal_connect(backdrop, "draw", G_CALLBACK(+[](GtkWidget*, cairo_t* cr, gpointer d) -> gboolean {

@@ -31,12 +31,19 @@ inline void animate_window_fade_in(GtkWidget* win) {
 }
 
 inline GdkRectangle get_primary_monitor_rect(bool workarea = false) {
-	GdkRectangle r{0, 0, 1024, 768};
+	GdkRectangle r{0, 0, 0, 0};
 	if (GdkDisplay* gd = gdk_display_get_default()) {
 		GdkMonitor* mn = gdk_display_get_primary_monitor(gd);
 		if (!mn && gdk_display_get_n_monitors(gd) > 0) mn = gdk_display_get_monitor(gd, 0);
 		if (mn) { if (workarea) gdk_monitor_get_workarea(mn, &r); else gdk_monitor_get_geometry(mn, &r); }
+		if ((r.width <= 0 || r.height <= 0) && GDK_IS_X11_DISPLAY(gd)) {
+			Display* dpy = gdk_x11_display_get_xdisplay(gd);
+			XWindowAttributes ra{};
+			if (XGetWindowAttributes(dpy, DefaultRootWindow(dpy), &ra)) { r.width = ra.width; r.height = ra.height; }
+		}
 	}
+	if (r.width <= 0) r.width = 1024;
+	if (r.height <= 0) r.height = 768;
 	return r;
 }
 

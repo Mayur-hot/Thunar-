@@ -47,6 +47,11 @@ inline void prepare_icewm_config() {
 	std::error_code ec;
 	fs::create_directories(dir, ec);
 	fs::path pref = dir / "preferences";
+	if (!fs::is_regular_file(pref, ec)) {
+		for (const char* sp : {"/etc/X11/icewm/preferences", "/usr/share/icewm/preferences", "/usr/local/share/icewm/preferences"}) {
+			if (fs::is_regular_file(sp, ec)) { fs::copy_file(sp, pref, ec); break; }
+		}
+	}
 	backup_if_needed(pref);
 	std::vector<std::string> lines;
 	if (std::ifstream in{pref}) {
@@ -187,10 +192,10 @@ inline bool restore_default_wm_config(const std::string& wm_in) {
 			fs::remove(dir / (std::string(fn) + ".thunarcpp"), ec);
 			fs::remove(dir / fn, ec);
 		}
-		for (const char* si : {"/usr/share/fluxbox/init", "/etc/X11/fluxbox/init"}) {
+		for (const char* si : {"/usr/share/fluxbox/init", "/usr/local/share/fluxbox/init", "/etc/X11/fluxbox/init"}) {
 			if (fs::is_regular_file(si, ec)) { fs::copy_file(si, dir / "init", fs::copy_options::overwrite_existing, ec); break; }
 		}
-		for (const char* sk : {"/etc/X11/fluxbox/keys", "/usr/share/fluxbox/keys"}) {
+		for (const char* sk : {"/usr/share/fluxbox/keys", "/usr/local/share/fluxbox/keys", "/etc/X11/fluxbox/keys"}) {
 			if (fs::is_regular_file(sk, ec)) { fs::copy_file(sk, dir / "keys", fs::copy_options::overwrite_existing, ec); break; }
 		}
 		if (selected_wm_ref() == "fluxbox" || detect_running_wm() == "fluxbox") prepare_fluxbox_config();
@@ -255,11 +260,11 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	std::string lock_f = shell_quote_arg(st_file + ".switching");
 	std::string stop_others =
 		"[ -f " + lock_f + " ] && exit 0; touch " + lock_f + "; trap 'rm -f " + lock_f + "' EXIT; "
-		"for w in openbox icewm icewm-session icewmtray icewmbg fluxbox startfluxbox; do pkill -TERM -x \"$w\" >/dev/null 2>&1 || true; done; "
+		"for w in openbox icewm icewm-session icewmtray icewmbg fluxbox startfluxbox; do pkill -TERM -f \"(^|/)($w)([[:space:]]|$)\" >/dev/null 2>&1 || true; done; "
 		"i=0; while [ $i -lt 20 ]; do "
-		"alive=0; for w in openbox icewm icewm-session icewmtray icewmbg fluxbox startfluxbox; do pgrep -x \"$w\" >/dev/null 2>&1 && alive=1; done; "
+		"alive=0; for w in openbox icewm icewm-session icewmtray icewmbg fluxbox startfluxbox; do pgrep -f \"(^|/)($w)([[:space:]]|$)\" >/dev/null 2>&1 && alive=1; done; "
 		"[ \"$alive\" -eq 0 ] && break; sleep 0.05; i=$((i+1)); done; "
-		"for w in openbox icewm icewm-session icewmtray icewmbg fluxbox startfluxbox; do pkill -KILL -x \"$w\" >/dev/null 2>&1 || true; done; ";
+		"for w in openbox icewm icewm-session icewmtray icewmbg fluxbox startfluxbox; do pkill -KILL -f \"(^|/)($w)([[:space:]]|$)\" >/dev/null 2>&1 || true; done; ";
 	std::string cmd;
 	if (target == "icewm" && has_program_in_path("icewm")) {
 		prepare_icewm_config();

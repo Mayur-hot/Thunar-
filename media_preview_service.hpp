@@ -206,7 +206,10 @@ struct MpvPreviewPlayer {
 				if (!mn && gdk_display_get_n_monitors(gd) > 0) mn = gdk_display_get_monitor(gd, 0);
 				if (mn) gdk_monitor_get_geometry(mn, &mg);
 			}
-			gtk_window_move(GTK_WINDOW(pip_win), mg.x + mg.width - 356, mg.y + mg.height - 250);
+			int pip_w = std::min(340, std::max(220, mg.width - 24));
+			int pip_h = (pip_w * 9) / 16;
+			gtk_window_set_default_size(GTK_WINDOW(pip_win), pip_w, pip_h);
+			gtk_window_move(GTK_WINDOW(pip_win), std::max(mg.x, mg.x + mg.width - pip_w - 16), std::max(mg.y, mg.y + mg.height - pip_h - 55));
 			GtkWidget* frame = gtk_frame_new(nullptr);
 			GtkWidget* pip_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 			GtkWidget* pip_hdr = gtk_event_box_new();

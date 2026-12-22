@@ -185,21 +185,22 @@ void FileTransferManager::schedule_dialog_show(GtkWindow* parent) {
 			return;
 		}
 		if (show_delay_timer_ == 0) {
-			show_delay_timer_ = g_timeout_add(220, +[](gpointer d) -> gboolean {
-				auto* self = static_cast<FileTransferManager*>(d);
+			using DelayCtx = std::pair<FileTransferManager*, std::shared_ptr<std::atomic<bool>>>;
+			auto* dc = new DelayCtx(this, alive_);
+			show_delay_timer_ = g_timeout_add_full(G_PRIORITY_DEFAULT, 220, +[](gpointer d) -> gboolean {
+				auto* c = static_cast<DelayCtx*>(d);
+				if (!c->second->load()) return G_SOURCE_REMOVE;
+				auto* self = c->first;
 				self->show_delay_timer_ = 0;
 				bool still_running = false;
 				{
 					std::lock_guard<std::mutex> lk(self->mtx_);
 					still_running = self->snap_.active || self->worker_running_.load();
 				}
-				if (still_running) {
-					self->ensure_dialog(self->pending_parent_);
-				} else {
-					if (self->on_batch_finished) self->on_batch_finished();
-				}
+				if (still_running) self->ensure_dialog(self->pending_parent_);
+				else if (self->on_batch_finished) self->on_batch_finished();
 				return G_SOURCE_REMOVE;
-			}, this);
+			}, dc, [](gpointer d) { delete static_cast<DelayCtx*>(d); });
 		}
 	}
 

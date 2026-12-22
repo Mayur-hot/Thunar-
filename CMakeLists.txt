@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(thunarcpp VERSION 1.0.38 LANGUAGES C CXX)
+project(thunarcpp VERSION 1.0.39 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -95,14 +95,15 @@ if [ -z \"\$DBUS_SESSION_BUS_ADDRESS\" ]; then
     fi
 fi
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CONFIG_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP >/dev/null 2>&1 || true
+    dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CONFIG_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP >/dev/null 2>&1 || true
+    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CONFIG_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP >/dev/null 2>&1 || true
 fi
 UID_VAL=\${UID:-\$(id -u)}
 cleanup_wm_backups() {
     trap - EXIT INT TERM HUP
     command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' >/dev/null 2>&1 || true
     for proc in thunarcpp thunar-cpp openbox openbox-session icewm icewm-session fluxbox startfluxbox picom xcompmgr; do
-        pkill -TERM -x \"\$proc\" >/dev/null 2>&1 || true
+        pkill -TERM -f \"(^|/)($proc)([[:space:]]|$)\" >/dev/null 2>&1 || true
     done
     rm -f \"\$RUNTIME_BASE/thunarcpp-active-wm-\$UID_VAL\" \"\$RUNTIME_BASE/thunarcpp-active-wm-\$UID_VAL.switching\" >/dev/null 2>&1 || true
     for f in \"$HOME/.icewm/preferences\" \"$HOME/.icewm/keys\" \"$HOME/.fluxbox/init\" \"$HOME/.fluxbox/keys\"; do
@@ -115,12 +116,18 @@ mkdir -p \"\$RUNTIME_BASE\" >/dev/null 2>&1 || RUNTIME_BASE=\"/tmp\"
 trap cleanup_wm_backups EXIT INT TERM HUP
 WM_STATE_FILE=\"\$RUNTIME_BASE/thunarcpp-active-wm-\$UID_VAL\"
 INI_FILE=\"\${XDG_CONFIG_HOME:-$HOME/.config}/thunar-cpp/desktop.ini\"
-if [ \"$1\" != \"--safemode\" ] && [ -f \"$INI_FILE\" ]; then
+TPP_SAFE=0; [ \"$1\" = \"--safemode\" ] && TPP_SAFE=1
+if [ \"$TPP_SAFE\" = \"0\" ] && [ -f \"$INI_FILE\" ]; then
     CFG_WM=$(awk -F= '/^service_window_manager=/{print $2; exit}' \"$INI_FILE\")
     case \"$CFG_WM\" in openbox|icewm|fluxbox) printf '%s' \"$CFG_WM\" > \"$WM_STATE_FILE\" ;; esac
 fi
 launch_icewm() {
     mkdir -p \"$HOME/.icewm\"
+    if [ ! -f \"$HOME/.icewm/preferences\" ]; then
+        for sp in /etc/X11/icewm/preferences /usr/share/icewm/preferences /usr/local/share/icewm/preferences; do
+            [ -f \"$sp\" ] && cp -f \"$sp\" \"$HOME/.icewm/preferences\" && break
+        done
+    fi
     [ -f \"$HOME/.icewm/preferences\" ] && [ ! -f \"$HOME/.icewm/preferences.thunarcpp\" ] && cp -f \"$HOME/.icewm/preferences\" \"$HOME/.icewm/preferences.thunarcpp\"
     touch \"$HOME/.icewm/preferences\"
     grep -vE '^(ShowTaskBar|TaskBarShowWindows|EdgeSwitch|Win95Keys|KeySysWinMenu|DesktopBackgroundImage|DesktopBackgroundColor)=' \"$HOME/.icewm/preferences\" > \"$HOME/.icewm/preferences.tmp\" || true
@@ -142,7 +149,37 @@ launch_fluxbox() {
     mv -f \"$HOME/.fluxbox/init.tmp\" \"$HOME/.fluxbox/init\"
     if command -v startfluxbox >/dev/null 2>&1; then startfluxbox & else fluxbox & fi
 }
+run_xdg_autostart() {
+    [ -n \"$TPP_AUTOSTART_DONE\" ] && return 0
+    export TPP_AUTOSTART_DONE=1
+    USER_AS=\"\${XDG_CONFIG_HOME:-$HOME/.config}/autostart\"
+    SEEN_AS=\"|\"
+    for dir in \"$USER_AS\" /etc/xdg/autostart; do
+        [ \"$dir\" = \"$USER_AS\" ] && [ \"$TPP_SAFE\" = \"1\" ] && continue
+        [ -d \"$dir\" ] || continue
+        for f in \"$dir\"/*.desktop; do
+            [ -f \"$f\" ] || continue
+            bn=$(basename \"$f\")
+            case \"$SEEN_AS\" in *\"|\${bn}|\"*) continue ;; esac
+            SEEN_AS=\"\${SEEN_AS}\${bn}|\"
+            case \"$bn\" in
+                xfdesktop*|xfce4-panel*|xfce4-power-manager*|xfsettingsd*|light-locker*|xscreensaver*|gnome-screensaver*|mate-screensaver*|thunar-cpp-desktop*) continue ;;
+            esac
+            grep -Eq '^(Hidden|NoDisplay)=true' \"$f\" && continue
+            only=$(awk -F= '/^OnlyShowIn=/{print $2; exit}' \"$f\")
+            if [ -n \"$only\" ]; then
+                case \";$only;\" in *\";XFCE;\"*|*\";LXDE;\"*|*\";OPENBOX;\"*) ;; *) continue ;; esac
+            fi
+            not_in=$(awk -F= '/^NotShowIn=/{print $2; exit}' \"$f\")
+            case \";$not_in;\" in *\";XFCE;\"*|*\";OPENBOX;\"*) continue ;; esac
+            if command -v gio >/dev/null 2>&1; then
+                gio launch \"$f\" >/dev/null 2>&1 &
+            fi
+        done
+    done
+}
 start_default_wm() {
+    run_xdg_autostart
     WANT_WM=\"\"
     [ -f \"$WM_STATE_FILE\" ] && WANT_WM=$(cat \"$WM_STATE_FILE\" 2>/dev/null)
     if [ \"$WANT_WM\" = \"icewm\" ] && command -v icewm >/dev/null 2>&1; then
@@ -150,9 +187,6 @@ start_default_wm() {
     elif [ \"$WANT_WM\" = \"fluxbox\" ] && command -v fluxbox >/dev/null 2>&1; then
         launch_fluxbox
     elif command -v openbox >/dev/null 2>&1; then
-        for ob_as in /usr/lib/*/openbox-autostart /usr/libexec/openbox-autostart /usr/lib/openbox/openbox-autostart; do
-            [ -x \"$ob_as\" ] && \"$ob_as\" OPENBOX &
-        done
         openbox &
     elif command -v icewm >/dev/null 2>&1; then
         launch_icewm
@@ -166,11 +200,20 @@ TPP_PID=\$!
 start_default_wm
 wm_is_running() {
     for w in openbox icewm icewm-session fluxbox startfluxbox; do
-        pgrep -x \"\$w\" >/dev/null 2>&1 && return 0
+        pgrep -f \"(^|/)($w)([[:space:]]|$)\" >/dev/null 2>&1 && return 0
     done
     return 1
 }
-while kill -0 \"\$TPP_PID\" >/dev/null 2>&1; do
+tpp_is_running() {
+    kill -0 \"\$TPP_PID\" >/dev/null 2>&1 && return 0
+    NEW_PID=\$(pgrep -u \"\$UID_VAL\" -f '(^|/)(thunarcpp|thunar-cpp)([[:space:]]|$).*(-d|--desktop)' | head -n 1)
+    if [ -n \"\$NEW_PID\" ]; then
+        TPP_PID=\"\$NEW_PID\"
+        return 0
+    fi
+    return 1
+}
+while tpp_is_running; do
     sleep 1
     [ -f \"\${WM_STATE_FILE}.switching\" ] && continue
     wm_is_running || start_default_wm
@@ -245,7 +288,7 @@ fi
 if [ \"$1\" = \"configure\" ] || [ \"$1\" = \"1\" ] || [ \"$1\" = \"2\" ] && command -v udevadm >/dev/null 2>&1; then
     command -v systemd-hwdb >/dev/null 2>&1 && systemd-hwdb update >/dev/null 2>&1 || true
     udevadm control --reload-rules >/dev/null 2>&1 || true
-    udevadm trigger --subsystem-match=cpu --subsystem-match=acpi >/dev/null 2>&1 || true
+    udevadm trigger --subsystem-match=cpu --subsystem-match=acpi --subsystem-match=input >/dev/null 2>&1 || true
 fi
 exit 0
 ")

@@ -28,22 +28,6 @@ GtkWidget* add_menu_item(GtkWidget* menu, const char* label, GCallback cb, gpoin
 void set_preview_pixbuf(AppState* app, GdkPixbuf* pb);
 void set_preview_icon(AppState* app, const char* icon_name);
 
-/* DriveTileEntry in header */
-#if 0
-struct DriveTileEntry {
-	std::string display_name; // e.g. "Linux /" or "Windows (C:)"
-	std::string mount_path;   // "/" or "/media/..." or "" if unmounted
-	std::string device_path;  // "/dev/sda2"
-	std::string fs_type;      // "ext4", "ntfs", etc.
-	bool is_linux_root = false;
-	bool is_removable = false;
-	bool is_mounted = false;
-	uintmax_t total_bytes = 0;
-	uintmax_t free_bytes = 0;
-	GVolume* volume = nullptr; // reffed if unmounted
-};
-
-#endif
 
 std::string fmt_drive_gb(uintmax_t bytes) {
 	const char* u[] = {"B", "KB", "MB", "GB", "TB"};
@@ -635,7 +619,13 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 						pref.automount = next_on && !pref.hidden;
 						x->automount = pref.automount;
 						save_drive_prefs_map();
-						if (pref.automount && x->app) trigger_lazy_automount_volumes(x->app->volume_monitor);
+						if (pref.automount) {
+							automount_attempted_ids().erase(x->vol_id);
+							g_idle_add(+[](gpointer) -> gboolean {
+								trigger_lazy_automount_volumes(nullptr, true);
+								return G_SOURCE_REMOVE;
+							}, nullptr);
+						}
 					}), mc, cur_am ? "process-stop-symbolic" : "media-mount-symbolic");
 					gtk_widget_set_sensitive(am_item, !c->is_hidden);
 

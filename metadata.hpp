@@ -271,12 +271,6 @@ inline std::string get_audio_tags_and_info(const std::string& path) {
 	return out.str();
 }
 
-inline bool is_supported_video(const std::string& ext) {
-	std::string e = ext;
-	for (char& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-	return (e == ".mp4" || e == ".m4v" || e == ".mov" || e == ".avi" || e == ".mkv" || e == ".webm");
-}
-
 inline std::string get_video_info(const std::string& path) {
 	std::ifstream f(path, std::ios::binary | std::ios::ate);
 	if (!f) return "";

@@ -5885,6 +5885,18 @@ AppState* g_primary_app = nullptr;
 static void build_fm_window_ui(AppState& app);
 static void spawn_inproc_fm_window(AppState* base_app, const std::string& target_dir, const std::string& select_file = "");
 
+void open_new_window_select_file(const std::string& file_path) {
+	std::string dir = fs::path(file_path).parent_path().string();
+	if (dir.empty()) dir = "/";
+	if (g_primary_app && g_primary_app->desktop_mode) {
+		spawn_inproc_fm_window(g_primary_app, dir, file_path);
+		return;
+	}
+	std::string exe_str = get_self_exe_path();
+	gchar* av[] = { const_cast<gchar*>(exe_str.c_str()), const_cast<gchar*>("-n"), const_cast<gchar*>(file_path.c_str()), nullptr };
+	g_spawn_async(nullptr, av, nullptr, G_SPAWN_DEFAULT, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
+}
+
 void open_new_window_for_path(const std::string& target_dir) {
 	if (g_primary_app && g_primary_app->desktop_mode) {
 		spawn_inproc_fm_window(g_primary_app, target_dir);
@@ -7365,7 +7377,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.38"
+#define THUNAR_CPP_VERSION "1.0.39"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -7439,6 +7451,15 @@ static void build_fm_window_ui(AppState& app) {
 				gtk_window_move(GTK_WINDOW(a->window), r.x, r.y);
 				if (GdkWindow* dgw = gtk_widget_get_window(a->window)) gdk_window_move_resize(dgw, r.x, r.y, r.width, r.height);
 				if (g_win7_desk) g_win7_desk->reposition_all_widgets();
+				g_timeout_add(160, +[](gpointer p) -> gboolean {
+					auto* ap = static_cast<AppState*>(p);
+					if (!ap || !ap->window || !ap->desktop_mode) return G_SOURCE_REMOVE;
+					GdkRectangle r2 = get_primary_monitor_rect(true);
+					gtk_window_resize(GTK_WINDOW(ap->window), r2.width, r2.height);
+					gtk_window_move(GTK_WINDOW(ap->window), r2.x, r2.y);
+					if (g_win7_desk) g_win7_desk->reposition_all_widgets();
+					return G_SOURCE_REMOVE;
+				}, a);
 			};
 			g_signal_connect(scr, "size-changed", G_CALLBACK(sync_desk_geom), &app);
 			g_signal_connect(scr, "monitors-changed", G_CALLBACK(sync_desk_geom), &app);
@@ -8060,7 +8081,15 @@ static void build_fm_window_ui(AppState& app) {
 	g_signal_connect(monitor, "mount-added", G_CALLBACK(on_vol_changed), &app);
 	g_signal_connect(monitor, "mount-removed", G_CALLBACK(on_vol_changed), &app);
 	g_signal_connect(monitor, "volume-added", G_CALLBACK(on_vol_changed), &app);
-	g_signal_connect(monitor, "volume-added", G_CALLBACK(+[](GVolumeMonitor* m, GVolume*, gpointer) { trigger_lazy_automount_volumes(m); }), nullptr);
+	g_signal_connect(monitor, "volume-added", G_CALLBACK(+[](GVolumeMonitor*, GVolume*, gpointer) {
+		static guint am_tid = 0;
+		if (am_tid != 0) g_source_remove(am_tid);
+		am_tid = g_timeout_add(300, +[](gpointer) -> gboolean {
+			am_tid = 0;
+			trigger_lazy_automount_volumes(nullptr, false);
+			return G_SOURCE_REMOVE;
+		}, nullptr);
+	}), nullptr);
 	g_signal_connect(monitor, "volume-removed", G_CALLBACK(on_vol_changed), &app);
 
 	{
@@ -8685,7 +8714,7 @@ int main(int argc, char* argv[]) {
 		const char* want_xdg = app.service_libunity ? "Unity" : "XFCE";
 		if (!xdg_cur || !*xdg_cur || std::strcmp(xdg_cur, "XFCE") == 0 || std::strcmp(xdg_cur, "Unity") == 0) {
 			setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
-			g_spawn_command_line_async("dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH", nullptr);
+			g_spawn_command_line_async("dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH 2>/dev/null; [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH", nullptr);
 		}
 	}
 	app.volume_monitor = g_volume_monitor_get();
@@ -8769,14 +8798,22 @@ int main(int argc, char* argv[]) {
 	GApplication* desk_guard = nullptr;
 	if (desktop_mode) {
 		desk_guard = g_application_new("org.thunarcpp.Desktop", static_cast<GApplicationFlags>(0));
-		if (g_application_register(desk_guard, nullptr, nullptr) && g_application_get_is_remote(desk_guard)) {
+		for (int attempt = 0; attempt < 15; ++attempt) {
+			if (!g_application_register(desk_guard, nullptr, nullptr) || !g_application_get_is_remote(desk_guard)) break;
+			g_usleep(30000);
+		}
+		if (g_application_get_is_remote(desk_guard)) {
 			g_object_unref(desk_guard);
 			return 0;
 		}
 	}
 	if (!new_window || desktop_mode) {
 		single_app = g_application_new("org.thunarcpp.FileManager", G_APPLICATION_HANDLES_OPEN);
-		if (g_application_register(single_app, nullptr, nullptr) && g_application_get_is_remote(single_app)) {
+		for (int attempt = 0; attempt < 15; ++attempt) {
+			if (!g_application_register(single_app, nullptr, nullptr) || !g_application_get_is_remote(single_app)) break;
+			g_usleep(30000);
+		}
+		if (g_application_get_is_remote(single_app)) {
 			std::vector<GFile*> files;
 			files.reserve(open_targets.size());
 			for (const auto& t : open_targets) {
@@ -8889,7 +8926,6 @@ int main(int argc, char* argv[]) {
 		bool want_dk = app.desktop_prefer_dark || (pref_dk != FALSE);
 		if (want_dk) {
 			g_object_set(gs, "gtk-application-prefer-dark-theme", TRUE, nullptr);
-			if (app.desktop_theme == "win7") app.desktop_theme = "win7_dark";
 		}
 		if (app.desktop_mode && !app.desktop_cursor_theme.empty()) {
 			g_object_set(gs, "gtk-cursor-theme-name", app.desktop_cursor_theme == "Default" ? "" : app.desktop_cursor_theme.c_str(), nullptr);

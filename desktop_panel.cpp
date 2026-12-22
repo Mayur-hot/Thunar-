@@ -39,6 +39,7 @@ namespace fs = std::filesystem;
 
 std::string to_lower(std::string s);
 void open_new_window_for_path(const std::string& target_dir);
+void open_new_window_select_file(const std::string& file_path);
 void show_desktop_osd(AppState* app, const std::string& msg);
 void show_desktop_properties_dialog(AppState* app);
 static void show_run_command_dialog();
@@ -581,11 +582,26 @@ static void show_screenshot_toast(GdkPixbuf* pb, const fs::path& saved_path) {
 	gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
 	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(win), TRUE);
 	gtk_window_set_skip_pager_hint(GTK_WINDOW(win), TRUE);
-	gtk_window_set_type_hint(GTK_WINDOW(win), GDK_WINDOW_TYPE_HINT_NOTIFICATION);
+	gtk_window_set_type_hint(GTK_WINDOW(win), GDK_WINDOW_TYPE_HINT_UTILITY);
 	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_accept_focus(GTK_WINDOW(win), FALSE);
-	gtk_style_context_add_class(gtk_widget_get_style_context(win), "tpp-panel");
-	GtkWidget* frame = gtk_frame_new(nullptr);
+	gtk_widget_set_app_paintable(win, TRUE);
+	if (GdkScreen* s = gtk_widget_get_screen(win))
+		if (GdkVisual* v = gdk_screen_get_rgba_visual(s)) gtk_widget_set_visual(win, v);
+	g_signal_connect(win, "draw", G_CALLBACK((+[](GtkWidget* w, cairo_t* cr, gpointer) -> gboolean {
+		double bw = gtk_widget_get_allocated_width(w);
+		double bh = gtk_widget_get_allocated_height(w);
+		bool comp = gdk_screen_is_composited(gtk_widget_get_screen(w));
+		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+		cairo_set_source_rgba(cr, 0.09, 0.12, 0.18, comp ? 0.94 : 1.0);
+		cairo_paint(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+		cairo_rectangle(cr, 0.5, 0.5, bw - 1.0, bh - 1.0);
+		cairo_set_source_rgba(cr, 0.42, 0.70, 1.0, 0.85);
+		cairo_set_line_width(cr, 1.2); cairo_stroke(cr);
+		return FALSE;
+	})), nullptr);
+	GtkWidget* frame = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	GtkWidget* hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
 	gtk_container_set_border_width(GTK_CONTAINER(hbox), 10);
 	if (pb) {
@@ -621,7 +637,7 @@ static void show_screenshot_toast(GdkPixbuf* pb, const fs::path& saved_path) {
 		std::string fp = *static_cast<std::string*>(d);
 		if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
 		if (g_shot_toast) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }
-		open_new_window_for_path(fp);
+		open_new_window_select_file(fp);
 	})), p_copy2, [](gpointer d, GClosure*) { delete static_cast<std::string*>(d); }, static_cast<GConnectFlags>(0));
 	g_signal_connect(close_b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
 		if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
@@ -651,6 +667,47 @@ static void show_screenshot_toast(GdkPixbuf* pb, const fs::path& saved_path) {
 	}, nullptr);
 }
 
+static std::pair<int, int> get_live_root_size(GdkDisplay* gd, GdkWindow* root) {
+	if (gd && GDK_IS_X11_DISPLAY(gd)) {
+		Display* dpy = gdk_x11_display_get_xdisplay(gd);
+		XWindowAttributes ra{};
+		if (XGetWindowAttributes(dpy, DefaultRootWindow(dpy), &ra) && ra.width > 0 && ra.height > 0)
+			return {ra.width, ra.height};
+	}
+	return {gdk_window_get_width(root), gdk_window_get_height(root)};
+}
+
+static GdkPixbuf* capture_x11_pixbuf(GdkDisplay* gd, GdkWindow* root, int x, int y, int w, int h) {
+	if (w <= 0 || h <= 0) return nullptr;
+	if (gd && GDK_IS_X11_DISPLAY(gd)) {
+		gdk_x11_display_error_trap_push(gd);
+		Display* dpy = gdk_x11_display_get_xdisplay(gd);
+		XImage* img = XGetImage(dpy, DefaultRootWindow(dpy), x, y, w, h, AllPlanes, ZPixmap);
+		gdk_x11_display_error_trap_pop_ignored(gd);
+		if (img) {
+			GdkPixbuf* pb = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, w, h);
+			if (pb) {
+				guchar* dst = gdk_pixbuf_get_pixels(pb);
+				int rs = gdk_pixbuf_get_rowstride(pb);
+				int max_r = std::min(h, img->height);
+				int max_c = std::min(w, img->width);
+				for (int row = 0; row < max_r; ++row) {
+					guchar* p = dst + row * rs;
+					for (int col = 0; col < max_c; ++col) {
+						unsigned long px = XGetPixel(img, col, row);
+						p[col * 3 + 0] = (px >> 16) & 0xFF;
+						p[col * 3 + 1] = (px >> 8) & 0xFF;
+						p[col * 3 + 2] = px & 0xFF;
+					}
+				}
+			}
+			XDestroyImage(img);
+			if (pb) return pb;
+		}
+	}
+	return gdk_pixbuf_get_from_window(root, x, y, w, h);
+}
+
 static void take_desktop_screenshot(bool active_win_only = false) {
 	if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
 	if (g_shot_toast && GTK_IS_WIDGET(g_shot_toast)) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }
@@ -659,7 +716,9 @@ static void take_desktop_screenshot(bool active_win_only = false) {
 	GdkWindow* root = scr ? gdk_screen_get_root_window(scr) : nullptr;
 	if (!gd || !root) return;
 	GdkWindow* target = root;
-	GdkWindow* foreign = nullptr;
+	auto [root_w, root_h] = get_live_root_size(gd, root);
+	GdkRectangle crop{0, 0, root_w, root_h};
+	bool has_crop = false;
 	if (active_win_only && GDK_IS_X11_DISPLAY(gd)) {
 		gdk_x11_display_error_trap_push(gd);
 		Display* dpy = gdk_x11_display_get_xdisplay(gd);
@@ -668,16 +727,27 @@ static void take_desktop_screenshot(bool active_win_only = false) {
 		if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), a_act, 0, 1, False, XA_WINDOW, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
 			if (n > 0) {
 				Window aw = *reinterpret_cast<Window*>(dt);
-				if (aw != None) { foreign = gdk_x11_window_foreign_new_for_display(gd, aw); if (foreign) target = foreign; }
+				XWindowAttributes wa{};
+				if (aw != None && XGetWindowAttributes(dpy, aw, &wa) && wa.map_state == IsViewable) {
+					int rx = 0, ry = 0; Window ch = None;
+					XTranslateCoordinates(dpy, aw, DefaultRootWindow(dpy), 0, 0, &rx, &ry, &ch);
+					long fl = 0, fr = 0, ft = 0, fb = 0;
+					unsigned char* fd = nullptr; unsigned long fn = 0;
+					if (XGetWindowProperty(dpy, aw, XInternAtom(dpy, "_NET_FRAME_EXTENTS", False), 0, 4, False, XA_CARDINAL, &act_t, &fmt, &fn, &af, &fd) == Success && fd) {
+						if (fn >= 4) { long* e = reinterpret_cast<long*>(fd); fl = e[0]; fr = e[1]; ft = e[2]; fb = e[3]; }
+						XFree(fd);
+					}
+					GdkRectangle wr{rx - (int)fl, ry - (int)ft, wa.width + (int)(fl + fr), wa.height + (int)(ft + fb)};
+					has_crop = gdk_rectangle_intersect(&crop, &wr, &crop);
+				}
 			}
 			XFree(dt);
 		}
 		gdk_x11_display_error_trap_pop_ignored(gd);
+		if (!has_crop) return;
 	}
-	int w = gdk_window_get_width(target), h = gdk_window_get_height(target);
-	if (w <= 0 || h <= 0) { if (foreign) g_object_unref(foreign); return; }
-	GdkPixbuf* pb = gdk_pixbuf_get_from_window(target, 0, 0, w, h);
-	if (foreign) g_object_unref(foreign);
+	if (crop.width <= 0 || crop.height <= 0) return;
+	GdkPixbuf* pb = capture_x11_pixbuf(gd, target, crop.x, crop.y, crop.width, crop.height);
 	if (!pb) return;
 	const char* pic_dir = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
 	const char* hm = std::getenv("HOME");
@@ -693,10 +763,120 @@ static void take_desktop_screenshot(bool active_win_only = false) {
 		out_file = out_dir / (std::string(alt) + "_" + std::to_string(dup++) + ".png");
 	}
 	if (gdk_pixbuf_save(pb, out_file.c_str(), "png", nullptr, nullptr)) {
-		gtk_clipboard_set_image(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), pb);
+		GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+		gtk_clipboard_set_image(cb, pb);
+		gtk_clipboard_store(cb);
 		show_screenshot_toast(pb, out_file);
 	}
 	g_object_unref(pb);
+}
+
+static void take_region_screenshot() {
+	if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
+	if (g_shot_toast && GTK_IS_WIDGET(g_shot_toast)) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }
+	GdkDisplay* gd = gdk_display_get_default();
+	GdkScreen* scr = gdk_screen_get_default();
+	GdkWindow* root = scr ? gdk_screen_get_root_window(scr) : nullptr;
+	if (!root) return;
+	auto [rw, rh] = get_live_root_size(gd, root);
+	GdkPixbuf* snap = capture_x11_pixbuf(gd, root, 0, 0, rw, rh);
+	if (!snap) return;
+
+	struct RegSel {
+		GdkPixbuf* snap; int rw, rh;
+		bool dragging = false; double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+	};
+	auto* rs = new RegSel{snap, rw, rh};
+	GtkWidget* ov = gtk_window_new(GTK_WINDOW_POPUP);
+	gtk_window_set_decorated(GTK_WINDOW(ov), FALSE);
+	gtk_window_set_keep_above(GTK_WINDOW(ov), TRUE);
+	gtk_window_set_default_size(GTK_WINDOW(ov), rw, rh);
+	gtk_window_move(GTK_WINDOW(ov), 0, 0);
+	gtk_widget_set_app_paintable(ov, TRUE);
+	gtk_widget_add_events(ov, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK | GDK_KEY_PRESS_MASK);
+
+	g_signal_connect(ov, "draw", G_CALLBACK((+[](GtkWidget*, cairo_t* cr, gpointer d) -> gboolean {
+		auto* s = static_cast<RegSel*>(d);
+		gdk_cairo_set_source_pixbuf(cr, s->snap, 0, 0);
+		cairo_paint(cr);
+		cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.45);
+		cairo_paint(cr);
+		double rx = std::min(s->x0, s->x1), ry = std::min(s->y0, s->y1);
+		double w = std::abs(s->x1 - s->x0), h = std::abs(s->y1 - s->y0);
+		if (s->dragging && w >= 2 && h >= 2) {
+			cairo_save(cr);
+			cairo_rectangle(cr, rx, ry, w, h);
+			cairo_clip(cr);
+			gdk_cairo_set_source_pixbuf(cr, s->snap, 0, 0);
+			cairo_paint(cr);
+			cairo_restore(cr);
+			cairo_rectangle(cr, rx + 0.5, ry + 0.5, w, h);
+			cairo_set_source_rgba(cr, 0.30, 0.72, 1.0, 0.95);
+			cairo_set_line_width(cr, 1.5); cairo_stroke(cr);
+			char dim[48]; std::snprintf(dim, sizeof(dim), "%d x %d", (int)w, (int)h);
+			cairo_set_source_rgba(cr, 0.06, 0.09, 0.14, 0.88);
+			cairo_rectangle(cr, rx, std::max(4.0, ry - 24.0), 86, 20); cairo_fill(cr);
+			cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+			cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+			cairo_set_font_size(cr, 11.5);
+			cairo_move_to(cr, rx + 6.0, std::max(18.0, ry - 9.0)); cairo_show_text(cr, dim);
+		}
+		return TRUE;
+	})), rs);
+
+	g_signal_connect(ov, "button-press-event", G_CALLBACK((+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
+		auto* s = static_cast<RegSel*>(d);
+		if (ev->button == 3) { gtk_widget_destroy(w); return TRUE; }
+		if (ev->button == 1) { s->dragging = true; s->x0 = s->x1 = ev->x; s->y0 = s->y1 = ev->y; gtk_widget_queue_draw(w); }
+		return TRUE;
+	})), rs);
+	g_signal_connect(ov, "motion-notify-event", G_CALLBACK((+[](GtkWidget* w, GdkEventMotion* ev, gpointer d) -> gboolean {
+		auto* s = static_cast<RegSel*>(d);
+		if (s->dragging) { s->x1 = ev->x; s->y1 = ev->y; gtk_widget_queue_draw(w); }
+		return TRUE;
+	})), rs);
+	g_signal_connect(ov, "button-release-event", G_CALLBACK((+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
+		auto* s = static_cast<RegSel*>(d);
+		if (ev->button != 1 || !s->dragging) return TRUE;
+		int x = std::clamp((int)std::min(s->x0, ev->x), 0, s->rw - 1);
+		int y = std::clamp((int)std::min(s->y0, ev->y), 0, s->rh - 1);
+		int cw = std::min(s->rw - x, (int)std::abs(ev->x - s->x0));
+		int ch = std::min(s->rh - y, (int)std::abs(ev->y - s->y0));
+		GdkPixbuf* sub = (cw >= 4 && ch >= 4) ? gdk_pixbuf_new_subpixbuf(s->snap, x, y, cw, ch) : nullptr;
+		GdkPixbuf* copy = sub ? gdk_pixbuf_copy(sub) : nullptr;
+		if (sub) g_object_unref(sub);
+		gtk_widget_destroy(w);
+		if (copy) {
+			const char* pd = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
+			const char* hm = std::getenv("HOME");
+			fs::path od = (pd && *pd) ? (fs::path(pd) / "Screenshot") : (fs::path(hm ? hm : "/tmp") / "Pictures/Screenshot");
+			std::error_code ec; fs::create_directories(od, ec);
+			time_t now = time(nullptr); struct tm tb{}; localtime_r(&now, &tb);
+			char fn[96]; std::strftime(fn, sizeof(fn), "Screenshot_%Y-%m-%d_%H-%M-%S.png", &tb);
+			fs::path of = od / fn;
+			if (gdk_pixbuf_save(copy, of.c_str(), "png", nullptr, nullptr)) {
+				GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+				gtk_clipboard_set_image(cb, copy); gtk_clipboard_store(cb);
+				show_screenshot_toast(copy, of);
+			}
+			g_object_unref(copy);
+		}
+		return TRUE;
+	})), rs);
+	g_signal_connect(ov, "key-press-event", G_CALLBACK((+[](GtkWidget* w, GdkEventKey* ev, gpointer) -> gboolean {
+		if (ev->keyval == GDK_KEY_Escape) { gtk_widget_destroy(w); return TRUE; }
+		return FALSE;
+	})), nullptr);
+	g_signal_connect_data(ov, "destroy", G_CALLBACK((+[](GtkWidget*, gpointer) {
+		if (GdkDisplay* gd = gdk_display_get_default())
+			if (GdkSeat* st = gdk_display_get_default_seat(gd)) gdk_seat_ungrab(st);
+	})), rs, [](gpointer d, GClosure*) { auto* s = static_cast<RegSel*>(d); if (s->snap) g_object_unref(s->snap); delete s; }, static_cast<GConnectFlags>(0));
+	gtk_widget_show_all(ov);
+	if (GdkWindow* gw = gtk_widget_get_window(ov)) {
+		if (GdkCursor* cur = gdk_cursor_new_from_name(gdk_window_get_display(gw), "crosshair")) { gdk_window_set_cursor(gw, cur); g_object_unref(cur); }
+		if (GdkSeat* st = gdk_display_get_default_seat(gdk_window_get_display(gw)))
+			gdk_seat_grab(st, gw, GDK_SEAT_CAPABILITY_ALL, TRUE, nullptr, nullptr, nullptr, nullptr);
+	}
 }
 
 static GtkWidget* g_active_panel_popup = nullptr;
@@ -1048,11 +1228,13 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 			return ia < ib;
 		});
 		bool do_group = (pr->cfg.window_grouping == "always");
+		GdkRectangle live_wa = get_primary_monitor_rect(false);
+		int dyn_btn_w = std::clamp(live_wa.width / 8, 96, 165);
 		if (pr->cfg.window_grouping == "full" && items.size() > 1) {
 			bool vert_p = (pr->cfg.position == "left" || pr->cfg.position == "right");
-			int pan_alloc = pr->win ? (vert_p ? gtk_widget_get_allocated_height(pr->win) : gtk_widget_get_allocated_width(pr->win)) : 1024;
-			int avail = pr->cfg.win11_style ? 440 : std::max(260, pan_alloc - 340);
-			int per_btn = vert_p ? (pr->cfg.size + 4) : (pr->cfg.win11_style ? (pr->cfg.size + 10) : 167);
+			int pan_span = vert_p ? live_wa.height : live_wa.width;
+			int avail = pr->cfg.win11_style ? std::clamp(live_wa.width / 2, 220, 460) : std::max(200, pan_span - 340);
+			int per_btn = vert_p ? (pr->cfg.size + 4) : (pr->cfg.win11_style ? (pr->cfg.size + 10) : (dyn_btn_w + 4));
 			do_group = (static_cast<int>(items.size()) * per_btn > avail);
 		}
 		struct GroupMeta { std::vector<PanelRuntime::TrackedWin> wins; std::string app_name; };
@@ -1570,7 +1752,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 				update_task_icon_geometry(bw, tp, wx, wy, al->width, al->height);
 			})), nullptr);
 			bool stretch_btn = false;
-			if (!vert) gtk_widget_set_size_request(btn, 165, -1);
+			if (!vert) gtk_widget_set_size_request(btn, dyn_btn_w, -1);
 			gtk_box_pack_start(GTK_BOX(pr->task_box), btn, stretch_btn, stretch_btn, 1);
 		}
 
@@ -2530,6 +2712,13 @@ static void apply_night_light_pct(int pct) {
 	}, nullptr);
 }
 
+static void write_sysfs_or_ctl_brightness(const std::string& dev, uint32_t target, int pct) {
+	std::ofstream fb(fs::path(dev) / "brightness");
+	if (fb << target) return;
+	if (has_program_in_path("brightnessctl"))
+		spawn_detached_cmd("brightnessctl -q set " + std::to_string(pct) + "%");
+}
+
 static void set_brightness_percent(int pct) {
 	pct = std::clamp(pct, 5, 100);
 	std::string dev;
@@ -2538,39 +2727,56 @@ static void set_brightness_percent(int pct) {
 		uint32_t target = static_cast<uint32_t>(std::max<uint64_t>(1, (max_b * static_cast<uint64_t>(pct) + 50) / 100ULL));
 		std::string subsys = fs::path(dev).filename().string();
 		if (g_logind_br_ok) {
-			auto call_set_br = [](GDBusConnection* bus, const std::string& sub, uint32_t val) {
+			struct BrFb { std::string dev; uint32_t val; int pct; };
+			auto call_set_br = [](GDBusConnection* bus, const std::string& sub, BrFb* fb) {
 				g_dbus_connection_call(bus,
 					"org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
 					"org.freedesktop.login1.Session", "SetBrightness",
-					g_variant_new("(ssu)", "backlight", sub.c_str(), val),
+					g_variant_new("(ssu)", "backlight", sub.c_str(), fb->val),
 					nullptr, G_DBUS_CALL_FLAGS_NONE, 500, nullptr,
-					+[](GObject* src, GAsyncResult* res, gpointer) {
+					+[](GObject* src, GAsyncResult* res, gpointer d) {
+						std::unique_ptr<BrFb> h(static_cast<BrFb*>(d));
 						GError* err = nullptr;
 						if (GVariant* r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, &err)) g_variant_unref(r);
-						else { g_logind_br_ok = false; if (err) g_error_free(err); }
-					}, nullptr);
+						else {
+							g_logind_br_ok = false;
+							if (err) g_error_free(err);
+							write_sysfs_or_ctl_brightness(h->dev, h->val, h->pct);
+						}
+					}, fb);
 			};
-			if (g_sys_bus) { call_set_br(g_sys_bus, subsys, target); return; }
-			struct BrReq { std::string sub; uint32_t val; };
+			auto* fb = new BrFb{dev, target, pct};
+			if (g_sys_bus) { call_set_br(g_sys_bus, subsys, fb); return; }
+			struct BrReq { std::string sub; BrFb* fb; };
 			g_bus_get(G_BUS_TYPE_SYSTEM, nullptr, +[](GObject*, GAsyncResult* res, gpointer d) {
 				std::unique_ptr<BrReq> req(static_cast<BrReq*>(d));
 				GDBusConnection* c = g_bus_get_finish(res, nullptr);
-				if (!c) { g_logind_br_ok = false; return; }
+				if (!c) {
+					g_logind_br_ok = false;
+					write_sysfs_or_ctl_brightness(req->fb->dev, req->fb->val, req->fb->pct);
+					delete req->fb; return;
+				}
 				if (!g_sys_bus) g_sys_bus = c; else g_object_unref(c);
 				g_dbus_connection_call(g_sys_bus,
 					"org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
 					"org.freedesktop.login1.Session", "SetBrightness",
-					g_variant_new("(ssu)", "backlight", req->sub.c_str(), req->val),
-					nullptr, G_DBUS_CALL_FLAGS_NONE, 500, nullptr, nullptr, nullptr);
-			}, new BrReq{subsys, target});
+					g_variant_new("(ssu)", "backlight", req->sub.c_str(), req->fb->val),
+					nullptr, G_DBUS_CALL_FLAGS_NONE, 500, nullptr,
+					+[](GObject* src, GAsyncResult* r2, gpointer d2) {
+						std::unique_ptr<BrFb> h(static_cast<BrFb*>(d2));
+						GError* err = nullptr;
+						if (GVariant* v = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), r2, &err)) g_variant_unref(v);
+						else {
+							g_logind_br_ok = false;
+							if (err) g_error_free(err);
+							write_sysfs_or_ctl_brightness(h->dev, h->val, h->pct);
+						}
+					}, req->fb);
+			}, new BrReq{subsys, fb});
 			return;
 		}
-		std::ofstream fb(fs::path(dev) / "brightness");
-		if (fb << target) return;
-		if (has_program_in_path("brightnessctl")) {
-			spawn_detached_cmd("brightnessctl -q set " + std::to_string(pct) + "%");
-			return;
-		}
+		write_sysfs_or_ctl_brightness(dev, target, pct);
+		return;
 	}
 	g_cached_xr_br = pct;
 	static guint xr_br_tid = 0;
@@ -2938,6 +3144,24 @@ static void configure_tray_socket(GtkWidget* sock, int tsz) {
 	})), nullptr);
 }
 
+static void update_tray_colors_for_panel(PanelRuntime* pr) {
+	if (!pr || !pr->win || pr->tray_owner == None) return;
+	GdkDisplay* gd = gdk_display_get_default();
+	if (!gd || !GDK_IS_X11_DISPLAY(gd)) return;
+	GdkRGBA fg{0.9, 0.95, 1.0, 1.0};
+	gtk_style_context_lookup_color(gtk_widget_get_style_context(pr->win), "theme_fg_color", &fg);
+	unsigned long r = static_cast<unsigned long>(std::clamp(fg.red, 0.0, 1.0) * 65535.0);
+	unsigned long g = static_cast<unsigned long>(std::clamp(fg.green, 0.0, 1.0) * 65535.0);
+	unsigned long b = static_cast<unsigned long>(std::clamp(fg.blue, 0.0, 1.0) * 65535.0);
+	unsigned long colors[12] = {r, g, b, 65535, 0, 0, 0, 65535, 0, 65535, 65535, 0};
+	gdk_x11_display_error_trap_push(gd);
+	Display* dpy = gdk_x11_display_get_xdisplay(gd);
+	XChangeProperty(dpy, pr->tray_owner, XInternAtom(dpy, "_NET_SYSTEM_TRAY_COLORS", False),
+	                XA_CARDINAL, 32, PropModeReplace, reinterpret_cast<unsigned char*>(colors), 12);
+	XFlush(dpy);
+	gdk_x11_display_error_trap_pop_ignored(gd);
+}
+
 static void apply_panel_geometry(PanelRuntime* pr);
 static void show_display_mode_switcher_popup() {
 	static GtkWidget* disp_pop = nullptr;
@@ -3238,15 +3462,25 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 			}
 		}
 		if (ks == XF86XK_MonBrightnessUp || ks == XF86XK_MonBrightnessDown) {
+			static guint64 last_br_us = 0;
+			guint64 now_us = g_get_monotonic_time();
+			if (now_us - last_br_us < 45000ULL) return GDK_FILTER_REMOVE;
+			last_br_us = now_us;
 			g_idle_add(+[](gpointer d) -> gboolean {
 				KeySym k = static_cast<KeySym>(reinterpret_cast<uintptr_t>(d));
-				int cur = (g_panel && g_panel->cfg.brightness_pct >= 5)
-					? g_panel->cfg.brightness_pct : query_brightness_percent();
-				int nxt = std::clamp((cur < 0 ? 100 : cur) + (k == XF86XK_MonBrightnessUp ? 5 : -5), 5, 100);
+				int hw = query_brightness_percent();
+				int cur = (hw >= 5) ? hw : ((g_panel && g_panel->cfg.brightness_pct >= 5) ? g_panel->cfg.brightness_pct : 100);
+				int nxt = std::clamp(cur + (k == XF86XK_MonBrightnessUp ? 5 : -5), 5, 100);
 				set_brightness_percent(nxt);
 				if (g_panel) {
 					g_panel->cfg.brightness_pct = nxt;
-					g_panel->cfg.save();
+					static guint kbr_save_tid = 0;
+					if (kbr_save_tid != 0) g_source_remove(kbr_save_tid);
+					kbr_save_tid = g_timeout_add(300, +[](gpointer) -> gboolean {
+						kbr_save_tid = 0;
+						if (g_panel) g_panel->cfg.save();
+						return G_SOURCE_REMOVE;
+					}, nullptr);
 					if (g_panel->app) show_desktop_osd(g_panel->app, "Brightness: " + std::to_string(nxt) + "%");
 				}
 				return G_SOURCE_REMOVE;
@@ -3646,6 +3880,7 @@ static void apply_panel_geometry(PanelRuntime* pr) {
 			XChangeProperty(dpy, pr->tray_owner, XInternAtom(dpy, "_NET_SYSTEM_TRAY_VISUAL", False), XA_VISUALID, 32, PropModeReplace, reinterpret_cast<unsigned char*>(&vid), 1);
 		}
 	}
+	update_tray_colors_for_panel(pr);
 	if (pr->app && pr->app->window) gtk_widget_queue_resize(pr->app->window);
 }
 
@@ -4460,7 +4695,10 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(tsc), TRUE);
 			gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(tsc), GTK_SHADOW_NONE);
 			gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(tsc), 8);
-			if (pr->cfg.win11_style) gtk_scrolled_window_set_max_content_width(GTK_SCROLLED_WINDOW(tsc), 460);
+			if (pr->cfg.win11_style) {
+				int mw = get_primary_monitor_rect(false).width;
+				gtk_scrolled_window_set_max_content_width(GTK_SCROLLED_WINDOW(tsc), std::clamp(mw / 2, 200, 520));
+			}
 			gtk_widget_add_events(tsc, GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
 			g_signal_connect(tsc, "scroll-event", G_CALLBACK((+[](GtkWidget*, GdkEventScroll* ev, gpointer) -> gboolean {
 				return handle_taskbar_wheel_scroll(ev, nullptr);
@@ -5211,7 +5449,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				auto start_shot_timer = +[](int delay_sec, bool win_only) {
 					if (g_shot_cd_tid != 0) { g_source_remove(g_shot_cd_tid); g_shot_cd_tid = 0; }
 					if (delay_sec <= 0) {
-						g_timeout_add(160, +[](gpointer d) -> gboolean { take_desktop_screenshot(GPOINTER_TO_INT(d) != 0); return G_SOURCE_REMOVE; }, GINT_TO_POINTER(win_only ? 1 : 0));
+						g_timeout_add(240, +[](gpointer d) -> gboolean { take_desktop_screenshot(GPOINTER_TO_INT(d) != 0); return G_SOURCE_REMOVE; }, GINT_TO_POINTER(win_only ? 1 : 0));
 						return;
 					}
 					struct ShotCd { int rem; bool win; guint* tid; };
@@ -5225,7 +5463,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 						}
 						*c->tid = 0;
 						if (g_panel && g_panel->app) show_desktop_osd(g_panel->app, "");
-						g_timeout_add(140, +[](gpointer wd) -> gboolean { take_desktop_screenshot(GPOINTER_TO_INT(wd) != 0); return G_SOURCE_REMOVE; }, GINT_TO_POINTER(c->win ? 1 : 0));
+						g_timeout_add(240, +[](gpointer wd) -> gboolean { take_desktop_screenshot(GPOINTER_TO_INT(wd) != 0); return G_SOURCE_REMOVE; }, GINT_TO_POINTER(c->win ? 1 : 0));
 						return G_SOURCE_REMOVE;
 					}, sc, [](gpointer d) { delete static_cast<ShotCd*>(d); });
 				};
@@ -5240,6 +5478,11 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				};
 				add_shot_opt("Capture Full Screen (Print)", 0, false);
 				add_shot_opt("Capture Active Window (Alt+Print)", 0, true);
+				GtkWidget* reg_it = gtk_menu_item_new_with_label(tr("Capture Selected Area (Region)"));
+				g_signal_connect(reg_it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
+					g_timeout_add(240, +[](gpointer) -> gboolean { take_region_screenshot(); return G_SOURCE_REMOVE; }, nullptr);
+				})), nullptr);
+				gtk_menu_shell_append(GTK_MENU_SHELL(m), reg_it);
 				gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
 				add_shot_opt("Full Screen in 3 Seconds", 3, false);
 				add_shot_opt("Full Screen in 5 Seconds", 5, false);
@@ -5605,8 +5848,20 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 		}
 	})), pr);
 	if (GdkScreen* scr = gdk_screen_get_default()) {
-		g_signal_connect_swapped(scr, "size-changed", G_CALLBACK(apply_panel_geometry), pr);
-		g_signal_connect_swapped(scr, "monitors-changed", G_CALLBACK(apply_panel_geometry), pr);
+		auto sched_geom = +[](GdkScreen*, gpointer d) {
+			auto* rt = static_cast<PanelRuntime*>(d);
+			apply_panel_geometry(rt);
+			refresh_window_buttons(rt, true);
+			g_timeout_add(160, +[](gpointer p) -> gboolean {
+				if (g_panel && g_panel == p && g_panel->win) {
+					apply_panel_geometry(g_panel);
+					refresh_window_buttons(g_panel, true);
+				}
+				return G_SOURCE_REMOVE;
+			}, rt);
+		};
+		g_signal_connect(scr, "size-changed", G_CALLBACK(sched_geom), pr);
+		g_signal_connect(scr, "monitors-changed", G_CALLBACK(sched_geom), pr);
 	}
 	g_bus_get(G_BUS_TYPE_SESSION, nullptr, +[](GObject*, GAsyncResult* res, gpointer d) {
 		auto* rt = static_cast<PanelRuntime*>(d);
