@@ -562,7 +562,7 @@ inline void Win7DesktopGrid::reload() {
 		GList* vols = g_volume_monitor_get_volumes(vmon);
 		for (GList* vl = vols; vl != nullptr; vl = vl->next) {
 			GVolume* vol = G_VOLUME(vl->data);
-			if (is_hidden_gvolume(vol)) continue;
+			if (is_hidden_gvolume(vol) || is_gvolume_user_hidden(vol, app && app->config.show_hidden_drives)) continue;
 			GMount* mnt = g_volume_get_mount(vol);
 			char* vn = g_volume_get_name(vol);
 			GIcon* vi = g_volume_get_icon(vol);

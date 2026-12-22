@@ -68,14 +68,15 @@ inline bool verify_linux_user_password(const std::string& pw) {
 inline std::string detect_session_logout_cmd() {
 	auto procs = scan_running_proc_comms();
 	if (procs.count("thunarcpp-xsess") || procs.count("thunarcpp-xsession"))
-		return "pkill -TERM -f '[t]hunarcpp-xsession' || loginctl terminate-session \"$XDG_SESSION_ID\"";
+		return "pkill -TERM -f '[t]hunarcpp-xsession' 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
 	if (procs.count("xfce4-session")) return "xfce4-session-logout --logout";
 	if (procs.count("lxsession")) return "lxsession-logout";
 	if (procs.count("mate-session")) return "mate-session-save --logout";
-	if (procs.count("openbox")) return "openbox --exit || loginctl terminate-session \"$XDG_SESSION_ID\"";
-	if (procs.count("fluxbox")) return "fluxbox-remote exit || pkill -TERM -x fluxbox";
+	if (procs.count("openbox")) return "openbox --exit 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
+	if (procs.count("icewm") || procs.count("icewm-session")) return "pkill -TERM -x icewm-session 2>/dev/null || pkill -TERM -x icewm 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
+	if (procs.count("fluxbox") || procs.count("startfluxbox")) return "fluxbox-remote exit 2>/dev/null || pkill -TERM -x fluxbox 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\"";
 	if (procs.count("i3")) return "i3-msg exit";
-	return "openbox --exit 2>/dev/null || xfce4-session-logout --logout 2>/dev/null || loginctl terminate-session \"$XDG_SESSION_ID\"";
+	return "openbox --exit 2>/dev/null || xfce4-session-logout --logout 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\" 2>/dev/null || loginctl terminate-user \"${USER:-$(id -un)}\"";
 }
 
 inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<void()>& on_before_open, const std::function<void(const std::string&)>& run_cmd, bool clock_24h = false) {
@@ -423,10 +424,10 @@ inline void show_kde_session_dialog(GtkWindow* parent, int default_resp,
 		if (run_cmd) {
 			auto* fn = new std::function<void(const std::string&)>(run_cmd);
 			g_timeout_add_full(G_PRIORITY_DEFAULT, 250, +[](gpointer p) -> gboolean {
-				(*static_cast<std::function<void(const std::string&)>*>(p))("systemctl suspend");
+				(*static_cast<std::function<void(const std::string&)>*>(p))("systemctl suspend 2>/dev/null || loginctl suspend");
 				return G_SOURCE_REMOVE;
 			}, fn, [](gpointer p) { delete static_cast<std::function<void(const std::string&)>*>(p); });
 		}
-	} else if (resp == 3 && run_cmd) run_cmd("systemctl reboot");
-	else if (resp == 4 && run_cmd) run_cmd("systemctl poweroff");
+	} else if (resp == 3 && run_cmd) run_cmd("systemctl reboot 2>/dev/null || loginctl reboot");
+	else if (resp == 4 && run_cmd) run_cmd("systemctl poweroff 2>/dev/null || loginctl poweroff");
 }

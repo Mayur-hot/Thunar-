@@ -383,7 +383,19 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 		return std::string("sakura") + (hold ? " -h" : "") + (title.empty() ? "" : (" -t " + q_t)) + " -x /bin/sh -c " + q_raw;
 	}
 	if (has_program_in_path("wezterm")) return "wezterm start -- /bin/sh -c " + q_sh;
-	for (const char* term : {"xdg-terminal-exec", "lxterminal", "tilix", "terminator", "foot", "urxvt", "xterm", "x-terminal-emulator"}) {
+	if (has_program_in_path("foot")) {
+		return std::string("foot") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " /bin/sh -c " + q_raw;
+	}
+	if (has_program_in_path("tilix")) {
+		return std::string("tilix") + (title.empty() ? "" : (" -t " + q_t)) + " -e /bin/sh -c " + q_sh;
+	}
+	if (has_program_in_path("terminator")) {
+		return std::string("terminator") + (title.empty() ? "" : (" -T " + q_t)) + " -x /bin/sh -c " + q_sh;
+	}
+	if (has_program_in_path("lxterminal")) {
+		return std::string("lxterminal") + (title.empty() ? "" : (" -t " + q_t)) + " -e /bin/sh -c " + q_sh;
+	}
+	for (const char* term : {"xdg-terminal-exec", "urxvt", "xterm", "x-terminal-emulator"}) {
 		if (has_program_in_path(term)) {
 			std::string tflag = (!title.empty() && (std::string(term) == "xterm" || std::string(term) == "urxvt")) ? (" -T " + q_t) : "";
 			return std::string(term) + tflag + " -e /bin/sh -c " + q_sh;
@@ -393,11 +405,15 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 }
 
 inline std::string detect_default_terminal_cmd() {
-	if (const char* env_t = std::getenv("TERMINAL"); env_t && *env_t && has_program_in_path(env_t)) return env_t;
-	if (has_program_in_path("exo-open")) return "exo-open --launch TerminalEmulator";
-	for (const char* term : {"xfce4-terminal", "ptyxis", "konsole", "gnome-terminal", "kgx", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "kitty", "alacritty", "wezterm", "urxvt", "xterm", "x-terminal-emulator"}) {
+	if (const char* env_t = std::getenv("TERMINAL"); env_t && *env_t) {
+		std::string tstr(env_t);
+		std::string bin = tstr.substr(0, tstr.find(' '));
+		if (has_program_in_path(bin.c_str())) return tstr;
+	}
+	for (const char* term : {"xfce4-terminal", "ptyxis", "konsole", "gnome-terminal", "kgx", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "foot", "kitty", "alacritty", "wezterm", "urxvt", "xterm", "x-terminal-emulator"}) {
 		if (has_program_in_path(term)) return term;
 	}
+	if (has_program_in_path("exo-open")) return "exo-open --launch TerminalEmulator";
 	return "xterm";
 }
 
@@ -427,6 +443,7 @@ inline std::string detect_thunarx_extensions_dir() {
 struct ThunarConfig {
 	bool show_hidden = false;
 	bool show_unmounted_volumes = false;
+	bool show_hidden_drives = false;
 	bool close_window_on_last_tab = true;
 	bool restore_session_tabs = false;
 	bool show_delete_in_context_menu = false;
@@ -510,6 +527,7 @@ struct ThunarConfig {
 			};
 			if (auto v = get_p("/last-show-hidden"); !v.empty()) show_hidden = (v == "true");
 			if (auto v = get_p("/misc-show-unmounted-volumes"); !v.empty()) show_unmounted_volumes = (v == "true");
+			if (auto v = get_p("/misc-show-hidden-drives"); !v.empty()) show_hidden_drives = (v == "true");
 			if (auto v = get_p("/misc-close-window-on-last-tab"); !v.empty()) close_window_on_last_tab = (v == "true");
 			if (auto v = get_p("/misc-restore-session-tabs"); !v.empty()) restore_session_tabs = (v == "true");
 			if (auto v = get_p("/misc-show-delete-in-context-menu"); !v.empty()) show_delete_in_context_menu = (v == "true");

@@ -54,13 +54,19 @@ inline void prepare_icewm_config() {
 		while (std::getline(in, ln)) {
 			while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
 			if (ln.rfind("ShowTaskBar=", 0) == 0 || ln.rfind("TaskBarShowWindows=", 0) == 0 ||
-			    ln.rfind("EdgeSwitch=", 0) == 0) continue;
+			    ln.rfind("EdgeSwitch=", 0) == 0 || ln.rfind("DesktopBackgroundImage=", 0) == 0 ||
+			    ln.rfind("DesktopBackgroundColor=", 0) == 0 || ln.rfind("Win95Keys=", 0) == 0 ||
+			    ln.rfind("KeySysWinMenu", 0) == 0) continue;
 			lines.push_back(ln);
 		}
 	}
 	lines.push_back("ShowTaskBar=0");
 	lines.push_back("TaskBarShowWindows=0");
 	lines.push_back("EdgeSwitch=0");
+	lines.push_back("Win95Keys=0");
+	lines.push_back("KeySysWinMenu=\"\"");
+	lines.push_back("DesktopBackgroundImage=\"\"");
+	lines.push_back("DesktopBackgroundColor=\"rgb:00/00/00\"");
 	std::ostringstream out;
 	for (const auto& l : lines) out << l << "\n";
 	atomic_write_file(pref, out.str());
@@ -97,7 +103,7 @@ inline void prepare_fluxbox_config() {
 	fs::create_directories(dir, ec);
 	fs::path init = dir / "init";
 	if (!fs::is_regular_file(init, ec)) {
-		for (const char* si : {"/usr/share/fluxbox/init", "/etc/X11/fluxbox/init"}) {
+		for (const char* si : {"/usr/share/fluxbox/init", "/usr/local/share/fluxbox/init", "/etc/X11/fluxbox/init"}) {
 			if (fs::is_regular_file(si, ec)) { fs::copy_file(si, init, ec); break; }
 		}
 	}
@@ -109,13 +115,15 @@ inline void prepare_fluxbox_config() {
 			while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
 			if (ln.rfind("session.screen0.toolbar.visible:", 0) == 0 ||
 			    ln.rfind("session.screen0.edgeSnapThreshold:", 0) == 0 ||
-			    ln.rfind("session.screen0.workspacewarping:", 0) == 0) continue;
+			    ln.rfind("session.screen0.workspacewarping:", 0) == 0 ||
+			    ln.rfind("session.screen0.rootCommand:", 0) == 0) continue;
 			lines.push_back(ln);
 		}
 	}
 	lines.push_back("session.screen0.toolbar.visible:\tfalse");
 	lines.push_back("session.screen0.edgeSnapThreshold:\t0");
 	lines.push_back("session.screen0.workspacewarping:\tfalse");
+	lines.push_back("session.screen0.rootCommand:\txsetroot -solid '#000000'");
 	std::ostringstream out;
 	for (const auto& l : lines) out << l << "\n";
 	atomic_write_file(init, out.str());
@@ -163,7 +171,7 @@ inline bool restore_default_wm_config(const std::string& wm_in) {
 			fs::remove(dir / (std::string(fn) + ".thunarcpp"), ec);
 			fs::remove(dir / fn, ec);
 		}
-		for (const char* sp : {"/etc/X11/icewm/preferences", "/usr/share/icewm/preferences"}) {
+		for (const char* sp : {"/etc/X11/icewm/preferences", "/usr/share/icewm/preferences", "/usr/local/share/icewm/preferences"}) {
 			if (fs::is_regular_file(sp, ec)) { fs::copy_file(sp, dir / "preferences", fs::copy_options::overwrite_existing, ec); break; }
 		}
 		for (const char* sk : {"/etc/X11/icewm/keys", "/usr/share/icewm/keys"}) {
@@ -245,9 +253,11 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	std::string lock_f = shell_quote_arg(st_file + ".switching");
 	std::string stop_others =
 		"touch " + lock_f + "; trap 'rm -f " + lock_f + "' EXIT; "
-		"pkill -TERM -x 'openbox|icewm|icewm-session|fluxbox|startfluxbox' >/dev/null 2>&1 || true; "
-		"i=0; while pgrep -x 'openbox|icewm|icewm-session|fluxbox|startfluxbox' >/dev/null 2>&1 && [ $i -lt 20 ]; do sleep 0.05; i=$((i+1)); done; "
-		"pkill -KILL -x 'openbox|icewm|icewm-session|fluxbox|startfluxbox' >/dev/null 2>&1 || true; ";
+		"for w in openbox icewm icewm-session icewmtray icewmbg fluxbox startfluxbox; do pkill -TERM -x \"$w\" >/dev/null 2>&1 || true; done; "
+		"i=0; while [ $i -lt 20 ]; do "
+		"alive=0; for w in openbox icewm icewm-session icewmtray icewmbg fluxbox startfluxbox; do pgrep -x \"$w\" >/dev/null 2>&1 && alive=1; done; "
+		"[ \"$alive\" -eq 0 ] && break; sleep 0.05; i=$((i+1)); done; "
+		"for w in openbox icewm icewm-session icewmtray icewmbg fluxbox startfluxbox; do pkill -KILL -x \"$w\" >/dev/null 2>&1 || true; done; ";
 	std::string cmd;
 	if (target == "icewm" && has_program_in_path("icewm")) {
 		prepare_icewm_config();

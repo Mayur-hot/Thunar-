@@ -26,6 +26,7 @@
 #include <pwd.h>
 #include <grp.h>
 #include <csignal>
+#include <clocale>
 #include <glib-unix.h>
 #include "metadata.hpp"
 #include "bulk_rename.hpp"
@@ -2983,7 +2984,13 @@ void show_compress_dialog_win(AppState* app, GtkWindow* parent, GtkStatusbar* st
                               const std::vector<std::string>& paths);
 
 void show_desktop_osd(AppState* app, const std::string& msg) {
-	if (app && app->desktop_mode && g_win7_desk) g_win7_desk->show_osd(msg);
+	if (!app || !app->desktop_mode || !g_win7_desk) return;
+	if (msg.empty()) {
+		if (g_win7_desk->osd_timer_id) { g_source_remove(g_win7_desk->osd_timer_id); g_win7_desk->osd_timer_id = 0; }
+		if (g_win7_desk->osd_win && GTK_IS_WIDGET(g_win7_desk->osd_win)) { gtk_widget_destroy(g_win7_desk->osd_win); g_win7_desk->osd_win = nullptr; }
+		return;
+	}
+	g_win7_desk->show_osd(msg);
 }
 
 void app_refresh_active_dir(AppState* app) {
@@ -5570,7 +5577,7 @@ static void rebuild_dir_tree(AppState* app) {
 	GList* volumes = g_volume_monitor_get_volumes(monitor);
 	for (GList* l = volumes; l != nullptr; l = l->next) {
 		GVolume* vol = G_VOLUME(l->data);
-		if (is_hidden_gvolume(vol)) continue;
+		if (is_hidden_gvolume(vol) || is_gvolume_user_hidden(vol, app->config.show_hidden_drives)) continue;
 		GMount* mount = g_volume_get_mount(vol);
 		if (mount) {
 			GFile* root = g_mount_get_root(mount);
@@ -5811,6 +5818,7 @@ void refresh_sidebar(AppState* app) {
 	GList* volumes = g_volume_monitor_get_volumes(monitor);
 	for (GList* l = volumes; l != nullptr; l = l->next) {
 		GVolume* vol = G_VOLUME(l->data);
+		if (is_gvolume_user_hidden(vol, app->config.show_hidden_drives)) continue;
 		GMount* mount = g_volume_get_mount(vol);
 		char* vname = g_volume_get_name(vol);
 		GIcon* gicon = g_volume_get_icon(vol);
@@ -5823,7 +5831,9 @@ void refresh_sidebar(AppState* app) {
 				while (norm_p.size() > 1 && norm_p.back() == '/') norm_p.pop_back();
 				if (!seen_sidebar_paths.count(norm_p)) {
 					seen_sidebar_paths.insert(norm_p);
-					add_sidebar_row(app->sidebar_list, vname ? vname : "Volume", norm_p, "drive-removable-media-symbolic", gicon);
+					bool vol_hid = is_gvolume_user_hidden(vol, false);
+					std::string sb_lbl = std::string(vname ? vname : "Volume") + (vol_hid ? " (Hidden)" : "");
+					add_sidebar_row(app->sidebar_list, sb_lbl, norm_p, "drive-removable-media-symbolic", gicon);
 					GList* rows = gtk_container_get_children(GTK_CONTAINER(app->sidebar_list));
 					GList* last = g_list_last(rows);
 					if (last) g_object_set_data(G_OBJECT(last->data), "is_mounted_volume", GINT_TO_POINTER(1));
@@ -6847,10 +6857,6 @@ bool is_mounted_volume_root(const std::string& path, bool* out_can_eject = nullp
 	if (path.empty() || path == "/" || path == "trash:///" || path == "computer:///" || path.rfind("unmounted://", 0) == 0) return false;
 	std::string norm = path;
 	while (norm.size() > 1 && norm.back() == '/') norm.pop_back();
-	struct stat st_p{}, st_par{};
-	fs::path parent_p = fs::path(norm).parent_path();
-	if (stat(norm.c_str(), &st_p) != 0 || stat(parent_p.c_str(), &st_par) != 0 || st_p.st_dev == st_par.st_dev) return false;
-
 	static std::unordered_map<std::string, bool> vol_cache;
 	guint64& vol_cache_ts = g_vol_cache_ts;
 	guint64 now_us = g_get_monotonic_time();
@@ -6860,6 +6866,9 @@ bool is_mounted_volume_root(const std::string& path, bool* out_can_eject = nullp
 		if (out_can_eject) *out_can_eject = vit->second;
 		return true;
 	}
+	struct stat st_p{}, st_par{};
+	fs::path parent_p = fs::path(norm).parent_path();
+	if (stat(norm.c_str(), &st_p) != 0 || stat(parent_p.c_str(), &st_par) != 0 || st_p.st_dev == st_par.st_dev) return false;
 	vol_cache.clear();
 	vol_cache_ts = now_us;
 	bool matched = false;
@@ -7311,7 +7320,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.37"
+#define THUNAR_CPP_VERSION "1.0.38"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -7681,7 +7690,10 @@ static void build_fm_window_ui(AppState& app) {
 			trim_dir_cache(a);
 			refresh_sidebar(a);
 			TabContext* t = get_active_tab(a);
-			if (t) sync_sidebar_selection(a, t->current_path);
+			if (t) {
+				if (t->current_path == "computer:///") populate_directory(a, t, "computer:///");
+				sync_sidebar_selection(a, t->current_path);
+			}
 		});
 	})), &app);
 	app.preview_btn = gtk_menu_button_new();
@@ -8003,6 +8015,7 @@ static void build_fm_window_ui(AppState& app) {
 	g_signal_connect(monitor, "mount-added", G_CALLBACK(on_vol_changed), &app);
 	g_signal_connect(monitor, "mount-removed", G_CALLBACK(on_vol_changed), &app);
 	g_signal_connect(monitor, "volume-added", G_CALLBACK(on_vol_changed), &app);
+	g_signal_connect(monitor, "volume-added", G_CALLBACK(+[](GVolumeMonitor* m, GVolume*, gpointer) { trigger_lazy_automount_volumes(m); }), nullptr);
 	g_signal_connect(monitor, "volume-removed", G_CALLBACK(on_vol_changed), &app);
 
 	{
@@ -8400,6 +8413,8 @@ static void build_fm_window_ui(AppState& app) {
 }
 
 int main(int argc, char* argv[]) {
+	std::setlocale(LC_CTYPE, "");
+	std::setlocale(LC_COLLATE, "");
 	i18n::init();
 	std::vector<std::string> cli_paths;
 	bool new_window = false;
@@ -8522,6 +8537,17 @@ int main(int argc, char* argv[]) {
 			if (!targets.empty()) usleep(50000);
 		}
 		for (pid_t pid : targets) kill(pid, SIGKILL);
+		bool has_desk_cmd = false;
+		for (const auto& rc : relaunch_cmds)
+			for (size_t k = 1; k < rc.size(); ++k)
+				if (rc[k] == "-d" || rc[k] == "--desktop") has_desk_cmd = true;
+		if (!has_desk_cmd && (desktop_mode || is_xfce_default_desktop() || (std::getenv("DESKTOP_SESSION") && std::string(std::getenv("DESKTOP_SESSION")).find("thunarcpp") != std::string::npos))) {
+			std::vector<std::string> dcmd = {self_bin.string(), "-d"};
+			if (debug_mode) dcmd.push_back("--debug");
+			if (!cli_wallpaper.empty()) dcmd.push_back("--wallpaper=" + cli_wallpaper);
+			if (!cli_panel_mode.empty()) dcmd.push_back("-panel=" + cli_panel_mode);
+			relaunch_cmds.insert(relaunch_cmds.begin(), std::move(dcmd));
+		}
 		if (relaunch_cmds.empty()) {
 			std::vector<std::string> fallback = {self_bin.string()};
 			if (debug_mode) fallback.push_back("--debug");
@@ -8641,6 +8667,7 @@ int main(int argc, char* argv[]) {
 			if (TabContext* t = get_active_tab(a)) sync_sidebar_selection(a, t->current_path);
 		}
 		a->thunarx_host.load_directory(detect_thunarx_extensions_dir(), a->plugin_cfg.disabled_plugins);
+		trigger_lazy_automount_volumes(a->volume_monitor);
 		return G_SOURCE_REMOVE;
 	}, idle_pair, [](gpointer d) { delete static_cast<std::pair<AppState*, guint*>*>(d); });
 

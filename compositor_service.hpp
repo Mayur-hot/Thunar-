@@ -109,8 +109,11 @@ inline void apply() {
 			return;
 		}
 		raw = raw.substr(a);
-		std::string bin = raw.substr(0, raw.find(' '));
-		if (!has_program_in_path(bin.c_str())) {
+		gchar** av_chk = nullptr;
+		std::string bin;
+		if (g_shell_parse_argv(raw.c_str(), nullptr, &av_chk, nullptr) && av_chk && av_chk[0]) bin = av_chk[0];
+		g_strfreev(av_chk);
+		if (bin.empty() || !has_program_in_path(bin.c_str())) {
 			report("Warning: Custom compositor '" + bin + "' not found in PATH", true, true);
 			return;
 		}

@@ -14,10 +14,12 @@
 #include <memory>
 #include <filesystem>
 #include "app_state.hpp"
+#include "i18n.hpp"
 
 namespace fs = std::filesystem;
 
 void navigate_to(AppState* app, TabContext* tab, const std::string& path);
+void refresh_sidebar(AppState* app);
 void create_new_tab(AppState* app, const std::string& path);
 void show_multi_properties_dialog(AppState* app, const std::vector<std::string>& paths);
 void update_addressbar(AppState* app, const std::string& path);
@@ -94,7 +96,7 @@ void fill_statvfs_space(DriveTileEntry& d) {
 	}
 }
 
-bool is_hidden_system_partition(const std::string& dev_path, const std::string& mpath, std::string& out_fstype, GVolume* = nullptr) {
+bool is_hidden_system_partition(const std::string& dev_path, const std::string& mpath, std::string& out_fstype) {
 	if (!mpath.empty()) {
 		if (mpath == "/" || mpath == "/boot" || mpath.rfind("/boot/", 0) == 0 ||
 		    mpath == "/efi" || mpath.rfind("/efi/", 0) == 0 ||
@@ -156,7 +158,7 @@ bool is_hidden_gvolume(GVolume* vol) {
 		}
 		g_object_unref(mnt);
 	}
-	return is_hidden_system_partition(dpath, mchk, dfst, vol);
+	return is_hidden_system_partition(dpath, mchk, dfst);
 }
 
 std::string get_dev_fstype_fast(const std::string& dev_path, const std::unordered_map<std::string, std::string>& mounts_map) {
@@ -178,7 +180,7 @@ std::unordered_map<std::string, std::string> read_dev_fstypes() {
 	return out;
 }
 
-std::vector<DriveTileEntry> collect_win7_drives(GVolumeMonitor* shared_vmon, SortField sort_field, bool sort_asc) {
+std::vector<DriveTileEntry> collect_win7_drives(GVolumeMonitor* shared_vmon, SortField sort_field, bool sort_asc, bool show_hidden_drives) {
 	std::vector<DriveTileEntry> result;
 	auto fstypes = read_dev_fstypes();
 
@@ -211,7 +213,12 @@ std::vector<DriveTileEntry> collect_win7_drives(GVolumeMonitor* shared_vmon, Sor
 		if (mpath == "/") { if (mnt) g_object_unref(mnt); continue; }
 
 		std::string fst = !dev.empty() ? get_dev_fstype_fast(dev, fstypes) : "";
-		if (is_hidden_system_partition(dev, mpath, fst, vol)) { if (mnt) g_object_unref(mnt); continue; }
+		if (is_hidden_system_partition(dev, mpath, fst)) { if (mnt) g_object_unref(mnt); continue; }
+		std::string vid = get_gvolume_pref_id(vol);
+		auto dpit = get_drive_prefs_map().find(vid);
+		bool u_hidden = (dpit != get_drive_prefs_map().end() && dpit->second.hidden);
+		bool u_auto = (dpit != get_drive_prefs_map().end() && dpit->second.automount && !u_hidden);
+		if (u_hidden && !show_hidden_drives) { if (mnt) g_object_unref(mnt); continue; }
 		bool is_real_fs = (!fst.empty() && fst != "swap" && fst != "squashfs" && fst != "iso9660" &&
 		                   dev.rfind("/dev/loop", 0) != 0 && dev.rfind("/dev/zram", 0) != 0);
 		if (!is_real_fs) { if (mnt) g_object_unref(mnt); continue; }
@@ -233,6 +240,9 @@ std::vector<DriveTileEntry> collect_win7_drives(GVolumeMonitor* shared_vmon, Sor
 		GDrive* drv = g_volume_get_drive(vol);
 		d.is_removable = drv ? g_drive_is_removable(drv) : false;
 		if (drv) g_object_unref(drv);
+		d.vol_id = vid;
+		d.automount = u_auto;
+		d.is_hidden = u_hidden;
 		if (!d.is_mounted) d.volume = G_VOLUME(g_object_ref(vol));
 		fill_statvfs_space(d);
 		ntfs_drives.push_back(std::move(d));
@@ -417,6 +427,37 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 	gtk_widget_set_halign(hdr, GTK_ALIGN_START);
 	gtk_box_pack_start(GTK_BOX(outer), hdr, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(outer), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
+	auto drives = collect_win7_drives(app ? app->volume_monitor : nullptr, app ? app->sort_field : SortField::NAME, app ? app->sort_ascending : true, app && app->config.show_hidden_drives);
+	bool any_hidden_shown = false;
+	for (const auto& dr : drives) if (dr.is_hidden) { any_hidden_shown = true; break; }
+	if (app && app->config.show_hidden_drives && any_hidden_shown) {
+		GtkWidget* hbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+		gtk_style_context_add_class(gtk_widget_get_style_context(hbar), "info");
+		gtk_box_pack_start(GTK_BOX(hbar), gtk_image_new_from_icon_name("dialog-information-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
+		GtkWidget* hlbl = gtk_label_new("Hidden drives are currently shown (marked Hidden below).");
+		gtk_widget_set_halign(hlbl, GTK_ALIGN_START);
+		GtkWidget* hbtn = gtk_button_new_with_label(tr("Hide Hidden Drives"));
+		auto* hctx = new std::pair<AppState*, GtkWidget*>(app, app->window);
+		if (hctx->second) g_object_add_weak_pointer(G_OBJECT(hctx->second), reinterpret_cast<gpointer*>(&hctx->second));
+		g_signal_connect_data(hbtn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+			auto* pr = static_cast<std::pair<AppState*, GtkWidget*>*>(d);
+			if (!pr->second || !pr->first || pr->first->window != pr->second) return;
+			AppState* a = pr->first;
+			a->config.show_hidden_drives = false;
+			ThunarConfig::set_ini_bool("/misc-show-hidden-drives", false);
+			refresh_sidebar(a);
+			std::vector<uint64_t> comp_tids;
+			for (const auto& kv : a->tabs_by_id) if (kv.second && kv.second->current_path == "computer:///") comp_tids.push_back(kv.first);
+			for (uint64_t tid : comp_tids) { auto it = a->tabs_by_id.find(tid); if (it != a->tabs_by_id.end()) navigate_to(a, it->second, "computer:///"); }
+		})), hctx, [](gpointer d, GClosure*) {
+			auto* pr = static_cast<std::pair<AppState*, GtkWidget*>*>(d);
+			if (pr->second) g_object_remove_weak_pointer(G_OBJECT(pr->second), reinterpret_cast<gpointer*>(&pr->second));
+			delete pr;
+		}, static_cast<GConnectFlags>(0));
+		gtk_box_pack_start(GTK_BOX(hbar), hlbl, TRUE, TRUE, 0);
+		gtk_box_pack_end(GTK_BOX(hbar), hbtn, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(outer), hbar, FALSE, FALSE, 2);
+	}
 
 	GtkWidget* flow = gtk_flow_box_new();
 	gtk_flow_box_set_activate_on_single_click(GTK_FLOW_BOX(flow), FALSE);
@@ -437,6 +478,9 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		std::string fs_type;
 		uintmax_t total_b;
 		uintmax_t free_b;
+		std::string vol_id;
+		bool automount;
+		bool is_hidden;
 	};
 	auto show_drive_preview = [](TileClickCtx* c) {
 		if (!c || !c->app) return;
@@ -475,7 +519,6 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		}
 		gtk_label_set_text(GTK_LABEL(c->app->preview_meta), meta.str().c_str());
 	};
-	auto drives = collect_win7_drives(app ? app->volume_monitor : nullptr, app ? app->sort_field : SortField::NAME, app ? app->sort_ascending : true);
 	for (auto& d : drives) {
 		GtkWidget* ebox = gtk_event_box_new();
 		gtk_widget_set_size_request(ebox, 275, 76);
@@ -490,7 +533,7 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		gtk_widget_set_valign(vbox, GTK_ALIGN_CENTER);
 		GtkWidget* title = gtk_label_new(nullptr);
 		gchar* esc = g_markup_escape_text(d.display_name.c_str(), -1);
-		gchar* mk = g_strdup_printf("<b>%s</b>", esc);
+		gchar* mk = g_strdup_printf(d.is_hidden ? "<b>%s</b> <span alpha='65%%'>[Hidden]</span>" : "<b>%s</b>", esc);
 		gtk_label_set_markup(GTK_LABEL(title), mk);
 		gtk_widget_set_halign(title, GTK_ALIGN_START);
 		g_free(esc); g_free(mk);
@@ -507,13 +550,13 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 			if (frac >= 0.90) gtk_style_context_add_class(psc, "win7-drive-bar-full");
 			gtk_box_pack_start(GTK_BOX(vbox), pbar, FALSE, FALSE, 1);
 
-			std::string sub_txt = fmt_drive_gb(d.free_bytes) + " free of " + fmt_drive_gb(d.total_bytes);
+			std::string sub_txt = fmt_drive_gb(d.free_bytes) + " free of " + fmt_drive_gb(d.total_bytes) + (d.is_hidden ? " • Hidden" : "");
 			GtkWidget* sub = gtk_label_new(sub_txt.c_str());
 			gtk_widget_set_halign(sub, GTK_ALIGN_START);
 			gtk_widget_set_opacity(sub, 0.80);
 			gtk_box_pack_start(GTK_BOX(vbox), sub, FALSE, FALSE, 0);
 		} else {
-			GtkWidget* sub = gtk_label_new((d.fs_type + " Partition • Double-click to mount").c_str());
+			GtkWidget* sub = gtk_label_new((d.fs_type + (d.is_hidden ? " Partition • Hidden" : " Partition • Double-click to mount")).c_str());
 			gtk_widget_set_halign(sub, GTK_ALIGN_START);
 			gtk_widget_set_opacity(sub, 0.70);
 			gtk_box_pack_start(GTK_BOX(vbox), sub, FALSE, FALSE, 0);
@@ -523,7 +566,7 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		gtk_box_pack_start(GTK_BOX(hbox), vbox, TRUE, TRUE, 0);
 		gtk_container_add(GTK_CONTAINER(ebox), hbox);
 
-		auto* tctx = new TileClickCtx{app, tab ? tab->id : 0, d.mount_path, d.volume, d.is_linux_root, d.display_name, d.device_path, d.fs_type, d.total_bytes, d.free_bytes};
+		auto* tctx = new TileClickCtx{app, tab ? tab->id : 0, d.mount_path, d.volume, d.is_linux_root, d.display_name, d.device_path, d.fs_type, d.total_bytes, d.free_bytes, d.vol_id, d.automount, d.is_hidden};
 		g_object_set_data_full(G_OBJECT(ebox), "tctx", tctx, [](gpointer p) {
 			auto* c = static_cast<TileClickCtx*>(p);
 			if (c->vol) g_object_unref(c->vol);
@@ -572,6 +615,42 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 					add_menu_item(menu, "Mount and Open", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 						auto* x = static_cast<TileClickCtx*>(d); mount_and_open_drive_tile(x->app, x->tab_id, x->vol);
 					}), mc, "document-open-symbolic");
+				}
+				if (!c->is_root && !c->vol_id.empty()) {
+					gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+					GtkWidget* am_chk = gtk_check_menu_item_new_with_label(tr("Automount"));
+					gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(am_chk), c->automount && !c->is_hidden);
+					gtk_widget_set_sensitive(am_chk, !c->is_hidden);
+					g_signal_connect(am_chk, "toggled", G_CALLBACK(+[](GtkCheckMenuItem* ci, gpointer d) {
+						auto* x = static_cast<TileClickCtx*>(d);
+						bool on = gtk_check_menu_item_get_active(ci);
+						auto& pref = get_drive_prefs_map()[x->vol_id];
+						pref.automount = on && !pref.hidden;
+						save_drive_prefs_map();
+						if (pref.automount && x->app) trigger_lazy_automount_volumes(x->app->volume_monitor);
+					}), mc);
+					gtk_menu_shell_append(GTK_MENU_SHELL(menu), am_chk);
+
+					GtkWidget* hd_chk = gtk_check_menu_item_new_with_label(tr("Hide Drive"));
+					gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(hd_chk), c->is_hidden);
+					g_signal_connect(hd_chk, "toggled", G_CALLBACK(+[](GtkCheckMenuItem* ci, gpointer d) {
+						auto* x = static_cast<TileClickCtx*>(d);
+						bool hide = gtk_check_menu_item_get_active(ci);
+						auto& pref = get_drive_prefs_map()[x->vol_id];
+						pref.hidden = hide;
+						if (hide) pref.automount = false;
+						save_drive_prefs_map();
+						if (x->app && x->app->window && GTK_IS_WINDOW(x->app->window)) {
+							refresh_sidebar(x->app);
+							if (hide && x->app->config.show_hidden_drives && x->app->statusbar) {
+								gtk_statusbar_pop(GTK_STATUSBAR(x->app->statusbar), x->app->status_ctx);
+								gtk_statusbar_push(GTK_STATUSBAR(x->app->statusbar), x->app->status_ctx, "Drive marked Hidden (still visible while 'Show Hidden Drives' is enabled)");
+							}
+							auto it = x->app->tabs_by_id.find(x->tab_id);
+							if (it != x->app->tabs_by_id.end()) navigate_to(x->app, it->second, "computer:///");
+						}
+					}), mc);
+					gtk_menu_shell_append(GTK_MENU_SHELL(menu), hd_chk);
 				}
 				gtk_widget_show_all(menu);
 				gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent*>(ev));

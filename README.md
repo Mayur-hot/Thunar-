@@ -1,22 +1,22 @@
-# Thunar++ (`thunar-cpp` v1.0.37)
+# Thunar++ (`thunar-cpp` v1.0.38)
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and Windows 7/11-style desktop environment for X11/XFCE4. It preserves full runtime compatibility with `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding titlebar-mixed tabs, dual-pane split view, virtual archive browsing, Windows 7 Drive & NTFS Partition view, and a live-switchable multi-WM desktop shell.
 
 ---
 
-### ✨ Core Features (Synced with `v1.0.37` Source)
+### ✨ Core Features (Synced with `v1.0.38` Source)
 
 #### File Manager & Browsing
 * **Three View Modes & Viewport-Lazy Thumbnails:** Icon View, Details View (toggleable `Type`, `Date Created`, `Permissions`, and `Owner` columns), and Compact List View with unified zoom (`24px`–`256px`), per-folder view/sort memory (`folder_prefs.ini`), LRU folder caching (`0`–`50` folders), and async thumbnail caching (`~/.cache/thumbnails`).
 * **Opera/Chromium Titlebar Tabs & Split View:** Titlebar-mixed tabs with drag-to-reorder, color groups (`Blue`, `Green`, `Orange`, `Purple`, `Red`), tab pinning with startup session restore (`session.ini`), drag-drop hover switching, and Dual-Pane Split View (`F4`) with `F5` Copy / `F6` Move between panes.
 * **Side & Preview Panes + Integrated Terminal:** Switchable `Places` / `Directory Tree` (`Ctrl+E`) / `Hidden` (`Ctrl+B`) side pane, resizable right-hand File Preview Pane (`Ctrl+P` with image/EXIF, text, audio/video metadata, and inline `mpv`/`vlc` player), and an integrated bottom shell terminal (`F12`).
-* **Windows 7 Drive & NTFS Partition View (`computer:///` / `-driveview`):** Displays `Linux /` alongside Windows-style `(C:)`, `(D:)` partitions with used-space progress bars (red at `>= 90%`), mount/unmount actions, and a Cairo used/free pie chart in the Preview Pane.
+* **Windows 7 Drive & NTFS Partition View (`computer:///` / `-driveview`):** Displays `Linux /` alongside Windows-style `(C:)`, `(D:)` partitions with used-space progress bars (red at `>= 90%`), per-partition **Automount** (lazy background GIO mount) and **Hide Drive** toggles (`drive_prefs.ini`), a **Show hidden drives** filter, mount/unmount actions, and a Cairo used/free pie chart in the Preview Pane.
 * **In-Place Archive VFS (`archive://`) & Built-in `.deb` Installer:** Browse `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`, `.tar.bz2`, `.tar.zst`, `.7z`, `.rar`, `.iso`, `.squashfs`/`.sb`, and `.deb` packages directly inside tabs; add/delete/create folders inside `.zip`/`.tar`/`.tar.gz`; and install `.deb` packages via the built-in `apt-get` GUI installer.
 * **POSIX Transfer Engine, Search & Bulk Rename:** 128 KB sequential I/O (`copy_file_range` / `POSIX_FADV_SEQUENTIAL`) with Pause/Resume/Cancel, queue management, conflict resolution, async recursive search with Modified/Created date filters, wildcard Select/Filter by Pattern, `Ctrl+Shift+Space` endpoint span selection, and two-phase atomic Bulk Rename.
 * **Multi-Language & RTL Mirroring (`lang.ini`):** Zero-dependency `~/.config/thunar-cpp/lang.ini` with `layout=ltr|rtl|auto` Arabic/Hebrew/Persian/Urdu RTL UI mirroring and automatic version-upgrade key merging.
 
 #### Desktop Mode & Taskbar Panel (`thunarcpp -d`)
-* **Windows 7 & Windows 11 Taskbar Styles:** Configurable panel position (`Bottom`, `Top`, `Left`, `Right`), row size (`24px`–`64px`), auto-hide, 3-mode Window Grouping (`Never`, `When Panel is Full`, `Always`), mouse-wheel window cycling (including per-group cycling), 32-bit ARGB System Tray, Workspace Switcher (`1`–`8`), LCD 7-segment Clock & Calendar, CPU & RAM monitor, `nmcli` Wi-Fi/Static IP/DNS manager, and Screenshot toast tool.
+* **Windows 7 & Windows 11 Taskbar Styles:** Configurable panel position (`Bottom`, `Top`, `Left`, `Right`), row size (`24px`–`64px`), auto-hide, 3-mode Window Grouping (`Never`, `When Panel is Full`, `Always`), mouse-wheel window cycling (including per-group cycling), 32-bit ARGB System Tray, Workspace Switcher (`1`–`8`), LCD 7-segment Clock & Calendar, CPU & RAM monitor, `nmcli` Wi-Fi/Static IP/DNS manager, and Screenshot tool with `3s`/`5s`/`10s` countdown timer & toast preview.
 * **Power, Brightness, Night Light & Lock Screen:** Backlight brightness (`logind` / sysfs / `brightnessctl` / `xrandr`), Night Light gamma warmth slider, Touchpad toggle, CPU Power Modes (`Power Saver`, `Balanced`, `Game Mode`), Presentation Mode with D-Bus sleep-inhibit tracking, 7-segment LED battery percentage, one-click power actions, KDE-style Leave Session dialog (with active TTY warning), and native Lock Screen (`Ctrl+Alt+L`).
 * **9 Opt-In Modular Services (`Desktop Properties -> Services`):**
   1. **libunity LauncherEntry (`libunity.so.9` shim + D-Bus):** Live green/amber download progress bars on browser taskbar buttons and File/Archive progress dialogs.
@@ -40,7 +40,7 @@ Thunar++ uses a zero-dependency INI translation system without requiring `gettex
   1. Open `~/.config/thunar-cpp/lang.ini` in any text editor.
   2. Edit the right-hand side of any `Key=Translated Text` entry (keep the left-hand English key unchanged).
   3. Restart Thunar++ (`thunarcpp --reload`) to apply your changes across all windows and the desktop panel.
-* **Right-to-Left (RTL) Support:** Edit the header on line 1 (`# version=1.0.37 keys=... layout=ltr`) to switch UI direction:
+* **Right-to-Left (RTL) Support:** Edit the header on line 1 (`# version=1.0.38 keys=... layout=ltr`) to switch UI direction:
   * `layout=ltr` — Standard Left-to-Right layout (default).
   * `layout=rtl` — Forces full Right-to-Left GTK widget mirroring while keeping file system paths Left-to-Right.
   * `layout=auto` — Automatically switches to RTL when Arabic, Hebrew, Persian, or Urdu characters are detected in your translated values.
@@ -71,7 +71,7 @@ cmake --build build -j
 | `-w`, `--wallpaper <path>` / `--wallpaper=<path>` | Set desktop wallpaper image on startup |
 | `-panel` / `-panel=<mode>` | Override panel mode (`auto`, `override`/`always`, `off`/`never`) |
 | `--debug` | Print all GTK/GLib theme parsing and runtime warnings |
-| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.37`) or CLI help |
+| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.38`) or CLI help |
 
 ---
 

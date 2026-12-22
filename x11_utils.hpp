@@ -106,9 +106,16 @@ inline void x11_activate_or_min_window(Window target) {
 	gdk_x11_display_error_trap_push(gd);
 	Display* dpy = gdk_x11_display_get_xdisplay(gd);
 	Window root = DefaultRootWindow(dpy);
-	Atom a_act = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
-	Atom a_st = XInternAtom(dpy, "_NET_WM_STATE", False);
-	Atom a_hid = XInternAtom(dpy, "_NET_WM_STATE_HIDDEN", False);
+	static Display* act_dpy = nullptr;
+	static Atom a_act = None, a_st = None, a_hid = None, a_wd = None, a_curd = None;
+	if (act_dpy != dpy) {
+		act_dpy = dpy;
+		a_act = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
+		a_st = XInternAtom(dpy, "_NET_WM_STATE", False);
+		a_hid = XInternAtom(dpy, "_NET_WM_STATE_HIDDEN", False);
+		a_wd = XInternAtom(dpy, "_NET_WM_DESKTOP", False);
+		a_curd = a_curd;
+	}
 	Atom act_t; int fmt; unsigned long n, af; unsigned char* dt = nullptr;
 	Window cur_act = None; bool is_hid = false;
 	if (XGetWindowProperty(dpy, root, a_act, 0, 1, False, XA_WINDOW, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
@@ -123,7 +130,6 @@ inline void x11_activate_or_min_window(Window target) {
 	if (cur_act == target && !is_hid) {
 		XIconifyWindow(dpy, target, DefaultScreen(dpy));
 	} else {
-		Atom a_wd = XInternAtom(dpy, "_NET_WM_DESKTOP", False);
 		if (XGetWindowProperty(dpy, target, a_wd, 0, 1, False, XA_CARDINAL, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
 			unsigned long wd = n ? *reinterpret_cast<unsigned long*>(dt) : 0xFFFFFFFFUL; XFree(dt); dt = nullptr;
 			if (wd != 0xFFFFFFFFUL) {

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(thunarcpp VERSION 1.0.37 LANGUAGES C CXX)
+project(thunarcpp VERSION 1.0.38 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,6 +9,7 @@ endif()
 
 find_program(CCACHE_PROGRAM ccache)
 if(CCACHE_PROGRAM)
+    set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
     set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
 endif()
 
@@ -24,7 +25,10 @@ find_package(ZLIB REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(DEPS REQUIRED IMPORTED_TARGET gtk+-3.0 gio-2.0 gmodule-2.0 x11)
 
-file(GLOB SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
+set(SOURCES
+    archive_vfs.cpp context_menu.cpp desktop_panel.cpp
+    drive_view.cpp file_transfer.cpp main.cpp properties.cpp thunarx_host.cpp
+)
 set(TARGET_NAME "thunarcpp")
 add_executable(${TARGET_NAME} ${SOURCES})
 set(CMAKE_PCH_INSTANTIATE_TEMPLATES ON)
@@ -51,14 +55,20 @@ target_link_options(${TARGET_NAME} PRIVATE
     $<$<CONFIG:Debug>:-fsanitize=address,undefined>
 )
 
-if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+if(CMAKE_STRIP AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
         COMMAND ${CMAKE_STRIP} --strip-unneeded $<TARGET_FILE:${TARGET_NAME}>)
 endif()
 
 add_library(unity_shim SHARED unity_shim.c)
 set_target_properties(unity_shim PROPERTIES OUTPUT_NAME "unity" SOVERSION 9 PREFIX "lib")
+target_compile_options(unity_shim PRIVATE -Wall -Wextra -Os -ffunction-sections -fdata-sections)
+target_link_options(unity_shim PRIVATE -Wl,--gc-sections,--as-needed,-O1)
 target_link_libraries(unity_shim PRIVATE PkgConfig::DEPS)
+if(CMAKE_STRIP AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_custom_command(TARGET unity_shim POST_BUILD
+        COMMAND ${CMAKE_STRIP} --strip-unneeded $<TARGET_FILE:unity_shim>)
+endif()
 
 include(GNUInstallDirs)
 target_compile_definitions(${TARGET_NAME} PRIVATE THUNARCPP_UNITY_SHIM_DIR="${CMAKE_INSTALL_FULL_LIBDIR}/thunarcpp-unity")
@@ -90,25 +100,45 @@ UID_VAL=\${UID:-\$(id -u)}
 cleanup_wm_backups() {
     trap - EXIT INT TERM HUP
     command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' >/dev/null 2>&1 || true
-    pkill -TERM -x 'thunarcpp|thunar-cpp' >/dev/null 2>&1 || true
-    pkill -TERM -x 'openbox|openbox-session|icewm|icewm-session|fluxbox|startfluxbox|picom|xcompmgr' >/dev/null 2>&1 || true
-    rm -f \"\${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-\$UID_VAL\" \"\${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-\$UID_VAL.switching\" >/dev/null 2>&1 || true
+    for proc in thunarcpp thunar-cpp openbox openbox-session icewm icewm-session fluxbox startfluxbox picom xcompmgr; do
+        pkill -TERM -x \"\$proc\" >/dev/null 2>&1 || true
+    done
+    rm -f \"\$RUNTIME_BASE/thunarcpp-active-wm-\$UID_VAL\" \"\$RUNTIME_BASE/thunarcpp-active-wm-\$UID_VAL.switching\" >/dev/null 2>&1 || true
     for f in \"$HOME/.icewm/preferences\" \"$HOME/.icewm/keys\" \"$HOME/.fluxbox/init\" \"$HOME/.fluxbox/keys\"; do
         [ -f \"$f.thunarcpp\" ] && mv -f \"$f.thunarcpp\" \"$f\"
     done
     exit 0
 }
+RUNTIME_BASE=\"\${XDG_RUNTIME_DIR:-\${XDG_CACHE_HOME:-$HOME/.cache}}\"
+mkdir -p \"\$RUNTIME_BASE\" >/dev/null 2>&1 || RUNTIME_BASE=\"/tmp\"
 trap cleanup_wm_backups EXIT INT TERM HUP
-WM_STATE_FILE=\"\${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-\$UID_VAL\"
+WM_STATE_FILE=\"\$RUNTIME_BASE/thunarcpp-active-wm-\$UID_VAL\"
 INI_FILE=\"\${XDG_CONFIG_HOME:-$HOME/.config}/thunar-cpp/desktop.ini\"
 if [ -f \"$INI_FILE\" ]; then
     CFG_WM=$(awk -F= '/^service_window_manager=/{print $2; exit}' \"$INI_FILE\")
     case \"$CFG_WM\" in openbox|icewm|fluxbox) printf '%s' \"$CFG_WM\" > \"$WM_STATE_FILE\" ;; esac
 fi
 launch_icewm() {
-    if command -v icewm-session >/dev/null 2>&1; then icewm-session & else icewm & fi
+    mkdir -p \"$HOME/.icewm\"
+    [ -f \"$HOME/.icewm/preferences\" ] && [ ! -f \"$HOME/.icewm/preferences.thunarcpp\" ] && cp -f \"$HOME/.icewm/preferences\" \"$HOME/.icewm/preferences.thunarcpp\"
+    touch \"$HOME/.icewm/preferences\"
+    grep -vE '^(ShowTaskBar|TaskBarShowWindows|EdgeSwitch|Win95Keys|KeySysWinMenu|DesktopBackgroundImage|DesktopBackgroundColor)=' \"$HOME/.icewm/preferences\" > \"$HOME/.icewm/preferences.tmp\" || true
+    printf 'ShowTaskBar=0\nTaskBarShowWindows=0\nEdgeSwitch=0\nWin95Keys=0\nKeySysWinMenu=\"\"\nDesktopBackgroundImage=\"\"\nDesktopBackgroundColor=\"rgb:00/00/00\"\n' >> \"$HOME/.icewm/preferences.tmp\"
+    mv -f \"$HOME/.icewm/preferences.tmp\" \"$HOME/.icewm/preferences\"
+    if command -v icewm-session >/dev/null 2>&1; then icewm-session -n & else icewm & fi
 }
 launch_fluxbox() {
+    mkdir -p \"$HOME/.fluxbox\"
+    if [ ! -f \"$HOME/.fluxbox/init\" ]; then
+        for si in /usr/share/fluxbox/init /usr/local/share/fluxbox/init /etc/X11/fluxbox/init; do
+            [ -f \"$si\" ] && cp -f \"$si\" \"$HOME/.fluxbox/init\" && break
+        done
+    fi
+    [ -f \"$HOME/.fluxbox/init\" ] && [ ! -f \"$HOME/.fluxbox/init.thunarcpp\" ] && cp -f \"$HOME/.fluxbox/init\" \"$HOME/.fluxbox/init.thunarcpp\"
+    touch \"$HOME/.fluxbox/init\"
+    grep -vE '^session\.screen0\.(toolbar\.visible|edgeSnapThreshold|workspacewarping|rootCommand):' \"$HOME/.fluxbox/init\" > \"$HOME/.fluxbox/init.tmp\" || true
+    printf 'session.screen0.toolbar.visible:\tfalse\nsession.screen0.edgeSnapThreshold:\t0\nsession.screen0.workspacewarping:\tfalse\nsession.screen0.rootCommand:\txsetroot -solid \'#000000\'\n' >> \"$HOME/.fluxbox/init.tmp\"
+    mv -f \"$HOME/.fluxbox/init.tmp\" \"$HOME/.fluxbox/init\"
     if command -v startfluxbox >/dev/null 2>&1; then startfluxbox & else fluxbox & fi
 }
 start_default_wm() {
@@ -129,13 +159,19 @@ start_default_wm() {
         launch_fluxbox
     fi
 }
-start_default_wm
-sleep 0.2
+command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' >/dev/null 2>&1 || true
 (command -v thunarcpp >/dev/null 2>&1 && thunarcpp -d || (command -v thunar-cpp >/dev/null 2>&1 && thunar-cpp -d)) &
+start_default_wm
+wm_is_running() {
+    for w in openbox icewm icewm-session fluxbox startfluxbox; do
+        pgrep -x \"\$w\" >/dev/null 2>&1 && return 0
+    done
+    return 1
+}
 while true; do
     sleep 1
     [ -f \"\${WM_STATE_FILE}.switching\" ] && continue
-    pgrep -x 'openbox|icewm|icewm-session|fluxbox|startfluxbox' >/dev/null || start_default_wm
+    wm_is_running || start_default_wm
 done
 ")
 install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-xsession" DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -155,6 +191,21 @@ ACTION==\"add|change\", SUBSYSTEM==\"acpi\", KERNEL==\"platform_profile\", TAG+=
 ")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/90-thunarcpp-power.rules" DESTINATION lib/udev/rules.d)
 
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/90-thunarcpp-keyboard.hwdb" "# Laptop brightness keys
+evdev:atkbd:dmi:*
+ KEYBOARD_KEY_92=brightnessdown
+ KEYBOARD_KEY_97=brightnessup
+ KEYBOARD_KEY_ab=brightnessdown
+ KEYBOARD_KEY_b2=brightnessup
+ KEYBOARD_KEY_e012=brightnessdown
+ KEYBOARD_KEY_e017=brightnessup
+ KEYBOARD_KEY_e02b=brightnessdown
+ KEYBOARD_KEY_e02c=brightnessup
+ KEYBOARD_KEY_e04c=brightnessdown
+ KEYBOARD_KEY_e054=brightnessup
+")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/90-thunarcpp-keyboard.hwdb" DESTINATION lib/udev/hwdb.d)
+
 set(CPACK_GENERATOR "DEB")
 set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
 set(CPACK_PACKAGE_NAME "thunarcpp")
@@ -170,14 +221,15 @@ set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/postinst" "#!/bin/sh
 set -e
-if [ \"$1\" = \"configure\" ] && [ -d /etc/xdg/openbox ]; then
+if [ \"$1\" = \"configure\" ] || [ \"$1\" = \"1\" ] || [ \"$1\" = \"2\" ] && [ -d /etc/xdg/openbox ]; then
     AUTOSTART=/etc/xdg/openbox/autostart
     touch \"$AUTOSTART\"
     if ! grep -qF \"thunarcpp -d\" \"$AUTOSTART\"; then
         printf '\n# Start Thunar++ Desktop & Panel in Openbox\n(command -v thunar-cpp >/dev/null 2>&1 && thunarcpp -d) &\n' >> \"$AUTOSTART\"
     fi
 fi
-if [ \"$1\" = \"configure\" ] && command -v udevadm >/dev/null 2>&1; then
+if [ \"$1\" = \"configure\" ] || [ \"$1\" = \"1\" ] || [ \"$1\" = \"2\" ] && command -v udevadm >/dev/null 2>&1; then
+    command -v systemd-hwdb >/dev/null 2>&1 && systemd-hwdb update >/dev/null 2>&1 || true
     udevadm control --reload-rules >/dev/null 2>&1 || true
     udevadm trigger --subsystem-match=cpu --subsystem-match=acpi >/dev/null 2>&1 || true
 fi
@@ -187,7 +239,7 @@ file(CHMOD "${CMAKE_CURRENT_BINARY_DIR}/postinst" PERMISSIONS OWNER_READ OWNER_W
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/prerm" "#!/bin/sh
 set -e
-if [ \"$1\" = \"remove\" ] && [ -f /etc/xdg/openbox/autostart ]; then
+if [ \"$1\" = \"remove\" ] || [ \"$1\" = \"0\" ] && [ -f /etc/xdg/openbox/autostart ]; then
     sed -i '/# Start Thunar++ Desktop & Panel in Openbox/d;/thunarcpp -d/d' /etc/xdg/openbox/autostart
 fi
 exit 0
@@ -203,8 +255,10 @@ set(CPACK_RPM_PACKAGE_LICENSE "GPL-2.0-or-later")
 set(CPACK_RPM_PACKAGE_GROUP "System Environment/Shells")
 set(CPACK_RPM_PACKAGE_REQUIRES "/bin/sh, xdg-utils")
 set(CPACK_RPM_PACKAGE_SUGGESTS "openbox, icewm, fluxbox, gvfs, xsetroot, 7zip, p7zip-plugins, unzip, picom, xcompmgr")
+set(CPACK_RPM_POST_INSTALL_SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/postinst")
+set(CPACK_RPM_PRE_UNINSTALL_SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/prerm")
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
-    "/usr" "/usr/bin" "/usr/lib" "/usr/lib64" "/usr/lib/udev" "/usr/lib/udev/rules.d" "/usr/share" "/usr/share/applications" "/usr/share/xsessions"
+    "/usr" "/usr/bin" "/usr/lib" "/usr/lib64" "/usr/lib/udev" "/usr/lib/udev/rules.d" "/usr/lib/udev/hwdb.d" "/usr/share" "/usr/share/applications" "/usr/share/xsessions"
 )
 include(CPack)

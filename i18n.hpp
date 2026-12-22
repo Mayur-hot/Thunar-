@@ -12,7 +12,7 @@ namespace fs = std::filesystem;
 
 namespace i18n {
 
-inline constexpr const char* kLangVersion = "1.0.37";
+inline constexpr const char* kLangVersion = "1.0.38";
 
 inline std::unordered_map<std::string, std::string>& map_ref() {
 	static std::unordered_map<std::string, std::string> m;
@@ -188,7 +188,8 @@ inline const std::vector<std::string>& i18n::default_keys() {
 		"Icon View", "Details View", "Compact List View", "Zoom In", "Zoom Out", "Normal Size",
 		"This Folder is Empty", "Trash is Empty", "No Matching Items", "No file selected",
 		"Pin Tab", "Unpin Tab", "Close", "Close All", "Close All Except This",
-		"General", "Permissions", "Checksums", "Cancel", "Save", "Apply", "Reset to Defaults"
+		"General", "Permissions", "Checksums", "Cancel", "Save", "Apply", "Reset to Defaults",
+		"Automount", "Hide Drive", "Show hidden drives", "Hide Hidden Drives"
 	};
 	return keys;
 }
