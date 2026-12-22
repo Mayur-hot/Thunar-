@@ -82,6 +82,7 @@ inline GdkPixbuf* tint_folder_pixbuf(GdkPixbuf* base, const std::string& color) 
 		guchar* row = px + y * rs;
 		for (int x = 0; x < w; ++x) {
 			guchar* p = row + x * nc;
+			if (nc == 4 && p[3] == 0) continue;
 			double lum = (0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]) / 255.0;
 			double boost = std::min(1.0, lum * 1.25);
 			p[0] = static_cast<guchar>(std::clamp(boost * tr * 255.0, 0.0, 255.0));

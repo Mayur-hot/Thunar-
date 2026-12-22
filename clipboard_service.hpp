@@ -23,8 +23,8 @@ inline void record_text(const std::string& txt) {
 
 inline void on_owner_change(GtkClipboard* cb, GdkEvent*, gpointer) {
 	if (!enabled_ref()) return;
-	if (ignore_next_ref()) { ignore_next_ref() = false; return; }
 	gtk_clipboard_request_text(cb, +[](GtkClipboard*, const gchar* text, gpointer) {
+		if (ignore_next_ref()) { ignore_next_ref() = false; return; }
 		if (text && *text) record_text(text);
 	}, nullptr);
 }
@@ -81,7 +81,7 @@ inline void set_enabled(bool en) {
 		if (cb && sig_id_ref() != 0 && g_signal_handler_is_connected(cb, sig_id_ref()))
 			g_signal_handler_disconnect(cb, sig_id_ref());
 		sig_id_ref() = 0;
-		history().clear();
+		std::deque<std::string>().swap(history());
 		if (panel_btn_ref() && GTK_IS_WIDGET(panel_btn_ref())) gtk_widget_hide(panel_btn_ref());
 		return;
 	}

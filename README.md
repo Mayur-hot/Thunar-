@@ -9,15 +9,15 @@
 #### File Manager & Browsing
 * **Three View Modes & Viewport-Lazy Thumbnails:** Icon View, Details View (toggleable `Type`, `Date Created`, `Permissions`, and `Owner` columns), and Compact List View with unified zoom (`24px`–`256px`), per-folder view/sort memory (`folder_prefs.ini`), LRU folder caching (`0`–`50` folders), and async thumbnail caching (`~/.cache/thumbnails`).
 * **Opera/Chromium Titlebar Tabs & Split View:** Titlebar-mixed tabs with drag-to-reorder, color groups (`Blue`, `Green`, `Orange`, `Purple`, `Red`), tab pinning with startup session restore (`session.ini`), drag-drop hover switching, and Dual-Pane Split View (`F4`) with `F5` Copy / `F6` Move between panes.
-* **Side & Preview Panes + Integrated Terminal:** Switchable `Places` / `Directory Tree` (`Ctrl+E`) / `Hidden` (`Ctrl+B`) side pane, resizable right-hand File Preview Pane (`Ctrl+P` with image/EXIF, text, audio/video metadata, and inline `mpv`/`vlc` player), and an integrated bottom shell terminal (`F12`).
-* **Windows 7 Drive & NTFS Partition View (`computer:///` / `-driveview`):** Displays `Linux /` alongside Windows-style `(C:)`, `(D:)` partitions with used-space progress bars (red at `>= 90%`), per-partition **Automount** (lazy background GIO mount) and **Hide Drive** toggles (`drive_prefs.ini`), a **Show hidden drives** filter, mount/unmount actions, and a Cairo used/free pie chart in the Preview Pane.
+* **Side & Preview Panes + Integrated Terminal:** Switchable `Places` / `Directory Tree` (`Ctrl+E`) / `Hidden` (`Ctrl+B`) side pane, resizable right-hand File Preview Pane (`Ctrl+P` with image/EXIF including extensionless files like `~/.face`, text, audio/video metadata, and inline `mpv`/`vlc` player), and an integrated bottom shell terminal (`F12`).
+* **Windows 7 Drive & NTFS Partition View (`computer:///` / `-driveview`):** Displays `Linux /` alongside Windows-style `(C:)`, `(D:)` partitions with used-space progress bars (red at `>= 90%`), per-partition **Automount / Disable Automount** (lazy background GIO mount) and **Hide Drive** toggles (`drive_prefs.ini`), a **Show hidden drives** filter, mount/unmount actions, and a Cairo used/free pie chart in the Preview Pane.
 * **In-Place Archive VFS (`archive://`) & Built-in `.deb` Installer:** Browse `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`, `.tar.bz2`, `.tar.zst`, `.7z`, `.rar`, `.iso`, `.squashfs`/`.sb`, and `.deb` packages directly inside tabs; add/delete/create folders inside `.zip`/`.tar`/`.tar.gz`; and install `.deb` packages via the built-in `apt-get` GUI installer.
 * **POSIX Transfer Engine, Search & Bulk Rename:** 128 KB sequential I/O (`copy_file_range` / `POSIX_FADV_SEQUENTIAL`) with Pause/Resume/Cancel, queue management, conflict resolution, async recursive search with Modified/Created date filters, wildcard Select/Filter by Pattern, `Ctrl+Shift+Space` endpoint span selection, and two-phase atomic Bulk Rename.
 * **Multi-Language & RTL Mirroring (`lang.ini`):** Zero-dependency `~/.config/thunar-cpp/lang.ini` with `layout=ltr|rtl|auto` Arabic/Hebrew/Persian/Urdu RTL UI mirroring and automatic version-upgrade key merging.
 
 #### Desktop Mode & Taskbar Panel (`thunarcpp -d`)
 * **Windows 7 & Windows 11 Taskbar Styles:** Configurable panel position (`Bottom`, `Top`, `Left`, `Right`), row size (`24px`–`64px`), auto-hide, 3-mode Window Grouping (`Never`, `When Panel is Full`, `Always`), mouse-wheel window cycling (including per-group cycling), 32-bit ARGB System Tray, Workspace Switcher (`1`–`8`), LCD 7-segment Clock & Calendar, CPU & RAM monitor, `nmcli` Wi-Fi/Static IP/DNS manager, and Screenshot tool with `3s`/`5s`/`10s` countdown timer & toast preview.
-* **Power, Brightness, Night Light & Lock Screen:** Backlight brightness (`logind` / sysfs / `brightnessctl` / `xrandr`), Night Light gamma warmth slider, Touchpad toggle, CPU Power Modes (`Power Saver`, `Balanced`, `Game Mode`), Presentation Mode with D-Bus sleep-inhibit tracking, 7-segment LED battery percentage, one-click power actions, KDE-style Leave Session dialog (with active TTY warning), and native Lock Screen (`Ctrl+Alt+L`).
+* **Power, Brightness, Night Light & Lock Screen:** Backlight brightness (`logind` / sysfs / `brightnessctl` / `xrandr`, plus mouse-wheel `±5%` adjustment on the panel battery/power icon), Night Light gamma warmth slider, Touchpad toggle, CPU Power Modes (`Power Saver`, `Balanced`, `Game Mode`), Presentation Mode with D-Bus sleep-inhibit tracking, 7-segment LED battery percentage, one-click power actions, KDE-style Leave Session dialog (with active TTY warning), and native Lock Screen (`Ctrl+Alt+L`).
 * **9 Opt-In Modular Services (`Desktop Properties -> Services`):**
   1. **libunity LauncherEntry (`libunity.so.9` shim + D-Bus):** Live green/amber download progress bars on browser taskbar buttons and File/Archive progress dialogs.
   2. **Aero Window Snapping:** Multi-monitor drag-to-edge half/quarter/maximize tiling + optional `Super+Arrow` snapping.
@@ -25,8 +25,8 @@
   4. **Clipboard History:** RAM-only 20-item clipboard snippet history popup in the panel.
   5. **Media Preview Player (`mpv` / `vlc`):** Inline preview player with Minimize-to-Tray mini-player (embedded MP3/FLAC cover art), draggable/resizable/fullscreen Video Picture-in-Picture (PiP), and optional multimedia keyboard keys (`XF86Audio*`).
   6. **Browser "Show in Folder" (`org.freedesktop.FileManager1`):** Opens browser downloads in `Thunar++` and highlights the target file.
-  7. **Live Multi-WM Switcher & Theme Galleries:** Switch live between Openbox, IceWM (`icewm-session`), and Fluxbox (`startfluxbox`) across Ubuntu, Debian, Fedora, openSUSE, and Arch without logging out, with modeless Cairo window border/theme galleries.
-  8. **Window Compositor Service (`picom` / `xcompmgr` / Custom):** Configurable drop shadows, smooth fading, RGBA transparency presets, and KDE-style dimmed logout backdrop across Openbox, IceWM, and Fluxbox.
+  7. **Start Menu (`Recent`, `Favorites` & `Expand All`), Live Multi-WM Switcher & Theme Galleries:** Includes a collapsible `Recent` / Frequently Used apps section, `Expand All / Collapse All` category toggle, and live switching Switch live between Openbox, IceWM (`icewm-session`), and Fluxbox (`startfluxbox`) across Ubuntu, Debian, Fedora, openSUSE, and Arch without logging out, with modeless Cairo window border/theme galleries.
+  8. **Window Compositor Service (`picom` / `xcompmgr` / Custom):** Configurable drop shadows, smooth fading, RGBA transparency presets, KDE-style 60fps desktop/panel startup fade-in, and dimmed logout backdrop across Openbox, IceWM, and Fluxbox.
   9. **Network Browsing & Connect to Server (`network:///`):** Opt-in GIO/GVFS discovery of local SMB/SFTP/DNS-SD shares plus a built-in **Connect to Server...** dialog (`smb://`, `sftp://`, `ftp://`, `dav://`, `nfs://`).
 
 ---
@@ -65,6 +65,7 @@ cmake --build build -j
 | Flag | Description |
 | :--- | :--- |
 | `-d`, `--desktop` | Launch Desktop Mode (wallpaper icon grid + taskbar panel) |
+| `--safemode` | Launch Desktop Mode with clean built-in defaults (skips user configs/services/plugins) |
 | `-driveview`, `--driveview` | Open directly in `computer:///` Windows 7 Drive & Partition View |
 | `-n`, `--new-window` | Open path in a new File Manager window |
 | `-r`, `--reload` | Cleanly restart all running `thunarcpp` instances using the current binary |

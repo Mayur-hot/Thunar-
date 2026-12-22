@@ -85,6 +85,7 @@ export XDG_CONFIG_HOME=\${XDG_CONFIG_HOME:-$HOME/.config}
 export XDG_DATA_DIRS=\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 export XDG_CURRENT_DESKTOP=\${XDG_CURRENT_DESKTOP:-XFCE}
 export XDG_SESSION_DESKTOP=\${XDG_SESSION_DESKTOP:-thunarcpp}
+export TPP_XSESSION=1
 if [ -z \"\$DBUS_SESSION_BUS_ADDRESS\" ]; then
     if command -v dbus-run-session >/dev/null 2>&1 && [ -z \"\$TPP_IN_DBUS_RUN\" ]; then
         export TPP_IN_DBUS_RUN=1
@@ -114,7 +115,7 @@ mkdir -p \"\$RUNTIME_BASE\" >/dev/null 2>&1 || RUNTIME_BASE=\"/tmp\"
 trap cleanup_wm_backups EXIT INT TERM HUP
 WM_STATE_FILE=\"\$RUNTIME_BASE/thunarcpp-active-wm-\$UID_VAL\"
 INI_FILE=\"\${XDG_CONFIG_HOME:-$HOME/.config}/thunar-cpp/desktop.ini\"
-if [ -f \"$INI_FILE\" ]; then
+if [ \"$1\" != \"--safemode\" ] && [ -f \"$INI_FILE\" ]; then
     CFG_WM=$(awk -F= '/^service_window_manager=/{print $2; exit}' \"$INI_FILE\")
     case \"$CFG_WM\" in openbox|icewm|fluxbox) printf '%s' \"$CFG_WM\" > \"$WM_STATE_FILE\" ;; esac
 fi
@@ -160,7 +161,8 @@ start_default_wm() {
     fi
 }
 command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' >/dev/null 2>&1 || true
-(command -v thunarcpp >/dev/null 2>&1 && thunarcpp -d || (command -v thunar-cpp >/dev/null 2>&1 && thunar-cpp -d)) &
+(command -v thunarcpp >/dev/null 2>&1 && exec thunarcpp -d \"$@\" || exec thunar-cpp -d \"$@\") &
+TPP_PID=\$!
 start_default_wm
 wm_is_running() {
     for w in openbox icewm icewm-session fluxbox startfluxbox; do
@@ -168,11 +170,12 @@ wm_is_running() {
     done
     return 1
 }
-while true; do
+while kill -0 \"\$TPP_PID\" >/dev/null 2>&1; do
     sleep 1
     [ -f \"\${WM_STATE_FILE}.switching\" ] && continue
     wm_is_running || start_default_wm
 done
+exit 0
 ")
 install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-xsession" DESTINATION ${CMAKE_INSTALL_BINDIR})
 
@@ -184,6 +187,14 @@ Type=Application
 ")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-session.desktop" DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/xsessions)
 
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-safemode.desktop" "[Desktop Entry]
+Name=Thunar++ Multi-WM Desktop (Safe Mode)
+Comment=Boot Thunar++ Desktop with clean default settings
+Exec=thunarcpp-xsession --safemode
+Type=Application
+")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-safemode.desktop" DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/xsessions)
+
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/90-thunarcpp-power.rules" "ACTION==\"add|change\", SUBSYSTEM==\"cpu\", ATTR{cpufreq/scaling_governor}==\"*\", TAG+=\"uaccess\", MODE=\"0664\"
 ACTION==\"add|change\", SUBSYSTEM==\"cpu\", ATTR{cpufreq/energy_performance_preference}==\"*\", TAG+=\"uaccess\", MODE=\"0664\"
@@ -191,8 +202,11 @@ ACTION==\"add|change\", SUBSYSTEM==\"acpi\", KERNEL==\"platform_profile\", TAG+=
 ")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/90-thunarcpp-power.rules" DESTINATION lib/udev/rules.d)
 
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/90-thunarcpp-keyboard.hwdb" "# Laptop brightness keys
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/90-thunarcpp-keyboard.hwdb" "# Laptop brightness keys (override vendor unknown mappings without setkeycodes)
 evdev:atkbd:dmi:*
+evdev:atkbd:dmi:bvn*:bvr*:bd*:svn*:pn*:*
+evdev:input:b0011v*p*e*
+evdev:input:b0019v*p*e*
  KEYBOARD_KEY_92=brightnessdown
  KEYBOARD_KEY_97=brightnessup
  KEYBOARD_KEY_ab=brightnessdown
@@ -224,7 +238,7 @@ set -e
 if [ \"$1\" = \"configure\" ] || [ \"$1\" = \"1\" ] || [ \"$1\" = \"2\" ] && [ -d /etc/xdg/openbox ]; then
     AUTOSTART=/etc/xdg/openbox/autostart
     touch \"$AUTOSTART\"
-    if ! grep -qF \"thunarcpp -d\" \"$AUTOSTART\"; then
+    if ! grep -Eq 'thunar-?cpp -d' \"$AUTOSTART\"; then
         printf '\n# Start Thunar++ Desktop & Panel in Openbox\n(command -v thunar-cpp >/dev/null 2>&1 && thunarcpp -d) &\n' >> \"$AUTOSTART\"
     fi
 fi

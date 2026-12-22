@@ -6,7 +6,29 @@
 #include <X11/Xutil.h>
 #include <cstdint>
 #include <cstring>
+#include <algorithm>
 #include <unordered_map>
+
+inline void animate_window_fade_in(GtkWidget* win) {
+	if (!win || !GTK_IS_WIDGET(win)) return;
+	if (!gdk_screen_is_composited(gtk_widget_get_screen(win))) return;
+	gtk_widget_set_opacity(win, 0.0);
+	struct WinFade { GtkWidget* w; double t; };
+	auto* wf = new WinFade{win, 0.0};
+	g_object_add_weak_pointer(G_OBJECT(win), reinterpret_cast<gpointer*>(&wf->w));
+	g_timeout_add_full(G_PRIORITY_DEFAULT, 16, +[](gpointer d) -> gboolean {
+		auto* f = static_cast<WinFade*>(d);
+		if (!f->w || !GTK_IS_WIDGET(f->w)) return G_SOURCE_REMOVE;
+		f->t = std::min(1.0, f->t + 0.065);
+		double ease = 1.0 - (1.0 - f->t) * (1.0 - f->t) * (1.0 - f->t);
+		gtk_widget_set_opacity(f->w, ease);
+		return (f->t < 1.0) ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+	}, wf, [](gpointer d) {
+		auto* f = static_cast<WinFade*>(d);
+		if (f->w) g_object_remove_weak_pointer(G_OBJECT(f->w), reinterpret_cast<gpointer*>(&f->w));
+		delete f;
+	});
+}
 
 inline GdkRectangle get_primary_monitor_rect(bool workarea = false) {
 	GdkRectangle r{0, 0, 1024, 768};
@@ -107,14 +129,13 @@ inline void x11_activate_or_min_window(Window target) {
 	Display* dpy = gdk_x11_display_get_xdisplay(gd);
 	Window root = DefaultRootWindow(dpy);
 	static Display* act_dpy = nullptr;
-	static Atom a_act = None, a_st = None, a_hid = None, a_wd = None, a_curd = None;
+	static Atom a_act = None, a_st = None, a_hid = None, a_wd = None;
 	if (act_dpy != dpy) {
 		act_dpy = dpy;
 		a_act = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
 		a_st = XInternAtom(dpy, "_NET_WM_STATE", False);
 		a_hid = XInternAtom(dpy, "_NET_WM_STATE_HIDDEN", False);
 		a_wd = XInternAtom(dpy, "_NET_WM_DESKTOP", False);
-		a_curd = a_curd;
 	}
 	Atom act_t; int fmt; unsigned long n, af; unsigned char* dt = nullptr;
 	Window cur_act = None; bool is_hid = false;
@@ -143,8 +164,8 @@ inline void x11_activate_or_min_window(Window target) {
 		ev.xclient.message_type = a_act; ev.xclient.format = 32;
 		ev.xclient.data.l[0] = 2; ev.xclient.data.l[1] = CurrentTime;
 		XSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
-		XWindowAttributes attr{};
-		if (XGetWindowAttributes(dpy, target, &attr) && attr.map_state != IsViewable) XMapRaised(dpy, target);
+		XMapRaised(dpy, target);
+		XSetInputFocus(dpy, target, RevertToPointerRoot, CurrentTime);
 	}
 	XFlush(dpy);
 	gdk_x11_display_error_trap_pop_ignored(gd);

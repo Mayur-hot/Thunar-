@@ -15,6 +15,7 @@
 #include <thread>
 #include <memory>
 #include "app_state.hpp"
+#include "x11_utils.hpp"
 #include "drive_view.hpp"
 #include "folder_color_service.hpp"
 #include "archive_ui.hpp"
@@ -148,11 +149,7 @@ struct Win7DesktopGrid {
 		int h = (scroll ? gtk_widget_get_allocated_height(scroll) : 0);
 		if (h <= 100 && app && app->window) h = gtk_widget_get_allocated_height(app->window);
 		if (h <= 100) {
-			GdkDisplay* disp = gdk_display_get_default();
-			GdkMonitor* mon = disp ? gdk_display_get_primary_monitor(disp) : nullptr;
-			if (!mon && disp && gdk_display_get_n_monitors(disp) > 0) mon = gdk_display_get_monitor(disp, 0);
-			GdkRectangle mg{0, 0, 1024, 768};
-			if (mon) gdk_monitor_get_geometry(mon, &mg);
+			GdkRectangle mg = get_primary_monitor_rect(false);
 			h = mg.height;
 		}
 		int usable_h = std::max(cell_h, h - pt - pb);
@@ -375,12 +372,7 @@ struct Win7DesktopGrid {
 		int nat_w = 0, nat_h = 0;
 		gtk_widget_get_preferred_width(osd_win, nullptr, &nat_w);
 		gtk_widget_get_preferred_height(osd_win, nullptr, &nat_h);
-		GdkRectangle mg{0, 0, 1024, 768};
-		if (GdkDisplay* gd = gdk_display_get_default()) {
-			GdkMonitor* mon = gdk_display_get_primary_monitor(gd);
-			if (!mon && gdk_display_get_n_monitors(gd) > 0) mon = gdk_display_get_monitor(gd, 0);
-			if (mon) gdk_monitor_get_geometry(mon, &mg);
-		}
+		GdkRectangle mg = get_primary_monitor_rect(false);
 		int pb = 0; get_desktop_panel_insets(nullptr, &pb, nullptr, nullptr);
 		int tx = mg.x + (mg.width - std::max(nat_w, 120)) / 2;
 		int ty = mg.y + mg.height - pb - std::max(nat_h, 36) - 24;
@@ -902,6 +894,14 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 
 	grid->fixed = gtk_fixed_new();
 	gtk_widget_set_has_window(grid->fixed, TRUE);
+	g_signal_connect(grid->fixed, "realize", G_CALLBACK(+[](GtkWidget* w, gpointer) {
+		if (GdkWindow* gw = gtk_widget_get_window(w)) {
+			if (GdkCursor* cur = gdk_cursor_new_from_name(gdk_window_get_display(gw), "left_ptr")) {
+				gdk_window_set_cursor(gw, cur);
+				g_object_unref(cur);
+			}
+		}
+	}), nullptr);
 	gtk_widget_set_can_focus(grid->fixed, TRUE);
 	gtk_widget_set_app_paintable(grid->fixed, TRUE);
 	gtk_widget_add_events(grid->fixed, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);

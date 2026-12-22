@@ -46,7 +46,7 @@ struct DesktopPanelConfig {
 };
 
 bool is_external_panel_running();
-void init_desktop_panel(AppState* app, const std::string& cli_panel_mode = "");
+void init_desktop_panel(AppState* app, const std::string& cli_panel_mode = "", bool safe_mode = false);
 void destroy_desktop_panel();
 void get_desktop_panel_insets(int* top, int* bottom, int* left, int* right);
 void show_panel_preferences_dialog(AppState* app);

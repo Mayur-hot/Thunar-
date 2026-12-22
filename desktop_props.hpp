@@ -17,6 +17,7 @@
 #include <condition_variable>
 #include <atomic>
 #include "app_state.hpp"
+#include "desktop_panel.hpp"
 #include "i18n.hpp"
 #include "win7_theme.hpp"
 #include "unity_service.hpp"
@@ -228,7 +229,22 @@ struct AppearanceLists {
 inline AppearanceLists scan_system_appearance() {
 	static bool cached = false;
 	static AppearanceLists cached_out;
-	if (cached) return cached_out;
+	static uint64_t last_sig = 0;
+	uint64_t cur_sig = 0;
+	std::error_code sec;
+	const char* hm_s = std::getenv("HOME");
+	for (const fs::path& chk : {fs::path("/usr/share/themes"), fs::path("/usr/share/icons"),
+	                            hm_s ? (fs::path(hm_s) / ".themes") : fs::path(),
+	                            hm_s ? (fs::path(hm_s) / ".local/share/themes") : fs::path(),
+	                            hm_s ? (fs::path(hm_s) / ".icons") : fs::path(),
+	                            hm_s ? (fs::path(hm_s) / ".local/share/icons") : fs::path()}) {
+		if (!chk.empty() && fs::exists(chk, sec)) {
+			auto mt = fs::last_write_time(chk, sec);
+			if (!sec) cur_sig ^= static_cast<uint64_t>(mt.time_since_epoch().count()) + 0x9e3779b97f4a7c15ULL;
+		}
+	}
+	if (cached && cur_sig == last_sig) return cached_out;
+	last_sig = cur_sig;
 	AppearanceLists out;
 	std::unordered_set<std::string> seen_g, seen_i, seen_c;
 	const char* hm = std::getenv("HOME");
@@ -285,7 +301,64 @@ inline std::string read_openbox_rc_theme() {
 	return (n2 != std::string::npos) ? xml.substr(n1 + 6, n2 - (n1 + 6)) : "";
 }
 
+inline void ensure_builtin_win7_wm_themes() {
+	const char* hm = std::getenv("HOME");
+	if (!hm || !*hm) return;
+	fs::path h(hm);
+	struct Spec {
+		const char* name;
+		const char *tb1, *tb2, *tfg, *ubg, *ufg, *brd, *ubrd, *bfg, *hbg, *cbg;
+	};
+	const Spec specs[2] = {
+		{"ThunarPP-Win7-Light", "#dcebfa", "#b8d6f3", "#0f253d", "#e8eff7", "#4a5c70", "#6c92b8", "#a8bdd4", "#142840", "#c8dff5", "#eef4fb"},
+		{"ThunarPP-Win7-Dark",  "#263c59", "#162436", "#ffffff", "#182230", "#8fa3bd", "#4a78ad", "#2a3b52", "#e4eef9", "#1d3047", "#131c28"}
+	};
+	for (const auto& s : specs) {
+		std::ostringstream ob;
+		ob << "padding.width: 6\npadding.height: 4\nborder.width: 1\nwindow.client.padding.width: 0\nwindow.client.padding.height: 0\n"
+		   << "window.handle.width: 3\nwindow.active.title.bg: raised gradient vertical\nwindow.active.title.bg.color: " << s.tb1
+		   << "\nwindow.active.title.bg.colorTo: " << s.tb2 << "\nwindow.active.label.bg: parentrelative\nwindow.active.label.text.color: " << s.tfg
+		   << "\nwindow.active.button.unpressed.bg: parentrelative\nwindow.active.button.unpressed.image.color: " << s.bfg
+		   << "\nwindow.active.button.hover.bg: flat solid\nwindow.active.button.hover.bg.color: " << s.brd
+		   << "\nwindow.active.button.pressed.bg: flat solid\nwindow.active.button.pressed.bg.color: " << s.tb2
+		   << "\nwindow.active.border.color: " << s.brd << "\nwindow.active.client.color: " << s.cbg
+		   << "\nwindow.active.handle.bg: flat solid\nwindow.active.handle.bg.color: " << s.hbg
+		   << "\nwindow.active.grip.bg: flat solid\nwindow.active.grip.bg.color: " << s.brd
+		   << "\nwindow.inactive.title.bg: flat solid\nwindow.inactive.title.bg.color: " << s.ubg
+		   << "\nwindow.inactive.label.bg: parentrelative\nwindow.inactive.label.text.color: " << s.ufg
+		   << "\nwindow.inactive.button.unpressed.bg: parentrelative\nwindow.inactive.button.unpressed.image.color: " << s.ufg
+		   << "\nwindow.inactive.border.color: " << s.ubrd << "\nwindow.inactive.client.color: " << s.cbg << "\n";
+		atomic_write_file(h / ".local/share/themes" / s.name / "openbox-3/themerc", ob.str());
+
+		std::ostringstream ic;
+		ic << "ThemeDescription=\"Thunar++ Windows 7 Aero\"\nLook=flat\nTitleBarHeight=24\nBorderSizeX=4\nBorderSizeY=4\nCornerSizeX=16\nCornerSizeY=16\n"
+		   << "ColorActiveTitleBar=\"" << s.tb1 << "\"\nColorActiveTitleBarText=\"" << s.tfg << "\"\n"
+		   << "ColorNormalTitleBar=\"" << s.ubg << "\"\nColorNormalTitleBarText=\"" << s.ufg << "\"\n"
+		   << "ColorActiveBorder=\"" << s.brd << "\"\nColorNormalBorder=\"" << s.ubrd << "\"\n"
+		   << "ColorActiveButton=\"" << s.tb2 << "\"\nColorActiveButtonText=\"" << s.bfg << "\"\n"
+		   << "ColorNormalButton=\"" << s.ubg << "\"\nColorNormalButtonText=\"" << s.ufg << "\"\n"
+		   << "ColorDialog=\"" << s.cbg << "\"\nColorLabel=\"" << s.cbg << "\"\nColorLabelText=\"" << s.tfg << "\"\n"
+		   << "DesktopBackgroundImage=\"\"\nDesktopBackgroundColor=\"rgb:00/00/00\"\n";
+		atomic_write_file(h / ".icewm/themes" / s.name / "default.theme", ic.str());
+
+		std::ostringstream fb;
+		fb << "window.title.height: 24\nwindow.borderWidth: 2\nwindow.bevelWidth: 1\nwindow.handleWidth: 3\n"
+		   << "window.title.focus: raised gradient vertical\nwindow.title.focus.color: " << s.tb1 << "\nwindow.title.focus.colorTo: " << s.tb2
+		   << "\nwindow.label.focus: parentrelative\nwindow.label.focus.textColor: " << s.tfg
+		   << "\nwindow.button.focus: parentrelative\nwindow.button.focus.picColor: " << s.bfg
+		   << "\nwindow.button.pressed: flat\nwindow.button.pressed.color: " << s.brd
+		   << "\nwindow.title.unfocus: flat\nwindow.title.unfocus.color: " << s.ubg
+		   << "\nwindow.label.unfocus: parentrelative\nwindow.label.unfocus.textColor: " << s.ufg
+		   << "\nwindow.button.unfocus: parentrelative\nwindow.button.unfocus.picColor: " << s.ufg
+		   << "\nwindow.frame.focusColor: " << s.brd << "\nwindow.frame.unfocusColor: " << s.ubrd
+		   << "\nwindow.handle.focus: flat\nwindow.handle.focus.color: " << s.hbg
+		   << "\nwindow.grip.focus: flat\nwindow.grip.focus.color: " << s.brd << "\n";
+		atomic_write_file(h / ".fluxbox/styles" / s.name / "theme.cfg", fb.str());
+	}
+}
+
 inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fallback = false) {
+	ensure_builtin_win7_wm_themes();
 	std::string wm_thm;
 	if (theme_has_wm_decor(preferred, "xfwm4")) wm_thm = preferred;
 	else {
@@ -293,11 +366,11 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 		for (const char* c : cands) if (theme_has_wm_decor(c, "xfwm4")) { wm_thm = c; break; }
 	}
 	std::string ob_thm;
-	if (theme_has_wm_decor(preferred, "openbox-3")) ob_thm = preferred;
-	else {
-		const char* ob_cands[] = { dark_fallback ? "Nightmare" : "Clearlooks", dark_fallback ? "Onyx-Citrus" : "Onyx", "Syscrash", "Mikachu" };
-		for (const char* c : ob_cands) if (theme_has_wm_decor(c, "openbox-3")) { ob_thm = c; break; }
-	}
+	std::string builtin_win7 = dark_fallback ? "ThunarPP-Win7-Dark" : "ThunarPP-Win7-Light";
+	if (preferred == "win7") ob_thm = "ThunarPP-Win7-Light";
+	else if (preferred == "win7_dark") ob_thm = "ThunarPP-Win7-Dark";
+	else if (theme_has_wm_decor(preferred, "openbox-3")) ob_thm = preferred;
+	else if (theme_has_wm_decor(builtin_win7, "openbox-3")) ob_thm = builtin_win7;
 	if (!ob_thm.empty() && ob_thm != read_openbox_rc_theme()) {
 		std::string xml = read_openbox_rc();
 		size_t tp = xml.find("<theme>");
@@ -318,12 +391,18 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 		g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 	}
 	const char* hm = std::getenv("HOME");
+	if (hm && (preferred == "win7" || preferred == "win7_dark" || ob_thm == "ThunarPP-Win7-Light" || ob_thm == "ThunarPP-Win7-Dark")) {
+		std::string w7_name = (preferred == "win7_dark" || ob_thm == "ThunarPP-Win7-Dark") ? "ThunarPP-Win7-Dark" : "ThunarPP-Win7-Light";
+		fs::path ic_theme = fs::path(hm) / ".icewm/theme";
+		atomic_write_file(ic_theme, "Theme=\"" + w7_name + "/default.theme\"\n");
+		g_spawn_command_line_async("sh -c 'pgrep -x icewm >/dev/null 2>&1 && icewm --restart >/dev/null 2>&1 || true'", nullptr);
+	}
 	fs::path fb_init = hm ? (fs::path(hm) / ".fluxbox/init") : fs::path();
 	std::error_code fec;
 	if (!fb_init.empty() && fs::is_regular_file(fb_init, fec)) {
 		std::vector<fs::path> fb_dirs = { fs::path(hm) / ".fluxbox/styles", "/usr/share/fluxbox/styles", "/usr/local/share/fluxbox/styles" };
 		std::string fb_style;
-		const char* fb_cands[] = { dark_fallback ? "NightRun" : "Clean", dark_fallback ? "Emerge" : "Meta", "zimek_darkblue", "bora_black", "Results" };
+		const char* fb_cands[] = { dark_fallback ? "ThunarPP-Win7-Dark" : "ThunarPP-Win7-Light", dark_fallback ? "NightRun" : "Clean", "Meta" };
 		for (const auto& d : fb_dirs) {
 			if (!fb_style.empty()) break;
 			if (fs::exists(d / preferred, fec)) { fb_style = (d / preferred).string(); break; }
@@ -349,7 +428,15 @@ inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std:
 	if (GtkSettings* gs = gtk_settings_get_default()) {
 		if (!gtk_thm.empty()) g_object_set(gs, "gtk-theme-name", gtk_thm.c_str(), nullptr);
 		if (!ico_thm.empty()) g_object_set(gs, "gtk-icon-theme-name", ico_thm.c_str(), nullptr);
-		if (!cur_thm.empty()) g_object_set(gs, "gtk-cursor-theme-name", (cur_thm == "Default" ? "" : cur_thm.c_str()), nullptr);
+		if (!cur_thm.empty()) {
+			g_object_set(gs, "gtk-cursor-theme-name", (cur_thm == "Default" ? "" : cur_thm.c_str()), nullptr);
+			if (GdkWindow* rw = gdk_get_default_root_window()) {
+				if (GdkCursor* cur = gdk_cursor_new_from_name(gdk_display_get_default(), "left_ptr")) {
+					gdk_window_set_cursor(rw, cur);
+					g_object_unref(cur);
+				}
+			}
+		}
 		g_object_set(gs, "gtk-application-prefer-dark-theme", dark_pref ? TRUE : FALSE, nullptr);
 	}
 	std::string eff_cur = (cur_thm == "Default") ? "Adwaita" : cur_thm;
@@ -1026,8 +1113,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			apply_win7_or_system_theme(a->desktop_theme, a->desktop_mode);
 			if (!a->desktop_ob_theme.empty()) {
 				apply_wm_decoration_theme(a->desktop_ob_theme, a->desktop_theme == "win7_dark");
-			} else if (a->desktop_theme == "win7") apply_wm_decoration_theme("Redmond", false);
-			else if (a->desktop_theme == "win7_dark") apply_wm_decoration_theme("Arc-Dark", true);
+			} else if (a->desktop_theme == "win7" || a->desktop_theme == "win7_dark") apply_wm_decoration_theme(a->desktop_theme, a->desktop_theme == "win7_dark");
 			persist_desktop_prefs_and_refresh(a);
 		}
 	}), app);
@@ -1189,6 +1275,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_libunity = gtk_toggle_button_get_active(b);
 		unity_service::set_enabled(a->service_libunity);
+		resync_desktop_panel_wm();
 		const char* want_xdg = a->service_libunity ? "Unity" : "XFCE";
 		setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
 		g_spawn_command_line_async("dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP", nullptr);

@@ -248,11 +248,13 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 		g_free(qc);
 	}
 
-	std::string st_file = std::string(g_get_user_runtime_dir()) + "/thunarcpp-active-wm-" + std::to_string(getuid());
+	const char* rdir = std::getenv("XDG_RUNTIME_DIR");
+	std::string rbase = (rdir && *rdir) ? rdir : g_get_user_cache_dir();
+	std::string st_file = rbase + "/thunarcpp-active-wm-" + std::to_string(getuid());
 	atomic_write_file(st_file, target);
 	std::string lock_f = shell_quote_arg(st_file + ".switching");
 	std::string stop_others =
-		"touch " + lock_f + "; trap 'rm -f " + lock_f + "' EXIT; "
+		"[ -f " + lock_f + " ] && exit 0; touch " + lock_f + "; trap 'rm -f " + lock_f + "' EXIT; "
 		"for w in openbox icewm icewm-session icewmtray icewmbg fluxbox startfluxbox; do pkill -TERM -x \"$w\" >/dev/null 2>&1 || true; done; "
 		"i=0; while [ $i -lt 20 ]; do "
 		"alive=0; for w in openbox icewm icewm-session icewmtray icewmbg fluxbox startfluxbox; do pgrep -x \"$w\" >/dev/null 2>&1 && alive=1; done; "
@@ -261,7 +263,7 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	std::string cmd;
 	if (target == "icewm" && has_program_in_path("icewm")) {
 		prepare_icewm_config();
-		const char* ic_bin = has_program_in_path("icewm-session") ? "icewm-session" : "icewm";
+		const char* ic_bin = has_program_in_path("icewm-session") ? "icewm-session -n" : "icewm";
 		if (!force_launch && detect_running_wm() == "icewm") cmd = cur_env + "icewm --restart >/dev/null 2>&1 || pkill -HUP -x icewm";
 		else cmd = cur_env + stop_others + "nohup " + ic_bin + " >/dev/null 2>&1 & sleep 0.2; ";
 	} else if (target == "fluxbox" && has_program_in_path("fluxbox")) {

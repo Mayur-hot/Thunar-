@@ -176,9 +176,17 @@ ThunarxHost::~ThunarxHost() {
 
 void ThunarxHost::load_directory(const std::string& dir_path, const std::unordered_set<std::string>& disabled) {
 	last_dir = dir_path; disabled_set = disabled;
-	const ThunarxApi* api = get_thunarx_api();
 	std::error_code ec;
-	if (!api || !fs::exists(dir_path, ec) || !fs::is_directory(dir_path, ec)) return;
+	if (!fs::exists(dir_path, ec) || !fs::is_directory(dir_path, ec)) return;
+	bool has_enabled_so = false;
+	for (const auto& entry : fs::directory_iterator(dir_path, ec)) {
+		if (entry.path().extension() != ".so") continue;
+		std::string fn = entry.path().filename().string();
+		if (!disabled.count(fn) && fn != "thunar-uca.so") { has_enabled_so = true; break; }
+	}
+	if (!has_enabled_so) return;
+	const ThunarxApi* api = get_thunarx_api();
+	if (!api) return;
 	static std::unordered_map<std::string, CppThunarxModule*> global_mods;
 	for (const auto& entry : fs::directory_iterator(dir_path, ec)) {
 		if (entry.path().extension() != ".so") continue;

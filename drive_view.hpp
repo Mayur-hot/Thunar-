@@ -77,15 +77,17 @@ inline void trigger_lazy_automount_volumes(GVolumeMonitor* shared_vmon = nullptr
 		GVolume* vol = G_VOLUME(l->data);
 		GMount* mnt = g_volume_get_mount(vol);
 		if (mnt) { g_object_unref(mnt); continue; }
-		if (!g_volume_can_mount(vol) || g_object_get_data(G_OBJECT(vol), "tpp_automounted")) continue;
+		if (!g_volume_can_mount(vol) || g_object_get_data(G_OBJECT(vol), "tpp_automounted") || g_object_get_data(G_OBJECT(vol), "tpp_mounting")) continue;
 		std::string id = get_gvolume_pref_id(vol);
 		auto it = m.find(id);
 		if (it != m.end() && it->second.automount && !it->second.hidden) {
 			g_object_set_data(G_OBJECT(vol), "tpp_automounted", GINT_TO_POINTER(1));
+			g_object_set_data(G_OBJECT(vol), "tpp_mounting", GINT_TO_POINTER(1));
 			g_volume_mount(vol, G_MOUNT_MOUNT_NONE, nullptr, nullptr, +[](GObject* src, GAsyncResult* res, gpointer) {
 				GError* err = nullptr;
 				g_volume_mount_finish(G_VOLUME(src), res, &err);
 				if (err) g_error_free(err);
+				g_object_set_data(src, "tpp_mounting", nullptr);
 			}, nullptr);
 		}
 	}

@@ -143,7 +143,7 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 	gtk_widget_set_halign(av, GTK_ALIGN_CENTER);
 	const char* hm_env = std::getenv("HOME");
 	std::string face_p = hm_env ? (std::string(hm_env) + "/.face") : "";
-	GdkPixbuf* face_pb = (!face_p.empty() && fs::exists(face_p)) ? gdk_pixbuf_new_from_file_at_scale(face_p.c_str(), 80, 80, FALSE, nullptr) : nullptr;
+	GdkPixbuf* face_pb = (!face_p.empty() && g_file_test(face_p.c_str(), G_FILE_TEST_EXISTS)) ? gdk_pixbuf_new_from_file_at_scale(face_p.c_str(), 80, 80, FALSE, nullptr) : nullptr;
 	if (!face_pb) face_pb = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "avatar-default-symbolic", 52, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
 	g_object_set_data_full(G_OBJECT(av), "face_pb", face_pb, [](gpointer p){ if (p) g_object_unref(p); });
 	g_signal_connect(av, "draw", G_CALLBACK((+[](GtkWidget* w, cairo_t* cr, gpointer) -> gboolean {
@@ -424,10 +424,10 @@ inline void show_kde_session_dialog(GtkWindow* parent, int default_resp,
 		if (run_cmd) {
 			auto* fn = new std::function<void(const std::string&)>(run_cmd);
 			g_timeout_add_full(G_PRIORITY_DEFAULT, 250, +[](gpointer p) -> gboolean {
-				(*static_cast<std::function<void(const std::string&)>*>(p))("systemctl suspend 2>/dev/null || loginctl suspend");
+				(*static_cast<std::function<void(const std::string&)>*>(p))("systemctl suspend 2>/dev/null || loginctl suspend 2>/dev/null || zzz 2>/dev/null || pm-suspend");
 				return G_SOURCE_REMOVE;
 			}, fn, [](gpointer p) { delete static_cast<std::function<void(const std::string&)>*>(p); });
 		}
-	} else if (resp == 3 && run_cmd) run_cmd("systemctl reboot 2>/dev/null || loginctl reboot");
-	else if (resp == 4 && run_cmd) run_cmd("systemctl poweroff 2>/dev/null || loginctl poweroff");
+	} else if (resp == 3 && run_cmd) run_cmd("systemctl reboot 2>/dev/null || loginctl reboot 2>/dev/null || reboot");
+	else if (resp == 4 && run_cmd) run_cmd("systemctl poweroff 2>/dev/null || loginctl poweroff 2>/dev/null || poweroff");
 }

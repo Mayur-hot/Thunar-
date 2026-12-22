@@ -85,7 +85,7 @@ struct MpvPreviewPlayer {
 	~MpvPreviewPlayer() {
 		*alive = false;
 		if (minimized_to_tray) transfer_to_tray_singleton();
-		else stop();
+		else { stop(); playlist.clear(); playlist.shrink_to_fit(); }
 	}
 
 	static MpvPreviewPlayer& tray_singleton() { static MpvPreviewPlayer inst; return inst; }
@@ -387,6 +387,7 @@ struct MpvPreviewPlayer {
 		duration = 0.0;
 		if (seek_scale && GTK_IS_RANGE(seek_scale)) { gtk_range_set_range(GTK_RANGE(seek_scale), 0.0, 100.0); gtk_range_set_value(GTK_RANGE(seek_scale), 0.0); }
 		if (time_lbl && GTK_IS_LABEL(time_lbl)) gtk_label_set_text(GTK_LABEL(time_lbl), "00:00 / 00:00");
+		if (tray_art_img && GTK_IS_IMAGE(tray_art_img)) gtk_image_set_from_icon_name(GTK_IMAGE(tray_art_img), "audio-x-generic", GTK_ICON_SIZE_DIALOG);
 		if (container && GTK_IS_WIDGET(container)) gtk_widget_hide(container);
 	}
 

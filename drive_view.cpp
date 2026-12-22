@@ -370,6 +370,14 @@ void defer_navigate_drive(AppState* app, uint64_t tid, const std::string& mpath)
 
 void mount_and_open_drive_tile(AppState* app, uint64_t tab_id, GVolume* vol) {
 	if (!app || !vol) return;
+	if (GMount* existing = g_volume_get_mount(vol)) {
+		if (GFile* rt = g_mount_get_root(existing)) {
+			if (char* mp = g_file_get_path(rt)) { defer_navigate_drive(app, tab_id, mp); g_free(mp); }
+			g_object_unref(rt);
+		}
+		g_object_unref(existing);
+		return;
+	}
 	if (g_object_get_data(G_OBJECT(vol), "tpp_mounting")) return;
 	g_object_set_data(G_OBJECT(vol), "tpp_mounting", GINT_TO_POINTER(1));
 	GtkWindow* pwin = (app->window && GTK_IS_WINDOW(app->window)) ? GTK_WINDOW(app->window) : nullptr;
@@ -618,18 +626,18 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 				}
 				if (!c->is_root && !c->vol_id.empty()) {
 					gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-					GtkWidget* am_chk = gtk_check_menu_item_new_with_label(tr("Automount"));
-					gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(am_chk), c->automount && !c->is_hidden);
-					gtk_widget_set_sensitive(am_chk, !c->is_hidden);
-					g_signal_connect(am_chk, "toggled", G_CALLBACK(+[](GtkCheckMenuItem* ci, gpointer d) {
+					auto& cur_prefs = get_drive_prefs_map();
+					bool cur_am = (cur_prefs.count(c->vol_id) && cur_prefs[c->vol_id].automount && !c->is_hidden);
+					GtkWidget* am_item = add_menu_item(menu, cur_am ? tr("Disable Automount") : tr("Automount"), G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
 						auto* x = static_cast<TileClickCtx*>(d);
-						bool on = gtk_check_menu_item_get_active(ci);
 						auto& pref = get_drive_prefs_map()[x->vol_id];
-						pref.automount = on && !pref.hidden;
+						bool next_on = !(pref.automount && !pref.hidden);
+						pref.automount = next_on && !pref.hidden;
+						x->automount = pref.automount;
 						save_drive_prefs_map();
 						if (pref.automount && x->app) trigger_lazy_automount_volumes(x->app->volume_monitor);
-					}), mc);
-					gtk_menu_shell_append(GTK_MENU_SHELL(menu), am_chk);
+					}), mc, cur_am ? "process-stop-symbolic" : "media-mount-symbolic");
+					gtk_widget_set_sensitive(am_item, !c->is_hidden);
 
 					GtkWidget* hd_chk = gtk_check_menu_item_new_with_label(tr("Hide Drive"));
 					gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(hd_chk), c->is_hidden);
@@ -679,9 +687,11 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 	g_signal_connect(flow, "child-activated", G_CALLBACK(+[](GtkFlowBox*, GtkFlowBoxChild* child, gpointer) {
 		GtkWidget* eb = gtk_bin_get_child(GTK_BIN(child));
 		auto* c = eb ? static_cast<TileClickCtx*>(g_object_get_data(G_OBJECT(eb), "tctx")) : nullptr;
-		if (!c) return;
-		if (!c->mpath.empty()) defer_navigate_drive(c->app, c->tab_id, c->mpath);
-		else if (c->vol) mount_and_open_drive_tile(c->app, c->tab_id, c->vol);
+		if (!c || !c->app) return;
+		AppState* app_p = c->app; uint64_t tid = c->tab_id; std::string mp = c->mpath;
+		GVolume* vref = c->vol ? G_VOLUME(g_object_ref(c->vol)) : nullptr;
+		if (!mp.empty()) defer_navigate_drive(app_p, tid, mp);
+		else if (vref) { mount_and_open_drive_tile(app_p, tid, vref); g_object_unref(vref); }
 	}), nullptr);
 	gtk_box_pack_start(GTK_BOX(outer), flow, FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(scroll), outer);

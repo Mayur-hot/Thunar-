@@ -6,6 +6,7 @@
 #include <vector>
 #include <functional>
 #include <signal.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include "xfce_integration.hpp"
 
@@ -18,6 +19,7 @@ inline std::string& backend_ref() { static std::string b = "auto"; return b; }
 inline std::string& preset_ref() { static std::string p = "balanced"; return p; }
 inline std::string& custom_cmd_ref() { static std::string c; return c; }
 inline GPid& child_pid_ref() { static GPid pid = 0; return pid; }
+inline guint& child_watch_ref() { static guint id = 0; return id; }
 inline std::string& last_status_ref() { static std::string s = "Disabled"; return s; }
 inline bool& last_warn_flag_ref() { static bool w = false; return w; }
 inline std::function<void(const std::string&)>& on_osd_ref() { static std::function<void(const std::string&)> cb; return cb; }
@@ -61,10 +63,17 @@ inline void write_picom_conf(const std::string& preset) {
 }
 
 inline void stop() {
+	if (child_watch_ref() != 0) {
+		g_source_remove(child_watch_ref());
+		child_watch_ref() = 0;
+	}
 	if (child_pid_ref() > 0) {
-		kill(child_pid_ref(), SIGTERM);
-		g_spawn_close_pid(child_pid_ref());
+		GPid p = child_pid_ref();
 		child_pid_ref() = 0;
+		kill(p, SIGTERM);
+		int st = 0;
+		for (int i = 0; i < 10 && waitpid(p, &st, WNOHANG) == 0; ++i) g_usleep(20000);
+		g_spawn_close_pid(p);
 	}
 	if (!enabled_ref()) {
 		last_status_ref() = "Disabled";
@@ -138,7 +147,8 @@ inline void apply() {
 	gint err_fd = -1;
 	if (g_spawn_async_with_pipes(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL), nullptr, nullptr, &pid, nullptr, nullptr, &err_fd, nullptr)) {
 		child_pid_ref() = pid;
-		g_child_watch_add(pid, +[](GPid p, gint st, gpointer d) {
+		child_watch_ref() = g_child_watch_add(pid, +[](GPid p, gint st, gpointer d) {
+			child_watch_ref() = 0;
 			int efd = GPOINTER_TO_INT(d);
 			std::string err_txt;
 			if (efd >= 0) {

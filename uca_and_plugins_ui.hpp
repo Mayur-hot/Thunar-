@@ -315,7 +315,7 @@ public:
 	void load() {
 		disabled_plugins.clear();
 		fs::path p = get_conf_path();
-		if (!fs::exists(p)) return;
+		if (!g_file_test(p.c_str(), G_FILE_TEST_EXISTS)) return;
 		std::ifstream f(p);
 		std::string line;
 		while (std::getline(f, line)) {
