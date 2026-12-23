@@ -1,10 +1,10 @@
-# Thunar++ (`thunar-cpp` v1.0.42)
+# Thunar++ (`thunar-cpp` v1.0.43)
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and Windows 7/11-style desktop environment for X11/XFCE4. It preserves full runtime compatibility with `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding titlebar-mixed tabs, dual-pane split view, virtual archive browsing, Windows 7 Drive & NTFS Partition view, and a live-switchable multi-WM desktop shell.
 
 ---
 
-### ✨ Core Features (Synced with `v1.0.42` Source)
+### ✨ Core Features (Synced with `v1.0.43` Source)
 
 #### File Manager & Browsing
 * **Three View Modes & Viewport-Lazy Thumbnails:** Icon View, Details View (toggleable `Type`, `Date Created`, `Permissions`, and `Owner` columns), and Compact List View with unified zoom (`24px`–`256px`), per-folder view/sort memory (`folder_prefs.ini`), LRU folder caching (`0`–`50` folders), and async thumbnail caching (`~/.cache/thumbnails`).
@@ -69,10 +69,11 @@ cmake --build build -j
 | `-driveview`, `--driveview` | Open directly in `computer:///` Windows 7 Drive & Partition View |
 | `-n`, `--new-window` | Open path in a new File Manager window |
 | `-r`, `--reload` | Cleanly restart all running `thunarcpp` instances using the current binary |
+| `--notify-relogin` | Show the post-install GTK3 re-login / reload notification dialog (`Cancel` / `Reload Now`) |
 | `-w`, `--wallpaper <path>` / `--wallpaper=<path>` | Set desktop wallpaper image on startup |
 | `-panel` / `-panel=<mode>` | Override panel mode (`auto`, `override`/`always`, `off`/`never`) |
 | `--debug` | Print all GTK/GLib theme parsing and runtime warnings |
-| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.42`) or CLI help |
+| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.43`) or CLI help |
 
 ---
 

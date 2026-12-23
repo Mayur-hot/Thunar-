@@ -48,7 +48,7 @@ inline void prepare_icewm_config() {
 	fs::create_directories(dir, ec);
 	fs::path pref = dir / "preferences";
 	if (!fs::is_regular_file(pref, ec)) {
-		for (const char* sp : {"/etc/X11/icewm/preferences", "/usr/share/icewm/preferences", "/usr/local/share/icewm/preferences"}) {
+		for (const char* sp : {"/etc/X11/icewm/preferences", "/usr/share/icewm/preferences", "/usr/local/share/icewm/preferences", "/etc/xdg/icewm/preferences"}) {
 			if (fs::is_regular_file(sp, ec)) { fs::copy_file(sp, pref, ec); break; }
 		}
 	}
@@ -109,7 +109,7 @@ inline void prepare_fluxbox_config() {
 	fs::create_directories(dir, ec);
 	fs::path init = dir / "init";
 	if (!fs::is_regular_file(init, ec)) {
-		for (const char* si : {"/usr/share/fluxbox/init", "/usr/local/share/fluxbox/init", "/etc/X11/fluxbox/init"}) {
+		for (const char* si : {"/usr/share/fluxbox/init", "/usr/local/share/fluxbox/init", "/etc/X11/fluxbox/init", "/etc/xdg/fluxbox/init"}) {
 			if (fs::is_regular_file(si, ec)) { fs::copy_file(si, init, ec); break; }
 		}
 	}
@@ -180,7 +180,7 @@ inline bool restore_default_wm_config(const std::string& wm_in) {
 			fs::remove(dir / (std::string(fn) + ".thunarcpp"), ec);
 			fs::remove(dir / fn, ec);
 		}
-		for (const char* sp : {"/etc/X11/icewm/preferences", "/usr/share/icewm/preferences", "/usr/local/share/icewm/preferences"}) {
+		for (const char* sp : {"/etc/X11/icewm/preferences", "/usr/share/icewm/preferences", "/usr/local/share/icewm/preferences", "/etc/xdg/icewm/preferences"}) {
 			if (fs::is_regular_file(sp, ec)) { fs::copy_file(sp, dir / "preferences", fs::copy_options::overwrite_existing, ec); break; }
 		}
 		for (const char* sk : {"/etc/X11/icewm/keys", "/usr/share/icewm/keys", "/usr/local/share/icewm/keys", "/etc/xdg/icewm/keys"}) {
@@ -196,7 +196,7 @@ inline bool restore_default_wm_config(const std::string& wm_in) {
 			fs::remove(dir / (std::string(fn) + ".thunarcpp"), ec);
 			fs::remove(dir / fn, ec);
 		}
-		for (const char* si : {"/usr/share/fluxbox/init", "/usr/local/share/fluxbox/init", "/etc/X11/fluxbox/init"}) {
+		for (const char* si : {"/usr/share/fluxbox/init", "/usr/local/share/fluxbox/init", "/etc/X11/fluxbox/init", "/etc/xdg/fluxbox/init"}) {
 			if (fs::is_regular_file(si, ec)) { fs::copy_file(si, dir / "init", fs::copy_options::overwrite_existing, ec); break; }
 		}
 		for (const char* sk : {"/usr/share/fluxbox/keys", "/usr/local/share/fluxbox/keys", "/etc/X11/fluxbox/keys", "/etc/xdg/fluxbox/keys"}) {
@@ -319,12 +319,12 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 		prepare_icewm_config();
 		const char* ic_bin = has_program_in_path("icewm-session") ? "icewm-session -n" : "icewm";
 		if (!force_launch && detect_running_wm() == "icewm") cmd = cur_env + "icewm --restart >/dev/null 2>&1 || pkill -HUP -x icewm";
-		else cmd = cur_env + stop_others + "nohup " + ic_bin + " >/dev/null 2>&1 & sleep 0.2; ";
+		else cmd = cur_env + stop_others + "nohup " + ic_bin + " >/dev/null 2>&1 & j=0; while [ $j -lt 30 ] && ! pgrep -x icewm >/dev/null 2>&1; do sleep 0.05; j=$((j+1)); done; ";
 	} else if (target == "fluxbox" && has_program_in_path("fluxbox")) {
 		prepare_fluxbox_config();
 		const char* fb_bin = has_program_in_path("startfluxbox") ? "startfluxbox" : "fluxbox";
 		if (!force_launch && detect_running_wm() == "fluxbox") cmd = cur_env + "pkill -HUP -x fluxbox >/dev/null 2>&1 || true";
-		else cmd = cur_env + stop_others + "nohup " + fb_bin + " >/dev/null 2>&1 & sleep 0.2; ";
+		else cmd = cur_env + stop_others + "nohup " + fb_bin + " >/dev/null 2>&1 & j=0; while [ $j -lt 30 ] && ! pgrep -x fluxbox >/dev/null 2>&1; do sleep 0.05; j=$((j+1)); done; ";
 	} else if (target == "openbox" && has_program_in_path("openbox")) {
 		if (const char* hm = std::getenv("HOME")) {
 			std::error_code ec;
@@ -337,7 +337,8 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 			}
 		}
 		if (!force_launch && detect_running_wm() == "openbox") return;
-		cmd = cur_env + stop_others + "nohup openbox >/dev/null 2>&1 & sleep 0.2; ";
+		const char* ob_bin = has_program_in_path("openbox-session") ? "openbox-session" : "openbox";
+		cmd = cur_env + stop_others + "nohup " + ob_bin + " >/dev/null 2>&1 & j=0; while [ $j -lt 30 ] && ! pgrep -x openbox >/dev/null 2>&1; do sleep 0.05; j=$((j+1)); done; ";
 	} else {
 		return;
 	}

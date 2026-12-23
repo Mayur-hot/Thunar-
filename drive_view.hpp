@@ -100,11 +100,12 @@ inline void trigger_lazy_automount_volumes(GVolumeMonitor* shared_vmon = nullptr
 		g_signal_connect(op, "ask-question", G_CALLBACK(+[](GMountOperation* o, const gchar*, const gchar**, gpointer) {
 			g_mount_operation_reply(o, G_MOUNT_OPERATION_ABORTED);
 		}), nullptr);
-		g_volume_mount(vol, G_MOUNT_MOUNT_NONE, op, nullptr, +[](GObject* src, GAsyncResult* res, gpointer) {
+		g_volume_mount(vol, G_MOUNT_MOUNT_NONE, op, nullptr, +[](GObject* src, GAsyncResult* res, gpointer d) {
 			GError* err = nullptr;
 			g_volume_mount_finish(G_VOLUME(src), res, &err);
 			if (err) g_error_free(err);
-		}, nullptr);
+			g_object_unref(G_VOLUME(d));
+		}, g_object_ref(vol));
 		g_object_unref(op);
 	}
 	g_list_free_full(vols, g_object_unref);

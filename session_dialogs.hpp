@@ -273,6 +273,8 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 		GdkRectangle r2{}; gdk_monitor_get_geometry(m2, &r2);
 		GtkWidget* sw = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 		gtk_window_set_decorated(GTK_WINDOW(sw), FALSE); gtk_window_set_keep_above(GTK_WINDOW(sw), TRUE);
+		gtk_window_set_skip_taskbar_hint(GTK_WINDOW(sw), TRUE); gtk_window_set_skip_pager_hint(GTK_WINDOW(sw), TRUE);
+		gtk_window_stick(GTK_WINDOW(sw));
 		gtk_window_set_default_size(GTK_WINDOW(sw), r2.width, r2.height); gtk_window_move(GTK_WINDOW(sw), r2.x, r2.y);
 		gtk_widget_show_all(sw); shields.push_back(sw);
 	}

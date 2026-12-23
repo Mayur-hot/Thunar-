@@ -208,6 +208,7 @@ inline bool ensure_libunity_shim(bool enable) {
 	};
 	std::string clean_ld = strip_dir(ld_cur);
 	if (!enable) {
+		if (clean_ld == ld_cur) return true;
 		if (clean_ld.empty()) unsetenv("LD_LIBRARY_PATH");
 		else setenv("LD_LIBRARY_PATH", clean_ld.c_str(), 1);
 		g_spawn_command_line_async("dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH 2>/dev/null; [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH", nullptr);

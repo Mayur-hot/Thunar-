@@ -5,6 +5,7 @@
 #include <string>
 #include <sstream>
 #include <cstdio>
+#include <malloc.h>
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
@@ -217,6 +218,7 @@ inline void confirm_resolution_change(
 	bool kept = (resp == GTK_RESPONSE_ACCEPT);
 	if (!kept && !prev_mode.empty()) {
 		apply_display_res_and_dpi(output_name, prev_mode, query_current_dpi());
+		resync_desktop_panel_wm();
 	}
 	if (on_done) on_done(kept);
 }
@@ -860,17 +862,19 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	GtkWidget* out_combo = gtk_combo_box_text_new();
 	GtkWidget* res_combo = gtk_combo_box_text_new();
 
-	for (const auto& o : outputs) {
-		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(out_combo), o.name.c_str());
+	int sel_out = 0;
+	for (size_t i = 0; i < outputs.size(); ++i) {
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(out_combo), outputs[i].name.c_str());
+		if (!app->desktop_output.empty() && outputs[i].name == app->desktop_output) sel_out = static_cast<int>(i);
 	}
 	if (!outputs.empty()) {
-		gtk_combo_box_set_active(GTK_COMBO_BOX(out_combo), 0);
+		gtk_combo_box_set_active(GTK_COMBO_BOX(out_combo), sel_out);
 		int active_res = 0;
-		for (size_t i = 0; i < outputs[0].modes.size(); ++i) {
-			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(res_combo), outputs[0].modes[i].c_str());
-			if (outputs[0].modes[i] == outputs[0].current_mode) active_res = static_cast<int>(i);
+		for (size_t i = 0; i < outputs[sel_out].modes.size(); ++i) {
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(res_combo), outputs[sel_out].modes[i].c_str());
+			if (outputs[sel_out].modes[i] == outputs[sel_out].current_mode) active_res = static_cast<int>(i);
 		}
-		if (!outputs[0].modes.empty()) gtk_combo_box_set_active(GTK_COMBO_BOX(res_combo), active_res);
+		if (!outputs[sel_out].modes.empty()) gtk_combo_box_set_active(GTK_COMBO_BOX(res_combo), active_res);
 	}
 
 	struct DispCtx {
@@ -1572,7 +1576,10 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		pr->first->service_media_preview = en;
 		media_preview_service::enabled_ref() = en;
 		gtk_widget_set_sensitive(pr->second, en);
-		if (!en && MpvPreviewPlayer::active_player()) MpvPreviewPlayer::active_player()->stop();
+		if (!en) {
+			if (MpvPreviewPlayer::active_player()) MpvPreviewPlayer::active_player()->stop();
+			MpvPreviewPlayer::tray_singleton().stop();
+		}
 		persist_desktop_prefs_and_refresh(pr->first);
 	})), mp_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<AppState*, GtkWidget*>*>(d); }, static_cast<GConnectFlags>(0));
 
@@ -1731,12 +1738,13 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		active_win = nullptr;
 		wc->bg->alive.store(false);
 		wc->bg->cv.notify_all();
-		if (wc->bg->worker.joinable()) wc->bg->worker.join();
 		if (wc->bg->idle_id != 0) { g_source_remove(wc->bg->idle_id); wc->bg->idle_id = 0; }
 		if (wc->bg->scroll_timer_id != 0) { g_source_remove(wc->bg->scroll_timer_id); wc->bg->scroll_timer_id = 0; }
 		if (wc->bg->placeholder) { g_object_unref(wc->bg->placeholder); wc->bg->placeholder = nullptr; }
 		g_object_unref(wc->bg->store);
 		wc->bg->store = nullptr;
+		if (wc->bg->worker.joinable()) wc->bg->worker.detach();
+		malloc_trim(0);
 	}), wclean, [](gpointer d, GClosure*) { delete static_cast<WinCleanupCtx*>(d); }, static_cast<GConnectFlags>(0));
 
 	gtk_widget_show_all(win);

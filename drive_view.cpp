@@ -461,6 +461,7 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 
 	struct TileClickCtx {
 		AppState* app;
+		GtkWidget* win;
 		uint64_t tab_id;
 		std::string mpath;
 		GVolume* vol;
@@ -475,7 +476,7 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		bool is_hidden;
 	};
 	auto show_drive_preview = [](TileClickCtx* c) {
-		if (!c || !c->app) return;
+		if (!c || !c->win || !c->app || c->app->window != c->win) return;
 		std::string sb_msg = c->disp_name;
 		if (!c->mpath.empty() && c->total_b > 0)
 			sb_msg += "  |  " + fmt_drive_gb(c->free_b) + " free of " + fmt_drive_gb(c->total_b);
@@ -558,9 +559,11 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		gtk_box_pack_start(GTK_BOX(hbox), vbox, TRUE, TRUE, 0);
 		gtk_container_add(GTK_CONTAINER(ebox), hbox);
 
-		auto* tctx = new TileClickCtx{app, tab ? tab->id : 0, d.mount_path, d.volume, d.is_linux_root, d.display_name, d.device_path, d.fs_type, d.total_bytes, d.free_bytes, d.vol_id, d.automount, d.is_hidden};
+		auto* tctx = new TileClickCtx{app, app ? app->window : nullptr, tab ? tab->id : 0, d.mount_path, d.volume, d.is_linux_root, d.display_name, d.device_path, d.fs_type, d.total_bytes, d.free_bytes, d.vol_id, d.automount, d.is_hidden};
+		if (tctx->win) g_object_add_weak_pointer(G_OBJECT(tctx->win), reinterpret_cast<gpointer*>(&tctx->win));
 		g_object_set_data_full(G_OBJECT(ebox), "tctx", tctx, [](gpointer p) {
 			auto* c = static_cast<TileClickCtx*>(p);
+			if (c->win) g_object_remove_weak_pointer(G_OBJECT(c->win), reinterpret_cast<gpointer*>(&c->win));
 			if (c->vol) g_object_unref(c->vol);
 			delete c;
 		});
@@ -577,9 +580,11 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 			if (ev->type == GDK_BUTTON_PRESS && ev->button == 3) {
 				GtkWidget* menu = create_self_unreffing_menu();
 				auto* mc = new TileClickCtx(*c);
+				if (mc->win) g_object_add_weak_pointer(G_OBJECT(mc->win), reinterpret_cast<gpointer*>(&mc->win));
 				if (mc->vol) g_object_ref(mc->vol);
 				g_object_set_data_full(G_OBJECT(menu), "mctx", mc, [](gpointer ptr) {
 					auto* x = static_cast<TileClickCtx*>(ptr);
+					if (x->win) g_object_remove_weak_pointer(G_OBJECT(x->win), reinterpret_cast<gpointer*>(&x->win));
 					if (x->vol) g_object_unref(x->vol);
 					delete x;
 				});
@@ -661,7 +666,7 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 	}
 
 	gulong sel_hid = g_signal_connect(flow, "selected-children-changed", G_CALLBACK(+[](GtkFlowBox* fb, gpointer d) {
-		if (!gtk_widget_get_mapped(GTK_WIDGET(fb))) return;
+		if (!gtk_widget_get_mapped(GTK_WIDGET(fb)) || g_object_get_data(G_OBJECT(fb), "tearing_down")) return;
 		auto fn = reinterpret_cast<void(*)(TileClickCtx*)>(d);
 		GList* sel = gtk_flow_box_get_selected_children(fb);
 		if (sel) {
@@ -674,10 +679,12 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		gulong id = static_cast<gulong>(reinterpret_cast<uintptr_t>(d));
 		if (g_signal_handler_is_connected(w, id)) g_signal_handler_disconnect(w, id);
 	}), reinterpret_cast<gpointer>(static_cast<uintptr_t>(sel_hid)));
-	g_signal_connect(flow, "child-activated", G_CALLBACK(+[](GtkFlowBox*, GtkFlowBoxChild* child, gpointer) {
+	g_signal_connect(flow, "child-activated", G_CALLBACK(+[](GtkFlowBox* fb, GtkFlowBoxChild* child, gpointer) {
+		if (g_object_get_data(G_OBJECT(fb), "tearing_down") || g_object_get_data(G_OBJECT(fb), "navigating")) return;
 		GtkWidget* eb = gtk_bin_get_child(GTK_BIN(child));
 		auto* c = eb ? static_cast<TileClickCtx*>(g_object_get_data(G_OBJECT(eb), "tctx")) : nullptr;
-		if (!c || !c->app) return;
+		if (!c || !c->win || !c->app || c->app->window != c->win) return;
+		g_object_set_data(G_OBJECT(fb), "navigating", GINT_TO_POINTER(1));
 		AppState* app_p = c->app; uint64_t tid = c->tab_id; std::string mp = c->mpath;
 		GVolume* vref = c->vol ? G_VOLUME(g_object_ref(c->vol)) : nullptr;
 		if (!mp.empty()) defer_navigate_drive(app_p, tid, mp);

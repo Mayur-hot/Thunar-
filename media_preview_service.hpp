@@ -393,6 +393,9 @@ struct MpvPreviewPlayer {
 		if (time_lbl && GTK_IS_LABEL(time_lbl)) gtk_label_set_text(GTK_LABEL(time_lbl), "00:00 / 00:00");
 		if (tray_art_img && GTK_IS_IMAGE(tray_art_img)) gtk_image_set_from_icon_name(GTK_IMAGE(tray_art_img), "audio-x-generic", GTK_ICON_SIZE_DIALOG);
 		if (container && GTK_IS_WIDGET(container)) gtk_widget_hide(container);
+		playlist.clear();
+		playlist.shrink_to_fit();
+		cur_idx = 0;
 	}
 
 	void toggle_pause() {
@@ -460,7 +463,10 @@ struct MpvPreviewPlayer {
 				g_child_watch_add_full(G_PRIORITY_DEFAULT, pid, +[](GPid p, gint, gpointer d) {
 					g_spawn_close_pid(p);
 					auto* w = static_cast<std::pair<MpvPreviewPlayer*, std::shared_ptr<bool>>*>(d);
-					if (*w->second && w->first->pid == p) w->first->pid = 0;
+					if (*w->second && w->first->pid == p) {
+						w->first->pid = 0;
+						if (!w->first->sock_path.empty()) { unlink(w->first->sock_path.c_str()); w->first->sock_path.clear(); }
+					}
 				}, wp, [](gpointer d) { delete static_cast<std::pair<MpvPreviewPlayer*, std::shared_ptr<bool>>*>(d); });
 			}
 		} else if (active_backend == "vlc") {

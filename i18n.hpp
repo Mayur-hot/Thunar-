@@ -12,7 +12,7 @@ namespace fs = std::filesystem;
 
 namespace i18n {
 
-inline constexpr const char* kLangVersion = "1.0.42";
+inline constexpr const char* kLangVersion = "1.0.43";
 
 inline std::unordered_map<std::string, std::string>& map_ref() {
 	static std::unordered_map<std::string, std::string> m;

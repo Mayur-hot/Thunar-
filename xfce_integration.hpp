@@ -1,6 +1,7 @@
 #include "network_service.hpp"
 #pragma once
 #include <string>
+#include <mutex>
 #include <cstdint>
 #include <charconv>
 #include <algorithm>
@@ -101,10 +102,13 @@ inline fs::path openbox_rc_path() {
 				i += static_cast<ssize_t>(len) + 1;
 			}
 			if (!args.empty() && fs::path(args[0]).filename() == "openbox") {
-				for (size_t k = 1; k + 1 < args.size(); ++k) {
-					if (args[k] == "--config-file" && fs::is_regular_file(args[k + 1], ec)) {
+				for (size_t k = 1; k < args.size(); ++k) {
+					std::string cfg_arg;
+					if (args[k] == "--config-file" && k + 1 < args.size()) cfg_arg = args[k + 1];
+					else if (args[k].rfind("--config-file=", 0) == 0) cfg_arg = args[k].substr(14);
+					if (!cfg_arg.empty() && fs::is_regular_file(cfg_arg, ec)) {
 						closedir(dp);
-						return fs::weakly_canonical(args[k + 1], ec);
+						return fs::weakly_canonical(cfg_arg, ec);
 					}
 				}
 			}
@@ -128,6 +132,11 @@ inline std::string read_openbox_rc() {
 }
 
 inline void reconfigure_openbox() {
+	if (GdkDisplay* gd = gdk_display_get_default(); gd && GDK_IS_X11_DISPLAY(gd)) {
+		GdkScreen* scr = gdk_display_get_default_screen(gd);
+		const char* wm_nm = scr ? gdk_x11_screen_get_window_manager_name(scr) : nullptr;
+		if (wm_nm && g_ascii_strcasecmp(wm_nm, "Openbox") != 0) return;
+	}
 	DIR* dp = opendir("/proc");
 	if (!dp) return;
 	struct dirent* de = nullptr;
@@ -244,7 +253,9 @@ struct DevInoKeyHash {
 
 inline bool has_program_in_path(const char* bin) {
 	if (!bin || !*bin) return false;
+	static std::mutex mtx;
 	static std::unordered_map<std::string, bool> cache;
+	std::lock_guard<std::mutex> lk(mtx);
 	auto it = cache.find(bin);
 	if (it != cache.end()) return it->second;
 	gchar* f = g_find_program_in_path(bin);
@@ -327,6 +338,18 @@ inline GdkPixbuf* composite_icon_emblem(GdkPixbuf* base, const char* emblem_name
 	return out;
 }
 
+inline std::pair<std::string, std::string> split_compound_filename(const std::string& full_name) {
+	std::string low = to_lower(full_name);
+	for (const char* cext : {".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst"}) {
+		size_t cl = std::strlen(cext);
+		if (low.size() > cl && low.compare(low.size() - cl, cl, cext) == 0)
+			return {full_name.substr(0, full_name.size() - cl), full_name.substr(full_name.size() - cl)};
+	}
+	size_t dot = full_name.rfind('.');
+	if (dot != std::string::npos && dot > 0) return {full_name.substr(0, dot), full_name.substr(dot)};
+	return {full_name, ""};
+}
+
 inline bool is_archive_filename(const std::string& filename) {
 	std::string low = to_lower(filename);
 	for (const char* ext : {".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst", ".tzst", ".gz", ".bz2", ".7z", ".rar"}) {
@@ -372,7 +395,8 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 		return shell_quote_arg(env_t) + " -e /bin/sh -c " + q_sh;
 	}
 	if (has_program_in_path("xfce4-terminal")) {
-		return std::string("xfce4-terminal --disable-server") + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + q_sh;
+		std::string inner = shell_quote_arg("/bin/sh -c " + q_sh);
+		return std::string("xfce4-terminal --disable-server") + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -e " + inner;
 	}
 	if (has_program_in_path("konsole")) {
 		return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;

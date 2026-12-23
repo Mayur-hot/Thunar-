@@ -584,8 +584,8 @@ bool extract_single_entry(const std::string& arc_path, const std::string& inner_
 		return spawn_argv_capture({"/bin/sh", "-c", cmd}, out_bytes);
 	}
 	if (is_ext_tar_archive(low)) {
-		return has_cli("tar") && (spawn_argv_capture({"tar", "-xf", arc_path, "-O", "--", inner_target}, out_bytes) ||
-		                          spawn_argv_capture({"tar", "-xf", arc_path, "-O", "--", "./" + inner_target}, out_bytes));
+		return has_cli("tar") && (spawn_argv_capture({"tar", "--no-wildcards", "-xf", arc_path, "-O", "--", inner_target}, out_bytes) ||
+		                          spawn_argv_capture({"tar", "--no-wildcards", "-xf", arc_path, "-O", "--", "./" + inner_target}, out_bytes));
 	}
 	if (is_7z_cli_archive(low)) {
 		std::string pw = get_archive_password(arc_path); std::string pflag = "-p" + (pw.empty() ? "-" : pw);
@@ -805,8 +805,8 @@ size_t extract_uris_to_dir(
 										std::string pw = get_archive_password(arc_f);
 										ok_w = spawn_argv_to_fd({detect_7z_cli(), "x", "-so", "-p" + (pw.empty() ? "-" : pw), "--", arc_f, e.inner_path}, wfd);
 									} else {
-										ok_w = spawn_argv_to_fd({"tar", "-xf", arc_f, "-O", "--", e.inner_path}, wfd) ||
-										       spawn_argv_to_fd({"tar", "-xf", arc_f, "-O", "--", "./" + e.inner_path}, wfd);
+										ok_w = spawn_argv_to_fd({"tar", "--no-wildcards", "-xf", arc_f, "-O", "--", e.inner_path}, wfd) ||
+										       spawn_argv_to_fd({"tar", "--no-wildcards", "-xf", arc_f, "-O", "--", "./" + e.inner_path}, wfd);
 									}
 									close(wfd);
 								}
@@ -945,7 +945,7 @@ bool delete_from_archive(const std::string& arc_path, const std::vector<std::str
 	bool ok = false;
 	if (str_ends(low, ".zip")) {
 		std::vector<std::string> cmd = {"zip", "-d", abs_arc, "--"};
-		for (const auto& t : inner_targets) { cmd.push_back(t); cmd.push_back(t + "/*"); }
+		for (const auto& t : inner_targets) { cmd.push_back(t); cmd.push_back(t + "/"); cmd.push_back(t + "/*"); }
 		ok = run_argv_in_dir(cmd, "");
 	} else if (str_ends(low, ".tar")) {
 		std::vector<std::string> cmd = {"tar", "--delete", "-f", abs_arc, "--"};

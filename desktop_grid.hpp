@@ -499,6 +499,15 @@ inline void win7_desk_trash_with_confirm(AppState* app, const std::vector<std::s
 	}
 }
 
+inline std::unordered_map<std::string, GdkPixbuf*>& desk_ico_cache_ref() {
+	static std::unordered_map<std::string, GdkPixbuf*> c;
+	return c;
+}
+inline void clear_desk_ico_cache() {
+	for (auto& kv : desk_ico_cache_ref()) if (kv.second) g_object_unref(kv.second);
+	desk_ico_cache_ref().clear();
+}
+
 inline void Win7DesktopGrid::reload() {
 	if (!app || !fixed) return;
 	if (reloading) { pending_reload = true; return; }
@@ -514,19 +523,42 @@ inline void Win7DesktopGrid::reload() {
 	double _dpi = (app && app->desktop_dpi >= 48.0) ? app->desktop_dpi : 96.0;
 	int ico_sz = std::clamp(static_cast<int>(app->config.icon_size * std::clamp(_dpi / 96.0, 0.75, 2.5) + 0.5), 24, 256);
 
+	auto& desk_ico_cache = desk_ico_cache_ref();
+	static int cached_ico_sz = 0;
+	static std::string cached_theme_name;
+	std::string cur_theme_name;
+	if (GtkSettings* gs = gtk_settings_get_default()) {
+		gchar* tn = nullptr;
+		g_object_get(gs, "gtk-icon-theme-name", &tn, nullptr);
+		if (tn) { cur_theme_name = tn; g_free(tn); }
+	}
+	if (cached_ico_sz != ico_sz || cached_theme_name != cur_theme_name) {
+		for (auto& kv : desk_ico_cache) if (kv.second) g_object_unref(kv.second);
+		desk_ico_cache.clear();
+		cached_ico_sz = ico_sz;
+		cached_theme_name = std::move(cur_theme_name);
+	}
 	auto load_ico = [&](GIcon* gi) -> GdkPixbuf* {
+		gchar* gstr = g_icon_to_string(gi);
+		std::string key = gstr ? gstr : "";
+		g_free(gstr);
+		if (!key.empty()) {
+			if (auto cit = desk_ico_cache.find(key); cit != desk_ico_cache.end()) {
+				g_object_unref(gi);
+				return cit->second ? GDK_PIXBUF(g_object_ref(cit->second)) : nullptr;
+			}
+		}
 		GdkPixbuf* pb = nullptr;
 		GtkIconInfo* info = gtk_icon_theme_lookup_by_gicon(theme, gi, ico_sz,
 			static_cast<GtkIconLookupFlags>(GTK_ICON_LOOKUP_USE_BUILTIN | GTK_ICON_LOOKUP_FORCE_SIZE));
-		if (info) {
-			pb = gtk_icon_info_load_icon(info, nullptr);
-			g_object_unref(info);
-		}
+		if (info) { pb = gtk_icon_info_load_icon(info, nullptr); g_object_unref(info); }
 		if (pb && (gdk_pixbuf_get_width(pb) != ico_sz || gdk_pixbuf_get_height(pb) != ico_sz)) {
 			GdkPixbuf* scaled = gdk_pixbuf_scale_simple(pb, ico_sz, ico_sz, GDK_INTERP_BILINEAR);
 			if (scaled) { g_object_unref(pb); pb = scaled; }
 		}
 		g_object_unref(gi);
+		if (!key.empty() && pb && desk_ico_cache.size() < 128)
+			desk_ico_cache[key] = GDK_PIXBUF(g_object_ref(pb));
 		return pb;
 	};
 
@@ -621,7 +653,7 @@ inline void Win7DesktopGrid::reload() {
 		closedir(dp);
 		std::sort(dentries.begin(), dentries.end(), [](const DeskRawEntry& a, const DeskRawEntry& b) {
 			if (a.is_dir != b.is_dir) return a.is_dir > b.is_dir;
-			return a.fn < b.fn;
+			return g_ascii_strcasecmp(a.fn.c_str(), b.fn.c_str()) < 0;
 		});
 		for (const auto& de : dentries) {
 			std::string fp = de.path.string();
@@ -973,9 +1005,10 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 			if (!a->desktop_wp_scaled || a->desktop_wp_w != scr_w || a->desktop_wp_h != scr_h || last_mode != a->desktop_wp_mode || last_wp_path != a->desktop_wallpaper) {
 				if (a->desktop_wp_scaled) { g_object_unref(a->desktop_wp_scaled); a->desktop_wp_scaled = nullptr; }
 				if (!a->desktop_wp_raw && !a->desktop_wallpaper.empty()) {
+					int max_w = std::max(1920, scr_w), max_h = std::max(1080, scr_h);
 					gint iw = 0, ih = 0;
-					if (gdk_pixbuf_get_file_info(a->desktop_wallpaper.c_str(), &iw, &ih) && (iw > 3840 || ih > 2160))
-						a->desktop_wp_raw = gdk_pixbuf_new_from_file_at_scale(a->desktop_wallpaper.c_str(), 3840, 2160, TRUE, nullptr);
+					if (gdk_pixbuf_get_file_info(a->desktop_wallpaper.c_str(), &iw, &ih) && (iw > max_w || ih > max_h))
+						a->desktop_wp_raw = gdk_pixbuf_new_from_file_at_scale(a->desktop_wallpaper.c_str(), max_w, max_h, TRUE, nullptr);
 					else
 						a->desktop_wp_raw = gdk_pixbuf_new_from_file(a->desktop_wallpaper.c_str(), nullptr);
 				}
@@ -1273,8 +1306,9 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 
 	g_signal_connect(grid->scroll, "size-allocate", G_CALLBACK((+[](GtkWidget*, GdkRectangle* alloc, gpointer d) {
 		auto* g = static_cast<Win7DesktopGrid*>(d);
-		if (!alloc || alloc->height <= 100 || alloc->height == g->last_alloc_h) return;
-		g->last_alloc_h = alloc->height;
+		int dim_sig = (alloc ? ((alloc->width << 16) ^ alloc->height) : 0);
+		if (!alloc || alloc->height <= 100 || dim_sig == g->last_alloc_h) return;
+		g->last_alloc_h = dim_sig;
 		if (g->resize_idle_id == 0) {
 			g->resize_idle_id = g_idle_add(+[](gpointer ptr) -> gboolean {
 				auto* gr = static_cast<Win7DesktopGrid*>(ptr);
@@ -1293,6 +1327,7 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 		if (g->osd_timer_id != 0) { g_source_remove(g->osd_timer_id); g->osd_timer_id = 0; }
 		if (g->osd_win && GTK_IS_WIDGET(g->osd_win)) { gtk_widget_destroy(g->osd_win); g->osd_win = nullptr; }
 		for (auto& it : g->items) { if (it.pixbuf) { g_object_unref(it.pixbuf); it.pixbuf = nullptr; } }
+		clear_desk_ico_cache();
 		g->app = nullptr;
 		if (g_win7_desk == g) g_win7_desk = nullptr;
 		delete g;

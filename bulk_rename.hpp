@@ -10,6 +10,7 @@
 #include <unordered_set>
 #include <unistd.h>
 #include "thunarx_host.hpp"
+#include "xfce_integration.hpp"
 
 namespace fs = std::filesystem;
 
@@ -74,20 +75,8 @@ static std::string compute_bulk_new_name(BulkRenameCtx* ctx, const fs::path& p, 
 	std::error_code ec;
 	bool is_dir = fs::is_directory(p, ec);
 	bool is_dotfile = (!is_dir && full_name.size() > 1 && full_name[0] == '.' && full_name.find('.', 1) == std::string::npos);
-	std::string stem = (is_dir || is_dotfile) ? full_name : p.stem().string();
-	std::string ext = (is_dir || is_dotfile) ? "" : p.extension().string();
-	if (!is_dir && !is_dotfile) {
-		std::string low_fn = full_name;
-		std::transform(low_fn.begin(), low_fn.end(), low_fn.begin(), [](unsigned char c) { return std::tolower(c); });
-		for (const char* cext : {".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst"}) {
-			size_t cl = std::strlen(cext);
-			if (low_fn.size() > cl && low_fn.compare(low_fn.size() - cl, cl, cext) == 0) {
-				stem = full_name.substr(0, full_name.size() - cl);
-				ext = full_name.substr(full_name.size() - cl);
-				break;
-			}
-		}
-	}
+	auto [sp_stem, sp_ext] = (is_dir || is_dotfile) ? std::make_pair(full_name, std::string()) : split_compound_filename(full_name);
+	std::string stem = std::move(sp_stem), ext = std::move(sp_ext);
 
 	std::string find_s = gtk_entry_get_text(GTK_ENTRY(ctx->search_entry));
 	std::string repl_s = gtk_entry_get_text(GTK_ENTRY(ctx->replace_entry));
@@ -109,21 +98,7 @@ static std::string compute_bulk_new_name(BulkRenameCtx* ctx, const fs::path& p, 
 		do_rep(combined);
 		bool comb_dot = (!is_dir && combined.size() > 1 && combined[0] == '.' && combined.find('.', 1) == std::string::npos);
 		if (is_dir || comb_dot) { stem = combined; ext.clear(); }
-		else {
-			fs::path np(combined);
-			stem = np.stem().string();
-			ext = np.extension().string();
-			std::string clow = combined;
-			std::transform(clow.begin(), clow.end(), clow.begin(), [](unsigned char c) { return std::tolower(c); });
-			for (const char* cext : {".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst"}) {
-				size_t cl = std::strlen(cext);
-				if (clow.size() > cl && clow.compare(clow.size() - cl, cl, cext) == 0) {
-					stem = combined.substr(0, combined.size() - cl);
-					ext = combined.substr(combined.size() - cl);
-					break;
-				}
-			}
-		}
+		else { auto [s2, e2] = split_compound_filename(combined); stem = std::move(s2); ext = std::move(e2); }
 	}
 
 	std::string pref = gtk_entry_get_text(GTK_ENTRY(ctx->prefix_entry));

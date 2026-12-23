@@ -36,17 +36,21 @@ inline Window& active_drag_win_ref() { static Window w = None; return w; }
 
 inline GdkRectangle get_usable_workarea(int px = -1, int py = -1) {
 	GdkRectangle wa{0, 0, 1024, 768};
+	bool is_pri = true;
 	if (GdkDisplay* gd = gdk_display_get_default()) {
+		GdkMonitor* pri = gdk_display_get_primary_monitor(gd);
 		GdkMonitor* mon = (px >= 0 && py >= 0) ? gdk_display_get_monitor_at_point(gd, px, py) : nullptr;
-		if (!mon) mon = gdk_display_get_primary_monitor(gd);
+		if (!mon) mon = pri;
 		if (!mon && gdk_display_get_n_monitors(gd) > 0) mon = gdk_display_get_monitor(gd, 0);
-		if (mon) gdk_monitor_get_geometry(mon, &wa);
+		if (mon) { gdk_monitor_get_geometry(mon, &wa); is_pri = (!pri || mon == pri); }
 	}
-	int pt = 0, pb = 0, pl = 0, pr = 0;
-	get_desktop_panel_insets(&pt, &pb, &pl, &pr);
-	wa.x += pl; wa.y += pt;
-	wa.width = std::max(200, wa.width - pl - pr);
-	wa.height = std::max(200, wa.height - pt - pb);
+	if (is_pri) {
+		int pt = 0, pb = 0, pl = 0, pr = 0;
+		get_desktop_panel_insets(&pt, &pb, &pl, &pr);
+		wa.x += pl; wa.y += pt;
+		wa.width = std::max(200, wa.width - pl - pr);
+		wa.height = std::max(200, wa.height - pt - pb);
+	}
 	return wa;
 }
 

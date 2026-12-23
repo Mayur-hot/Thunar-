@@ -120,7 +120,8 @@ inline void x11_toggle_show_desktop() {
 				hidden_wins = to_min;
 				for (Window w : to_min) XIconifyWindow(dpy, w, DefaultScreen(dpy));
 			} else {
-				for (Window w : hidden_wins) XMapRaised(dpy, w);
+				XWindowAttributes wa{};
+				for (Window w : hidden_wins) if (XGetWindowAttributes(dpy, w, &wa)) XMapRaised(dpy, w);
 				hidden_wins.clear();
 			}
 		}

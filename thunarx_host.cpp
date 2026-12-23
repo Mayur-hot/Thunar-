@@ -55,8 +55,9 @@ static gboolean cpp_fi_is_directory(ThunarxFileInfo* fi) {
 static gchar* cpp_fi_get_mime_type(ThunarxFileInfo* fi) {
 	if (cpp_fi_is_directory(fi)) return g_strdup("inode/directory");
 	auto* s = reinterpret_cast<CppThunarxFileInfo*>(fi);
+	if (!s->location) return g_strdup("application/octet-stream");
 	gchar *fp = g_file_get_path(s->location), *bn = g_file_get_basename(s->location);
-	std::string ct = (fp && bn) ? detect_file_content_type(fp, bn, true) : "application/octet-stream";
+	std::string ct = (fp && bn) ? detect_file_content_type(fp, bn, true) : (bn ? detect_file_content_type("", bn, false) : "application/octet-stream");
 	g_free(fp); g_free(bn);
 	gchar* m = g_content_type_get_mime_type(ct.c_str());
 	return m ? m : g_strdup(ct.c_str());

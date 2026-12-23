@@ -21,6 +21,7 @@ inline std::string& preset_ref() { static std::string p = "balanced"; return p; 
 inline std::string& custom_cmd_ref() { static std::string c; return c; }
 inline GPid& child_pid_ref() { static GPid pid = 0; return pid; }
 inline guint& child_watch_ref() { static guint id = 0; return id; }
+inline gint& child_err_fd_ref() { static gint fd = -1; return fd; }
 inline std::string& last_status_ref() { static std::string s = "Disabled"; return s; }
 inline bool& last_warn_flag_ref() { static bool w = false; return w; }
 inline std::function<void(const std::string&)>& on_osd_ref() { static std::function<void(const std::string&)> cb; return cb; }
@@ -67,6 +68,10 @@ inline void stop() {
 	if (child_watch_ref() != 0) {
 		g_source_remove(child_watch_ref());
 		child_watch_ref() = 0;
+	}
+	if (child_err_fd_ref() >= 0) {
+		close(child_err_fd_ref());
+		child_err_fd_ref() = -1;
 	}
 	if (child_pid_ref() > 0) {
 		GPid p = child_pid_ref();
@@ -153,9 +158,11 @@ inline void apply() {
 	gint err_fd = -1;
 	if (g_spawn_async_with_pipes(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL), +[](gpointer) { prctl(PR_SET_PDEATHSIG, SIGTERM); }, nullptr, &pid, nullptr, nullptr, &err_fd, nullptr)) {
 		child_pid_ref() = pid;
+		child_err_fd_ref() = err_fd;
 		child_watch_ref() = g_child_watch_add(pid, +[](GPid p, gint st, gpointer d) {
 			child_watch_ref() = 0;
 			int efd = GPOINTER_TO_INT(d);
+			if (child_err_fd_ref() == efd) child_err_fd_ref() = -1;
 			std::string err_txt;
 			if (efd >= 0) {
 				char buf[256];

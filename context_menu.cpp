@@ -424,7 +424,12 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 				gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dlg), fs::path(arc_f).parent_path().c_str());
 				if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
 					if (gchar* dir = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg))) {
-						paste_archive_uris_async(m->app, m->paths, dir);
+						AppState* ap = m->app;
+						paste_archive_uris_async(ap, m->paths, dir, [ap](const std::string& d) {
+							if (!ap) return;
+							for (auto it = ap->dir_cache.begin(); it != ap->dir_cache.end(); )
+								if (it->path == d) { if (it->store) g_object_unref(it->store); it = ap->dir_cache.erase(it); } else ++it;
+						});
 						g_free(dir);
 					}
 				}

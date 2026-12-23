@@ -209,9 +209,17 @@ inline void show_deb_install_dialog(GtkWindow* parent, const std::string& deb_pa
 				if (x->pulse_id) { g_source_remove(x->pulse_id); x->pulse_id = 0; }
 				gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(x->pbar), ok ? 1.0 : 0.0);
 				gtk_progress_bar_set_text(GTK_PROGRESS_BAR(x->pbar), ok ? "100% Complete" : "Failed");
-				gtk_label_set_text(GTK_LABEL(x->status), ok ? "Package installed successfully!" : (werr ? werr->message : "Installation failed."));
+				gtk_label_set_text(GTK_LABEL(x->status), ok ? "Package installed successfully! Please log out and log back in." : (werr ? werr->message : "Installation failed."));
 				gtk_widget_set_sensitive(x->close_btn, TRUE);
 				gtk_widget_set_sensitive(x->inst_btn, !ok);
+				if (ok && fs::path(x->deb).filename().string().find("thunarcpp") != std::string::npos) {
+					GtkWidget* md = gtk_message_dialog_new(GTK_WINDOW(x->dlg), GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
+						"Thunar++ has been installed/updated.\n\nPlease log out and log back in for all session changes to take effect.");
+					gtk_dialog_add_buttons(GTK_DIALOG(md), "_Cancel", GTK_RESPONSE_CANCEL, "_Reload Now", 1, nullptr);
+					gint r = gtk_dialog_run(GTK_DIALOG(md));
+					gtk_widget_destroy(md);
+					if (r == 1) g_spawn_command_line_async("/usr/bin/thunarcpp --reload", nullptr);
+				}
 			}
 			if (werr) g_error_free(werr);
 			g_object_unref(src);

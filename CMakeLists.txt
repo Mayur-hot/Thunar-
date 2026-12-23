@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(thunarcpp VERSION 1.0.42 LANGUAGES C CXX)
+project(thunarcpp VERSION 1.0.43 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -132,11 +132,17 @@ cleanup_wm_backups() {
     trap - EXIT INT TERM HUP
     apply_session_cursor
     for proc in openbox-session icewm-session startfluxbox; do
-        pkill -TERM -f "(^|/)$proc($|[[:space:]])" >/dev/null 2>&1 || true
+        pkill -TERM -u "$UID_VAL" -f "(^|/)$proc($|[[:space:]])" >/dev/null 2>&1 || true
     done
     for proc in thunarcpp thunar-cpp openbox icewm icewmtray icewmbg fluxbox picom xcompmgr; do
-        pkill -TERM -x "$proc" >/dev/null 2>&1 || true
+        pkill -TERM -u "$UID_VAL" -x "$proc" >/dev/null 2>&1 || true
     done
+    i=0
+    while [ $i -lt 20 ]; do
+        pgrep -u "$UID_VAL" -x thunarcpp >/dev/null 2>&1 || pgrep -u "$UID_VAL" -x thunar-cpp >/dev/null 2>&1 || break
+        sleep 0.05; i=$((i+1))
+    done
+    [ -n "$DBUS_SESSION_BUS_PID" ] && kill -TERM "$DBUS_SESSION_BUS_PID" >/dev/null 2>&1 || true
     rm -f "$RUNTIME_BASE/thunarcpp-active-wm-$UID_VAL" "$RUNTIME_BASE/thunarcpp-active-wm-$UID_VAL.switching" >/dev/null 2>&1 || true
     for f in "$HOME/.config/openbox/rc.xml" "$HOME/.icewm/preferences" "$HOME/.icewm/keys" "$HOME/.fluxbox/init" "$HOME/.fluxbox/keys"; do
         [ -f "$f.thunarcpp" ] && mv -f "$f.thunarcpp" "$f"
@@ -246,6 +252,25 @@ start_default_wm() {
         launch_fluxbox
     fi
 }
+INI_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/thunar-cpp/desktop.ini"
+TPP_SAFE=0; [ "$1" = "--safemode" ] && TPP_SAFE=1
+if [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ]; then
+    CFG_GTK=$(awk -F= '/^gtk_theme=/{print $2; exit}' "$INI_FILE")
+    CFG_DK=$(awk -F= '/^prefer_dark=/{print $2; exit}' "$INI_FILE")
+    if [ -n "$CFG_GTK" ]; then
+        if [ "$CFG_DK" = "true" ] && ! printf '%s' "$CFG_GTK" | grep -qiE '(:dark|-dark)$'; then
+            export GTK_THEME="${CFG_GTK}:dark"
+        else
+            export GTK_THEME="$CFG_GTK"
+        fi
+    elif [ "$CFG_DK" = "true" ]; then
+        export GTK_THEME="Adwaita:dark"
+    fi
+    if command -v dbus-update-activation-environment >/dev/null 2>&1 && [ -n "$GTK_THEME" ]; then
+        dbus-update-activation-environment GTK_THEME >/dev/null 2>&1 || true
+        [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd GTK_THEME >/dev/null 2>&1 || true
+    fi
+fi
 apply_session_cursor
 (command -v thunarcpp >/dev/null 2>&1 && exec thunarcpp -d "$@" || exec thunar-cpp -d "$@") &
 TPP_PID=$!
@@ -348,6 +373,33 @@ case "$1" in
             udevadm trigger --subsystem-match=cpu --subsystem-match=acpi --subsystem-match=input >/dev/null 2>&1 || true
         fi
         command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+      
+        printf '\n========================================================================\n'
+        printf ' Thunar++ installed/updated successfully.\n'
+        printf ' Please log out and log back in (or run: thunarcpp --reload)\n'
+        printf ' for all desktop & session changes to take effect.\n'
+        printf '========================================================================\n\n'
+        if command -v pgrep >/dev/null 2>&1; then
+            seen_u="|"
+            PIDS=$(pgrep -x thunarcpp 2>/dev/null || pgrep -x thunar-cpp 2>/dev/null || true)
+            for pid in $PIDS; do
+                uid=$(stat -c '%u' "/proc/$pid" 2>/dev/null) || continue
+                [ "$uid" = "0" ] && continue
+                case "$seen_u" in *"|${uid}|"*) continue ;; esac
+                seen_u="${seen_u}${uid}|"
+                uname=$(id -nu "$uid" 2>/dev/null) || continue
+                disp=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | awk -F= '/^DISPLAY=/{print $2; exit}')
+                xauth=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | awk -F= '/^XAUTHORITY=/{print $2; exit}')
+                dbus=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | awk -F= '/^DBUS_SESSION_BUS_ADDRESS=/{sub(/^DBUS_SESSION_BUS_ADDRESS=/,""); print; exit}')
+                [ -z "$disp" ] && continue
+                uhome=$(getent passwd "$uname" 2>/dev/null | cut -d: -f6)
+                [ -z "$xauth" ] && [ -n "$uhome" ] && [ -f "$uhome/.Xauthority" ] && xauth="$uhome/.Xauthority"
+                su -s /bin/sh "$uname" -c '
+                    export DISPLAY="$1" XAUTHORITY="$2" DBUS_SESSION_BUS_ADDRESS="$3"
+                    nohup /usr/bin/thunarcpp --notify-relogin >/dev/null 2>&1 &
+                ' _ "$disp" "$xauth" "$dbus" >/dev/null 2>&1 || true
+            done
+        fi
         ;;
 esac
 exit 0

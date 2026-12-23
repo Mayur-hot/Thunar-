@@ -106,7 +106,7 @@ static void fast_scan_dir_posix(const std::string& root, std::atomic<bool>& canc
 	while (!stack.empty() && !cancel.load()) {
 		std::string cur = std::move(stack.back());
 		stack.pop_back();
-		if (cur == "/proc" || cur == "/sys" || cur == "/dev" || cur == "/run") continue;
+		if (cur == "/proc" || cur == "/sys" || cur == "/dev" || cur == "/run" || cur.find("/gvfs") != std::string::npos) continue;
 		int dfd = open(cur.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 		if (dfd < 0) continue;
 		DIR* dp = fdopendir(dfd);
