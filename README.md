@@ -1,10 +1,10 @@
-# Thunar++ (`thunar-cpp` v1.0.40)
+# Thunar++ (`thunar-cpp` v1.0.41)
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and Windows 7/11-style desktop environment for X11/XFCE4. It preserves full runtime compatibility with `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding titlebar-mixed tabs, dual-pane split view, virtual archive browsing, Windows 7 Drive & NTFS Partition view, and a live-switchable multi-WM desktop shell.
 
 ---
 
-### ✨ Core Features (Synced with `v1.0.40` Source)
+### ✨ Core Features (Synced with `v1.0.41` Source)
 
 #### File Manager & Browsing
 * **Three View Modes & Viewport-Lazy Thumbnails:** Icon View, Details View (toggleable `Type`, `Date Created`, `Permissions`, and `Owner` columns), and Compact List View with unified zoom (`24px`–`256px`), per-folder view/sort memory (`folder_prefs.ini`), LRU folder caching (`0`–`50` folders), and async thumbnail caching (`~/.cache/thumbnails`).
@@ -16,7 +16,7 @@
 * **Multi-Language & RTL Mirroring (`lang.ini`):** Zero-dependency `~/.config/thunar-cpp/lang.ini` with `layout=ltr|rtl|auto` Arabic/Hebrew/Persian/Urdu RTL UI mirroring and automatic version-upgrade key merging.
 
 #### Desktop Mode & Taskbar Panel (`thunarcpp -d`)
-* **Windows 7 & Windows 11 Taskbar Styles:** Configurable panel position (`Bottom`, `Top`, `Left`, `Right`), row size (`24px`–`64px`), auto-hide, resolution-adaptive 3-mode Window Grouping (`Never`, `When Panel is Full`, `Always`), live window title updates, mouse-wheel window cycling (including per-group cycling), theme-matched 32-bit ARGB System Tray, Speaker & Microphone volume popup with built-in PulseAudio/PipeWire **Audio Mixer**, Workspace Switcher (`1`–`8`), LCD 7-segment Clock & Calendar, CPU & RAM monitor, `nmcli` Wi-Fi/Static IP/DNS manager, and Screenshot tool with Region/Area rubberband selection, `3s`/`5s`/`10s` countdown timer & toast preview.
+* **Windows 7 & Windows 11 Taskbar Styles:** Configurable panel position (`Bottom`, `Top`, `Left`, `Right`), row size (`24px`–`64px`), auto-hide, resolution-adaptive 3-mode Window Grouping (`Never`, `When Panel is Full`, `Always`), live window title updates, mouse-wheel window cycling (including per-group cycling), theme-matched 32-bit ARGB System Tray, Speaker & Microphone volume popup with built-in PulseAudio/PipeWire **Audio Mixer** (live Cairo peak level bars, crossed mute icons & BIOS/hardware mic detection), Workspace Switcher (`1`–`8`), LCD 7-segment Clock & Calendar, CPU, RAM & Disk Activity monitor (`sysmon` with right-click metric toggles), `nmcli` Wi-Fi/Static IP/DNS manager, and Screenshot tool with Region/Area rubberband selection, `3s`/`5s`/`10s` countdown timer & toast preview.
 * **Power, Brightness, Night Light & Lock Screen:** Backlight brightness (`logind` / sysfs / `brightnessctl` / `xrandr`, plus mouse-wheel `±5%` adjustment on the panel battery/power icon), Night Light gamma warmth slider, Touchpad toggle, CPU Power Modes (`Power Saver`, `Balanced`, `Game Mode`), Presentation Mode with D-Bus sleep-inhibit tracking, 7-segment LED battery percentage, one-click power actions, KDE-style Leave Session dialog (with active TTY warning), and native Lock Screen (`Ctrl+Alt+L`).
 * **9 Opt-In Modular Services (`Desktop Properties -> Services`):**
   1. **libunity LauncherEntry (`libunity.so.9` shim + D-Bus):** Live green/amber download progress bars on browser taskbar buttons and File/Archive progress dialogs.
@@ -40,7 +40,7 @@ Thunar++ uses a zero-dependency INI translation system without requiring `gettex
   1. Open `~/.config/thunar-cpp/lang.ini` in any text editor.
   2. Edit the right-hand side of any `Key=Translated Text` entry (keep the left-hand English key unchanged).
   3. Restart Thunar++ (`thunarcpp --reload`) to apply your changes across all windows and the desktop panel.
-* **Right-to-Left (RTL) Support:** Edit the header on line 1 (`# version=1.0.40 keys=... layout=ltr`) to switch UI direction:
+* **Right-to-Left (RTL) Support:** Edit the header on line 1 (`# version=1.0.41 keys=... layout=ltr`) to switch UI direction:
   * `layout=ltr` — Standard Left-to-Right layout (default).
   * `layout=rtl` — Forces full Right-to-Left GTK widget mirroring while keeping file system paths Left-to-Right.
   * `layout=auto` — Automatically switches to RTL when Arabic, Hebrew, Persian, or Urdu characters are detected in your translated values.

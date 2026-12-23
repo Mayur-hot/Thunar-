@@ -1,4 +1,4 @@
-# Thunar++ (`thunar-cpp` v1.0.40) — Project Context & Architecture
+# Thunar++ (`thunar-cpp` v1.0.41) — Project Context & Architecture
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and desktop icon/wallpaper manager built as a modern replacement and companion for XFCE4 Thunar and `xfdesktop`. It preserves full compatibility with native `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding Opera/Chromium-style titlebar-mixed tabs, dual-pane split view, a lazy-loaded directory tree side pane, a Windows 7 Drive & NTFS Partition view, in-place archive browsing, LRU directory caching, viewport-lazy thumbnail decoding, POSIX sequential I/O transfers, a Windows 7-style interactive desktop icon grid, and instant type-ahead navigation.
 
@@ -21,7 +21,13 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
 
 ---
 
-## Recent Features & Hardening (`v1.0.40`)
+## Recent Features & Hardening (`v1.0.41`)
+
+* **Audio Mixer Live Peak Level Meters, Crossed Mute Icons & BIOS/Hardware Mic Detection (`desktop_panel.cpp`):** Added low-overhead 4 kHz mono `parec`/`pw-record` Cairo green-amber-red peak level bars for Output and Mic (auto-stopped on dialog close), fixed `awk` tab formatting & `application.process.binary` fallback for PipeWire playback streams, swapped plain Mute buttons for dynamic crossed speaker/microphone icons synced with the panel volume indicator, and added a BIOS/hardware capture detection banner when no microphone is available.
+* **Zero-Disk-I/O System Monitor Disk Activity & Persistent Right-Click Toggles (`desktop_panel.cpp`, `desktop_panel.hpp`):** Added live `/proc/diskstats` `DSK` throughput (`K/s` / `M/s`) and Read/Write hover tooltip to the `sysmon` panel plugin with right-click `Show CPU`, `Show RAM`, and `Show Disk Activity` toggles persisted in `panel.ini`.
+* **Cross-Distro Multi-WM Session, Terminal & Desktop Grid Hardening (`CMakeLists.txt`, `wm_switcher_service.hpp`, `xfce_integration.hpp`, `uca_and_plugins_ui.hpp`, `desktop_grid.hpp`, `archive_vfs.cpp`, `main.cpp`, `i18n.hpp`):** Preserved runtime `$HOME` expansion in `thunarcpp-xsession` across Ubuntu, Debian, Fedora, openSUSE, and Arch; suppressed IceWM/Fluxbox keybind conflicts at login; fixed `xfce4-terminal -x /bin/sh -c` quoting; synced `Xcursor.theme` via `xrdb` + `left_ptr` on WM switches; subtracted Top/Left panel insets in desktop grid drops; sanitized `..` traversal paths across TAR/7z/RAR/DEB/SquashFS archives; fixed a dangling stack pointer in desktop `Shift+Delete`; and upgraded `i18n.hpp` / `lang.ini` to `v1.0.41` (+8 keys).
+
+### Previously in `v1.0.40`
 
 * **Microphone Slider & Built-In PulseAudio / PipeWire Audio Mixer (`desktop_panel.cpp`):** Added a microphone volume/mute slider with async caching to the panel Volume popup plus a modeless 3-tab **`pavucontrol`-style Audio Mixer** (`Playback` per-app streams, `Output Devices`, and `Input Devices` with exclusive Default device selection).
 * **Live Panel Window Titles, `Print`/`Alt+Print` Capture & Safe Mode Watermark (`desktop_panel.cpp`, `desktop_grid.hpp`, `desktop_props.hpp`, `main.cpp`):** Added live X11 `_NET_WM_NAME` / `WM_NAME` tracking on panel window buttons (without overwriting client event masks), grabbed both `XK_Print` and `XK_Sys_Req` (`Alt+Print`) while stripping WM `Print` conflicts, added Safe Mode config/grid isolation with a desktop corner watermark and badges, made Settings modeless with `preferences-system` icon, and eliminated `Gdk-CRITICAL` popup assertions.
