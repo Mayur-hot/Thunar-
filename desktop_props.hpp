@@ -495,7 +495,8 @@ inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std:
 
 inline void show_desktop_properties_dialog(AppState* app) {
 	if (!app) return;
-	load_desktop_prefs(app);
+	if (!ThunarConfig::safe_mode_ref() && !(app->window && g_object_get_data(G_OBJECT(app->window), "tpp_safe_mode")))
+		load_desktop_prefs(app);
 
 	static GtkWidget* active_win = nullptr;
 	static double saved_bg_scroll = 0.0;
@@ -630,11 +631,9 @@ inline void show_desktop_properties_dialog(AppState* app) {
 				bool fresh = !tp.empty() && fs::exists(tp, tec) && (fs::last_write_time(tp, tec) >= fs::last_write_time(job.second, tec));
 				GdkPixbuf* thumb = fresh ? gdk_pixbuf_new_from_file_at_scale(tp.c_str(), 112, 68, TRUE, nullptr) : nullptr;
 				std::string jext = fs::path(job.second).extension().string();
-				std::transform(jext.begin(), jext.end(), jext.begin(), ::tolower);
+				for (char& ch : jext) ch = static_cast<char>(g_ascii_tolower(ch));
 				if (!thumb && jext != ".svg") {
-					std::string je = fs::path(job.second).extension().string();
-					for (char& ch : je) ch = static_cast<char>(g_ascii_tolower(ch));
-					if (je != ".svg") thumb = gdk_pixbuf_new_from_file_at_scale(job.second.c_str(), 112, 68, TRUE, nullptr);
+					thumb = gdk_pixbuf_new_from_file_at_scale(job.second.c_str(), 112, 68, TRUE, nullptr);
 					if (thumb && !tp.empty()) {
 						fs::create_directories(fs::path(tp).parent_path(), tec);
 						std::string tmp_tp = tp + ".tmp." + std::to_string(getpid()) + "." + std::to_string(g_get_monotonic_time());
@@ -644,26 +643,28 @@ inline void show_desktop_properties_dialog(AppState* app) {
 						}
 					}
 				}
-				struct DecWp { std::shared_ptr<BgLoaderCtx> ctx; int row; std::string fpath; GdkPixbuf* pb; };
-				auto* res = new DecWp{bg_ctx, job.first, job.second, thumb};
+				GtkListStore* st_ref = bg_ctx->store ? GTK_LIST_STORE(g_object_ref(bg_ctx->store)) : nullptr;
+				struct DecWp { std::shared_ptr<BgLoaderCtx> ctx; GtkListStore* store; int row; std::string fpath; GdkPixbuf* pb; };
+				auto* res = new DecWp{bg_ctx, st_ref, job.first, job.second, thumb};
 				g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
 					std::unique_ptr<DecWp> h(static_cast<DecWp*>(d));
-					if (h->ctx->alive.load() && h->ctx->store && GTK_IS_LIST_STORE(h->ctx->store)) {
+					if (h->ctx->alive.load() && h->store && GTK_IS_LIST_STORE(h->store)) {
 						if (!h->pb && h->fpath.size() > 4 && g_ascii_strcasecmp(h->fpath.c_str() + h->fpath.size() - 4, ".svg") == 0)
 							h->pb = gdk_pixbuf_new_from_file_at_scale(h->fpath.c_str(), 112, 68, TRUE, nullptr);
 						GtkTreeIter it;
-						if (gtk_tree_model_iter_nth_child(GTK_TREE_MODEL(h->ctx->store), &it, nullptr, h->row)) {
+						if (gtk_tree_model_iter_nth_child(GTK_TREE_MODEL(h->store), &it, nullptr, h->row)) {
 							gchar* rp = nullptr;
-							gtk_tree_model_get(GTK_TREE_MODEL(h->ctx->store), &it, 2, &rp, -1);
+							gtk_tree_model_get(GTK_TREE_MODEL(h->store), &it, 2, &rp, -1);
 							bool same = (rp && h->fpath == rp);
 							g_free(rp);
 							if (same) {
-								if (h->pb) gtk_list_store_set(h->ctx->store, &it, 0, h->pb, 3, TRUE, -1);
-								else gtk_list_store_set(h->ctx->store, &it, 3, TRUE, -1);
+								if (h->pb) gtk_list_store_set(h->store, &it, 0, h->pb, 3, TRUE, -1);
+								else gtk_list_store_set(h->store, &it, 3, TRUE, -1);
 							}
 						}
 					}
 					if (h->pb) g_object_unref(h->pb);
+					if (h->store) g_object_unref(h->store);
 					return G_SOURCE_REMOVE;
 				}, res);
 			}
@@ -791,7 +792,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 				gchar* wp_path = nullptr;
 				gtk_tree_model_get(mdl, &iter, 2, &wp_path, -1);
 				if (wp_path) {
-					set_desktop_wallpaper_live(a, wp_path);
+					if (a && a->desktop_wallpaper != wp_path) set_desktop_wallpaper_live(a, wp_path);
 					g_free(wp_path);
 				}
 			}

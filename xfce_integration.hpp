@@ -543,6 +543,7 @@ struct ThunarConfig {
 	static void flush_ini_now() { ini_disk_file().flush_now(); }
 	static std::unordered_map<std::string, std::string> read_ini_map() { return mem_ini_cache(); }
 
+	static bool& safe_mode_ref() { static bool sm = false; return sm; }
 	static void write_ini_value(const std::string& prop, const std::string& val) {
 		auto& kv = mem_ini_cache();
 		auto it = kv.find(prop);
@@ -553,7 +554,7 @@ struct ThunarConfig {
 		std::sort(keys.begin(), keys.end());
 		std::ostringstream out; out << "[thunar]\n";
 		for (const auto& k : keys) out << k << "=" << kv.at(k) << "\n";
-		ini_disk_file().queue(get_ini_path(), out.str());
+		if (!safe_mode_ref()) ini_disk_file().queue(get_ini_path(), out.str());
 	}
 
 	static void set_ini_int(const std::string& prop, int val) {

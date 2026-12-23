@@ -677,26 +677,39 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		gtk_flow_box_insert(GTK_FLOW_BOX(flow), ebox, -1);
 	}
 
+	auto* fb_alive = new std::shared_ptr<bool>(std::make_shared<bool>(true));
+	g_object_set_data_full(G_OBJECT(flow), "fb_alive", fb_alive, [](gpointer d) {
+		auto* sp = static_cast<std::shared_ptr<bool>*>(d);
+		**sp = false;
+		delete sp;
+	});
 	gulong sel_hid = g_signal_connect(flow, "selected-children-changed", G_CALLBACK(+[](GtkFlowBox* fb, gpointer d) {
-		if (!gtk_widget_get_mapped(GTK_WIDGET(fb)) || g_object_get_data(G_OBJECT(fb), "tearing_down")) return;
+		if (!GTK_IS_FLOW_BOX(fb) || !gtk_widget_get_mapped(GTK_WIDGET(fb)) || g_object_get_data(G_OBJECT(fb), "tearing_down")) return;
+		auto* alive_sp = static_cast<std::shared_ptr<bool>*>(g_object_get_data(G_OBJECT(fb), "fb_alive"));
+		if (!alive_sp || !(**alive_sp)) return;
 		auto fn = reinterpret_cast<void(*)(TileClickCtx*)>(d);
 		GList* sel = gtk_flow_box_get_selected_children(fb);
 		if (sel) {
-			GtkWidget* eb = gtk_bin_get_child(GTK_BIN(sel->data));
-			if (auto* c = eb ? static_cast<TileClickCtx*>(g_object_get_data(G_OBJECT(eb), "tctx")) : nullptr) fn(c);
+			GtkWidget* eb = GTK_IS_BIN(sel->data) ? gtk_bin_get_child(GTK_BIN(sel->data)) : nullptr;
+			if (eb && GTK_IS_WIDGET(eb)) {
+				if (auto* c = static_cast<TileClickCtx*>(g_object_get_data(G_OBJECT(eb), "tctx"))) fn(c);
+			}
 			g_list_free(sel);
 		}
 	}), reinterpret_cast<gpointer>(+show_drive_preview));
 	g_signal_connect(flow, "destroy", G_CALLBACK(+[](GtkWidget* w, gpointer d) {
 		g_object_set_data(G_OBJECT(w), "tearing_down", GINT_TO_POINTER(1));
+		if (auto* alive_sp = static_cast<std::shared_ptr<bool>*>(g_object_get_data(G_OBJECT(w), "fb_alive"))) **alive_sp = false;
 		gulong id = static_cast<gulong>(reinterpret_cast<uintptr_t>(d));
 		if (g_signal_handler_is_connected(w, id)) g_signal_handler_disconnect(w, id);
 	}), reinterpret_cast<gpointer>(static_cast<uintptr_t>(sel_hid)));
 	g_signal_connect(flow, "child-activated", G_CALLBACK(+[](GtkFlowBox* fb, GtkFlowBoxChild* child, gpointer) {
-		if (g_object_get_data(G_OBJECT(fb), "tearing_down") || g_object_get_data(G_OBJECT(fb), "navigating")) return;
+		if (!GTK_IS_FLOW_BOX(fb) || g_object_get_data(G_OBJECT(fb), "tearing_down") || g_object_get_data(G_OBJECT(fb), "navigating")) return;
+		auto* alive_sp = static_cast<std::shared_ptr<bool>*>(g_object_get_data(G_OBJECT(fb), "fb_alive"));
+		if (!alive_sp || !(**alive_sp) || !GTK_IS_BIN(child)) return;
 		GtkWidget* eb = gtk_bin_get_child(GTK_BIN(child));
-		auto* c = eb ? static_cast<TileClickCtx*>(g_object_get_data(G_OBJECT(eb), "tctx")) : nullptr;
-		if (!c || !c->win || !c->app || c->app->window != c->win) return;
+		auto* c = (eb && GTK_IS_WIDGET(eb)) ? static_cast<TileClickCtx*>(g_object_get_data(G_OBJECT(eb), "tctx")) : nullptr;
+		if (!c || !c->win || !GTK_IS_WINDOW(c->win) || !c->app || c->app->window != c->win) return;
 		g_object_set_data(G_OBJECT(fb), "navigating", GINT_TO_POINTER(1));
 		AppState* app_p = c->app; uint64_t tid = c->tab_id; std::string mp = c->mpath;
 		GVolume* vref = c->vol ? G_VOLUME(g_object_ref(c->vol)) : nullptr;

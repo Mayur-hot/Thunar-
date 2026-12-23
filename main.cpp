@@ -1740,7 +1740,7 @@ static void load_folder_prefs(AppState* app) {
 
 static DebouncedDiskFile& folder_prefs_disk_file() { static DebouncedDiskFile f; return f; }
 static void save_folder_prefs(const AppState* app) {
-	if (!app) return;
+	if (!app || ThunarConfig::safe_mode_ref()) return;
 	std::ostringstream out;
 	size_t count = 0;
 	for (const auto& kv : app->folder_prefs) {
@@ -4367,7 +4367,7 @@ static void destroy_tab_context(AppState* app, TabContext* tab) {
 
 static DebouncedDiskFile& session_disk_file() { static DebouncedDiskFile f; return f; }
 static void save_session_tabs_now(AppState* a, bool immediate = false) {
-	if (!a || a->desktop_mode) return;
+	if (!a || a->desktop_mode || ThunarConfig::safe_mode_ref()) return;
 	std::ostringstream sout;
 	bool split_vis = (a->secondary_notebook && gtk_widget_get_visible(a->secondary_notebook));
 	for (int p_idx = 0; p_idx < 2; ++p_idx) {
@@ -4953,7 +4953,7 @@ static GtkWidget* create_tab_header() {
 
 static DebouncedDiskFile& desktop_prefs_disk_file() { static DebouncedDiskFile f; return f; }
 static void save_desktop_prefs(AppState* app) {
-	if (!app) return;
+	if (!app || ThunarConfig::safe_mode_ref()) return;
 	std::ostringstream out;
 	out << "wallpaper=" << app->desktop_wallpaper << "\n"
 	    << "wp_mode=" << app->desktop_wp_mode << "\n"
@@ -6098,6 +6098,7 @@ static void spawn_inproc_fm_window(AppState* base_app, const std::string& target
 	fm->uca_mgr.load();
 	fm->sendto_mgr.load();
 	build_fm_window_ui(*fm);
+	if (is_safe && fm->window) g_object_set_data(G_OBJECT(fm->window), "tpp_safe_mode", GINT_TO_POINTER(1));
 	fm->transfer_mgr.on_progress_changed = [](uintptr_t xid, bool active, double frac, bool paused) {
 		unity_service::set_window_progress(xid, active, frac, paused);
 	};
@@ -7053,8 +7054,14 @@ static void run_mount_teardown_op(AppState* app, const std::string& mount_path, 
 	if (!mnt) {
 		if (err) g_error_free(err);
 		gchar* qm = g_shell_quote(mount_path.c_str());
-		std::string rcmd = (eject ? "eject " : "umount ") + std::string(qm);
-		show_root_auth_and_run(rcmd, (app->window && GTK_IS_WINDOW(app->window)) ? GTK_WINDOW(app->window) : nullptr);
+		std::string ucmd = std::string("udisksctl unmount --no-user-interaction -f ") + qm + " >/dev/null 2>&1";
+		gint ust = -1;
+		gchar* uav[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(ucmd.c_str()), nullptr };
+		bool uok = (!eject && g_spawn_sync(nullptr, uav, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr, &ust, nullptr) && ust == 0);
+		if (!uok) {
+			std::string rcmd = (eject ? "eject " : "umount ") + std::string(qm);
+			show_root_auth_and_run(rcmd, (app->window && GTK_IS_WINDOW(app->window)) ? GTK_WINDOW(app->window) : nullptr);
+		}
 		g_free(qm);
 		return;
 	}
@@ -7066,8 +7073,9 @@ static void run_mount_teardown_op(AppState* app, const std::string& mount_path, 
 	auto on_done = +[](GObject* src, GAsyncResult* res, gpointer d) {
 		std::unique_ptr<TeardownCtx> h(static_cast<TeardownCtx*>(d));
 		if (h->op) g_object_unref(h->op);
-		if (!h->win || !h->app || h->app->window != h->win) return;
-		g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win));
+		GtkWidget* wref = h->win;
+		if (wref) g_object_remove_weak_pointer(G_OBJECT(wref), reinterpret_cast<gpointer*>(&h->win));
+		if (!wref || !GTK_IS_WINDOW(wref) || !h->app || (h->app != g_primary_app && !g_open_fm_apps.count(h->app)) || h->app->window != wref) return;
 		auto* a = h->app;
 		GError* uerr = nullptr;
 		bool ok = h->eject ? g_mount_eject_with_operation_finish(G_MOUNT(src), res, &uerr)
@@ -8251,8 +8259,9 @@ static void build_fm_window_ui(AppState& app) {
 		g_object_add_weak_pointer(G_OBJECT(wp->second), reinterpret_cast<gpointer*>(&wp->second));
 		g_idle_add(+[](gpointer ptr) -> gboolean {
 			std::unique_ptr<std::pair<AppState*, GtkWidget*>> h(static_cast<std::pair<AppState*, GtkWidget*>*>(ptr));
-			if (!h->second || !h->first || h->first->window != h->second) return G_SOURCE_REMOVE;
-			g_object_remove_weak_pointer(G_OBJECT(h->second), reinterpret_cast<gpointer*>(&h->second));
+			GtkWidget* wref = h->second;
+			if (wref) g_object_remove_weak_pointer(G_OBJECT(wref), reinterpret_cast<gpointer*>(&h->second));
+			if (!wref || !GTK_IS_WINDOW(wref) || !h->first || (h->first != g_primary_app && !g_open_fm_apps.count(h->first)) || h->first->window != wref) return G_SOURCE_REMOVE;
 			AppState* ap = h->first;
 			refresh_sidebar(ap);
 			rebuild_dir_tree(ap);
@@ -8688,7 +8697,7 @@ int main(int argc, char* argv[]) {
 	}
 	std::setlocale(LC_CTYPE, "");
 	std::setlocale(LC_COLLATE, "");
-	i18n::init();
+	for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], "--safemode") == 0 || std::strcmp(argv[i], "-safemode") == 0) { i18n::safe_mode_ref() = true; ThunarConfig::safe_mode_ref() = true; }
 	std::vector<std::string> cli_paths;
 	bool new_window = false;
 	bool desktop_mode = false;
@@ -8745,7 +8754,7 @@ int main(int argc, char* argv[]) {
 			            "  -V, --version     Show version\n", argv[0]);
 			return 0;
 		}
-		if (parse_opts && (a == "--safemode" || a == "-safemode")) { safe_mode = true; desktop_mode = true; new_window = true; continue; }
+		if (parse_opts && (a == "--safemode" || a == "-safemode")) { safe_mode = true; desktop_mode = true; new_window = true; i18n::safe_mode_ref() = true; ThunarConfig::safe_mode_ref() = true; continue; }
 		if (parse_opts && a == "--debug") {
 			debug_mode = true;
 			unity_service::debug_log_ref() = true;
@@ -8786,6 +8795,7 @@ int main(int argc, char* argv[]) {
 		}
 		cli_paths.push_back(std::move(a));
 	}
+	i18n::init();
 	if (reload_mode) {
 		std::error_code ec;
 		fs::path self_bin = fs::weakly_canonical(argv[0], ec);
@@ -9232,8 +9242,8 @@ int main(int argc, char* argv[]) {
 		gtk_box_pack_start(GTK_BOX(body_hbox), desk_widget, TRUE, TRUE, 0);
 		gtk_widget_show_all(desk_widget);
 
-		set_desktop_wallpaper_live(&app, app.desktop_wallpaper);
 		if (safe_mode && app.window) g_object_set_data(G_OBJECT(app.window), "tpp_safe_mode", GINT_TO_POINTER(1));
+		set_desktop_wallpaper_live(&app, app.desktop_wallpaper);
 		init_desktop_panel(&app, cli_panel_mode, safe_mode);
 		if (safe_mode) show_desktop_osd(&app, "Safe Mode: Loaded desktop with default settings");
 	if (!i18n::pending_osd_ref().empty()) {

@@ -2,7 +2,9 @@
 #include <gtk/gtk.h>
 #include <gio/gio.h>
 #include <sys/fanotify.h>
+#include <sys/inotify.h>
 #include <sys/prctl.h>
+#include <unordered_map>
 #include <signal.h>
 #include <deque>
 #include <fcntl.h>
@@ -60,30 +62,81 @@ inline int run_diskmon_root_helper() {
 #else
 	uint64_t dfid_mask = 0;
 #endif
+	auto unescape_mnt = [](const std::string& raw) {
+		std::string out;
+		for (size_t i = 0; i < raw.size(); ++i) {
+			if (raw[i] == '\\' && i + 3 < raw.size() && raw[i+1] >= '0' && raw[i+1] <= '7') {
+				out += static_cast<char>(((raw[i+1]-'0')<<6) | ((raw[i+2]-'0')<<3) | (raw[i+3]-'0'));
+				i += 3;
+			} else out += raw[i];
+		}
+		return out;
+	};
+	int ino_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	std::unordered_map<int, std::string> ino_watches;
+	auto add_ino_tree = [&](const std::string& root_dir, int max_depth) {
+		if (ino_fd < 0) return;
+		int wd0 = inotify_add_watch(ino_fd, root_dir.c_str(), IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO);
+		if (wd0 >= 0) ino_watches[wd0] = root_dir;
+		std::error_code iec;
+		auto it = fs::recursive_directory_iterator(root_dir, fs::directory_options::skip_permission_denied, iec);
+		for (; !iec && it != fs::recursive_directory_iterator(); it.increment(iec)) {
+			if (it.depth() >= max_depth) { it.disable_recursion_pending(); continue; }
+			if (it->is_directory(iec)) {
+				std::string dp = it->path().string();
+				int wd = inotify_add_watch(ino_fd, dp.c_str(), IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO);
+				if (wd >= 0) ino_watches[wd] = std::move(dp);
+			}
+			iec.clear();
+		}
+	};
+	add_ino_tree("/tmp", 2);
 	std::unordered_set<std::string> marked;
+	std::vector<int> mount_fds;
 	std::ifstream pm("/proc/mounts");
-	std::string dev, mnt, fst;
-	while (pm >> dev >> mnt >> fst) {
+	std::string dev, raw_mnt, fst;
+	while (pm >> dev >> raw_mnt >> fst) {
 		pm.ignore(4096, '\n');
-		if (fst == "proc" || fst == "sysfs" || fst == "devtmpfs" || fst == "devpts" || fst == "tmpfs" ||
+		std::string mnt = unescape_mnt(raw_mnt);
+		bool is_user_tmp = (mnt == "/tmp" || mnt == "/var/tmp");
+		if (fst == "proc" || fst == "sysfs" || fst == "devtmpfs" || fst == "devpts" || (fst == "tmpfs" && !is_user_tmp) ||
 		    fst == "cgroup" || fst == "cgroup2" || fst == "securityfs" || fst == "pstore" ||
 		    fst == "debugfs" || fst == "tracefs" || fst == "fusectl" ||
-		    mnt.rfind("/proc", 0) == 0 || mnt.rfind("/sys", 0) == 0 || mnt.rfind("/dev", 0) == 0) continue;
+		    mnt.rfind("/proc", 0) == 0 || mnt.rfind("/sys", 0) == 0 || mnt.rfind("/dev", 0) == 0 || mnt.rfind("/run", 0) == 0) continue;
 		if (!marked.insert(mnt).second) continue;
+		int mfd = open(mnt.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+		if (mfd >= 0) mount_fds.push_back(mfd);
 		fanotify_mark(mnt_fd, FAN_MARK_ADD | FAN_MARK_MOUNT, mnt_mask, AT_FDCWD, mnt.c_str());
 		if (dfid_fd >= 0) {
 			int rc = -1;
 #ifdef FAN_MARK_FILESYSTEM
 			rc = fanotify_mark(dfid_fd, FAN_MARK_ADD | FAN_MARK_FILESYSTEM, dfid_mask, AT_FDCWD, mnt.c_str());
 #endif
-			if (rc < 0) fanotify_mark(dfid_fd, FAN_MARK_ADD | FAN_MARK_MOUNT, dfid_mask, AT_FDCWD, mnt.c_str());
+			if (rc < 0) fanotify_mark(dfid_fd, FAN_MARK_ADD, dfid_mask, AT_FDCWD, mnt.c_str());
+		}
+	}
+	if (dfid_fd >= 0) {
+		std::error_code ec;
+		std::vector<fs::path> desk_cands{"/root/Desktop"};
+		if (const char* hm = std::getenv("HOME")) desk_cands.push_back(fs::path(hm) / "Desktop");
+		if (fs::is_directory("/home", ec))
+			for (const auto& de : fs::directory_iterator("/home", fs::directory_options::skip_permission_denied, ec))
+				desk_cands.push_back(de.path() / "Desktop");
+		for (const auto& dc : desk_cands) {
+			fs::path canon = fs::weakly_canonical(dc, ec);
+			if (!ec && fs::is_directory(canon, ec)) {
+				fanotify_mark(dfid_fd, FAN_MARK_ADD, dfid_mask, AT_FDCWD, canon.c_str());
+#ifdef FAN_MARK_FILESYSTEM
+				fanotify_mark(dfid_fd, FAN_MARK_ADD | FAN_MARK_FILESYSTEM, dfid_mask, AT_FDCWD, canon.c_str());
+#endif
+			}
 		}
 	}
 	pid_t self_pid = getpid();
 	alignas(struct fanotify_event_metadata) char buf[8192];
 	char link_p[64], path_buf[4096];
-	struct pollfd pfds[2] = {{mnt_fd, POLLIN, 0}, {dfid_fd, POLLIN, 0}};
-	int nfds = (dfid_fd >= 0) ? 2 : 1;
+	struct pollfd pfds[3] = {{mnt_fd, POLLIN, 0}, {dfid_fd, POLLIN, 0}, {ino_fd, POLLIN, 0}};
+	int nfds = 3;
 
 	while (poll(pfds, nfds, -1) >= 0) {
 		if (pfds[0].revents & POLLIN) {
@@ -116,6 +169,8 @@ inline int run_diskmon_root_helper() {
 						const auto* fh = reinterpret_cast<const struct file_handle*>(info->handle);
 						const char* fn = reinterpret_cast<const char*>(fh->f_handle + fh->handle_bytes);
 						int dfd = open_by_handle_at(AT_FDCWD, const_cast<struct file_handle*>(fh), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+						for (size_t mi = 0; dfd < 0 && mi < mount_fds.size(); ++mi)
+							dfd = open_by_handle_at(mount_fds[mi], const_cast<struct file_handle*>(fh), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 						if (dfd >= 0) {
 							std::snprintf(link_p, sizeof(link_p), "/proc/self/fd/%d", dfd);
 							ssize_t pl = readlink(link_p, path_buf, sizeof(path_buf) - 1);
@@ -134,7 +189,26 @@ inline int run_diskmon_root_helper() {
 			}
 		}
 #endif
+		if (ino_fd >= 0 && (pfds[2].revents & POLLIN)) {
+			ssize_t ilen = read(ino_fd, buf, sizeof(buf));
+			for (ssize_t off = 0; off < ilen; ) {
+				const auto* ie = reinterpret_cast<const struct inotify_event*>(buf + off);
+				off += sizeof(struct inotify_event) + ie->len;
+				if (ie->mask & IN_IGNORED) { ino_watches.erase(ie->wd); continue; }
+				auto wit = ino_watches.find(ie->wd);
+				if (wit == ino_watches.end() || ie->len == 0 || !ie->name[0]) continue;
+				std::string full_s = (wit->second == "/") ? ("/" + std::string(ie->name)) : (wit->second + "/" + ie->name);
+				if ((ie->mask & (IN_CREATE | IN_MOVED_TO)) && (ie->mask & IN_ISDIR)) {
+					int nwd = inotify_add_watch(ino_fd, full_s.c_str(), IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO);
+					if (nwd >= 0) ino_watches[nwd] = full_s;
+				}
+				const char* op = (ie->mask & IN_CREATE) ? "CREATE" : ((ie->mask & IN_DELETE) ? "DELETE" : "RENAME");
+				emit_diskmon_line(0, op, full_s);
+			}
+		}
 	}
+	if (ino_fd >= 0) close(ino_fd);
+	for (int mfd : mount_fds) close(mfd);
 	close(mnt_fd);
 	if (dfid_fd >= 0) close(dfid_fd);
 	return 0;

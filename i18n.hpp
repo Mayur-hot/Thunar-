@@ -21,6 +21,7 @@ inline std::unordered_map<std::string, std::string>& map_ref() {
 inline std::string& pending_osd_ref() { static std::string s; return s; }
 inline std::string& layout_mode_ref() { static std::string s = "ltr"; return s; }
 inline bool& is_rtl_ref() { static bool r = false; return r; }
+inline bool& safe_mode_ref() { static bool sm = false; return sm; }
 
 inline bool has_rtl_script(const std::string& s) {
 	for (size_t i = 0; i + 1 < s.size(); ++i) {
@@ -62,6 +63,10 @@ inline void init() {
 	auto& dict = map_ref();
 	dict.clear();
 	const auto& defs = default_keys();
+	if (safe_mode_ref()) {
+		for (const auto& k : defs) dict[k] = k;
+		return;
+	}
 	fs::path p = lang_ini_path();
 	std::error_code ec;
 

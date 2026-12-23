@@ -2277,6 +2277,14 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 		"_Close", GTK_RESPONSE_CLOSE, "_Apply", GTK_RESPONSE_APPLY, nullptr);
 	active_dt_dlg = dlg;
 	g_signal_connect(dlg, "destroy", G_CALLBACK(+[](GtkWidget* w, gpointer) { if (active_dt_dlg == w) active_dt_dlg = nullptr; }), nullptr);
+	{
+		GtkIconTheme* it = gtk_icon_theme_get_default();
+		const char* dt_ico = "preferences-system-time";
+		for (const char* cand : {"preferences-system-time", "x-office-calendar", "clock", "appointment-new"}) {
+			if (it && gtk_icon_theme_has_icon(it, cand)) { dt_ico = cand; break; }
+		}
+		gtk_window_set_icon_name(GTK_WINDOW(dlg), dt_ico);
+	}
 	gtk_window_set_type_hint(GTK_WINDOW(dlg), GDK_WINDOW_TYPE_HINT_NORMAL);
 	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(dlg), FALSE);
 	gtk_window_set_position(GTK_WINDOW(dlg), GTK_WIN_POS_CENTER);
@@ -4547,8 +4555,13 @@ static void apply_panel_geometry(PanelRuntime* pr) {
 	GdkDisplay* gd = gdk_display_get_default();
 	GdkRectangle wa = get_primary_monitor_rect(false);
 
+	bool is_collapsed = (pr->cfg.autohide && pr->hidden_now);
+	if (pr->box) {
+		if (is_collapsed) gtk_widget_hide(pr->box);
+		else gtk_widget_show(pr->box);
+	}
 	bool vert = (pr->cfg.position == "left" || pr->cfg.position == "right");
-	int eff_sz = (pr->cfg.autohide && pr->hidden_now) ? 3 : pr->cfg.size;
+	int eff_sz = is_collapsed ? 3 : pr->cfg.size;
 	int w = vert ? eff_sz : wa.width;
 	int h = vert ? wa.height : eff_sz;
 	int x = wa.x, y = wa.y;
@@ -6611,7 +6624,7 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 	g_signal_connect(pr->win, "enter-notify-event", G_CALLBACK((+[](GtkWidget*, GdkEventCrossing*, gpointer d) -> gboolean {
 		auto* p = static_cast<PanelRuntime*>(d);
 		if (p->hide_timer) { g_source_remove(p->hide_timer); p->hide_timer = 0; }
-		if (p->cfg.autohide && p->hidden_now) { p->hidden_now = false; if (p->box) gtk_widget_show(p->box); apply_panel_geometry(p); }
+		if (p->cfg.autohide && p->hidden_now) { p->hidden_now = false; apply_panel_geometry(p); }
 		return FALSE;
 	})), pr);
 	g_signal_connect(pr->win, "leave-notify-event", G_CALLBACK((+[](GtkWidget* w, GdkEventCrossing* ev, gpointer d) -> gboolean {
