@@ -228,6 +228,9 @@ void DesktopPanelConfig::load() {
 		else if (line.rfind("autohide=", 0) == 0) autohide = (line.substr(9) == "1");
 		else if (line.rfind("show_date=", 0) == 0) show_date = (line.substr(10) == "1");
 		else if (line.rfind("show_battery_pct=", 0) == 0) show_battery_pct = (line.substr(17) == "1");
+		else if (line.rfind("sysmon_cpu=", 0) == 0) sysmon_cpu = (line.substr(11) != "0");
+		else if (line.rfind("sysmon_ram=", 0) == 0) sysmon_ram = (line.substr(11) != "0");
+		else if (line.rfind("sysmon_disk=", 0) == 0) sysmon_disk = (line.substr(12) != "0");
 		else if (line.rfind("win11_style=", 0) == 0) win11_style = (line.substr(12) == "1");
 		else if (line.rfind("window_grouping=", 0) == 0) { std::string wg = line.substr(16); if (wg == "none" || wg == "full" || wg == "always") window_grouping = wg; }
 		else if (line.rfind("wheel_switch_windows=", 0) == 0) wheel_switch_windows = (line.substr(21) != "0");
@@ -323,6 +326,9 @@ void DesktopPanelConfig::save() const {
 	if (safe_mode) return;
 	std::ostringstream out;
 	out << "mode=" << mode << "\n";
+	out << "sysmon_cpu=" << (sysmon_cpu ? 1 : 0) << "\n";
+	out << "sysmon_ram=" << (sysmon_ram ? 1 : 0) << "\n";
+	out << "sysmon_disk=" << (sysmon_disk ? 1 : 0) << "\n";
 	out << "position=" << position << "\n";
 	out << "size=" << size << "\n";
 	out << "clock_24h=" << (clock_24h ? "1" : "0") << "\n";
@@ -441,6 +447,8 @@ static void scan_installed_apps_into(std::vector<AppDesktopItem>& cache) {
 			    kf_str(kf, "Desktop Entry", "Type") != "Application") { g_key_file_free(kf); continue; }
 			std::string name = kf_str(kf, "Desktop Entry", "Name", true);
 			std::string clean_exec = strip_codes(kf_str(kf, "Desktop Entry", "Exec"));
+			if (clean_exec.find("exo-open") != std::string::npos && clean_exec.find("TerminalEmulator") != std::string::npos && !has_program_in_path("exo-open"))
+				clean_exec = detect_default_terminal_cmd();
 			std::string try_exec = kf_str(kf, "Desktop Entry", "TryExec");
 			if (name.empty() || clean_exec.empty() || (!try_exec.empty() && !has_program_in_path(try_exec.c_str()))) { g_key_file_free(kf); continue; }
 			if (g_key_file_get_boolean(kf, "Desktop Entry", "X-KDE-SubstituteUID", nullptr) && clean_exec.rfind("pkexec", 0) != 0)
@@ -711,6 +719,7 @@ static GdkPixbuf* capture_x11_pixbuf(GdkDisplay* gd, GdkWindow* root, int x, int
 }
 
 static void take_desktop_screenshot(bool active_win_only = false) {
+	if (g_shot_cd_tid != 0) { g_source_remove(g_shot_cd_tid); g_shot_cd_tid = 0; }
 	if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
 	if (g_shot_toast && GTK_IS_WIDGET(g_shot_toast)) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }
 	GdkDisplay* gd = gdk_display_get_default();
@@ -774,6 +783,7 @@ static void take_desktop_screenshot(bool active_win_only = false) {
 }
 
 static void take_region_screenshot() {
+	if (g_shot_cd_tid != 0) { g_source_remove(g_shot_cd_tid); g_shot_cd_tid = 0; }
 	if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
 	if (g_shot_toast && GTK_IS_WIDGET(g_shot_toast)) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }
 	GdkDisplay* gd = gdk_display_get_default();
@@ -913,7 +923,8 @@ static bool pin_matches_wm_class(const char* qcmd, const char* qname, const char
 	bool is_term = (cmd_k.find("terminal") != std::string::npos || cmd_k == "konsole" || name_k == "terminal") &&
 		(wcls.find("terminal") != std::string::npos || wcls == "konsole" || wcls == "qterminal" ||
 		 wcls == "alacritty" || wcls == "kitty" || wcls == "wezterm" || wcls == "tilix" ||
-		 wcls == "terminator" || wcls == "kgx" || wcls == "foot" || wcls == "xterm" || wcls == "urxvt");
+		 wcls == "terminator" || wcls == "kgx" || wcls == "foot" || wcls == "xterm" || wcls == "urxvt" ||
+		 wcls == "ptyxis" || wcls == "sakura" || wcls == "lxterminal");
 	return is_tpp || is_web || is_term || hit_cls(cmd_k) || (!name_k.empty() && wcls == name_k) || hit_cls(icon_k);
 }
 
@@ -996,7 +1007,11 @@ static void show_wifi_connection_editor(GtkWindow* parent, const std::string& ss
 				std::istringstream iss(c->raw_out); std::string ln;
 				while (std::getline(iss, ln)) {
 					size_t col = ln.find(':'); if (col == std::string::npos) continue;
-					std::string k = ln.substr(0, col), v = ln.substr(col + 1);
+					std::string k = ln.substr(0, col), v;
+					for (size_t idx = col + 1; idx < ln.size(); ++idx) {
+						if (ln[idx] == '\\' && idx + 1 < ln.size()) v += ln[++idx];
+						else if (ln[idx] != '\r' && ln[idx] != '\n') v += ln[idx];
+					}
 					if (k == "connection.autoconnect") gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(c->auto_chk), v == "yes");
 					else if (k == "ipv4.method") gtk_combo_box_set_active(GTK_COMBO_BOX(c->ip_cb), v == "manual" ? 1 : 0);
 					else if (k == "ipv4.addresses" && !v.empty()) gtk_entry_set_text(GTK_ENTRY(c->addr_ent), v.c_str());
@@ -1940,10 +1955,51 @@ static void show_audio_mixer_dialog() {
 	GtkWidget *pb_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8), *out_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8), *in_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	for (GtkWidget* b : {pb_box, out_box, in_box}) gtk_container_set_border_width(GTK_CONTAINER(b), 10);
 	auto wrap_sc = [](GtkWidget* b) { GtkWidget* s = gtk_scrolled_window_new(nullptr, nullptr); gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(s), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC); gtk_container_add(GTK_CONTAINER(s), b); return s; };
-	gtk_notebook_append_page(GTK_NOTEBOOK(nb), wrap_sc(pb_box), gtk_label_new("Playback"));
-	gtk_notebook_append_page(GTK_NOTEBOOK(nb), wrap_sc(out_box), gtk_label_new("Output Devices"));
-	gtk_notebook_append_page(GTK_NOTEBOOK(nb), wrap_sc(in_box), gtk_label_new("Input Devices"));
+	gtk_notebook_append_page(GTK_NOTEBOOK(nb), wrap_sc(pb_box), gtk_label_new(tr("Playback")));
+	gtk_notebook_append_page(GTK_NOTEBOOK(nb), wrap_sc(out_box), gtk_label_new(tr("Output Devices")));
+	gtk_notebook_append_page(GTK_NOTEBOOK(nb), wrap_sc(in_box), gtk_label_new(tr("Input Devices")));
+	GtkWidget* meter_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(meter_box), 8);
+	auto draw_meter = +[](GtkWidget* w, cairo_t* cr, gpointer) -> gboolean {
+		double aw = gtk_widget_get_allocated_width(w), ah = gtk_widget_get_allocated_height(w);
+		double frac = std::clamp(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "lvl")) / 100.0, 0.0, 1.0);
+		cairo_set_source_rgba(cr, 0.5, 0.5, 0.5, 0.22);
+		cairo_rectangle(cr, 0, 0, aw, ah); cairo_fill(cr);
+		if (frac > 0.005) {
+			cairo_pattern_t* pat = cairo_pattern_create_linear(0, 0, aw, 0);
+			cairo_pattern_add_color_stop_rgb(pat, 0.0, 0.18, 0.80, 0.44);
+			cairo_pattern_add_color_stop_rgb(pat, 0.72, 0.96, 0.76, 0.12);
+			cairo_pattern_add_color_stop_rgb(pat, 0.95, 0.92, 0.25, 0.25);
+			cairo_rectangle(cr, 0, 0, aw * frac, ah); cairo_set_source(cr, pat); cairo_fill(cr);
+			cairo_pattern_destroy(pat);
+		}
+		cairo_set_source_rgba(cr, 0.5, 0.5, 0.5, 0.45); cairo_set_line_width(cr, 1.0);
+		cairo_rectangle(cr, 0.5, 0.5, aw - 1.0, ah - 1.0); cairo_stroke(cr);
+		return FALSE;
+	};
+	GtkWidget* out_mbar = gtk_drawing_area_new(); gtk_widget_set_size_request(out_mbar, -1, 10); gtk_widget_set_valign(out_mbar, GTK_ALIGN_CENTER);
+	GtkWidget* in_mbar = gtk_drawing_area_new(); gtk_widget_set_size_request(in_mbar, -1, 10); gtk_widget_set_valign(in_mbar, GTK_ALIGN_CENTER);
+	g_signal_connect(out_mbar, "draw", G_CALLBACK(draw_meter), nullptr);
+	g_signal_connect(in_mbar, "draw", G_CALLBACK(draw_meter), nullptr);
+	gtk_box_pack_start(GTK_BOX(meter_box), gtk_image_new_from_icon_name("audio-volume-high-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(meter_box), gtk_label_new("Output:"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(meter_box), out_mbar, TRUE, TRUE, 0);
+	bool has_cap_hw = false;
+	{ std::error_code ec; if (fs::exists("/dev/snd", ec)) for (const auto& de : fs::directory_iterator("/dev/snd", ec)) {
+		std::string fn = de.path().filename().string();
+		if (fn.rfind("pcmC", 0) == 0 && !fn.empty() && fn.back() == 'c') { has_cap_hw = true; break; }
+	}}
+	if (has_cap_hw) {
+		gtk_box_pack_start(GTK_BOX(meter_box), gtk_image_new_from_icon_name("audio-input-microphone-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 4);
+		gtk_box_pack_start(GTK_BOX(meter_box), gtk_label_new("Mic:"), FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(meter_box), in_mbar, TRUE, TRUE, 0);
+	} else {
+		GtkWidget* bios_lbl = gtk_label_new(nullptr);
+		gtk_label_set_markup(GTK_LABEL(bios_lbl), "<span foreground='#f59e0b' size='small' weight='bold'>⚠ Mic disabled in BIOS / No capture hardware</span>");
+		gtk_box_pack_start(GTK_BOX(meter_box), bios_lbl, FALSE, FALSE, 6);
+	}
 	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), nb, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), meter_box, FALSE, FALSE, 2);
 
 	struct MixCtx { GtkWidget *pb, *out, *in; };
 	auto* mctx = new MixCtx{pb_box, out_box, in_box};
@@ -1962,19 +2018,41 @@ static void show_audio_mixer_dialog() {
 		const char* sh = R"SH(export LC_ALL=C
 def_s=$(pactl get-default-sink 2>/dev/null)
 def_src=$(pactl get-default-source 2>/dev/null)
-pactl list sinks 2>/dev/null | awk -v def="$def_s" '/^Sink #/{id=$2;sub("#","",id);nm="";desc="";vol=50;mut=0} /^[[:space:]]*Name:/{nm=$2} /^[[:space:]]*Description:/{sub(/^[[:space:]]*Description:[[:space:]]*/,"");desc=$0} /^[[:space:]]*Mute:/{mut=($2=="yes"?1:0)} /^[[:space:]]*Volume:/{match($0,/[0-9]+%/);if(RSTART){vol=substr($0,RSTART,RLENGTH-1)}} /^$/{if(nm!="")print "SINK	"id"	"nm"	"(desc!=""?desc:nm)"	"vol"	"mut"	"(nm==def?1:0);nm=""} END{if(nm!="")print "SINK	"id"	"nm"	"(desc!=""?desc:nm)"	"vol"	"mut"	"(nm==def?1:0)}'
-pactl list sources 2>/dev/null | awk -v def="$def_src" '/^Source #/{id=$2;sub("#","",id);nm="";desc="";vol=50;mut=0} /^[[:space:]]*Name:/{nm=$2} /^[[:space:]]*Description:/{sub(/^[[:space:]]*Description:[[:space:]]*/,"");desc=$0} /^[[:space:]]*Mute:/{mut=($2=="yes"?1:0)} /^[[:space:]]*Volume:/{match($0,/[0-9]+%/);if(RSTART){vol=substr($0,RSTART,RLENGTH-1)}} /^$/{if(nm!=""&&nm!~/\.monitor$/)print "SRC	"id"	"nm"	"(desc!=""?desc:nm)"	"vol"	"mut"	"(nm==def?1:0);nm=""} END{if(nm!=""&&nm!~/\.monitor$/)print "SRC	"id"	"nm"	"(desc!=""?desc:nm)"	"vol"	"mut"	"(nm==def?1:0)}'
-pactl list sink-inputs 2>/dev/null | awk '/^Sink Input #/{id=$3;sub("#","",id);app="";media="";vol=100;mut=0} /application\.name =/{sub(/^.*= "/,"");sub(/"$/,"");app=$0} /media\.name =/{sub(/^.*= "/,"");sub(/"$/,"");media=$0} /^[[:space:]]*Mute:/{mut=($2=="yes"?1:0)} /^[[:space:]]*Volume:/{match($0,/[0-9]+%/);if(RSTART){vol=substr($0,RSTART,RLENGTH-1)}} /^$/{if(id!="")print "APP	"id"	"(app!=""?app:"Audio Stream")"	"media"	"vol"	"mut"	0";id=""} END{if(id!="")print "APP	"id"	"(app!=""?app:"Audio Stream")"	"media"	"vol"	"mut"	0"}'
+pactl list sinks 2>/dev/null | awk -v def="$def_s" '
+function flush_s(){ if(nm!=""){ d=(desc!=""?desc:nm); isd=(nm==def?1:0); printf "SINK\t%s\t%s\t%s\t%s\t%s\t%s\n",id,nm,d,vol,mut,isd; nm="" } }
+/^Sink #/{flush_s(); id=$2; sub("#","",id); nm=""; desc=""; vol=50; mut=0}
+/^[[:space:]]*Name:/{nm=$2}
+/^[[:space:]]*Description:/{sub(/^[[:space:]]*Description:[[:space:]]*/,""); desc=$0}
+/^[[:space:]]*Mute:/{mut=($2=="yes"?1:0)}
+/^[[:space:]]*Volume:/{if(match($0,/[0-9]+%/)) vol=substr($0,RSTART,RLENGTH-1)}
+END{flush_s()}'
+pactl list sources 2>/dev/null | awk -v def="$def_src" '
+function flush_r(){ if(nm!="" && nm!~/\.monitor$/){ d=(desc!=""?desc:nm); isd=(nm==def?1:0); printf "SRC\t%s\t%s\t%s\t%s\t%s\t%s\n",id,nm,d,vol,mut,isd; nm="" } }
+/^Source #/{flush_r(); id=$2; sub("#","",id); nm=""; desc=""; vol=50; mut=0}
+/^[[:space:]]*Name:/{nm=$2}
+/^[[:space:]]*Description:/{sub(/^[[:space:]]*Description:[[:space:]]*/,""); desc=$0}
+/^[[:space:]]*Mute:/{mut=($2=="yes"?1:0)}
+/^[[:space:]]*Volume:/{if(match($0,/[0-9]+%/)) vol=substr($0,RSTART,RLENGTH-1)}
+END{flush_r()}'
+pactl list sink-inputs 2>/dev/null | awk '
+function flush_a(){ if(id!=""){ a=(app!=""?app:(bin!=""?bin:"Audio Stream")); printf "APP\t%s\t%s\t%s\t%s\t%s\t0\n",id,a,media,vol,mut; id="" } }
+/^Sink Input #/{flush_a(); id=$3; sub("#","",id); app=""; bin=""; media=""; vol=100; mut=0}
+/application\.name =/{sub(/^.*= "/,""); sub(/"$/,""); app=$0}
+/application\.process\.binary =/{sub(/^.*= "/,""); sub(/"$/,""); bin=$0}
+/media\.name =/{sub(/^.*= "/,""); sub(/"$/,""); media=$0}
+/^[[:space:]]*Mute:/{mut=($2=="yes"?1:0)}
+/^[[:space:]]*Volume:/{if(match($0,/[0-9]+%/)) vol=substr($0,RSTART,RLENGTH-1)}
+END{flush_a()}'
 )SH";
 		gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(sh), nullptr };
 		if (g_spawn_sync(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &raw, nullptr, nullptr, nullptr) && raw) {
-			std::istringstream iss(raw); std::string ln; int app_cnt = 0;
+			std::istringstream iss(raw); std::string ln; int app_cnt = 0, src_cnt = 0;
 			while (std::getline(iss, ln)) {
 				std::vector<std::string> f; std::stringstream ss(ln); std::string tok;
 				while (std::getline(ss, tok, '	')) f.push_back(tok);
 				if (f.size() < 7) continue;
 				GtkWidget* target_box = (f[0] == "SINK") ? c->out : (f[0] == "SRC" ? c->in : c->pb);
-				if (f[0] == "APP") ++app_cnt;
+				if (f[0] == "APP") ++app_cnt; else if (f[0] == "SRC") ++src_cnt;
 				GtkWidget* card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
 				GtkWidget* top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 				std::string title = (f[0] == "APP" && !f[3].empty() && f[3] != f[2]) ? (f[2] + " — " + f[3]) : f[3];
@@ -2012,11 +2090,28 @@ pactl list sink-inputs 2>/dev/null | awk '/^Sink Input #/{id=$3;sub("#","",id);a
 					gtk_box_pack_end(GTK_BOX(top), def_b, FALSE, FALSE, 0);
 				}
 				GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-				GtkWidget* mb = gtk_toggle_button_new_with_label("Mute");
-				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mb), f[5] == "1");
-				std::string pfx = (f[0] == "SINK") ? "sink" : (f[0] == "SRC" ? "source" : "sink-input");
+				bool is_src = (f[0] == "SRC");
+				bool is_mut = (f[5] == "1");
+				const char* ico_on = is_src ? "microphone-sensitivity-muted-symbolic" : "audio-volume-muted-symbolic";
+				const char* ico_off = is_src ? "audio-input-microphone-symbolic" : "audio-volume-high-symbolic";
+				GtkWidget* mb = gtk_toggle_button_new();
+				gtk_button_set_image(GTK_BUTTON(mb), gtk_image_new_from_icon_name(is_mut ? ico_on : ico_off, GTK_ICON_SIZE_MENU));
+				gtk_widget_set_tooltip_text(mb, is_mut ? "Muted (Click to Unmute)" : "Mute");
+				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mb), is_mut);
+				g_object_set_data(G_OBJECT(mb), "is_src", GINT_TO_POINTER(is_src ? 1 : 0));
+				std::string pfx = (f[0] == "SINK") ? "sink" : (is_src ? "source" : "sink-input");
 				std::string tgt = (f[0] == "APP") ? f[1] : shell_quote_arg(f[2]);
-				g_signal_connect_data(mb, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d){ spawn_detached_cmd(*static_cast<std::string*>(d) + (gtk_toggle_button_get_active(b) ? " 1" : " 0")); }), new std::string("pactl set-" + pfx + "-mute " + tgt), [](gpointer d, GClosure*){ delete static_cast<std::string*>(d); }, static_cast<GConnectFlags>(0));
+				g_signal_connect_data(mb, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d){
+					bool m = gtk_toggle_button_get_active(b);
+					bool src_dev = (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "is_src")) != 0);
+					const char* ic = m ? (src_dev ? "microphone-sensitivity-muted-symbolic" : "audio-volume-muted-symbolic")
+					                   : (src_dev ? "audio-input-microphone-symbolic" : "audio-volume-high-symbolic");
+					gtk_button_set_image(GTK_BUTTON(b), gtk_image_new_from_icon_name(ic, GTK_ICON_SIZE_MENU));
+					gtk_widget_set_tooltip_text(GTK_WIDGET(b), m ? "Muted (Click to Unmute)" : "Mute");
+					spawn_detached_cmd(*static_cast<std::string*>(d) + (m ? " 1" : " 0"));
+					g_vol_cache_ts.store(0); g_mic_cache_ts.store(0);
+					g_timeout_add(120, +[](gpointer)->gboolean{ if (g_panel) update_volume_button(g_panel, false); return G_SOURCE_REMOVE; }, nullptr);
+				})), new std::string("pactl set-" + pfx + "-mute " + tgt), [](gpointer d, GClosure*){ delete static_cast<std::string*>(d); }, static_cast<GConnectFlags>(0));
 				GtkWidget* sc = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 150, 5);
 				gtk_scale_set_value_pos(GTK_SCALE(sc), GTK_POS_RIGHT);
 				gtk_range_set_value(GTK_RANGE(sc), std::clamp(std::atoi(f[4].c_str()), 0, 150));
@@ -2029,6 +2124,12 @@ pactl list sink-inputs 2>/dev/null | awk '/^Sink Input #/{id=$3;sub("#","",id);a
 				gtk_box_pack_start(GTK_BOX(target_box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 			}
 			if (app_cnt == 0) gtk_box_pack_start(GTK_BOX(c->pb), gtk_label_new("No application is currently playing audio."), FALSE, FALSE, 12);
+			if (src_cnt == 0) {
+				GtkWidget* no_mic = gtk_label_new(nullptr);
+				gtk_label_set_markup(GTK_LABEL(no_mic), "<span foreground='#f59e0b' weight='bold'>⚠ No microphone detected (Disabled in BIOS / Firmware or unplugged)</span>");
+				gtk_label_set_line_wrap(GTK_LABEL(no_mic), TRUE);
+				gtk_box_pack_start(GTK_BOX(c->in), no_mic, FALSE, FALSE, 12);
+			}
 		}
 		g_free(raw);
 		for (GtkWidget* bx : {c->pb, c->out, c->in}) gtk_widget_show_all(bx);
@@ -2044,6 +2145,72 @@ pactl list sink-inputs 2>/dev/null | awk '/^Sink Input #/{id=$3;sub("#","",id);a
 		}
 		gtk_widget_destroy(GTK_WIDGET(d));
 	}), nullptr);
+	struct MeterCtx {
+		std::atomic<bool> alive{true};
+		std::atomic<int> out_lvl{0}, in_lvl{0};
+		GPid p_out = 0, p_in = 0;
+		GtkWidget *b_out, *b_in;
+	};
+	auto mtr = std::make_shared<MeterCtx>();
+	mtr->b_out = out_mbar; mtr->b_in = in_mbar;
+	auto query_def = [](const char* cmd) -> std::string {
+		gchar* o = nullptr; std::string s;
+		if (g_spawn_command_line_sync(cmd, &o, nullptr, nullptr, nullptr) && o) { s = o; while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back(); }
+		g_free(o); return s;
+	};
+	std::string def_sink = query_def("pactl get-default-sink 2>/dev/null");
+	std::string def_src = query_def("pactl get-default-source 2>/dev/null");
+	std::string mon_dev = def_sink.empty() ? "@DEFAULT_MONITOR@" : (def_sink + ".monitor");
+	std::string mic_dev = def_src.empty() ? "@DEFAULT_SOURCE@" : def_src;
+	bool use_parec = has_program_in_path("parec");
+	if (use_parec || has_program_in_path("pw-record")) {
+		auto start_cap = [use_parec](const std::string& dev, GPid& out_pid, std::atomic<int>& lvl, std::shared_ptr<MeterCtx> guard, int sens = 96) {
+			std::string tgt = "--target=" + dev;
+			gchar* av_pa[] = { const_cast<gchar*>("parec"), const_cast<gchar*>("--rate=4000"), const_cast<gchar*>("--channels=1"),
+			                   const_cast<gchar*>("--format=u8"), const_cast<gchar*>("--latency-msec=40"),
+			                   const_cast<gchar*>("-d"), const_cast<gchar*>(dev.c_str()), nullptr };
+			gchar* av_pw[] = { const_cast<gchar*>("pw-record"), const_cast<gchar*>("--rate=4000"), const_cast<gchar*>("--channels=1"),
+			                   const_cast<gchar*>("--format=u8"), const_cast<gchar*>(tgt.c_str()), const_cast<gchar*>("-"), nullptr };
+			gint fd = -1;
+			if (g_spawn_async_with_pipes(nullptr, use_parec ? av_pa : av_pw, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL | G_SPAWN_DO_NOT_REAP_CHILD), nullptr, nullptr, &out_pid, nullptr, &fd, nullptr, nullptr)) {
+				std::thread([fd, &lvl, guard, sens]() {
+					uint8_t buf[160];
+					while (guard->alive.load()) {
+						ssize_t r = read(fd, buf, sizeof(buf));
+						if (r <= 0) break;
+						int peak = 0;
+						for (ssize_t i = 0; i < r; ++i) peak = std::max(peak, std::abs(static_cast<int>(buf[i]) - 128));
+						int pct = std::clamp((peak * 100) / sens, 0, 100);
+						lvl.store(std::max(pct, (lvl.load() * 7) / 10));
+					}
+					close(fd);
+				}).detach();
+			}
+		};
+		start_cap(mon_dev, mtr->p_out, mtr->out_lvl, mtr);
+		start_cap(mic_dev, mtr->p_in, mtr->in_lvl, mtr, 42);
+	}
+	auto* mtr_poll = new std::shared_ptr<MeterCtx>(mtr);
+	guint mtr_tid = g_timeout_add_full(G_PRIORITY_DEFAULT, 45, +[](gpointer d) -> gboolean {
+		auto& m = *static_cast<std::shared_ptr<MeterCtx>*>(d);
+		if (!m->alive.load() || !GTK_IS_WIDGET(m->b_out)) return G_SOURCE_REMOVE;
+		g_object_set_data(G_OBJECT(m->b_out), "lvl", GINT_TO_POINTER(m->out_lvl.load()));
+		g_object_set_data(G_OBJECT(m->b_in), "lvl", GINT_TO_POINTER(m->in_lvl.load()));
+		gtk_widget_queue_draw(m->b_out);
+		gtk_widget_queue_draw(m->b_in);
+		m->out_lvl.store((m->out_lvl.load() * 8) / 10);
+		m->in_lvl.store((m->in_lvl.load() * 8) / 10);
+		return G_SOURCE_CONTINUE;
+	}, mtr_poll, [](gpointer d) { delete static_cast<std::shared_ptr<MeterCtx>*>(d); });
+	auto* mtr_destroy = new std::pair<std::shared_ptr<MeterCtx>, guint>(mtr, mtr_tid);
+	g_signal_connect_data(dlg, "destroy", G_CALLBACK((+[](GtkWidget*, gpointer d) {
+		auto* pr = static_cast<std::pair<std::shared_ptr<MeterCtx>, guint>*>(d);
+		pr->first->alive.store(false);
+		if (pr->second) g_source_remove(pr->second);
+		for (GPid pid : {pr->first->p_out, pr->first->p_in}) {
+			if (pid > 0) { kill(pid, SIGTERM); g_spawn_close_pid(pid); }
+		}
+	})), mtr_destroy, [](gpointer d, GClosure*) { delete static_cast<std::pair<std::shared_ptr<MeterCtx>, guint>*>(d); }, static_cast<GConnectFlags>(0));
 	gtk_widget_show_all(dlg);
 	gtk_window_present(GTK_WINDOW(dlg));
 }
@@ -2251,7 +2418,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 
 	std::error_code pec;
 	for (const auto& pl : get_standard_places()) {
-		if (pl.path != "trash:///" && pl.path != "computer:///" && !fs::exists(pl.path, pec)) { pec.clear(); continue; }
+		if (pl.path != "trash:///" && pl.path != "computer:///" && pl.path != "network:///" && !fs::exists(pl.path, pec)) { pec.clear(); continue; }
 		GtkWidget* pb = gtk_button_new(); gtk_button_set_relief(GTK_BUTTON(pb), GTK_RELIEF_NONE);
 		GtkWidget* ph = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 		gtk_box_pack_start(GTK_BOX(ph), gtk_image_new_from_icon_name(pl.icon, GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
@@ -2834,9 +3001,56 @@ static void update_sysmon_label(PanelRuntime* pr) {
 			if (mtot > 0 && mtot >= mavail) ram_pct = static_cast<int>(((mtot - mavail) * 100ULL) / mtot);
 		}
 	}
-	bool vert = (pr->cfg.position == "left" || pr->cfg.position == "right"); char buf[48];
-	std::snprintf(buf, sizeof(buf), vert ? "CPU %d%%\nRAM %d%%" : "CPU %d%%  RAM %d%%", cpu_pct, ram_pct);
-	gtk_label_set_text(GTK_LABEL(pr->sysmon_lbl), buf);
+	static uint64_t prev_rd_sec = 0, prev_wr_sec = 0, prev_dsk_us = 0;
+	double rd_kbps = 0.0, wr_kbps = 0.0;
+	int dfd = open("/proc/diskstats", O_RDONLY | O_CLOEXEC);
+	if (dfd >= 0) {
+		char dbuf[4096];
+		ssize_t dnr = read(dfd, dbuf, sizeof(dbuf) - 1); close(dfd);
+		if (dnr > 0) {
+			dbuf[dnr] = '\0';
+			uint64_t rd_sec = 0, wr_sec = 0;
+			std::istringstream diss(dbuf); std::string dln;
+			while (std::getline(diss, dln)) {
+				unsigned int maj = 0, min = 0; char dev[64]{};
+				unsigned long long r_ios = 0, r_mrg = 0, r_s = 0, r_ms = 0, w_ios = 0, w_mrg = 0, w_s = 0;
+				if (std::sscanf(dln.c_str(), " %u %u %63s %llu %llu %llu %llu %llu %llu %llu",
+				                &maj, &min, dev, &r_ios, &r_mrg, &r_s, &r_ms, &w_ios, &w_mrg, &w_s) == 10) {
+					std::string ds(dev);
+					bool whole = ((ds.rfind("sd", 0) == 0 || ds.rfind("vd", 0) == 0 || ds.rfind("hd", 0) == 0) && ds.size() == 3)
+					          || (ds.rfind("nvme", 0) == 0 && ds.find('p') == std::string::npos)
+					          || (ds.rfind("mmcblk", 0) == 0 && ds.find('p') == std::string::npos);
+					if (whole) { rd_sec += r_s; wr_sec += w_s; }
+				}
+			}
+			uint64_t now_us = g_get_monotonic_time();
+			if (prev_dsk_us > 0 && now_us > prev_dsk_us && rd_sec >= prev_rd_sec && wr_sec >= prev_wr_sec) {
+				double dt = (now_us - prev_dsk_us) / 1000000.0;
+				rd_kbps = ((rd_sec - prev_rd_sec) * 0.5) / dt;
+				wr_kbps = ((wr_sec - prev_wr_sec) * 0.5) / dt;
+			}
+			prev_rd_sec = rd_sec; prev_wr_sec = wr_sec; prev_dsk_us = now_us;
+		}
+	}
+	double tot_kbps = rd_kbps + wr_kbps;
+	char dsk_str[24];
+	if (tot_kbps >= 1024.0) std::snprintf(dsk_str, sizeof(dsk_str), "%.1fM/s", tot_kbps / 1024.0);
+	else std::snprintf(dsk_str, sizeof(dsk_str), "%.0fK/s", tot_kbps);
+	bool vert = (pr->cfg.position == "left" || pr->cfg.position == "right");
+	std::vector<std::string> parts;
+	if (pr->cfg.sysmon_cpu) parts.push_back("CPU " + std::to_string(cpu_pct) + "%");
+	if (pr->cfg.sysmon_ram) parts.push_back("RAM " + std::to_string(ram_pct) + "%");
+	if (pr->cfg.sysmon_disk) parts.push_back(std::string("DSK ") + dsk_str);
+	if (parts.empty()) parts.push_back("CPU " + std::to_string(cpu_pct) + "%");
+	std::string joined;
+	for (size_t i = 0; i < parts.size(); ++i) {
+		if (i > 0) joined += (vert ? "\n" : "  ");
+		joined += parts[i];
+	}
+	gtk_label_set_text(GTK_LABEL(pr->sysmon_lbl), joined.c_str());
+	char tip[160];
+	std::snprintf(tip, sizeof(tip), "CPU: %d%%   RAM: %d%%\nDisk Read: %.1f KB/s   Write: %.1f KB/s\nClick to open Task Manager / htop", cpu_pct, ram_pct, rd_kbps, wr_kbps);
+	gtk_widget_set_tooltip_text(pr->sysmon_lbl, tip);
 }
 
 static GDBusConnection* g_sys_bus = nullptr;
@@ -3051,12 +3265,19 @@ static void update_network_button(PanelRuntime* pr) {
 			std::thread([]() {
 				gchar* out = nullptr;
 				gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"),
-				                const_cast<gchar*>("nmcli -t -f IN-USE,SSID dev wifi list --rescan no 2>/dev/null | awk -F: '$1==\"*\"{print $2; exit}'"), nullptr };
+				                const_cast<gchar*>("nmcli -t -f IN-USE,SSID dev wifi list --rescan no 2>/dev/null"), nullptr };
 				std::string ssid = "Wi-Fi";
 				if (g_spawn_sync(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &out, nullptr, nullptr, nullptr) && out) {
-					std::string ln(out);
-					while (!ln.empty() && (ln.back() == '\n' || ln.back() == '\r')) ln.pop_back();
-					if (!ln.empty()) ssid = ln;
+					std::istringstream iss(out); std::string ln;
+					while (std::getline(iss, ln)) {
+						if (ln.rfind("*:", 0) != 0) continue;
+						std::string unesc;
+						for (size_t k = 2; k < ln.size(); ++k) {
+							if (ln[k] == '\\' && k + 1 < ln.size()) unesc += ln[++k];
+							else if (ln[k] != '\r' && ln[k] != '\n') unesc += ln[k];
+						}
+						if (!unesc.empty()) { ssid = std::move(unesc); break; }
+					}
 				}
 				g_free(out);
 				{ std::lock_guard<std::mutex> lk(g_net_mtx);
@@ -4708,14 +4929,14 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			GtkWidget* ppop = make_panel_popup_window(pvb);
 			std::error_code pec;
 			for (const auto& it : get_standard_places()) {
-				if (it.path != "trash:///" && it.path != "computer:///" && !fs::exists(it.path, pec)) { pec.clear(); continue; }
+				if (it.path != "trash:///" && it.path != "computer:///" && it.path != "network:///" && !fs::exists(it.path, pec)) { pec.clear(); continue; }
 				GtkWidget* b = gtk_button_new(); gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
 				GtkWidget* bh = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 				gtk_box_pack_start(GTK_BOX(bh), gtk_image_new_from_icon_name(it.icon, GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
 				GtkWidget* l = gtk_label_new(it.name.c_str()); gtk_widget_set_halign(l, GTK_ALIGN_START);
 				gtk_box_pack_start(GTK_BOX(bh), l, TRUE, TRUE, 0); gtk_container_add(GTK_CONTAINER(b), bh);
 				auto* pd = new std::pair<GtkWidget*,std::string>(ppop, it.path);
-				g_signal_connect_data(b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d){ auto* x=static_cast<std::pair<GtkWidget*,std::string>*>(d); gtk_widget_hide(x->first); open_new_window_for_path(x->second); })), pd, [](gpointer d, GClosure*){ delete static_cast<std::pair<GtkWidget*,std::string>*>(d); }, static_cast<GConnectFlags>(0));
+				g_signal_connect_data(b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d){ auto* x=static_cast<std::pair<GtkWidget*,std::string>*>(d); std::string t = x->second; close_active_panel_popup(); open_new_window_for_path(t); })), pd, [](gpointer d, GClosure*){ delete static_cast<std::pair<GtkWidget*,std::string>*>(d); }, static_cast<GConnectFlags>(0));
 				gtk_box_pack_start(GTK_BOX(pvb), b, FALSE, FALSE, 0);
 			}
 			g_object_set_data_full(G_OBJECT(pb), "ppop", ppop, reinterpret_cast<GDestroyNotify>(gtk_widget_destroy));
@@ -5197,7 +5418,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			} else {
 				pr->tray_box = gtk_box_new(vert ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL, 2);
 			}
-			gtk_box_set_homogeneous(GTK_BOX(pr->tray_box), TRUE);
+			gtk_box_set_homogeneous(GTK_BOX(pr->tray_box), FALSE);
 			gtk_widget_set_hexpand(pr->tray_box, FALSE);
 			gtk_widget_set_vexpand(pr->tray_box, FALSE);
 			gtk_widget_set_valign(pr->tray_box, GTK_ALIGN_CENTER);
@@ -5243,7 +5464,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			})), nullptr);
 			gtk_box_pack_start(GTK_BOX(mic_row), mic_mbtn, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(mic_row), mic_sc, TRUE, TRUE, 0);
-			GtkWidget* mix_btn = gtk_button_new_with_label("Audio Mixer...");
+			GtkWidget* mix_btn = gtk_button_new_with_label(tr("Audio Mixer..."));
 			g_signal_connect(mix_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
 				close_active_panel_popup();
 				show_audio_mixer_dialog();
@@ -5356,6 +5577,29 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				})), nullptr);
 				gtk_menu_shell_append(GTK_MENU_SHELL(m), i1);
 				gtk_menu_shell_append(GTK_MENU_SHELL(m), i2);
+				if (g_panel) {
+					gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
+					auto add_chk = [&](const char* lbl, bool cur, int which) {
+						GtkWidget* ci = gtk_check_menu_item_new_with_label(lbl);
+						gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(ci), cur);
+						g_signal_connect(ci, "toggled", G_CALLBACK((+[](GtkCheckMenuItem* b, gpointer wp) {
+							if (!g_panel) return;
+							int w = GPOINTER_TO_INT(wp);
+							bool act = gtk_check_menu_item_get_active(b);
+							auto& c = g_panel->cfg;
+							if (w == 1) c.sysmon_cpu = act;
+							else if (w == 2) c.sysmon_ram = act;
+							else if (w == 3) c.sysmon_disk = act;
+							if (!c.sysmon_cpu && !c.sysmon_ram && !c.sysmon_disk) c.sysmon_cpu = true;
+							c.save();
+							update_sysmon_label(g_panel);
+						})), GINT_TO_POINTER(which));
+						gtk_menu_shell_append(GTK_MENU_SHELL(m), ci);
+					};
+					add_chk(tr("Show CPU"), g_panel->cfg.sysmon_cpu, 1);
+					add_chk(tr("Show RAM"), g_panel->cfg.sysmon_ram, 2);
+					add_chk(tr("Show Disk Activity"), g_panel->cfg.sysmon_disk, 3);
+				}
 				gtk_widget_show_all(m);
 				safe_popup_menu_at_pointer(m, ev);
 				return TRUE;
@@ -6264,6 +6508,12 @@ void destroy_desktop_panel() {
 			}
 		}
 		g_list_free(ch);
+		if (dpy && g_panel->tray_owner != None) {
+			char tatom[64]; std::snprintf(tatom, sizeof(tatom), "_NET_SYSTEM_TRAY_S%d", DefaultScreen(dpy));
+			Atom at = XInternAtom(dpy, tatom, False);
+			if (XGetSelectionOwner(dpy, at) == g_panel->tray_owner) XSetSelectionOwner(dpy, at, None, CurrentTime);
+			g_panel->tray_owner = None;
+		}
 		if (dpy) XSync(dpy, False);
 		if (gd) gdk_x11_display_error_trap_pop_ignored(gd);
 	}

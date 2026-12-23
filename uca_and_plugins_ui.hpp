@@ -391,7 +391,7 @@ static void show_uca_edit_dialog(SettingsDialogCtx* ctx, int edit_idx) {
 	gtk_entry_set_text(GTK_ENTRY(e_icon), cur.icon.c_str());
 
 	GtkWidget* e_cmd = gtk_entry_new();
-	std::string uca_ph = "e.g. " + build_terminal_exec_cmd("cd %f && exec $SHELL");
+	std::string uca_ph = "e.g. " + detect_default_terminal_cmd() + " --working-directory=%f";
 	gtk_entry_set_placeholder_text(GTK_ENTRY(e_cmd), uca_ph.c_str());
 	gtk_entry_set_text(GTK_ENTRY(e_cmd), cur.command.c_str());
 

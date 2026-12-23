@@ -189,20 +189,22 @@ struct Win7DesktopGrid {
 	}
 
 	std::pair<int, int> pixel_to_cell(double px, double py) const {
+		int pt = 0, pb = 0, pl = 0, pr = 0;
+		get_desktop_panel_insets(&pt, &pb, &pl, &pr);
 		int max_cols = compute_max_cols();
 		int avail_w = (scroll ? gtk_widget_get_allocated_width(scroll) : 0);
 		if (avail_w <= 100 && app && app->window) avail_w = gtk_widget_get_allocated_width(app->window);
 		if (avail_w <= 100) avail_w = get_primary_monitor_rect(false).width;
 		if (app && app->desktop_align == "top") {
-			int tc = std::clamp(static_cast<int>((px - pad_x) / cell_w), 0, max_cols - 1);
-			int tr = std::clamp(static_cast<int>((py - pad_y) / cell_h), 0, std::max(0, max_rows - 1));
+			int tc = std::clamp(static_cast<int>((px - pl - pad_x) / cell_w), 0, max_cols - 1);
+			int tr = std::clamp(static_cast<int>((py - pt - pad_y) / cell_h), 0, std::max(0, max_rows - 1));
 			int idx = tr * max_cols + tc;
 			return {idx / std::max(1, max_rows), idx % std::max(1, max_rows)};
 		}
-		int r = std::clamp(static_cast<int>((py - pad_y) / cell_h), 0, std::max(0, max_rows - 1));
+		int r = std::clamp(static_cast<int>((py - pt - pad_y) / cell_h), 0, std::max(0, max_rows - 1));
 		int raw_c = (app && app->desktop_align == "right")
-			? static_cast<int>((avail_w - pad_x - px) / cell_w)
-			: static_cast<int>((px - pad_x) / cell_w);
+			? static_cast<int>((avail_w - pr - pad_x - px) / cell_w)
+			: static_cast<int>((px - pl - pad_x) / cell_w);
 		int c = std::clamp(raw_c, 0, max_cols - 1);
 		return {c, r};
 	}
@@ -1192,7 +1194,7 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 					gtk_drag_finish(ctx, TRUE, FALSE, time);
 					return;
 				}
-				if (target.path != "trash:///" && all_real_files) {
+				if (target.path != "trash:///") {
 					bool is_copy = (gdk_drag_context_get_selected_action(ctx) == GDK_ACTION_COPY);
 					g->app->transfer_mgr.enqueue(GTK_WINDOW(g->app->window), paths, target.path, !is_copy);
 					gtk_drag_finish(ctx, TRUE, FALSE, time);

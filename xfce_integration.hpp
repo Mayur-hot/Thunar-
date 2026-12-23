@@ -372,7 +372,7 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 		return shell_quote_arg(env_t) + " -e /bin/sh -c " + q_sh;
 	}
 	if (has_program_in_path("xfce4-terminal")) {
-		return std::string("xfce4-terminal") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " -e /bin/sh -c " + q_sh;
+		return std::string("xfce4-terminal") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " -x /bin/sh -c " + q_sh;
 	}
 	if (has_program_in_path("konsole")) {
 		return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;
@@ -428,10 +428,9 @@ inline std::string detect_default_terminal_cmd() {
 		std::string bin = tstr.substr(0, tstr.find(' '));
 		if (has_program_in_path(bin.c_str())) return tstr;
 	}
-	for (const char* term : {"xfce4-terminal", "x-terminal-emulator", "ptyxis", "konsole", "gnome-terminal", "kgx", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "foot", "kitty", "alacritty", "wezterm", "urxvt", "xterm"}) {
+	for (const char* term : {"xfce4-terminal", "ptyxis", "konsole", "gnome-terminal", "kgx", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "foot", "kitty", "alacritty", "wezterm", "urxvt", "xterm", "x-terminal-emulator"}) {
 		if (has_program_in_path(term)) return term;
 	}
-	if (has_program_in_path("exo-open")) return "exo-open --launch TerminalEmulator";
 	return "xterm";
 }
 

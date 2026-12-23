@@ -6609,32 +6609,6 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 					if (shift) {
 						perform_delete_paths(app, real_paths, true);
 						if (g_win7_desk) g_win7_desk->reload();
-		g_timeout_add_seconds(2, +[](gpointer d) -> gboolean {
-			auto* a = static_cast<AppState*>(d);
-			if (!a || !a->window || !a->desktop_mode) return G_SOURCE_REMOVE;
-			std::error_code ec;
-			fs::path hw_rule;
-			for (const char* cand : {"/etc/udev/hwdb.d/90-thunarcpp-keyboard.hwdb", "/usr/lib/udev/hwdb.d/90-thunarcpp-keyboard.hwdb"}) {
-				if (fs::is_regular_file(cand, ec)) { hw_rule = cand; break; }
-			}
-			if (hw_rule.empty() || !has_program_in_path("systemd-hwdb")) return G_SOURCE_REMOVE;
-			fs::path hw_bin("/etc/udev/hwdb.bin");
-			bool need_upd = !fs::is_regular_file(hw_bin, ec);
-			if (!need_upd) {
-				auto rt = fs::last_write_time(hw_rule, ec), bt = fs::last_write_time(hw_bin, ec);
-				if (!ec && rt > bt) need_upd = true;
-			}
-			if (need_upd) {
-				const char* cmd = "/bin/sh -c 'systemd-hwdb update && udevadm trigger --subsystem-match=input'";
-				gint st = -1;
-				if (g_spawn_command_line_sync("sudo -n /bin/sh -c 'systemd-hwdb update && udevadm trigger --subsystem-match=input'", nullptr, nullptr, &st, nullptr) && st == 0) {
-					show_desktop_osd(a, "Keyboard hwdb database updated");
-				} else {
-					show_root_auth_and_run(cmd, GTK_WINDOW(a->window));
-				}
-			}
-			return G_SOURCE_REMOVE;
-		}, &app);
 					} else {
 						win7_desk_trash_with_confirm(app, real_paths);
 					}

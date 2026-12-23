@@ -12,7 +12,7 @@ namespace fs = std::filesystem;
 
 namespace i18n {
 
-inline constexpr const char* kLangVersion = "1.0.40";
+inline constexpr const char* kLangVersion = "1.0.41";
 
 inline std::unordered_map<std::string, std::string>& map_ref() {
 	static std::unordered_map<std::string, std::string> m;
@@ -190,7 +190,9 @@ inline const std::vector<std::string>& i18n::default_keys() {
 		"Pin Tab", "Unpin Tab", "Close", "Close All", "Close All Except This",
 		"General", "Permissions", "Checksums", "Cancel", "Save", "Apply", "Reset to Defaults",
 		"Automount", "Disable Automount", "Hide Drive", "Show hidden drives", "Hide Hidden Drives",
-		"Capture Selected Area (Region)"
+		"Capture Selected Area (Region)",
+		"Audio Mixer...", "Audio Mixer", "Playback", "Output Devices", "Input Devices",
+		"Show CPU", "Show RAM", "Show Disk Activity"
 	};
 	return keys;
 }

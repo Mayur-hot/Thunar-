@@ -215,12 +215,8 @@ bool read_tar_entries(const std::string& arc_path, std::vector<ArchiveEntry>& ou
 			name = pref.empty() ? base : (pref + "/" + base);
 		}
 		bool is_d = (typeflag == '5' || (!name.empty() && name.back() == '/'));
-		while (!name.empty() && (name.back() == '/' || name.front() == '/')) {
-			if (name.back() == '/') name.pop_back();
-			else name.erase(name.begin());
-		}
-		if (name.rfind("./", 0) == 0) name.erase(0, 2);
-		if (!name.empty() && name != ".") {
+		name = sanitize_archive_relpath(name);
+		if (!name.empty()) {
 			out.push_back({fs::path(name).filename().string(), name, is_d, sz, sz, mt, 0, 0});
 		}
 		if (blocks > 0) {
