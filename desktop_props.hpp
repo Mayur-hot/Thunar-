@@ -507,6 +507,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 
 	GtkWidget* win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	active_win = win;
+	gtk_window_set_type_hint(GTK_WINDOW(win), GDK_WINDOW_TYPE_HINT_DIALOG);
+	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_title(GTK_WINDOW(win), tr("Desktop Properties"));
 	gtk_window_set_icon_name(GTK_WINDOW(win), "preferences-desktop-wallpaper");
 	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
@@ -627,8 +629,12 @@ inline void show_desktop_properties_dialog(AppState* app) {
 				std::error_code tec;
 				bool fresh = !tp.empty() && fs::exists(tp, tec) && (fs::last_write_time(tp, tec) >= fs::last_write_time(job.second, tec));
 				GdkPixbuf* thumb = fresh ? gdk_pixbuf_new_from_file_at_scale(tp.c_str(), 112, 68, TRUE, nullptr) : nullptr;
-				if (!thumb) {
-					thumb = gdk_pixbuf_new_from_file_at_scale(job.second.c_str(), 112, 68, TRUE, nullptr);
+				std::string jext = fs::path(job.second).extension().string();
+				std::transform(jext.begin(), jext.end(), jext.begin(), ::tolower);
+				if (!thumb && jext != ".svg") {
+					std::string je = fs::path(job.second).extension().string();
+					for (char& ch : je) ch = static_cast<char>(g_ascii_tolower(ch));
+					if (je != ".svg") thumb = gdk_pixbuf_new_from_file_at_scale(job.second.c_str(), 112, 68, TRUE, nullptr);
 					if (thumb && !tp.empty()) {
 						fs::create_directories(fs::path(tp).parent_path(), tec);
 						std::string tmp_tp = tp + ".tmp." + std::to_string(getpid()) + "." + std::to_string(g_get_monotonic_time());
@@ -642,7 +648,9 @@ inline void show_desktop_properties_dialog(AppState* app) {
 				auto* res = new DecWp{bg_ctx, job.first, job.second, thumb};
 				g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
 					std::unique_ptr<DecWp> h(static_cast<DecWp*>(d));
-					if (h->ctx->alive.load() && h->ctx->store) {
+					if (h->ctx->alive.load() && h->ctx->store && GTK_IS_LIST_STORE(h->ctx->store)) {
+						if (!h->pb && h->fpath.size() > 4 && g_ascii_strcasecmp(h->fpath.c_str() + h->fpath.size() - 4, ".svg") == 0)
+							h->pb = gdk_pixbuf_new_from_file_at_scale(h->fpath.c_str(), 112, 68, TRUE, nullptr);
 						GtkTreeIter it;
 						if (gtk_tree_model_iter_nth_child(GTK_TREE_MODEL(h->ctx->store), &it, nullptr, h->row)) {
 							gchar* rp = nullptr;
@@ -660,7 +668,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 				}, res);
 			}
 		}
-	});
+	}).detach();
 
 	auto queue_visible_wallpapers = [](const std::shared_ptr<BgLoaderCtx>& c) {
 		if (!c || !c->alive.load() || !c->store || !c->iv) return;
@@ -1251,20 +1259,37 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		gtk_grid_attach(GTK_GRID(app_grid), fb_btn, 1, wm_slot_row, 1, 1);
 	}
 	struct WmBtnSet { GtkWidget *ob, *ic, *fb; };
-	auto* wbs = new WmBtnSet{ob_btn, ic_btn, fb_btn};
-	g_object_set_data_full(G_OBJECT(app_grid), "wm_btns", wbs, [](gpointer d) { delete static_cast<WmBtnSet*>(d); });
-	auto sync_wm_btns = +[](gpointer d) {
-		auto* b = static_cast<WmBtnSet*>(d);
+	auto wbs = std::make_shared<WmBtnSet>(WmBtnSet{ob_btn, ic_btn, fb_btn});
+	for (GtkWidget** wp : {&wbs->ob, &wbs->ic, &wbs->fb})
+		if (*wp) g_object_add_weak_pointer(G_OBJECT(*wp), reinterpret_cast<gpointer*>(wp));
+	auto sync_wm_btns = +[](const std::shared_ptr<WmBtnSet>& b) {
+		if (!b) return;
 		auto pr = scan_running_proc_comms();
 		std::string sel = wm_switcher_service::selected_wm_ref();
 		bool show_ob = (sel == "openbox") || (sel == "auto" && pr.count("openbox"));
-		bool show_ic = (sel == "icewm")   || (sel == "auto" && pr.count("icewm"));
+		bool show_ic = (sel == "icewm") || (sel == "auto" && pr.count("icewm"));
 		bool show_fb = (sel == "fluxbox") || (sel == "auto" && pr.count("fluxbox"));
-		if (b->ob) { gtk_widget_set_no_show_all(b->ob, !show_ob); gtk_widget_set_visible(b->ob, show_ob); }
-		if (b->ic) { gtk_widget_set_no_show_all(b->ic, !show_ic); gtk_widget_set_visible(b->ic, show_ic); }
-		if (b->fb) { gtk_widget_set_no_show_all(b->fb, !show_fb); gtk_widget_set_visible(b->fb, show_fb); }
+		if (b->ob && GTK_IS_WIDGET(b->ob)) { gtk_widget_set_no_show_all(b->ob, !show_ob); gtk_widget_set_visible(b->ob, show_ob); }
+		if (b->ic && GTK_IS_WIDGET(b->ic)) { gtk_widget_set_no_show_all(b->ic, !show_ic); gtk_widget_set_visible(b->ic, show_ic); }
+		if (b->fb && GTK_IS_WIDGET(b->fb)) { gtk_widget_set_no_show_all(b->fb, !show_fb); gtk_widget_set_visible(b->fb, show_fb); }
 	};
-	g_signal_connect_swapped(notebook, "switch-page", G_CALLBACK(sync_wm_btns), wbs);
+	auto* wbs_h = new std::shared_ptr<WmBtnSet>(wbs);
+	g_signal_connect_data(notebook, "switch-page", G_CALLBACK(+[](GtkNotebook*, GtkWidget*, guint, gpointer d) {
+		auto& b = *static_cast<std::shared_ptr<WmBtnSet>*>(d);
+		auto pr = scan_running_proc_comms();
+		std::string sel = wm_switcher_service::selected_wm_ref();
+		bool show_ob = (sel == "openbox") || (sel == "auto" && pr.count("openbox"));
+		bool show_ic = (sel == "icewm") || (sel == "auto" && pr.count("icewm"));
+		bool show_fb = (sel == "fluxbox") || (sel == "auto" && pr.count("fluxbox"));
+		if (b->ob && GTK_IS_WIDGET(b->ob)) { gtk_widget_set_no_show_all(b->ob, !show_ob); gtk_widget_set_visible(b->ob, show_ob); }
+		if (b->ic && GTK_IS_WIDGET(b->ic)) { gtk_widget_set_no_show_all(b->ic, !show_ic); gtk_widget_set_visible(b->ic, show_ic); }
+		if (b->fb && GTK_IS_WIDGET(b->fb)) { gtk_widget_set_no_show_all(b->fb, !show_fb); gtk_widget_set_visible(b->fb, show_fb); }
+	}), wbs_h, [](gpointer d, GClosure*) {
+		auto* sp = static_cast<std::shared_ptr<WmBtnSet>*>(d);
+		for (GtkWidget** wp : {&(*sp)->ob, &(*sp)->ic, &(*sp)->fb})
+			if (*wp) g_object_remove_weak_pointer(G_OBJECT(*wp), reinterpret_cast<gpointer*>(wp));
+		delete sp;
+	}, static_cast<GConnectFlags>(0));
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), app_grid, gtk_label_new("Appearance"));
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), gen_vbox, gtk_label_new("General Settings"));
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), disp_grid, gtk_label_new("Display"));
