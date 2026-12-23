@@ -401,7 +401,13 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 	if (has_program_in_path("xfce4-terminal")) {
 		const char* dbus_env = std::getenv("DBUS_SESSION_BUS_ADDRESS");
 		std::string srv_flag = (dbus_env && *dbus_env) ? "" : " --disable-server";
-		return std::string("xfce4-terminal") + srv_flag + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + q_sh;
+		std::string primary = std::string("xfce4-terminal") + srv_flag + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + q_sh;
+		for (const char* fb : {"qterminal", "lxterminal", "mate-terminal", "konsole", "gnome-terminal", "kitty", "alacritty", "xterm"}) {
+			if (has_program_in_path(fb)) {
+				return primary + " || " + std::string(fb) + " -e /bin/sh -c " + q_sh;
+			}
+		}
+		return primary;
 	}
 	if (has_program_in_path("konsole")) {
 		return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;

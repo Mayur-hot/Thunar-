@@ -3990,10 +3990,16 @@ static gboolean on_icon_button_press(GtkWidget* widget, GdkEventButton* event, g
 	if (event->type == GDK_BUTTON_PRESS && event->button == 1 && !(event->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK))) {
 		GtkTreePath* tp = gtk_icon_view_get_path_at_pos(GTK_ICON_VIEW(widget), static_cast<gint>(event->x), static_cast<gint>(event->y));
 		auto cur_sel = get_selected_paths(pair->second);
-		if (tp && cur_sel.size() == 1 && gtk_icon_view_path_is_selected(GTK_ICON_VIEW(widget), tp)) {
-			schedule_slow_rename(pair->first, cur_sel[0]);
-		} else {
+		if (tp && cur_sel.size() > 1 && gtk_icon_view_path_is_selected(GTK_ICON_VIEW(widget), tp)) {
 			cancel_slow_rename(pair->first);
+			auto* keep = new std::vector<std::string>(std::move(cur_sel));
+			g_object_set_data_full(G_OBJECT(widget), "multi_drag_paths", keep, [](gpointer d){ delete static_cast<std::vector<std::string>*>(d); });
+			g_object_set_data_full(G_OBJECT(widget), "multi_drag_tp", gtk_tree_path_copy(tp), reinterpret_cast<GDestroyNotify>(gtk_tree_path_free));
+		} else {
+			g_object_set_data(G_OBJECT(widget), "multi_drag_paths", nullptr);
+			g_object_set_data(G_OBJECT(widget), "multi_drag_tp", nullptr);
+			if (tp && cur_sel.size() == 1 && gtk_icon_view_path_is_selected(GTK_ICON_VIEW(widget), tp)) schedule_slow_rename(pair->first, cur_sel[0]);
+			else cancel_slow_rename(pair->first);
 		}
 		if (tp) gtk_tree_path_free(tp);
 	}
@@ -4024,8 +4030,14 @@ static gboolean on_icon_button_press(GtkWidget* widget, GdkEventButton* event, g
 	return FALSE;
 }
 
-static void on_icon_selection_changed(GtkIconView*, gpointer data) {
+static void on_icon_selection_changed(GtkIconView* iv, gpointer data) {
 	auto* p = static_cast<std::pair<AppState*, TabContext*>*>(data);
+	if (auto* keep = static_cast<std::vector<std::string>*>(g_object_get_data(G_OBJECT(iv), "multi_drag_paths"))) {
+		std::vector<std::string> copy = *keep;
+		g_signal_handlers_block_matched(iv, G_SIGNAL_MATCH_FUNC, 0, 0, nullptr, (gpointer)on_icon_selection_changed, nullptr);
+		restore_selected_paths(p->first, p->second, copy, false);
+		g_signal_handlers_unblock_matched(iv, G_SIGNAL_MATCH_FUNC, 0, 0, nullptr, (gpointer)on_icon_selection_changed, nullptr);
+	}
 	update_selection_statusbar(p->first, p->second);
 }
 
@@ -4129,10 +4141,21 @@ static gboolean on_tree_button_press(GtkWidget* widget, GdkEventButton* event, g
 		auto cur_sel = get_selected_paths(pair->second);
 		GtkTreeSelection* sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(widget));
 		if (by >= 0 && gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(widget), bx, by, &tp, nullptr, nullptr, nullptr)) {
-			if (cur_sel.size() == 1 && gtk_tree_selection_path_is_selected(sel, tp)) schedule_slow_rename(pair->first, cur_sel[0]);
-			else cancel_slow_rename(pair->first);
-			gtk_tree_path_free(tp);
+			if (cur_sel.size() > 1 && gtk_tree_selection_path_is_selected(sel, tp)) {
+				cancel_slow_rename(pair->first);
+				auto* keep = new std::vector<std::string>(std::move(cur_sel));
+				g_object_set_data_full(G_OBJECT(widget), "multi_drag_paths", keep, [](gpointer d){ delete static_cast<std::vector<std::string>*>(d); });
+				g_object_set_data_full(G_OBJECT(widget), "multi_drag_tp", tp, reinterpret_cast<GDestroyNotify>(gtk_tree_path_free));
+			} else {
+				g_object_set_data(G_OBJECT(widget), "multi_drag_paths", nullptr);
+				g_object_set_data(G_OBJECT(widget), "multi_drag_tp", nullptr);
+				if (cur_sel.size() == 1 && gtk_tree_selection_path_is_selected(sel, tp)) schedule_slow_rename(pair->first, cur_sel[0]);
+				else cancel_slow_rename(pair->first);
+				gtk_tree_path_free(tp);
+			}
 		} else {
+			g_object_set_data(G_OBJECT(widget), "multi_drag_paths", nullptr);
+			g_object_set_data(G_OBJECT(widget), "multi_drag_tp", nullptr);
 			cancel_slow_rename(pair->first);
 		}
 	}
@@ -4172,8 +4195,15 @@ static gboolean on_tree_button_press(GtkWidget* widget, GdkEventButton* event, g
 	return FALSE;
 }
 
-static void on_tree_selection_changed(GtkTreeSelection*, gpointer data) {
+static void on_tree_selection_changed(GtkTreeSelection* tsel, gpointer data) {
 	auto* p = static_cast<std::pair<AppState*, TabContext*>*>(data);
+	GtkWidget* tv = GTK_WIDGET(gtk_tree_selection_get_tree_view(tsel));
+	if (tv) if (auto* keep = static_cast<std::vector<std::string>*>(g_object_get_data(G_OBJECT(tv), "multi_drag_paths"))) {
+		std::vector<std::string> copy = *keep;
+		g_signal_handlers_block_matched(tsel, G_SIGNAL_MATCH_FUNC, 0, 0, nullptr, (gpointer)on_tree_selection_changed, nullptr);
+		restore_selected_paths(p->first, p->second, copy, false);
+		g_signal_handlers_unblock_matched(tsel, G_SIGNAL_MATCH_FUNC, 0, 0, nullptr, (gpointer)on_tree_selection_changed, nullptr);
+	}
 	update_selection_statusbar(p->first, p->second);
 }
 
@@ -4435,6 +4465,10 @@ static void close_tab_widget(AppState* app, GtkWidget* page_widget) {
         return;
     }
 
+    if (auto* tc = static_cast<TabContext*>(g_object_get_data(G_OBJECT(page_widget), "tab_ctx")); tc && !tc->current_path.empty()) {
+        if (app->closed_tabs_history.size() >= 20) app->closed_tabs_history.erase(app->closed_tabs_history.begin());
+        app->closed_tabs_history.push_back(tc->current_path);
+    }
     app->search_engine.cancel();
     gtk_notebook_remove_page(GTK_NOTEBOOK(parent_nb), idx);
     rebuild_titlebar_tabs(app);
@@ -4846,6 +4880,7 @@ static void on_view_drag_data_get(GtkWidget*, GdkDragContext*, GtkSelectionData*
 }
 
 static void on_icon_drag_data_received(GtkWidget* widget, GdkDragContext* ctx, gint x, gint y, GtkSelectionData* sel_data, guint, guint time, gpointer user_data) {
+	if (!ctx || gdk_drag_context_get_selected_action(ctx) == static_cast<GdkDragAction>(0)) { gtk_drag_finish(ctx, FALSE, FALSE, time); return; }
 	auto* pair = static_cast<std::pair<AppState*, TabContext*>*>(user_data);
 	gchar** uris = gtk_selection_data_get_uris(sel_data);
 	if (!uris) {
@@ -4890,6 +4925,14 @@ static void on_icon_drag_data_received(GtkWidget* widget, GdkDragContext* ctx, g
 		gtk_tree_path_free(tp);
 	}
 
+	for (int i = 0; uris[i] != nullptr; ++i) {
+		if (gchar* lp = g_filename_from_uri(uris[i], nullptr, nullptr)) {
+			std::string sp(lp); g_free(lp);
+			if (sp == target_dir || target_dir.rfind(sp + "/", 0) == 0) {
+				g_strfreev(uris); gtk_drag_finish(ctx, FALSE, FALSE, time); return;
+			}
+		}
+	}
 	bool is_copy = (gdk_drag_context_get_selected_action(ctx) == GDK_ACTION_COPY);
 	transfer_uris_to_target(pair->first, uris, target_dir, is_copy);
 	g_strfreev(uris);
@@ -4897,6 +4940,7 @@ static void on_icon_drag_data_received(GtkWidget* widget, GdkDragContext* ctx, g
 }
 
 static void on_tree_drag_data_received(GtkWidget* widget, GdkDragContext* ctx, gint x, gint y, GtkSelectionData* sel_data, guint, guint time, gpointer user_data) {
+	if (!ctx || gdk_drag_context_get_selected_action(ctx) == static_cast<GdkDragAction>(0)) { gtk_drag_finish(ctx, FALSE, FALSE, time); return; }
 	auto* pair = static_cast<std::pair<AppState*, TabContext*>*>(user_data);
 	gchar** uris = gtk_selection_data_get_uris(sel_data);
 	if (!uris) {
@@ -4941,6 +4985,14 @@ static void on_tree_drag_data_received(GtkWidget* widget, GdkDragContext* ctx, g
 		gtk_tree_path_free(tp);
 	}
 
+	for (int i = 0; uris[i] != nullptr; ++i) {
+		if (gchar* lp = g_filename_from_uri(uris[i], nullptr, nullptr)) {
+			std::string sp(lp); g_free(lp);
+			if (sp == target_dir || target_dir.rfind(sp + "/", 0) == 0) {
+				g_strfreev(uris); gtk_drag_finish(ctx, FALSE, FALSE, time); return;
+			}
+		}
+	}
 	bool is_copy = (gdk_drag_context_get_selected_action(ctx) == GDK_ACTION_COPY);
 	transfer_uris_to_target(pair->first, uris, target_dir, is_copy);
 	g_strfreev(uris);
@@ -4980,6 +5032,7 @@ static void save_desktop_prefs(AppState* app) {
 	    << "service_window_manager=" << app->service_window_manager << "\n"
 	    << "service_task_manager=" << app->service_task_manager << "\n"
 	    << "service_task_manager_cmd=" << app->service_task_manager_cmd << "\n"
+	    << "service_sysmon_monitors=" << (app->service_sysmon_monitors ? "true" : "false") << "\n"
 	    << "service_compositor=" << (app->service_compositor ? "true" : "false") << "\n"
 	    << "service_compositor_backend=" << app->service_compositor_backend << "\n"
 	    << "service_compositor_preset=" << app->service_compositor_preset << "\n"
@@ -5054,6 +5107,8 @@ void load_desktop_prefs(AppState* app) {
 			app->service_task_manager = line.substr(21);
 		} else if (line.rfind("service_task_manager_cmd=", 0) == 0) {
 			app->service_task_manager_cmd = line.substr(25);
+		} else if (line.rfind("service_sysmon_monitors=", 0) == 0) {
+			app->service_sysmon_monitors = (line.substr(24) == "true");
 		} else if (line.rfind("service_compositor=", 0) == 0) {
 			app->service_compositor = (line.substr(19) == "true");
 		} else if (line.rfind("service_compositor_backend=", 0) == 0) {
@@ -5467,8 +5522,45 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 
 	for (GtkWidget* vw : {tab->icon_view, tab->compact_view, tab->tree_view}) {
 		attach_rubberband_gesture(vw, ctx_pair);
-		g_signal_connect(vw, "drag-begin", G_CALLBACK((+[](GtkWidget*, GdkDragContext*, gpointer d) {
-			cancel_slow_rename(static_cast<std::pair<AppState*, TabContext*>*>(d)->first);
+		g_signal_connect(vw, "button-release-event", G_CALLBACK((+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
+			if (ev->button == 1 && g_object_get_data(G_OBJECT(w), "multi_drag_tp")) {
+				GtkTreePath* tp = gtk_tree_path_copy(static_cast<GtkTreePath*>(g_object_get_data(G_OBJECT(w), "multi_drag_tp")));
+				g_object_set_data(G_OBJECT(w), "multi_drag_paths", nullptr);
+				g_object_set_data(G_OBJECT(w), "multi_drag_tp", nullptr);
+				if (GTK_IS_ICON_VIEW(w)) { gtk_icon_view_unselect_all(GTK_ICON_VIEW(w)); gtk_icon_view_select_path(GTK_ICON_VIEW(w), tp); }
+				else if (GTK_IS_TREE_VIEW(w)) { GtkTreeSelection* s = gtk_tree_view_get_selection(GTK_TREE_VIEW(w)); gtk_tree_selection_unselect_all(s); gtk_tree_selection_select_path(s, tp); }
+				gtk_tree_path_free(tp);
+				auto* p = static_cast<std::pair<AppState*, TabContext*>*>(d);
+				update_selection_statusbar(p->first, p->second);
+			}
+			return FALSE;
+		})), ctx_pair);
+		g_signal_connect(vw, "drag-end", G_CALLBACK(+[](GtkWidget* w, GdkDragContext*, gpointer) {
+			g_object_set_data(G_OBJECT(w), "multi_drag_paths", nullptr);
+			g_object_set_data(G_OBJECT(w), "multi_drag_tp", nullptr);
+		}), nullptr);
+		g_signal_connect_after(vw, "drag-begin", G_CALLBACK((+[](GtkWidget* w, GdkDragContext* ctx, gpointer d) {
+			auto* p = static_cast<std::pair<AppState*, TabContext*>*>(d);
+			g_object_set_data(G_OBJECT(w), "multi_drag_paths", nullptr);
+			g_object_set_data(G_OBJECT(w), "multi_drag_tp", nullptr);
+			cancel_slow_rename(p->first);
+			auto sel = get_selected_paths(p->second);
+			if (sel.size() > 1) {
+				cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 64, 64);
+				cairo_t* cr = cairo_create(surf);
+				if (GdkPixbuf* pb = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "document-multiple", 48, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr)) {
+					gdk_cairo_set_source_pixbuf(cr, pb, 4, 8); cairo_paint(cr); g_object_unref(pb);
+				}
+				cairo_arc(cr, 48, 16, 13, 0, 6.2832); cairo_set_source_rgb(cr, 0.16, 0.50, 0.92); cairo_fill(cr);
+				cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+				cairo_set_font_size(cr, 12.0); cairo_set_source_rgb(cr, 1, 1, 1);
+				std::string cnt = std::to_string(sel.size());
+				cairo_text_extents_t ext{}; cairo_text_extents(cr, cnt.c_str(), &ext);
+				cairo_move_to(cr, 48 - ext.width * 0.5, 16 + ext.height * 0.5); cairo_show_text(cr, cnt.c_str());
+				cairo_destroy(cr);
+				gtk_drag_set_icon_surface(ctx, surf);
+				cairo_surface_destroy(surf);
+			}
 		})), ctx_pair);
 		g_signal_connect(vw, "motion-notify-event", G_CALLBACK((+[](GtkWidget*, GdkEventMotion* ev, gpointer d) -> gboolean {
 			if (ev->state & GDK_BUTTON1_MASK)
@@ -6763,6 +6855,14 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 	}
 	if (ctrl && !shift && (event->keyval == GDK_KEY_n || event->keyval == GDK_KEY_N)) {
 		open_new_window(app);
+		return TRUE;
+	}
+	if (ctrl && shift && (event->keyval == GDK_KEY_t || event->keyval == GDK_KEY_T)) {
+		if (!app->closed_tabs_history.empty()) {
+			std::string reopen = std::move(app->closed_tabs_history.back());
+			app->closed_tabs_history.pop_back();
+			create_new_tab(app, reopen);
+		}
 		return TRUE;
 	}
 	if ((event->state & GDK_CONTROL_MASK) && (event->keyval == GDK_KEY_t || event->keyval == GDK_KEY_T)) {
@@ -8948,6 +9048,7 @@ int main(int argc, char* argv[]) {
 	}
 	task_manager_service::mode_ref() = app.service_task_manager;
 	task_manager_service::custom_cmd_ref() = app.service_task_manager_cmd;
+	task_manager_service::monitors_enabled_ref() = app.service_sysmon_monitors;
 	compositor_service::enabled_ref() = app.service_compositor;
 	network_service::enabled_ref() = app.service_network;
 	compositor_service::backend_ref() = app.service_compositor_backend;
@@ -9243,6 +9344,31 @@ int main(int argc, char* argv[]) {
 		gtk_widget_show_all(desk_widget);
 
 		if (safe_mode && app.window) g_object_set_data(G_OBJECT(app.window), "tpp_safe_mode", GINT_TO_POINTER(1));
+		if (!safe_mode && std::getenv("TPP_XSESSION")) {
+			std::error_code aec;
+			fs::path adir = fs::path(g_get_user_config_dir()) / "autostart";
+			if (fs::is_directory(adir, aec)) {
+				for (const auto& de : fs::directory_iterator(adir, fs::directory_options::skip_permission_denied, aec)) {
+					if (de.path().extension() != ".desktop") continue;
+					std::string fn = de.path().filename().string();
+					if (fn.find("thunar-cpp") != std::string::npos || fn == "xfdesktop.desktop") continue;
+					GKeyFile* kf = g_key_file_new();
+					if (g_key_file_load_from_file(kf, de.path().c_str(), G_KEY_FILE_NONE, nullptr) &&
+					    !g_key_file_get_boolean(kf, "Desktop Entry", "Hidden", nullptr)) {
+						gchar* ex = g_key_file_get_string(kf, "Desktop Entry", "Exec", nullptr);
+						if (ex && *ex) {
+							std::string cmd(ex);
+							for (const char* code : {"%f", "%F", "%u", "%U", "%i", "%c", "%k"}) {
+								size_t p = 0; while ((p = cmd.find(code, p)) != std::string::npos) cmd.erase(p, 2);
+							}
+							g_spawn_command_line_async(cmd.c_str(), nullptr);
+						}
+						g_free(ex);
+					}
+					g_key_file_free(kf);
+				}
+			}
+		}
 		set_desktop_wallpaper_live(&app, app.desktop_wallpaper);
 		init_desktop_panel(&app, cli_panel_mode, safe_mode);
 		if (safe_mode) show_desktop_osd(&app, "Safe Mode: Loaded desktop with default settings");

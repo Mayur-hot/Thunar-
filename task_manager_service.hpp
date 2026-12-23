@@ -7,6 +7,7 @@ namespace task_manager_service {
 
 inline std::string& mode_ref() { static std::string m = "auto"; return m; }
 inline std::string& custom_cmd_ref() { static std::string c; return c; }
+inline bool& monitors_enabled_ref() { static bool m = true; return m; }
 
 inline std::string auto_detect_command() {
 	for (const char* bin : {"lxtask", "xfce4-taskmanager", "mate-system-monitor", "gnome-system-monitor", "plasma-systemmonitor", "ksysguard"}) {

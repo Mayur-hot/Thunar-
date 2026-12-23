@@ -127,3 +127,15 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
 - `disk_monitor.hpp`: Header-only `fanotify` (`FAN_MARK_MOUNT` + `FAN_REPORT_DFID_NAME`) root helper (`--diskmon-helper`) and GTK3 live Disk Activity Monitor UI with 50 ms batching, path exclusions, and CSV export.
 - `net_monitor.hpp`: Header-only `/proc/net/*` + `/proc/<pid>/fd` socket attribution scanner, `/proc/net/dev` per-interface throughput tracker, async `getnameinfo()` reverse-DNS cache, and GTK3 NetMon dialog.
 - `thunarcpp-xsession.in` & `thunarcpp-xsession.desktop.in`: Cross-distro POSIX X11 session launcher with Polkit agent auto-detection and live Openbox/IceWM/Fluxbox supervisor loop.
+
+## Recent Architecture Updates (Audio, Multi-WM & DnD)
+- **Audio & Bluetooth (`desktop_panel.hpp`, `desktop_panel.cpp`)**:
+  - `DesktopPanelConfig` persists `volume_hp_pct`, `volume_hp_muted`, `volume_spk_pct`, `volume_spk_muted`, and `bt_preferred_codec` in `panel.ini`.
+  - Event-driven `pactl subscribe` watcher (`start_audio_event_watcher` / `stop_audio_event_watcher`) triggers immediate route detection (`on_audio_route_changed`) and auto-reconnects via `tick_fn` if PipeWire/PulseAudio restarts (with ALSA `amixer` fallback).
+  - Bluetooth TWS devices (`query_paired_bt_audio_devices`, `toggle_bt_audio_device_async`, `apply_bt_default_and_codec_async`) auto-load `module-bluetooth-discover` if needed, set the connected `bluez_*` sink as default, move active `sink-inputs`, and provide quick `AAC` / `Mic` toggling plus `L / R` per-channel balance sliders in `show_audio_mixer_dialog()`.
+  - Auto-hide panel (`animate_panel_autohide_opacity`) fades smoothly on composited screens and refreshes `GtkSocket` tray backgrounds upon reaching full opacity.
+- **Services & Multi-WM Session (`app_state.hpp`, `task_manager_service.hpp`, `desktop_props.hpp`, `main.cpp`, `xfce_integration.hpp`)**:
+  - Added `service_sysmon_monitors` (`desktop.ini`) under **System Monitor Service** to control Disk & Network Activity Monitor entries in the panel context menu.
+  - Added XDG `~/.config/autostart/*.desktop` execution in `TPP_XSESSION`, `org.freedesktop.login1.Manager` `PrepareForSleep` screen auto-lock, and multi-terminal fallback chaining in `build_terminal_exec_cmd()`.
+- **File Manager & Drag-and-Drop (`main.cpp`, `properties.cpp`)**:
+  - Preserved multi-selection across `button-press-event` / `selection-changed` (`multi_drag_paths`) with a Cairo item-count badge on `drag-begin`, self-drop protection, `Esc` cancellation guard, taskbar window hover-to-raise (450 ms), Quick Launch URI drop-to-open, `Ctrl+Shift+T` (`closed_tabs_history`), and live MD5/SHA-1/SHA-256 comparison in `properties.cpp`.

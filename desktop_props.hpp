@@ -30,6 +30,8 @@
 #include "task_manager_service.hpp"
 #include "compositor_service.hpp"
 #include "wm_theme_gallery.hpp"
+#include "disk_monitor.hpp"
+#include "net_monitor.hpp"
 
 namespace fs = std::filesystem;
 
@@ -1506,7 +1508,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 
 	GtkWidget* tm_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	GtkWidget* tm_lbl = gtk_label_new(nullptr);
-	gtk_label_set_markup(GTK_LABEL(tm_lbl), "<b>Task Manager Service (Panel Right-Click):</b>");
+	gtk_label_set_markup(GTK_LABEL(tm_lbl), "<b>System Monitor Service (Panel Right-Click):</b>");
 	GtkWidget* tm_cb = gtk_combo_box_text_new();
 	const std::vector<std::pair<const char*, const char*>> all_tm_opts = {
 		{"auto", "Auto-detect Installed"},
@@ -1553,8 +1555,22 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	}), app);
 	gtk_box_pack_start(GTK_BOX(tm_row), tm_lbl, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(tm_row), tm_cb, FALSE, FALSE, 0);
+	GtkWidget* mon_chk = gtk_check_button_new_with_label("Show Disk & Network Activity Monitors in Panel Right-Click Menu");
+	gtk_widget_set_margin_start(mon_chk, 22);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mon_chk), app->service_sysmon_monitors);
+	g_signal_connect(mon_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_sysmon_monitors = gtk_toggle_button_get_active(b);
+		task_manager_service::monitors_enabled_ref() = a->service_sysmon_monitors;
+		if (!a->service_sysmon_monitors) {
+			destroy_disk_monitor_dialog();
+			destroy_network_monitor_dialog();
+		}
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), tm_row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), tm_ent, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), mon_chk, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 
 	{

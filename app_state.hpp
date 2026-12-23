@@ -100,6 +100,7 @@ struct AppState {
 	std::string service_window_manager = "auto";
 	std::string service_task_manager = "auto";
 	std::string service_task_manager_cmd;
+	bool service_sysmon_monitors = true;
 	bool service_compositor = false;
 	bool service_network = false;
 	std::string service_compositor_backend = "auto";
@@ -202,6 +203,7 @@ struct AppState {
 		GtkListStore* store = nullptr;
 	};
 	std::list<DirCacheEntry> dir_cache;
+	std::vector<std::string> closed_tabs_history;
 	GtkWidget* arc_banner = nullptr;
 	GtkWidget* arc_banner_lbl = nullptr;
 	GtkWidget* arc_install_btn = nullptr;

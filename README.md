@@ -155,3 +155,11 @@ cmake --build build -j
 | `Mouse Wheel` (on Window List) | Cycle through open windows (or through grouped app windows when hovering a grouped button) |
 | `Arrow Keys` / `Shift+Arrows` | Navigate / multi-select icons on Desktop Grid |
 | `Ctrl+Wheel` (on Desktop) | Scale Desktop icon size (`36px`–`96px`) |
+
+### Recent Audio, Session & Drag-and-Drop Enhancements
+- **Per-Route Headphone & Speaker Volume Memory**: Automatically saves and restores independent volume and mute levels when plugging/unplugging headphones (`panel.ini`), driven instantaneously by `pactl subscribe` with automatic sound-server reconnect and pure-ALSA fallback.
+- **Bluetooth TWS / Headset Controls & Codec Switcher**: Connect/disconnect paired Bluetooth TWS devices directly from the taskbar Volume popup or Audio Mixer (`Output Devices`), auto-set TWS as default sink (moving active streams), toggle between **Music Mode (AAC)** and **Call Mic Mode (HFP)**, and configure **Preferred Bluetooth Codec**.
+- **Left / Right Channel Balance (`L / R`)**: Unlock independent Left and Right channel volume sliders per output sink inside **Audio Mixer -> Output Devices**.
+- **Compositor Auto-Hide Panel Fade**: Smooth 60 FPS opacity fade-in/out for the auto-hide desktop panel when `picom` or `xcompmgr` is active, with clean XEmbed system tray refresh.
+- **Multi-WM Session & System Monitor Service Controls**: Toggle visibility of Disk & Network Activity Monitors in the panel right-click menu under **Desktop Properties -> Services -> System Monitor Service**, XDG `~/.config/autostart/*.desktop` support in `thunarcpp-xsession`, `systemd-logind` `PrepareForSleep` auto-lock on laptop lid close, and hardened `xfce4-terminal` cross-distro fallbacks.
+- **Thunar/Windows Multi-Select Drag & Taskbar Hover-to-Raise**: Drag multiple selected files with a stacked item-count badge, cancel cleanly with `Esc`, drop files onto pinned Quick Launch icons to open with that app, hover dragged files over taskbar window buttons (450 ms) to raise target windows, reopen closed tabs (`Ctrl+Shift+T`), and verify hashes live in **Properties -> Checksums -> Compare**.

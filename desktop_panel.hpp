@@ -30,6 +30,11 @@ struct DesktopPanelConfig {
 	int night_light_pct = 100;
 	int volume_pct = -1;
 	bool volume_muted = false;
+	int volume_hp_pct = -1;
+	bool volume_hp_muted = false;
+	int volume_spk_pct = -1;
+	bool volume_spk_muted = false;
+	std::string bt_preferred_codec = "aac";
 	bool touchpad_enabled = true;
 	bool auto_sleep_enabled = true;
 	int auto_sleep_mins = 15;

@@ -450,12 +450,43 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 		hash_state->sha1_entry = add_hash_row(1, "SHA-1:");
 		hash_state->sha256_entry = add_hash_row(2, "SHA-256:");
 
+		GtkWidget* cmp_lbl = gtk_label_new(nullptr);
+		gtk_label_set_markup(GTK_LABEL(cmp_lbl), "<b>Compare:</b>");
+		gtk_widget_set_halign(cmp_lbl, GTK_ALIGN_END);
+		GtkWidget* cmp_ent = gtk_entry_new();
+		gtk_entry_set_placeholder_text(GTK_ENTRY(cmp_ent), "Paste expected MD5 / SHA-1 / SHA-256 hash...");
+		GtkWidget* cmp_res = gtk_label_new("");
+		gtk_widget_set_halign(cmp_res, GTK_ALIGN_START);
+		gtk_grid_attach(GTK_GRID(hgrid), cmp_lbl, 0, 3, 1, 1);
+		gtk_grid_attach(GTK_GRID(hgrid), cmp_ent, 1, 3, 2, 1);
+		gtk_grid_attach(GTK_GRID(hgrid), cmp_res, 1, 4, 2, 1);
+
+		struct CmpCtx { GtkWidget *m, *s1, *s2, *ent, *res; };
+		auto* cctx = new CmpCtx{hash_state->md5_entry, hash_state->sha1_entry, hash_state->sha256_entry, cmp_ent, cmp_res};
+		g_object_set_data_full(G_OBJECT(hgrid), "cmp_ctx", cctx, [](gpointer d){ delete static_cast<CmpCtx*>(d); });
+		auto verify_fn = +[](gpointer d) {
+			auto* c = static_cast<CmpCtx*>(d);
+			std::string q = gtk_entry_get_text(GTK_ENTRY(c->ent));
+			std::string clean;
+			for (char ch : q) if (!g_ascii_isspace(ch)) clean += static_cast<char>(g_ascii_tolower(ch));
+			if (clean.empty()) { gtk_label_set_text(GTK_LABEL(c->res), ""); return; }
+			const char* m = gtk_entry_get_text(GTK_ENTRY(c->m));
+			const char* s1 = gtk_entry_get_text(GTK_ENTRY(c->s1));
+			const char* s2 = gtk_entry_get_text(GTK_ENTRY(c->s2));
+			if (m && clean == m) gtk_label_set_markup(GTK_LABEL(c->res), "<span foreground='#22c55e' weight='bold'>✓ Matches MD5</span>");
+			else if (s1 && clean == s1) gtk_label_set_markup(GTK_LABEL(c->res), "<span foreground='#22c55e' weight='bold'>✓ Matches SHA-1</span>");
+			else if (s2 && clean == s2) gtk_label_set_markup(GTK_LABEL(c->res), "<span foreground='#22c55e' weight='bold'>✓ Matches SHA-256</span>");
+			else gtk_label_set_markup(GTK_LABEL(c->res), "<span foreground='#ef4444' weight='bold'>✗ Hash does not match</span>");
+		};
+		g_signal_connect_swapped(cmp_ent, "changed", G_CALLBACK(verify_fn), cctx);
+		g_signal_connect_swapped(hash_state->sha256_entry, "changed", G_CALLBACK(verify_fn), cctx);
+
 		hash_state->calc_btn = gtk_button_new_with_label("Calculate Checksums");
 		g_object_add_weak_pointer(G_OBJECT(hash_state->md5_entry), reinterpret_cast<gpointer*>(&hash_state->md5_entry));
 		g_object_add_weak_pointer(G_OBJECT(hash_state->sha1_entry), reinterpret_cast<gpointer*>(&hash_state->sha1_entry));
 		g_object_add_weak_pointer(G_OBJECT(hash_state->sha256_entry), reinterpret_cast<gpointer*>(&hash_state->sha256_entry));
 		g_object_add_weak_pointer(G_OBJECT(hash_state->calc_btn), reinterpret_cast<gpointer*>(&hash_state->calc_btn));
-		gtk_grid_attach(GTK_GRID(hgrid), hash_state->calc_btn, 1, 3, 2, 1);
+		gtk_grid_attach(GTK_GRID(hgrid), hash_state->calc_btn, 1, 5, 2, 1);
 
 		auto* h_holder = new std::shared_ptr<HashCalcState>(hash_state);
 		g_signal_connect_data(hash_state->calc_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
