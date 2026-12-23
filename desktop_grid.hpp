@@ -73,6 +73,7 @@ struct Win7DesktopGrid {
 	bool reloading = false;
 	bool pending_reload = false;
 	uint64_t reload_gen = 0;
+	std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 	double rb_x0 = 0, rb_y0 = 0, rb_x1 = 0, rb_y1 = 0;
 
 	static fs::path grid_ini_path() {
@@ -639,13 +640,13 @@ inline void Win7DesktopGrid::reload() {
 						std::error_code sz_ec;
 						auto fsz = fs::file_size(de.path, sz_ec);
 						if (!sz_ec && fsz <= (8ULL << 20)) {
-							struct DeskThumbJob { std::string path; int sz; uint64_t gen; GdkPixbuf* pb = nullptr; };
-							auto* job = new DeskThumbJob{fp, ico_sz, cur_gen, nullptr};
+							struct DeskThumbJob { std::shared_ptr<bool> alive; std::string path; int sz; uint64_t gen; GdkPixbuf* pb = nullptr; };
+							auto* job = new DeskThumbJob{alive, fp, ico_sz, cur_gen, nullptr};
 							std::thread([job]() {
 								job->pb = gdk_pixbuf_new_from_file_at_scale(job->path.c_str(), job->sz, job->sz, TRUE, nullptr);
 								g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
 									std::unique_ptr<DeskThumbJob> h(static_cast<DeskThumbJob*>(d));
-									if (h->pb && g_win7_desk && !g_win7_desk->reloading && g_win7_desk->reload_gen == h->gen) {
+									if (h->pb && h->alive && *h->alive && g_win7_desk && !g_win7_desk->reloading && g_win7_desk->reload_gen == h->gen) {
 										for (auto& it : g_win7_desk->items) {
 											if (it.path == h->path && it.event_box && GTK_IS_WIDGET(it.event_box)) {
 												if (it.pixbuf) g_object_unref(it.pixbuf);
@@ -1286,6 +1287,8 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 
 	g_signal_connect(grid->scroll, "destroy", G_CALLBACK((+[](GtkWidget*, gpointer d) {
 		auto* g = static_cast<Win7DesktopGrid*>(d);
+		if (g->alive) *g->alive = false;
+		Win7DesktopGrid::flush_grid_coords_disk();
 		if (g->resize_idle_id != 0) { g_source_remove(g->resize_idle_id); g->resize_idle_id = 0; }
 		if (g->osd_timer_id != 0) { g_source_remove(g->osd_timer_id); g->osd_timer_id = 0; }
 		if (g->osd_win && GTK_IS_WIDGET(g->osd_win)) { gtk_widget_destroy(g->osd_win); g->osd_win = nullptr; }

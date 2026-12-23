@@ -1,4 +1,4 @@
-# Thunar++ (`thunar-cpp` v1.0.41) — Project Context & Architecture
+# Thunar++ (`thunar-cpp` v1.0.42) — Project Context & Architecture
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and desktop icon/wallpaper manager built as a modern replacement and companion for XFCE4 Thunar and `xfdesktop`. It preserves full compatibility with native `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding Opera/Chromium-style titlebar-mixed tabs, dual-pane split view, a lazy-loaded directory tree side pane, a Windows 7 Drive & NTFS Partition view, in-place archive browsing, LRU directory caching, viewport-lazy thumbnail decoding, POSIX sequential I/O transfers, a Windows 7-style interactive desktop icon grid, and instant type-ahead navigation.
 
@@ -21,7 +21,13 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
 
 ---
 
-## Recent Features & Hardening (`v1.0.41`)
+## Recent Features & Hardening (`v1.0.42`)
+
+* **Cross-Distro Multi-WM Session, `xfce4-terminal` & Packaging Hardening (`CMakeLists.txt`, `xfce_integration.hpp`, `wm_switcher_service.hpp`, `desktop_panel.cpp`, `uca_and_plugins_ui.hpp`):** Fixed nested `apply_session_cursor()` inside `thunarcpp-xsession` so cursor themes apply at login, added `--disable-server` across `xfce4-terminal` launchers/actions to prevent D-Bus factory hangs in standalone Openbox/IceWM/Fluxbox sessions, expanded multiarch `thunarx-3` and IceWM/Fluxbox config discovery across Ubuntu/Debian/Fedora/openSUSE/Arch, replaced PID-less `.switching` lock files with live-PID locks, and fixed POSIX `postinst`/`prerm` short-circuit evaluation when `/etc/xdg/openbox` is absent.
+* **`--reload` Process Deduplication, Dark Mode Sync & `systemd-inhibit` Lifecycle (`main.cpp`, `desktop_panel.cpp`):** Restricted `--reload` to the current user's UID while deduplicating desktop/CLI relaunches and detecting `thunarcpp-xsession`, preserved `GTK_THEME` `:dark` and `gtk-application-prefer-dark-theme` across `--reload` for GTK3 apps, and added `PR_SET_PDEATHSIG` + `destroy_desktop_panel()` cleanup for Game Mode / Presentation Mode `systemd-inhibit` processes.
+* **Taskbar Double-Click Hang Fix, Tray Video->Audio Switch & Service/VFS Hardening (`desktop_panel.cpp`, `x11_utils.hpp`, `media_preview_service.hpp`, `unity_service.hpp`, `window_snap_service.hpp`, `compositor_service.hpp`, `archive_vfs.cpp`, `file_transfer.cpp`, `desktop_grid.hpp`, `properties.cpp`, `bulk_rename.hpp`, `thunarx_host.cpp`, `context_menu.cpp`, `bookmarks_and_openwith.hpp`, `deb_installer.hpp`):** Debounced rapid taskbar double-clicks and guarded `XSetInputFocus` with `IsViewable`, preserved the embedded X11 `--wid` PiP window when switching from video to audio in the tray mini-player, added `PR_SET_PDEATHSIG` to the compositor child process and clean D-Bus teardown, sanitized `..` paths in 7z/RAR/SquashFS/tar outputs, preserved compound `.tar.*` extensions in bulk rename, and added `--reinstall` + `dpkg-query` installed-version detection in `deb_installer.hpp`.
+
+### Previously in `v1.0.41`
 
 * **Audio Mixer Live Peak Level Meters, Crossed Mute Icons & BIOS/Hardware Mic Detection (`desktop_panel.cpp`):** Added low-overhead 4 kHz mono `parec`/`pw-record` Cairo green-amber-red peak level bars for Output and Mic (auto-stopped on dialog close), fixed `awk` tab formatting & `application.process.binary` fallback for PipeWire playback streams, swapped plain Mute buttons for dynamic crossed speaker/microphone icons synced with the panel volume indicator, and added a BIOS/hardware capture detection banner when no microphone is available.
 * **Zero-Disk-I/O System Monitor Disk Activity, Live Activity Graph & Persistent Toggles (`desktop_panel.cpp`, `desktop_panel.hpp`):** Added live `/proc/diskstats` `DSK` throughput (`K/s` / `M/s`), Read/Write hover tooltip, and a floating multi-line Cairo **Activity Graph** (`Show Activity Graph`, plotting selected CPU/RAM/Disk history) to the `sysmon` panel plugin with right-click toggles persisted in `panel.ini`.

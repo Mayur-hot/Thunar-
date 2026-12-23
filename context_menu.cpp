@@ -990,12 +990,16 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 		})), act, "preferences-system-windows-symbolic");
 		add_menu_item(menu, tr("Desktop Properties..."), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
-			AppState* ap = m->app;
+			auto* wp = new std::pair<AppState*, GtkWidget*>(m->app, m->app ? m->app->window : nullptr);
+			if (wp->second) g_object_add_weak_pointer(G_OBJECT(wp->second), reinterpret_cast<gpointer*>(&wp->second));
 			g_idle_add(+[](gpointer ptr) -> gboolean {
-				auto* a = static_cast<AppState*>(ptr);
-				show_desktop_properties_dialog(a);
+				std::unique_ptr<std::pair<AppState*, GtkWidget*>> h(static_cast<std::pair<AppState*, GtkWidget*>*>(ptr));
+				if (h->second) {
+					g_object_remove_weak_pointer(G_OBJECT(h->second), reinterpret_cast<gpointer*>(&h->second));
+					if (h->first && h->first->window == h->second) show_desktop_properties_dialog(h->first);
+				}
 				return G_SOURCE_REMOVE;
-			}, ap);
+			}, wp);
 		})), act, "preferences-desktop-wallpaper-symbolic");
 	} else {
 		add_menu_item(menu, "Properties...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {

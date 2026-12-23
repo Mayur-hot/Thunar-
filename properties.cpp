@@ -559,13 +559,17 @@ void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const st
 	for (const auto& fp : paths) {
 		ec.clear();
 		fs::path p(fp);
-		if (fs::is_directory(p, ec)) {
+		auto st = fs::symlink_status(p, ec);
+		if (ec) continue;
+		if (st.type() == fs::file_type::directory) {
 			dir_cnt++;
 			dirs_to_scan.push_back(fp);
-		} else if (fs::is_regular_file(p, ec)) {
+		} else {
 			file_cnt++;
-			uintmax_t sz = fs::file_size(p, ec);
-			if (!ec) init_bytes += sz;
+			if (st.type() == fs::file_type::regular) {
+				uintmax_t sz = fs::file_size(p, ec);
+				if (!ec) init_bytes += sz;
+			}
 		}
 	}
 

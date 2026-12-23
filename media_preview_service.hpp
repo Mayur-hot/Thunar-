@@ -187,7 +187,7 @@ struct MpvPreviewPlayer {
 	static MpvPreviewPlayer*& active_player() { static MpvPreviewPlayer* ap = nullptr; return ap; }
 
 	void ensure_pip_window(bool show_vid) {
-		if (!show_vid) {
+		if (!show_vid && !minimized_to_tray) {
 			if (pip_win && GTK_IS_WIDGET(pip_win)) { gtk_widget_destroy(pip_win); pip_win = nullptr; pip_video_area = nullptr; }
 			return;
 		}
@@ -321,7 +321,8 @@ struct MpvPreviewPlayer {
 				static_cast<MpvPreviewPlayer*>(d)->stop(); return TRUE;
 			}), this);
 		}
-		gtk_widget_show_all(pip_win);
+		if (show_vid) gtk_widget_show_all(pip_win);
+		else gtk_widget_hide(pip_win);
 	}
 
 	void transfer_to_tray_singleton() {
@@ -415,6 +416,7 @@ struct MpvPreviewPlayer {
 		if (minimized_to_tray) {
 			ensure_pip_window(is_vid);
 			video_area = pip_video_area;
+			if (!is_vid && pip_win && GTK_IS_WIDGET(pip_win)) gtk_widget_hide(pip_win);
 		} else if (container) {
 			gtk_widget_show(container);
 			gtk_widget_show_all(container);

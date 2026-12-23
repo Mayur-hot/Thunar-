@@ -292,8 +292,21 @@ public:
 
 		std::string work_dir = fs::is_directory(paths[0], ec) ? paths[0] : fs::path(paths[0]).parent_path().string();
 		if (cmd.find("exo-open") != std::string::npos && cmd.find("TerminalEmulator") != std::string::npos && !has_program_in_path("exo-open")) {
-			std::string cd_cmd = work_dir.empty() ? "exec $SHELL" : ("cd " + shell_quote_arg(work_dir) + " && exec $SHELL");
+			std::string sh_exec = "exec ${SHELL:-/bin/sh}";
+			std::string cd_cmd = work_dir.empty() ? sh_exec : ("cd " + shell_quote_arg(work_dir) + " && " + sh_exec);
 			cmd = build_terminal_exec_cmd(cd_cmd, false);
+		} else if (cmd.rfind("xfce4-terminal", 0) == 0 && cmd.find("--disable-server") == std::string::npos) {
+			if (has_program_in_path("xfce4-terminal")) {
+				cmd.replace(0, 14, "xfce4-terminal --disable-server");
+				if (!work_dir.empty() && cmd.find("--working-directory=") != std::string::npos && !fs::is_directory(paths[0], ec)) {
+					size_t wp = cmd.find("--working-directory=");
+					cmd.replace(wp, std::string::npos, "--working-directory=" + shell_quote_arg(work_dir));
+				}
+			} else {
+				std::string sh_exec = "exec ${SHELL:-/bin/sh}";
+				std::string cd_cmd = work_dir.empty() ? sh_exec : ("cd " + shell_quote_arg(work_dir) + " && " + sh_exec);
+				cmd = build_terminal_exec_cmd(cd_cmd, false);
+			}
 		}
 		gchar** argv = nullptr;
 		if (g_shell_parse_argv(cmd.c_str(), nullptr, &argv, nullptr)) {

@@ -260,6 +260,8 @@ void ThunarxHost::append_property_pages(GtkNotebook* notebook, const std::vector
 		GList* pages = api->property_page_provider_get_pages(property_page_providers[i], fi);
 		for (GList* l = pages; l; l = l->next) {
 			auto* pg = reinterpret_cast<ThunarxPropertyPage*>(l->data);
+			if (GtkWidget* old_par = gtk_widget_get_parent(GTK_WIDGET(pg)))
+				gtk_container_remove(GTK_CONTAINER(old_par), GTK_WIDGET(pg));
 			GtkWidget* lbl = api->property_page_get_label_widget(pg);
 			if (!lbl) { const gchar* t = api->property_page_get_label(pg); lbl = gtk_label_new(t ? t : "Plugin"); }
 			gtk_notebook_append_page(notebook, GTK_WIDGET(pg), lbl);

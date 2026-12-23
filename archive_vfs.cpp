@@ -291,8 +291,8 @@ void parse_7z_slt(const std::vector<uint8_t>& raw, std::vector<ArchiveEntry>& ou
 		if (!line.empty() && line.back() == '\r') line.pop_back();
 		if (line == "----------") { in_blk = true; path.clear(); sz = 0; is_d = false; }
 		else if (in_blk && line.empty() && !path.empty()) {
-			while (!path.empty() && (path.front() == '/' || path.back() == '/')) path.erase(path.front() == '/' ? 0 : path.size() - 1, 1);
-			if (!path.empty() && path != ".") out.push_back({fs::path(path).filename().string(), path, is_d, sz, sz, 0, 0, 0});
+			path = sanitize_archive_relpath(path);
+			if (!path.empty()) out.push_back({fs::path(path).filename().string(), path, is_d, sz, sz, 0, 0, 0});
 			path.clear(); sz = 0; is_d = false;
 		} else if (in_blk) {
 			if (line.rfind("Path = ", 0) == 0) path = line.substr(7);
@@ -320,6 +320,7 @@ bool read_rar_or_sqfs_entries(const std::string& arc_path, bool is_sqfs, std::ve
 				std::string sub = line.substr(sq + 13);
 				while (!sub.empty() && sub.front() == '/') sub.erase(sub.begin());
 				if (size_t lnk = sub.find(" -> "); lnk != std::string::npos) sub.resize(lnk);
+				sub = sanitize_archive_relpath(sub);
 				if (!sub.empty()) {
 					uint64_t sz = 0;
 					size_t sp = line.find_first_of(" \t");
@@ -351,7 +352,7 @@ bool read_rar_or_sqfs_entries(const std::string& arc_path, bool is_sqfs, std::ve
 			std::string line = (nl == std::string::npos) ? txt.substr(pos) : txt.substr(pos, nl - pos);
 			if (!line.empty() && line.back() == '\r') line.pop_back();
 			bool is_d = (!line.empty() && line.back() == '/');
-			while (!line.empty() && (line.back() == '/' || line.front() == '/')) line.erase(line.front() == '/' ? 0 : line.size() - 1, 1);
+			line = sanitize_archive_relpath(line);
 			if (!line.empty()) out.push_back({fs::path(line).filename().string(), line, is_d, 0, 0, 0, 0, 0});
 			if (nl == std::string::npos) break;
 			pos = nl + 1;
@@ -378,9 +379,8 @@ void parse_tar_tv_lines(const std::string& txt, const std::string& prefix, std::
 			if (p != std::string::npos) {
 				std::string name = line.substr(p);
 				if (size_t lnk = name.find(" -> "); lnk != std::string::npos) name.resize(lnk);
-				while (!name.empty() && (name.back() == '/' || name.front() == '/')) name.erase(name.front() == '/' ? 0 : name.size() - 1, 1);
-				if (name.rfind("./", 0) == 0) name.erase(0, 2);
-				if (!name.empty() && name != ".") {
+				name = sanitize_archive_relpath(name);
+				if (!name.empty()) {
 					std::string full = prefix.empty() ? name : (prefix + "/" + name);
 					out.push_back({fs::path(full).filename().string(), full, is_d, sz, sz, 0, 0, 0});
 				}

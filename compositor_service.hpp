@@ -6,6 +6,7 @@
 #include <vector>
 #include <functional>
 #include <signal.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include "xfce_integration.hpp"
@@ -150,7 +151,7 @@ inline void apply() {
 	gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(sh_cmd.c_str()), nullptr };
 	GPid pid = 0;
 	gint err_fd = -1;
-	if (g_spawn_async_with_pipes(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL), nullptr, nullptr, &pid, nullptr, nullptr, &err_fd, nullptr)) {
+	if (g_spawn_async_with_pipes(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL), +[](gpointer) { prctl(PR_SET_PDEATHSIG, SIGTERM); }, nullptr, &pid, nullptr, nullptr, &err_fd, nullptr)) {
 		child_pid_ref() = pid;
 		child_watch_ref() = g_child_watch_add(pid, +[](GPid p, gint st, gpointer d) {
 			child_watch_ref() = 0;

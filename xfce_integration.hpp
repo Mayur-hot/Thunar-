@@ -372,7 +372,7 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 		return shell_quote_arg(env_t) + " -e /bin/sh -c " + q_sh;
 	}
 	if (has_program_in_path("xfce4-terminal")) {
-		return std::string("xfce4-terminal") + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + q_sh;
+		return std::string("xfce4-terminal --disable-server") + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + q_sh;
 	}
 	if (has_program_in_path("konsole")) {
 		return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;
@@ -428,7 +428,8 @@ inline std::string detect_default_terminal_cmd() {
 		std::string bin = tstr.substr(0, tstr.find(' '));
 		if (has_program_in_path(bin.c_str())) return tstr;
 	}
-	for (const char* term : {"xfce4-terminal", "ptyxis", "konsole", "gnome-terminal", "kgx", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "foot", "kitty", "alacritty", "wezterm", "urxvt", "xterm", "x-terminal-emulator"}) {
+	if (has_program_in_path("xfce4-terminal")) return "xfce4-terminal --disable-server";
+	for (const char* term : {"ptyxis", "konsole", "gnome-terminal", "kgx", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "foot", "kitty", "alacritty", "wezterm", "urxvt", "xterm", "x-terminal-emulator"}) {
 		if (has_program_in_path(term)) return term;
 	}
 	return "xterm";
@@ -440,10 +441,11 @@ inline std::string detect_thunarx_extensions_dir() {
 #ifdef THUNARX_EXTENSIONS_DIR
 	candidates.emplace_back(THUNARX_EXTENSIONS_DIR);
 #endif
-	candidates.emplace_back("/usr/lib/x86_64-linux-gnu/thunarx-3");
-	candidates.emplace_back("/usr/lib/aarch64-linux-gnu/thunarx-3");
+	for (const char* arch : {"x86_64-linux-gnu", "aarch64-linux-gnu", "riscv64-linux-gnu", "arm-linux-gnueabihf", "i386-linux-gnu"})
+		candidates.emplace_back(std::string("/usr/lib/") + arch + "/thunarx-3");
 	candidates.emplace_back("/usr/lib64/thunarx-3");
 	candidates.emplace_back("/usr/lib/thunarx-3");
+	candidates.emplace_back("/usr/local/lib64/thunarx-3");
 	candidates.emplace_back("/usr/local/lib/thunarx-3");
 
 	std::error_code ec;

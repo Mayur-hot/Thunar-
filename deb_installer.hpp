@@ -33,10 +33,27 @@ inline std::string query_deb_markup(const std::string& deb_path) {
 	gchar *ep = g_markup_escape_text(pkg.c_str(), -1), *ev = g_markup_escape_text(ver.c_str(), -1),
 	      *ea = g_markup_escape_text(arch.c_str(), -1), *es = g_markup_escape_text(sz.c_str(), -1),
 	      *ed = g_markup_escape_text(desc.c_str(), -1);
+	std::string inst_ver;
+	if (!pkg.empty()) {
+		const gchar* qav[] = {"dpkg-query", "-W", "-f=${Status}\t${Version}", pkg.c_str(), nullptr};
+		gchar* qout = nullptr;
+		if (g_spawn_sync(nullptr, const_cast<gchar**>(qav), nullptr,
+		                 static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL),
+		                 nullptr, nullptr, &qout, nullptr, nullptr, nullptr) && qout) {
+			std::string qs(qout);
+			if (qs.rfind("install ok installed\t", 0) == 0) inst_ver = qs.substr(21);
+		}
+		g_free(qout);
+	}
 	std::string mk = std::string("<span size='large' weight='bold'>") + ep + "</span>";
 	if (!ver.empty()) mk += std::string("\n<b>Version:</b> ") + ev;
 	if (!arch.empty()) mk += std::string("   <b>Arch:</b> ") + ea;
 	if (!sz.empty()) mk += std::string("   <b>Size:</b> ") + es;
+	if (!inst_ver.empty()) {
+		gchar* eiv = g_markup_escape_text(inst_ver.c_str(), -1);
+		mk += std::string("\n<b>Status:</b> Already installed (") + eiv + " — will reinstall)";
+		g_free(eiv);
+	}
 	if (!desc.empty()) mk += std::string("\n<b>Description:</b> ") + ed;
 	g_free(ep); g_free(ev); g_free(ea); g_free(es); g_free(ed);
 	return mk;
@@ -83,6 +100,7 @@ inline void show_deb_install_dialog(GtkWindow* parent, const std::string& deb_pa
 	GtkWidget* sc = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
 	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(sc), GTK_SHADOW_IN);
+	gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sc), 140);
 	gtk_widget_set_vexpand(sc, TRUE);
 	gtk_widget_set_vexpand(box, TRUE);
 	gtk_widget_set_hexpand(box, TRUE);
@@ -136,7 +154,7 @@ inline void show_deb_install_dialog(GtkWindow* parent, const std::string& deb_pa
 			gtk_widget_set_sensitive(c->close_btn, TRUE);
 			return;
 		}
-		const gchar* argv[] = {"sudo", "-u", "root", "-S", "-p", "", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--allow-downgrades", "--", deb_arg.c_str(), nullptr};
+		const gchar* argv[] = {"sudo", "-u", "root", "-S", "-p", "", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--reinstall", "--allow-downgrades", "--", deb_arg.c_str(), nullptr};
 		GError* err = nullptr;
 		GSubprocess* sp = g_subprocess_newv(argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE), &err);
 		if (!sp) {

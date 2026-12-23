@@ -49,7 +49,7 @@ struct XrandrOutputInfo {
 inline std::vector<XrandrOutputInfo> query_xrandr_outputs() {
 	std::vector<XrandrOutputInfo> out_list;
 	gchar* stdout_buf = nullptr;
-	gchar* argv[] = { const_cast<gchar*>("timeout"), const_cast<gchar*>("1.5"), const_cast<gchar*>("xrandr"), const_cast<gchar*>("--query"), nullptr };
+	gchar* argv[] = { const_cast<gchar*>("xrandr"), const_cast<gchar*>("--query"), nullptr };
 	if (!g_spawn_sync(nullptr, argv, nullptr,
 	                  static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL),
 	                  nullptr, nullptr, &stdout_buf, nullptr, nullptr, nullptr) || !stdout_buf) {

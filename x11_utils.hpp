@@ -172,7 +172,10 @@ inline void x11_activate_or_min_window(Window target) {
 		ev.xclient.data.l[0] = 2; ev.xclient.data.l[1] = CurrentTime;
 		XSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
 		XMapRaised(dpy, target);
-		XSetInputFocus(dpy, target, RevertToPointerRoot, CurrentTime);
+		XWindowAttributes wa{};
+		if (XGetWindowAttributes(dpy, target, &wa) && wa.map_state == IsViewable) {
+			XSetInputFocus(dpy, target, RevertToPointerRoot, CurrentTime);
+		}
 	}
 	XFlush(dpy);
 	gdk_x11_display_error_trap_pop_ignored(gd);

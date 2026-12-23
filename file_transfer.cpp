@@ -670,6 +670,8 @@ void FileTransferManager::worker_loop() {
 
 				// Fast atomic rename if moving on the same filesystem
 				if (job.is_move) {
+					if (fs::symlink_status(active_dst, ec).type() == fs::file_type::directory) continue;
+					ec.clear();
 					fs::rename(item.src, active_dst, ec);
 					if (!ec) {
 						transferred_in_job += item.size;
@@ -696,6 +698,7 @@ void FileTransferManager::worker_loop() {
 
 				auto item_st = fs::symlink_status(item.src, ec);
 				if (ec || item_st.type() != fs::file_type::regular) {
+					if (!ec && job.is_move) fs::remove(item.src, ec);
 					std::lock_guard<std::mutex> lk(mtx_);
 					snap_.done_files = i + 1;
 					continue;

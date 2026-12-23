@@ -1,17 +1,17 @@
-# Thunar++ (`thunar-cpp` v1.0.41)
+# Thunar++ (`thunar-cpp` v1.0.42)
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and Windows 7/11-style desktop environment for X11/XFCE4. It preserves full runtime compatibility with `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding titlebar-mixed tabs, dual-pane split view, virtual archive browsing, Windows 7 Drive & NTFS Partition view, and a live-switchable multi-WM desktop shell.
 
 ---
 
-### ✨ Core Features (Synced with `v1.0.41` Source)
+### ✨ Core Features (Synced with `v1.0.42` Source)
 
 #### File Manager & Browsing
 * **Three View Modes & Viewport-Lazy Thumbnails:** Icon View, Details View (toggleable `Type`, `Date Created`, `Permissions`, and `Owner` columns), and Compact List View with unified zoom (`24px`–`256px`), per-folder view/sort memory (`folder_prefs.ini`), LRU folder caching (`0`–`50` folders), and async thumbnail caching (`~/.cache/thumbnails`).
 * **Opera/Chromium Titlebar Tabs & Split View:** Titlebar-mixed tabs with drag-to-reorder, color groups (`Blue`, `Green`, `Orange`, `Purple`, `Red`), tab pinning with startup session restore (`session.ini`), drag-drop hover switching, and Dual-Pane Split View (`F4`) with `F5` Copy / `F6` Move between panes.
 * **Side & Preview Panes + Integrated Terminal:** Switchable `Places` / `Directory Tree` (`Ctrl+E`) / `Hidden` (`Ctrl+B`) side pane, resizable right-hand File Preview Pane (`Ctrl+P` with image/EXIF including extensionless files like `~/.face`, text, audio/video metadata, and inline `mpv`/`vlc` player), and an integrated bottom shell terminal (`F12`).
 * **Windows 7 Drive & NTFS Partition View (`computer:///` / `-driveview`):** Displays `Linux /` alongside Windows-style `(C:)`, `(D:)` partitions with used-space progress bars (red at `>= 90%`), per-partition **Automount / Disable Automount** (lazy background GIO mount) and **Hide Drive** toggles (`drive_prefs.ini`), a **Show hidden drives** filter, mount/unmount actions, and a Cairo used/free pie chart in the Preview Pane.
-* **In-Place Archive VFS (`archive://`) & Built-in `.deb` Installer:** Browse `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`, `.tar.bz2`, `.tar.zst`, `.7z`, `.rar`, `.iso`, `.squashfs`/`.sb`, and `.deb` packages directly inside tabs; add/delete/create folders inside `.zip`/`.tar`/`.tar.gz`; and install `.deb` packages via the built-in `apt-get` GUI installer.
+* **In-Place Archive VFS (`archive://`) & Built-in `.deb` Installer:** Browse `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`, `.tar.bz2`, `.tar.zst`, `.7z`, `.rar`, `.iso`, `.squashfs`/`.sb`, and `.deb` packages directly inside tabs; add/delete/create folders inside `.zip`/`.tar`/`.tar.gz`; and install or reinstall `.deb` packages via the built-in `apt-get` GUI installer (with installed-version status detection).
 * **POSIX Transfer Engine, Search & Bulk Rename:** 128 KB sequential I/O (`copy_file_range` / `POSIX_FADV_SEQUENTIAL`) with Pause/Resume/Cancel, queue management, conflict resolution, async recursive search with Modified/Created date filters, wildcard Select/Filter by Pattern, `Ctrl+Shift+Space` endpoint span selection, and two-phase atomic Bulk Rename.
 * **Multi-Language & RTL Mirroring (`lang.ini`):** Zero-dependency `~/.config/thunar-cpp/lang.ini` with `layout=ltr|rtl|auto` Arabic/Hebrew/Persian/Urdu RTL UI mirroring and automatic version-upgrade key merging.
 
@@ -72,7 +72,7 @@ cmake --build build -j
 | `-w`, `--wallpaper <path>` / `--wallpaper=<path>` | Set desktop wallpaper image on startup |
 | `-panel` / `-panel=<mode>` | Override panel mode (`auto`, `override`/`always`, `off`/`never`) |
 | `--debug` | Print all GTK/GLib theme parsing and runtime warnings |
-| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.40`) or CLI help |
+| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.42`) or CLI help |
 
 ---
 

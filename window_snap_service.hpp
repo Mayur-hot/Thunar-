@@ -195,6 +195,9 @@ inline gboolean poll_mouse_drag(gpointer) {
 						XResizeWindow(dpy, drag_win, sg.w, sg.h); start_ww = sg.w; start_wh = sg.h;
 					}
 				}
+			} else {
+				drag_win = None; moved = false; cur_zone = SnapZone::NONE;
+				show_preview(SnapZone::NONE, {});
 			}
 		}
 	} else if (drag_win != None) {

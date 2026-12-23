@@ -183,7 +183,7 @@ inline bool restore_default_wm_config(const std::string& wm_in) {
 		for (const char* sp : {"/etc/X11/icewm/preferences", "/usr/share/icewm/preferences", "/usr/local/share/icewm/preferences"}) {
 			if (fs::is_regular_file(sp, ec)) { fs::copy_file(sp, dir / "preferences", fs::copy_options::overwrite_existing, ec); break; }
 		}
-		for (const char* sk : {"/etc/X11/icewm/keys", "/usr/share/icewm/keys"}) {
+		for (const char* sk : {"/etc/X11/icewm/keys", "/usr/share/icewm/keys", "/usr/local/share/icewm/keys", "/etc/xdg/icewm/keys"}) {
 			if (fs::is_regular_file(sk, ec)) { fs::copy_file(sk, dir / "keys", fs::copy_options::overwrite_existing, ec); break; }
 		}
 		if (selected_wm_ref() == "icewm" || detect_running_wm() == "icewm") prepare_icewm_config();
@@ -199,7 +199,7 @@ inline bool restore_default_wm_config(const std::string& wm_in) {
 		for (const char* si : {"/usr/share/fluxbox/init", "/usr/local/share/fluxbox/init", "/etc/X11/fluxbox/init"}) {
 			if (fs::is_regular_file(si, ec)) { fs::copy_file(si, dir / "init", fs::copy_options::overwrite_existing, ec); break; }
 		}
-		for (const char* sk : {"/usr/share/fluxbox/keys", "/usr/local/share/fluxbox/keys", "/etc/X11/fluxbox/keys"}) {
+		for (const char* sk : {"/usr/share/fluxbox/keys", "/usr/local/share/fluxbox/keys", "/etc/X11/fluxbox/keys", "/etc/xdg/fluxbox/keys"}) {
 			if (fs::is_regular_file(sk, ec)) { fs::copy_file(sk, dir / "keys", fs::copy_options::overwrite_existing, ec); break; }
 		}
 		if (selected_wm_ref() == "fluxbox" || detect_running_wm() == "fluxbox") prepare_fluxbox_config();
@@ -215,6 +215,7 @@ inline void restore_all_wm_backups() {
 	fs::path h(hm);
 	restore_backup(h / ".icewm/preferences");
 	restore_backup(h / ".icewm/keys");
+	restore_backup(h / ".config/openbox/rc.xml");
 	restore_backup(h / ".fluxbox/init");
 	restore_backup(h / ".fluxbox/keys");
 	if (detect_running_wm() == "icewm") {
@@ -226,7 +227,20 @@ inline void restore_all_wm_backups() {
 
 inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	selected_wm_ref() = target;
-	if (target == "auto" || target.empty()) return;
+	const char* rdir0 = std::getenv("XDG_RUNTIME_DIR");
+	std::string rbase0 = (rdir0 && *rdir0) ? rdir0 : g_get_user_cache_dir();
+	std::string st_file0 = rbase0 + "/thunarcpp-active-wm-" + std::to_string(getuid());
+	if (target == "auto" || target.empty()) {
+		std::error_code ec;
+		fs::remove(st_file0, ec);
+		restore_all_wm_backups();
+		if (std::getenv("TPP_XSESSION") && detect_running_wm() != "openbox" && has_program_in_path("openbox")) {
+			switch_to_wm("openbox", true);
+			selected_wm_ref() = "auto";
+			fs::remove(st_file0, ec);
+		}
+		return;
+	}
 
 	if (target != "icewm") {
 		if (const char* hm = std::getenv("HOME")) {
@@ -285,7 +299,11 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	atomic_write_file(st_file, target);
 	std::string lock_f = shell_quote_arg(st_file + ".switching");
 	std::string stop_others =
-		"[ -f " + lock_f + " ] && exit 0; touch " + lock_f + "; trap 'rm -f " + lock_f + "' EXIT; "
+		"if [ -f " + lock_f + " ]; then "
+		"lpid=$(cat " + lock_f + " 2>/dev/null); "
+		"[ -n \"$lpid\" ] && kill -0 \"$lpid\" 2>/dev/null && exit 0; "
+		"rm -f " + lock_f + "; fi; "
+		"printf '%s' \"$$\" > " + lock_f + "; trap 'rm -f " + lock_f + "' EXIT; "
 		"for w in openbox-session icewm-session startfluxbox; do pkill -TERM -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 || true; done; "
 		"command -v openbox >/dev/null 2>&1 && pgrep -x openbox >/dev/null 2>&1 && openbox --exit >/dev/null 2>&1 || true; "
 		"command -v fluxbox-remote >/dev/null 2>&1 && pgrep -x fluxbox >/dev/null 2>&1 && fluxbox-remote exit >/dev/null 2>&1 || true; "
@@ -308,6 +326,16 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 		if (!force_launch && detect_running_wm() == "fluxbox") cmd = cur_env + "pkill -HUP -x fluxbox >/dev/null 2>&1 || true";
 		else cmd = cur_env + stop_others + "nohup " + fb_bin + " >/dev/null 2>&1 & sleep 0.2; ";
 	} else if (target == "openbox" && has_program_in_path("openbox")) {
+		if (const char* hm = std::getenv("HOME")) {
+			std::error_code ec;
+			fs::path ob_rc = fs::path(hm) / ".config/openbox/rc.xml";
+			if (!fs::is_regular_file(ob_rc, ec)) {
+				fs::create_directories(ob_rc.parent_path(), ec);
+				for (const char* src : {"/etc/xdg/openbox/rc.xml", "/usr/share/openbox/rc.xml"}) {
+					if (fs::is_regular_file(src, ec)) { fs::copy_file(src, ob_rc, ec); break; }
+				}
+			}
+		}
 		if (!force_launch && detect_running_wm() == "openbox") return;
 		cmd = cur_env + stop_others + "nohup openbox >/dev/null 2>&1 & sleep 0.2; ";
 	} else {

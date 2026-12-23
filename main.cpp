@@ -7434,7 +7434,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.40"
+#define THUNAR_CPP_VERSION "1.0.42"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -8633,15 +8633,22 @@ int main(int argc, char* argv[]) {
 			if (l > 0) { exe[l] = '\0'; self_bin = exe; }
 		}
 		pid_t my_pid = getpid();
+		uid_t my_uid = getuid();
 		std::vector<pid_t> targets;
 		std::vector<std::vector<std::string>> relaunch_cmds;
+		std::unordered_set<std::string> seen_cmds;
+		bool seen_desk_cmd = false;
+		bool xsession_running = false;
 		if (DIR* dp = opendir("/proc")) {
 			struct dirent* de = nullptr;
 			while ((de = readdir(dp)) != nullptr) {
 				if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
 				pid_t pid = static_cast<pid_t>(std::atoi(de->d_name));
 				if (pid <= 1 || pid == my_pid) continue;
-				std::ifstream cf(std::string("/proc/") + de->d_name + "/cmdline", std::ios::binary);
+				std::string pdir = std::string("/proc/") + de->d_name;
+				struct stat pst{};
+				if (stat(pdir.c_str(), &pst) != 0 || pst.st_uid != my_uid) continue;
+				std::ifstream cf(pdir + "/cmdline", std::ios::binary);
 				std::string raw((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
 				if (raw.empty()) continue;
 				std::vector<std::string> args;
@@ -8654,28 +8661,36 @@ int main(int argc, char* argv[]) {
 					pos = z + 1;
 				}
 				if (args.empty()) continue;
+				for (const auto& tok : args) {
+					if (fs::path(tok).filename() == "thunarcpp-xsession") { xsession_running = true; break; }
+				}
 				std::string bname = fs::path(args[0]).filename().string();
 				if (bname != "thunarcpp" && bname != "thunar-cpp") continue;
+				targets.push_back(pid);
 				args[0] = self_bin.string();
 				bool is_desk = false;
-				for (size_t k = 1; k < args.size(); ++k) if (args[k] == "-d" || args[k] == "--desktop") is_desk = true;
-				if (is_desk) relaunch_cmds.insert(relaunch_cmds.begin(), std::move(args));
-				else relaunch_cmds.push_back(std::move(args));
-				targets.push_back(pid);
+				std::string sig;
+				for (size_t k = 1; k < args.size(); ++k) {
+					if (args[k] == "-d" || args[k] == "--desktop") is_desk = true;
+					sig += '\x1f' + args[k];
+				}
+				if (is_desk) {
+					if (!seen_desk_cmd) { seen_desk_cmd = true; relaunch_cmds.insert(relaunch_cmds.begin(), std::move(args)); }
+				} else if (seen_cmds.insert(sig).second) {
+					relaunch_cmds.push_back(std::move(args));
+				}
 			}
 			closedir(dp);
 		}
 		for (pid_t pid : targets) kill(pid, SIGTERM);
-		for (int w = 0; w < 40 && !targets.empty(); ++w) {
+		for (int w = 0; w < 50 && !targets.empty(); ++w) {
 			targets.erase(std::remove_if(targets.begin(), targets.end(), [](pid_t p) { return kill(p, 0) != 0; }), targets.end());
-			if (!targets.empty()) usleep(15000);
+			if (!targets.empty()) usleep(20000);
 		}
-		for (pid_t pid : targets) kill(pid, SIGKILL);
-		bool has_desk_cmd = false;
-		for (const auto& rc : relaunch_cmds)
-			for (size_t k = 1; k < rc.size(); ++k)
-				if (rc[k] == "-d" || rc[k] == "--desktop") has_desk_cmd = true;
-		if (!has_desk_cmd && (desktop_mode || is_xfce_default_desktop() || (std::getenv("DESKTOP_SESSION") && std::string(std::getenv("DESKTOP_SESSION")).find("thunarcpp") != std::string::npos))) {
+		for (pid_t pid : targets) { kill(pid, SIGKILL); usleep(10000); }
+		bool want_desk = seen_desk_cmd || desktop_mode || is_xfce_default_desktop() || xsession_running ||
+		                 (std::getenv("DESKTOP_SESSION") && std::string(std::getenv("DESKTOP_SESSION")).find("thunarcpp") != std::string::npos);
+		if (!seen_desk_cmd && want_desk) {
 			std::vector<std::string> dcmd = {self_bin.string(), "-d"};
 			if (debug_mode) dcmd.push_back("--debug");
 			if (!cli_wallpaper.empty()) dcmd.push_back("--wallpaper=" + cli_wallpaper);
@@ -8981,8 +8996,21 @@ int main(int argc, char* argv[]) {
 		gboolean pref_dk = FALSE;
 		g_object_get(gs, "gtk-application-prefer-dark-theme", &pref_dk, nullptr);
 		bool want_dk = app.desktop_prefer_dark || (pref_dk != FALSE);
+		if (const char* gt_env = std::getenv("GTK_THEME"); gt_env && *gt_env) {
+			std::string gts(gt_env);
+			if (want_dk && gts.find(":dark") == std::string::npos && to_lower(gts).find("dark") == std::string::npos) {
+				setenv("GTK_THEME", (gts + ":dark").c_str(), 1);
+			}
+		}
 		if (want_dk) {
+			app.desktop_prefer_dark = true;
 			g_object_set(gs, "gtk-application-prefer-dark-theme", TRUE, nullptr);
+			if (pref_dk == FALSE) {
+				gchar *cur_g = nullptr, *cur_i = nullptr, *cur_c = nullptr;
+				g_object_get(gs, "gtk-theme-name", &cur_g, "gtk-icon-theme-name", &cur_i, "gtk-cursor-theme-name", &cur_c, nullptr);
+				save_and_apply_gtk_appearance(cur_g ? cur_g : "", cur_i ? cur_i : "", cur_c ? cur_c : "", true);
+				g_free(cur_g); g_free(cur_i); g_free(cur_c);
+			}
 		}
 		if (app.desktop_mode && !app.desktop_cursor_theme.empty()) {
 			g_object_set(gs, "gtk-cursor-theme-name", app.desktop_cursor_theme == "Default" ? "" : app.desktop_cursor_theme.c_str(), nullptr);

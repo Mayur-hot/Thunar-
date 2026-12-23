@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(thunarcpp VERSION 1.0.41 LANGUAGES C CXX)
+project(thunarcpp VERSION 1.0.42 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -81,7 +81,7 @@ configure_file(thunar-cpp.desktop.in ${CMAKE_CURRENT_BINARY_DIR}/thunar-cpp.desk
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/thunar-cpp.desktop DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/applications)
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-xsession" [=[#!/bin/sh
-export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
+export PATH="$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 export HOME=${HOME:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6)}
 export XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 export XDG_DATA_DIRS=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
@@ -105,9 +105,7 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1; then
     dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CONFIG_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP >/dev/null 2>&1 || true
     [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CONFIG_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP >/dev/null 2>&1 || true
 fi
-cleanup_wm_backups() {
-    trap - EXIT INT TERM HUP
-    apply_session_cursor() {
+apply_session_cursor() {
     CUR_THM=""
     if [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ]; then
         CUR_THM=$(awk -F= '/^cursor_theme=/{print $2; exit}' "$INI_FILE")
@@ -130,7 +128,9 @@ cleanup_wm_backups() {
     fi
     command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' -cursor_name left_ptr >/dev/null 2>&1 || true
 }
-apply_session_cursor
+cleanup_wm_backups() {
+    trap - EXIT INT TERM HUP
+    apply_session_cursor
     for proc in openbox-session icewm-session startfluxbox; do
         pkill -TERM -f "(^|/)$proc($|[[:space:]])" >/dev/null 2>&1 || true
     done
@@ -138,7 +138,7 @@ apply_session_cursor
         pkill -TERM -x "$proc" >/dev/null 2>&1 || true
     done
     rm -f "$RUNTIME_BASE/thunarcpp-active-wm-$UID_VAL" "$RUNTIME_BASE/thunarcpp-active-wm-$UID_VAL.switching" >/dev/null 2>&1 || true
-    for f in "$HOME/.icewm/preferences" "$HOME/.icewm/keys" "$HOME/.fluxbox/init" "$HOME/.fluxbox/keys"; do
+    for f in "$HOME/.config/openbox/rc.xml" "$HOME/.icewm/preferences" "$HOME/.icewm/keys" "$HOME/.fluxbox/init" "$HOME/.fluxbox/keys"; do
         [ -f "$f.thunarcpp" ] && mv -f "$f.thunarcpp" "$f"
     done
     exit 0
@@ -246,7 +246,7 @@ start_default_wm() {
         launch_fluxbox
     fi
 }
-command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' >/dev/null 2>&1 || true
+apply_session_cursor
 (command -v thunarcpp >/dev/null 2>&1 && exec thunarcpp -d "$@" || exec thunar-cpp -d "$@") &
 TPP_PID=$!
 start_default_wm
@@ -333,29 +333,38 @@ set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/postinst" [=[#!/bin/sh
 set -e
-if [ "$1" = "configure" ] || [ "$1" = "1" ] || [ "$1" = "2" ] && [ -d /etc/xdg/openbox ]; then
-    AUTOSTART=/etc/xdg/openbox/autostart
-    touch "$AUTOSTART"
-    if ! grep -Eq 'thunar-?cpp -d' "$AUTOSTART"; then
-        printf '\n# Start Thunar++ Desktop & Panel in Openbox\n(command -v thunar-cpp >/dev/null 2>&1 && thunarcpp -d) &\n' >> "$AUTOSTART"
-    fi
-fi
-if [ "$1" = "configure" ] || [ "$1" = "1" ] || [ "$1" = "2" ] && command -v udevadm >/dev/null 2>&1; then
-    command -v systemd-hwdb >/dev/null 2>&1 && systemd-hwdb update >/dev/null 2>&1 || true
-    udevadm control --reload-rules >/dev/null 2>&1 || true
-    udevadm trigger --subsystem-match=cpu --subsystem-match=acpi --subsystem-match=input >/dev/null 2>&1 || true
-fi
+case "$1" in
+    configure|1|2)
+        if [ -d /etc/xdg/openbox ]; then
+            AUTOSTART=/etc/xdg/openbox/autostart
+            touch "$AUTOSTART"
+            if ! grep -Eq 'thunar-?cpp -d' "$AUTOSTART"; then
+                printf '\n# Start Thunar++ Desktop & Panel in Openbox\n(command -v thunar-cpp >/dev/null 2>&1 && thunarcpp -d) &\n' >> "$AUTOSTART"
+            fi
+        fi
+        if command -v udevadm >/dev/null 2>&1; then
+            command -v systemd-hwdb >/dev/null 2>&1 && systemd-hwdb update >/dev/null 2>&1 || true
+            udevadm control --reload-rules >/dev/null 2>&1 || true
+            udevadm trigger --subsystem-match=cpu --subsystem-match=acpi --subsystem-match=input >/dev/null 2>&1 || true
+        fi
+        command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+        ;;
+esac
 exit 0
 ]=])
 file(CHMOD "${CMAKE_CURRENT_BINARY_DIR}/postinst" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/prerm" "#!/bin/sh
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/prerm" [=[#!/bin/sh
 set -e
-if [ \"$1\" = \"remove\" ] || [ \"$1\" = \"0\" ] && [ -f /etc/xdg/openbox/autostart ]; then
-    sed -i '/# Start Thunar++ Desktop & Panel in Openbox/d;/thunarcpp -d/d' /etc/xdg/openbox/autostart
-fi
+case "$1" in
+    remove|0)
+        if [ -f /etc/xdg/openbox/autostart ]; then
+            sed -i '/# Start Thunar++ Desktop & Panel in Openbox/d;/thunarcpp -d/d' /etc/xdg/openbox/autostart
+        fi
+        ;;
+esac
 exit 0
-")
+]=])
 file(CHMOD "${CMAKE_CURRENT_BINARY_DIR}/prerm" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 
 set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA "${CMAKE_CURRENT_BINARY_DIR}/postinst;${CMAKE_CURRENT_BINARY_DIR}/prerm")
@@ -365,7 +374,8 @@ set(CPACK_RPM_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_RPM_PACKAGE_SUMMARY "${CPACK_PACKAGE_DESCRIPTION_SUMMARY}")
 set(CPACK_RPM_PACKAGE_LICENSE "GPL-2.0-or-later")
 set(CPACK_RPM_PACKAGE_GROUP "System Environment/Shells")
-set(CPACK_RPM_PACKAGE_REQUIRES "/bin/sh, xdg-utils, /usr/bin/pgrep")
+set(CPACK_RPM_PACKAGE_REQUIRES "/bin/sh, xdg-utils")
+set(CPACK_RPM_PACKAGE_PROVIDES "libunity.so.9()(64bit)")
 set(CPACK_RPM_PACKAGE_SUGGESTS "openbox, icewm, fluxbox, gvfs, xsetroot, xfce4-terminal, 7zip, p7zip-plugins, unzip, picom, xcompmgr")
 set(CPACK_RPM_POST_INSTALL_SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/postinst")
 set(CPACK_RPM_PRE_UNINSTALL_SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/prerm")

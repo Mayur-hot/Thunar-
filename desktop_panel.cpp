@@ -35,6 +35,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <malloc.h>
+#include <sys/prctl.h>
 
 namespace fs = std::filesystem;
 
@@ -310,7 +311,9 @@ void DesktopPanelConfig::load() {
 				size_t c2 = qa.rfind(';');
 				std::string cur_tbin = (c2 != std::string::npos) ? qa.substr(c2 + 1) : "";
 				std::string bin_only = cur_tbin.substr(0, cur_tbin.find(' '));
-				if (cur_tbin.rfind("exo-open", 0) == 0 || (!bin_only.empty() && !has_program_in_path(bin_only.c_str())))
+				if (cur_tbin == "xfce4-terminal")
+					qa = "Terminal;utilities-terminal;xfce4-terminal --disable-server";
+				else if (cur_tbin.rfind("exo-open", 0) == 0 || (!bin_only.empty() && !has_program_in_path(bin_only.c_str())))
 					qa = "Terminal;utilities-terminal;" + detect_default_terminal_cmd();
 			}
 			if (qa == "Web Browser;web-browser;xdg-open https://") qa = "Web Browser;web-browser;/bin/sh -c 'b=$(xdg-settings get default-web-browser 2>/dev/null); if [ -n \"$b\" ] && command -v gtk-launch >/dev/null 2>&1; then exec gtk-launch \"$b\"; fi; for w in firefox chromium chromium-browser google-chrome brave-browser vivaldi opera epiphany; do command -v $w >/dev/null 2>&1 && exec $w; done; exec xdg-open about:blank'";
@@ -589,6 +592,7 @@ struct PanelRuntime {
 	std::unordered_map<Window, std::string> wcls_cache;
 	std::unordered_set<Window> prop_watched_wins;
 	GDBusConnection* dbus_conn = nullptr;
+	guint inh_reg[2] = {0, 0}, inh_own[2] = {0, 0}, inh_sub = 0;
 
 };
 static PanelRuntime* g_panel = nullptr;
@@ -987,7 +991,7 @@ static void show_wifi_connection_editor(GtkWindow* parent, const std::string& ss
 	wctx->gw_ent = gw_ent; wctx->dns_ent = dns_ent; wctx->pw_ent = pw_ent;
 	if (is_saved) {
 		gchar* qs = g_shell_quote(ssid.c_str());
-		std::string qcmd = std::string("timeout 0.8 nmcli -t -f connection.autoconnect,ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,802-11-wireless-security.psk connection show --show-secrets ") + qs;
+		std::string qcmd = std::string("if command -v timeout >/dev/null 2>&1; then timeout 0.8 nmcli; else nmcli; fi -t -f connection.autoconnect,ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,802-11-wireless-security.psk connection show --show-secrets ") + qs;
 		g_free(qs);
 		std::thread([wctx, qcmd]() {
 			gchar* out = nullptr;
@@ -1700,6 +1704,10 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 				return handle_taskbar_wheel_scroll(ev, nullptr);
 			})), td);
 			g_signal_connect(btn, "clicked", G_CALLBACK((+[](GtkButton* bw, gpointer d) {
+				static guint64 last_task_click_us = 0;
+				guint64 now_us = g_get_monotonic_time();
+				if (now_us - last_task_click_us < 220000ULL) return;
+				last_task_click_us = now_us;
 				auto* t = static_cast<TaskData*>(d);
 				if (t->group_wins.size() <= 1) { x11_activate_or_min_window(t->w); return; }
 				GtkWidget* menu = create_self_unreffing_menu();
@@ -2327,7 +2335,7 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 		auto* w = static_cast<DtW*>(ptr);
 		if (resp == GTK_RESPONSE_APPLY && w) {
 			bool use_ntp = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w->ntp));
-			std::string cmd = use_ntp ? "timedatectl set-ntp true" : [&]() {
+			std::string cmd = use_ntp ? "(command -v timedatectl >/dev/null 2>&1 && timedatectl set-ntp true) || rc-service ntpd start 2>/dev/null || sv up ntpd 2>/dev/null || chronyc makestep 2>/dev/null || ntpdate -u pool.ntp.org" : [&]() {
 				guint y=0, mo=0, dy=0; gtk_calendar_get_date(GTK_CALENDAR(w->cal), &y, &mo, &dy);
 				char ts[64]; std::snprintf(ts, sizeof(ts), "%04u-%02u-%02u %02d:%02d:%02d", y, mo+1, dy,
 					gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(w->h)),
@@ -3557,10 +3565,12 @@ static void apply_auto_sleep_dpms(bool enabled, int sleep_mins) {
 	bool inhibited = is_sleep_inhibited();
 	bool active = enabled && !inhibited;
 	if (inhibited && g_inhibit_pid == 0) {
+		const char* why = g_presentation_mode ? "Presentation Mode" : "Game Mode (Performance)";
 		gchar* av[] = { const_cast<gchar*>("systemd-inhibit"), const_cast<gchar*>("--what=idle:sleep"),
-		                 const_cast<gchar*>("--who=Thunar++"), const_cast<gchar*>("--why=Presentation Mode"),
+		                 const_cast<gchar*>("--who=Thunar++"), const_cast<gchar*>(why),
 		                 const_cast<gchar*>("--mode=block"), const_cast<gchar*>("sleep"), const_cast<gchar*>("infinity"), nullptr };
-		g_spawn_async(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &g_inhibit_pid, nullptr);
+		g_spawn_async(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
+		              +[](gpointer) { prctl(PR_SET_PDEATHSIG, SIGTERM); }, nullptr, &g_inhibit_pid, nullptr);
 	} else if (!inhibited && g_inhibit_pid != 0) {
 		kill(g_inhibit_pid, SIGTERM);
 		g_spawn_close_pid(g_inhibit_pid);
@@ -5389,10 +5399,10 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 						return;
 					}
 					gchar *ro = nullptr, *wo = nullptr, *so = nullptr;
-					g_spawn_command_line_sync("timeout 2.0 nmcli radio wifi", &ro, nullptr, nullptr, nullptr);
-					g_spawn_command_line_sync("timeout 2.0 nmcli -t -f NAME,TYPE connection show", &so, nullptr, nullptr, nullptr);
-					std::string wcmd = rescan ? "timeout 4.0 nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan yes"
-					                          : "timeout 2.0 nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan no";
+					g_spawn_command_line_sync("/bin/sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 2.0 nmcli radio wifi; else nmcli radio wifi; fi'", &ro, nullptr, nullptr, nullptr);
+					g_spawn_command_line_sync("/bin/sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 2.0 nmcli -t -f NAME,TYPE connection show; else nmcli -t -f NAME,TYPE connection show; fi'", &so, nullptr, nullptr, nullptr);
+					std::string wcmd = rescan ? "/bin/sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 4.0 nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan yes; else nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan yes; fi'"
+					                          : "/bin/sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 2.0 nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan no; else nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan no; fi'";
 					g_spawn_command_line_sync(wcmd.c_str(), &wo, nullptr, nullptr, nullptr);
 					struct NetRes { GtkWidget* pop; std::string radio, list, saved; ~NetRes() { if (pop) g_object_unref(pop); } };
 					auto* nr = new NetRes{pop, ro ? ro : "", wo ? wo : "", so ? so : ""};
@@ -6269,6 +6279,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 	gtk_widget_show_all(pr->win);
 	refresh_window_buttons(pr, true);
 	unity_service::task_box_ref() = pr->task_box;
+	unity_service::refresh_task_buttons_visuals();
 	apply_panel_geometry(pr);
 	if (preserved_tray) {
 		g_object_unref(preserved_tray);
@@ -6567,10 +6578,10 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 			};
 			const char* paths[2] = {"/org/freedesktop/ScreenSaver", "/org/freedesktop/PowerManagement/Inhibit"};
 			for (int i = 0; i < 2; ++i)
-				g_dbus_connection_register_object(conn, paths[i], ni->interfaces[i], &vt, nullptr, nullptr, nullptr);
-			g_bus_own_name_on_connection(conn, "org.freedesktop.ScreenSaver", G_BUS_NAME_OWNER_FLAGS_NONE, nullptr, nullptr, nullptr, nullptr);
-			g_bus_own_name_on_connection(conn, "org.freedesktop.PowerManagement.Inhibit", G_BUS_NAME_OWNER_FLAGS_NONE, nullptr, nullptr, nullptr, nullptr);
-			g_dbus_connection_signal_subscribe(conn, "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus", nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
+				rt->inh_reg[i] = g_dbus_connection_register_object(conn, paths[i], ni->interfaces[i], &vt, nullptr, nullptr, nullptr);
+			rt->inh_own[0] = g_bus_own_name_on_connection(conn, "org.freedesktop.ScreenSaver", G_BUS_NAME_OWNER_FLAGS_NONE, nullptr, nullptr, nullptr, nullptr);
+			rt->inh_own[1] = g_bus_own_name_on_connection(conn, "org.freedesktop.PowerManagement.Inhibit", G_BUS_NAME_OWNER_FLAGS_NONE, nullptr, nullptr, nullptr, nullptr);
+			rt->inh_sub = g_dbus_connection_signal_subscribe(conn, "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus", nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
 				+[](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar*, GVariant* p, gpointer) {
 					const gchar *nm = nullptr, *old_o = nullptr, *new_o = nullptr;
 					g_variant_get(p, "(&s&s&s)", &nm, &old_o, &new_o);
@@ -6619,6 +6630,11 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 }
 
 void destroy_desktop_panel() {
+	if (g_inhibit_pid != 0) {
+		kill(g_inhibit_pid, SIGTERM);
+		g_spawn_close_pid(g_inhibit_pid);
+		g_inhibit_pid = 0;
+	}
 	wm_switcher_service::on_wm_switched_ref() = nullptr;
 	unity_service::stop();
 	window_snap_service::stop_runtime();
@@ -6632,7 +6648,11 @@ void destroy_desktop_panel() {
 	if (g_shot_toast && GTK_IS_WIDGET(g_shot_toast)) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }
 	if (!g_panel) return;
 	if (g_panel->dbus_conn) {
-		unity_service::bus_ref() = nullptr;
+		if (g_panel->inh_sub) { g_dbus_connection_signal_unsubscribe(g_panel->dbus_conn, g_panel->inh_sub); g_panel->inh_sub = 0; }
+		for (int i = 0; i < 2; ++i) {
+			if (g_panel->inh_reg[i]) { g_dbus_connection_unregister_object(g_panel->dbus_conn, g_panel->inh_reg[i]); g_panel->inh_reg[i] = 0; }
+			if (g_panel->inh_own[i]) { g_bus_unown_name(g_panel->inh_own[i]); g_panel->inh_own[i] = 0; }
+		}
 		g_object_unref(g_panel->dbus_conn);
 		g_panel->dbus_conn = nullptr;
 	}

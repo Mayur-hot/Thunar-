@@ -113,6 +113,16 @@ static std::string compute_bulk_new_name(BulkRenameCtx* ctx, const fs::path& p, 
 			fs::path np(combined);
 			stem = np.stem().string();
 			ext = np.extension().string();
+			std::string clow = combined;
+			std::transform(clow.begin(), clow.end(), clow.begin(), [](unsigned char c) { return std::tolower(c); });
+			for (const char* cext : {".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst"}) {
+				size_t cl = std::strlen(cext);
+				if (clow.size() > cl && clow.compare(clow.size() - cl, cl, cext) == 0) {
+					stem = combined.substr(0, combined.size() - cl);
+					ext = combined.substr(combined.size() - cl);
+					break;
+				}
+			}
 		}
 	}
 

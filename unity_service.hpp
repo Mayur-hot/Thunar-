@@ -144,14 +144,19 @@ inline void stop() {
 		sub_id_ref() = 0;
 	}
 	if (name_id_ref() != 0) { g_bus_unown_name(name_id_ref()); name_id_ref() = 0; }
+	if (bus_ref()) { g_object_unref(bus_ref()); bus_ref() = nullptr; }
 	entries().clear();
 	win_entries().clear();
 	refresh_task_buttons_visuals();
 }
 
 inline void start(GDBusConnection* conn, GtkWidget* task_box) {
-	if (conn) bus_ref() = conn;
+	if (conn && bus_ref() != conn) {
+		if (bus_ref()) g_object_unref(bus_ref());
+		bus_ref() = G_DBUS_CONNECTION(g_object_ref(conn));
+	}
 	if (task_box) task_box_ref() = task_box;
+	refresh_task_buttons_visuals();
 	if (!enabled_ref() || !bus_ref() || sub_id_ref() != 0) return;
 	name_id_ref() = g_bus_own_name_on_connection(bus_ref(), "com.canonical.Unity", G_BUS_NAME_OWNER_FLAGS_NONE, nullptr, nullptr, nullptr, nullptr);
 	sub_id_ref() = g_dbus_connection_signal_subscribe(
@@ -230,7 +235,10 @@ inline void set_window_progress(uintptr_t xid, bool visible, double progress, bo
 
 inline void set_enabled(bool en, GDBusConnection* conn = nullptr, GtkWidget* task_box = nullptr) {
 	enabled_ref() = en;
-	if (conn) bus_ref() = conn;
+	if (conn && bus_ref() != conn) {
+		if (bus_ref()) g_object_unref(bus_ref());
+		bus_ref() = G_DBUS_CONNECTION(g_object_ref(conn));
+	}
 	if (task_box) task_box_ref() = task_box;
 	ensure_libunity_shim(en);
 	if (en) start(bus_ref(), task_box_ref());
