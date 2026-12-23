@@ -199,11 +199,12 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 	gtk_box_pack_start(GTK_BOX(card), st_lbl, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(card), brow, FALSE, FALSE, 2);
 	gtk_overlay_add_overlay(GTK_OVERLAY(ov), card);
-	struct LockCtx { GtkWidget *win, *ent, *btn, *st, *clk; guint tid = 0; bool busy = false; bool clock_24h = false; std::function<void(const std::string&)> run_cmd; };
-	auto* lc = new LockCtx{win, pw_ent, unl_b, st_lbl, clk, 0, false, clock_24h, run_cmd};
+	struct LockCtx { GtkWidget *win, *ent, *btn, *st, *clk; guint tid = 0; bool busy = false; bool alive = true; bool clock_24h = false; std::function<void(const std::string&)> run_cmd; };
+	auto lc_sp = std::make_shared<LockCtx>(LockCtx{win, pw_ent, unl_b, st_lbl, clk, 0, false, true, clock_24h, run_cmd});
+	auto* lc = lc_sp.get();
 	auto upd_clk = +[](gpointer d) -> gboolean {
 		auto* c = static_cast<LockCtx*>(d);
-		if (!GTK_IS_LABEL(c->clk)) return G_SOURCE_REMOVE;
+		if (!c->alive || !GTK_IS_LABEL(c->clk)) return G_SOURCE_REMOVE;
 		time_t now = time(nullptr); struct tm tb{}; localtime_r(&now, &tb);
 		const char* fmt = c->clock_24h
 			? "<span size='xx-large' weight='bold' foreground='#ffffff'>%H:%M</span>\n<span foreground='#cbd5e1'>%A, %d %B %Y</span>"
@@ -229,13 +230,16 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 		c->busy = true;
 		gtk_widget_set_sensitive(c->ent, FALSE); gtk_widget_set_sensitive(c->btn, FALSE);
 		gtk_label_set_markup(GTK_LABEL(c->st), "<span foreground='#93c5fd'>Checking password...</span>");
-		std::thread([c, pw = std::move(pw)]() {
+		auto guard = std::make_shared<LockCtx*>(c);
+		g_object_add_weak_pointer(G_OBJECT(c->win), reinterpret_cast<gpointer*>(guard.get()));
+		std::thread([guard, pw = std::move(pw)]() {
 			bool ok = verify_linux_user_password(pw);
-			auto* res = new std::pair<LockCtx*, bool>(c, ok);
+			auto* res = new std::pair<std::shared_ptr<LockCtx*>, bool>(guard, ok);
 			g_main_context_invoke(nullptr, +[](gpointer p) -> gboolean {
-				std::unique_ptr<std::pair<LockCtx*, bool>> h(static_cast<std::pair<LockCtx*, bool>*>(p));
-				LockCtx* x = h->first;
-				if (!lock_win_ref() || !GTK_IS_WIDGET(x->win)) return G_SOURCE_REMOVE;
+				std::unique_ptr<std::pair<std::shared_ptr<LockCtx*>, bool>> h(static_cast<std::pair<std::shared_ptr<LockCtx*>, bool>*>(p));
+				LockCtx* x = *h->first;
+				if (!x || !x->alive || !lock_win_ref() || !GTK_IS_WIDGET(x->win)) return G_SOURCE_REMOVE;
+				g_object_remove_weak_pointer(G_OBJECT(x->win), reinterpret_cast<gpointer*>(h->first.get()));
 				x->busy = false;
 				if (h->second) { gtk_widget_destroy(x->win); return G_SOURCE_REMOVE; }
 				gtk_widget_set_sensitive(x->ent, TRUE); gtk_widget_set_sensitive(x->btn, TRUE);
@@ -252,13 +256,15 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 		if (c->run_cmd) c->run_cmd(detect_session_logout_cmd());
 	})), lc);
 	g_signal_connect(win, "delete-event", G_CALLBACK((+[](GtkWidget*, GdkEvent*, gpointer) -> gboolean { return TRUE; })), nullptr);
+	auto* lc_holder = new std::shared_ptr<LockCtx>(lc_sp);
 	g_signal_connect_data(win, "destroy", G_CALLBACK((+[](GtkWidget*, gpointer d) {
-		auto* c = static_cast<LockCtx*>(d);
+		auto& c = *static_cast<std::shared_ptr<LockCtx>*>(d);
+		c->alive = false;
 		if (c->tid) { g_source_remove(c->tid); c->tid = 0; }
 		lock_win_ref() = nullptr;
 		if (GdkDisplay* g = gdk_display_get_default())
 			if (GdkSeat* s = gdk_display_get_default_seat(g)) gdk_seat_ungrab(s);
-	})), lc, [](gpointer d, GClosure*) { delete static_cast<LockCtx*>(d); }, static_cast<GConnectFlags>(0));
+	})), lc_holder, [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<LockCtx>*>(d); }, static_cast<GConnectFlags>(0));
 	gtk_widget_show_all(win); gtk_window_present(GTK_WINDOW(win)); gtk_widget_grab_focus(pw_ent);
 	std::vector<GtkWidget*> shields;
 	for (int mi = 0; gd && mi < gdk_display_get_n_monitors(gd); ++mi) {

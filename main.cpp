@@ -113,8 +113,6 @@ static int get_small_icon_size(int icon_size) {
 	return std::clamp(icon_size / 2, 16, 64);
 }
 
-static std::unordered_map<GdkPixbuf*, GdkPixbuf*> g_faded_pix_cache;
-
 static void clear_app_icon_cache(AppState* app) {
 	if (!app) return;
 	for (auto& kv : app->icon_cache) {
@@ -127,8 +125,8 @@ static void clear_app_icon_cache(AppState* app) {
 		if (kv.second.second) g_object_unref(kv.second.second);
 	}
 	app->thumb_cache.clear();
-	for (auto& fkv : g_faded_pix_cache) if (fkv.second) g_object_unref(fkv.second);
-	g_faded_pix_cache.clear();
+	for (auto& fkv : app->faded_pix_cache) if (fkv.second) g_object_unref(fkv.second);
+	app->faded_pix_cache.clear();
 	app->icon_cache_size = 0;
 	for (auto& entry : app->dir_cache) {
 		if (entry.store) g_object_unref(entry.store);
@@ -1464,7 +1462,7 @@ static void decode_visible_thumbnails(AppState* app, TabContext* tab, int max_de
 								if (GdkPixbuf* ssm = apply_symlink_emblem(it.sm)) { g_object_unref(it.sm); it.sm = ssm; }
 							}
 							auto& tc = h->app->thumb_cache;
-							if (tc.size() > 512) {
+							if (tc.size() > 128) {
 								for (auto& kv : tc) { if (kv.second.first) g_object_unref(kv.second.first); if (kv.second.second) g_object_unref(kv.second.second); }
 								tc.clear();
 							}
@@ -2089,7 +2087,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		bool has_stat = false;
 	};
 	std::vector<DirItemMeta> entries;
-	entries.reserve(1024);
+	entries.reserve(128);
 
 	std::string query_lower = to_lower(app->search_query);
 	bool has_search = !query_lower.empty();
@@ -2428,27 +2426,28 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 
 static std::unordered_set<std::string> g_cut_paths_set;
 
-static GdkPixbuf* get_faded_pixbuf(GdkPixbuf* src) {
-	if (!src) return nullptr;
-	auto it = g_faded_pix_cache.find(src);
-	if (it != g_faded_pix_cache.end()) return it->second;
+static GdkPixbuf* get_faded_pixbuf(AppState* app, GdkPixbuf* src) {
+	if (!src || !app) return src;
+	auto& cache = app->faded_pix_cache;
+	auto it = cache.find(src);
+	if (it != cache.end()) return it->second;
 	int w = gdk_pixbuf_get_width(src), h = gdk_pixbuf_get_height(src);
 	GdkPixbuf* out = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, w, h);
 	if (!out) return src;
 	gdk_pixbuf_fill(out, 0x00000000);
 	gdk_pixbuf_composite(src, out, 0, 0, w, h, 0, 0, 1.0, 1.0, GDK_INTERP_NEAREST, 115);
-	if (g_faded_pix_cache.size() > 256) {
-		for (auto& kv : g_faded_pix_cache) if (kv.second) g_object_unref(kv.second);
-		g_faded_pix_cache.clear();
+	if (cache.size() > 256) {
+		for (auto& kv : cache) if (kv.second) g_object_unref(kv.second);
+		cache.clear();
 	}
-	g_faded_pix_cache[src] = out;
+	cache[src] = out;
 	return out;
 }
 
 static void redraw_all_tabs_cut_state(AppState* app) {
-	if (g_cut_paths_set.empty() && !g_faded_pix_cache.empty()) {
-		for (auto& fkv : g_faded_pix_cache) if (fkv.second) g_object_unref(fkv.second);
-		g_faded_pix_cache.clear();
+	if (app && g_cut_paths_set.empty() && !app->faded_pix_cache.empty()) {
+		for (auto& fkv : app->faded_pix_cache) if (fkv.second) g_object_unref(fkv.second);
+		app->faded_pix_cache.clear();
 	}
 	if (g_win7_desk) g_win7_desk->update_cut_styles(g_cut_paths_set);
 	if (!app) return;
@@ -2768,10 +2767,7 @@ void create_folder_and_rename(AppState* app) {
 	if (cur_dir.empty() || cur_dir == "trash:///" || cur_dir == "computer:///") return;
 	if (archive_vfs::is_archive_uri(cur_dir)) { create_folder_in_archive_prompt(app, cur_dir); return; }
 	std::error_code ec;
-	fs::path base(cur_dir);
-	fs::path target = base / "New Folder";
-	int counter = 2;
-	while (fs::exists(target, ec)) target = base / ("New Folder (" + std::to_string(counter++) + ")");
+	fs::path target = make_unique_renamed_path(fs::path(cur_dir) / "New Folder", true);
 	if (fs::create_directory(target, ec)) {
 		app_refresh_active_dir(app);
 		schedule_inline_rename(app, target.string());
@@ -5093,7 +5089,8 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 		gchar* fp = nullptr;
 		gtk_tree_model_get(m, it, col, &pb, COL_PATH, &fp, -1);
 		bool is_cut = (fp && g_cut_paths_set.count(fp) > 0);
-		g_object_set(r, "pixbuf", is_cut ? get_faded_pixbuf(pb) : pb, nullptr);
+		auto* a = static_cast<AppState*>(g_object_get_data(G_OBJECT(r), "app_ptr"));
+		g_object_set(r, "pixbuf", is_cut ? get_faded_pixbuf(a, pb) : pb, nullptr);
 		if (pb) g_object_unref(pb);
 		g_free(fp);
 	};
@@ -5107,6 +5104,7 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 	{
 		int iw = std::max(72, app->config.icon_size + 44);
 		GtkCellRenderer* iv_pix = gtk_cell_renderer_pixbuf_new();
+		g_object_set_data(G_OBJECT(iv_pix), "app_ptr", app);
 		gtk_cell_renderer_set_fixed_size(iv_pix, app->config.icon_size, app->config.icon_size);
 		gtk_cell_layout_pack_start(GTK_CELL_LAYOUT(tab->icon_view), iv_pix, FALSE);
 		gtk_cell_layout_set_cell_data_func(GTK_CELL_LAYOUT(tab->icon_view), iv_pix,
@@ -5140,6 +5138,7 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 	gtk_tree_view_column_set_resizable(name_col, TRUE);
 	gtk_tree_view_column_set_clickable(name_col, TRUE);
 	GtkCellRenderer* pix_renderer = gtk_cell_renderer_pixbuf_new();
+	g_object_set_data(G_OBJECT(pix_renderer), "app_ptr", app);
 	GtkCellRenderer* text_renderer = gtk_cell_renderer_text_new();
 	g_object_set(text_renderer, "ellipsize", PANGO_ELLIPSIZE_END, nullptr);
 	gtk_tree_view_column_pack_start(name_col, pix_renderer, FALSE);
@@ -5234,6 +5233,7 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 	gtk_icon_view_set_selection_mode(GTK_ICON_VIEW(tab->compact_view), GTK_SELECTION_MULTIPLE);
 	{
 		GtkCellRenderer* cv_pix = gtk_cell_renderer_pixbuf_new();
+		g_object_set_data(G_OBJECT(cv_pix), "app_ptr", app);
 		int sm0 = get_small_icon_size(app->config.icon_size);
 		gtk_cell_renderer_set_fixed_size(cv_pix, sm0, sm0);
 		gtk_cell_layout_pack_start(GTK_CELL_LAYOUT(tab->compact_view), cv_pix, FALSE);

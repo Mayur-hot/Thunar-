@@ -14,6 +14,7 @@
 #include <dirent.h>
 #include <thread>
 #include <memory>
+#include <malloc.h>
 #include "app_state.hpp"
 #include "x11_utils.hpp"
 #include "drive_view.hpp"
@@ -70,6 +71,7 @@ struct Win7DesktopGrid {
 
 	bool rb_active = false;
 	bool reloading = false;
+	bool pending_reload = false;
 	uint64_t reload_gen = 0;
 	double rb_x0 = 0, rb_y0 = 0, rb_x1 = 0, rb_y1 = 0;
 
@@ -497,8 +499,10 @@ inline void win7_desk_trash_with_confirm(AppState* app, const std::vector<std::s
 }
 
 inline void Win7DesktopGrid::reload() {
-	if (!app || !fixed || reloading) return;
+	if (!app || !fixed) return;
+	if (reloading) { pending_reload = true; return; }
 	reloading = true;
+	pending_reload = false;
 	uint64_t cur_gen = ++reload_gen;
 	drop_active = false;
 	drop_into_folder = false;
@@ -879,6 +883,14 @@ inline void Win7DesktopGrid::reload() {
 	gtk_widget_set_size_request(fixed, pad_x * 2 + (max_col_used + 1) * cell_w, pad_y * 2 + max_rows * cell_h);
 	gtk_widget_show_all(fixed);
 	reloading = false;
+	malloc_trim(0);
+	if (pending_reload) {
+		pending_reload = false;
+		g_idle_add(+[](gpointer) -> gboolean {
+			if (g_win7_desk) g_win7_desk->reload();
+			return G_SOURCE_REMOVE;
+		}, nullptr);
+	}
 }
 
 inline GtkWidget* create_win7_desktop_widget(AppState* app) {
@@ -955,25 +967,37 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 		cairo_set_source_rgb(cr, 0.11, 0.14, 0.19);
 		cairo_paint(cr);
 
-		static std::string last_mode;
-		if (a && a->desktop_wp_raw) {
-			if (!a->desktop_wp_scaled || a->desktop_wp_w != scr_w || a->desktop_wp_h != scr_h || last_mode != a->desktop_wp_mode) {
+		static std::string last_mode, last_wp_path;
+		if (a && (!a->desktop_wallpaper.empty() || a->desktop_wp_raw || a->desktop_wp_scaled)) {
+			if (!a->desktop_wp_scaled || a->desktop_wp_w != scr_w || a->desktop_wp_h != scr_h || last_mode != a->desktop_wp_mode || last_wp_path != a->desktop_wallpaper) {
 				if (a->desktop_wp_scaled) { g_object_unref(a->desktop_wp_scaled); a->desktop_wp_scaled = nullptr; }
-				int sw = std::max(1, gdk_pixbuf_get_width(a->desktop_wp_raw));
-				int sh = std::max(1, gdk_pixbuf_get_height(a->desktop_wp_raw));
-				if (a->desktop_wp_mode == "center") {
-					a->desktop_wp_scaled = GDK_PIXBUF(g_object_ref(a->desktop_wp_raw));
-				} else if (a->desktop_wp_mode == "stretch") {
-					a->desktop_wp_scaled = gdk_pixbuf_scale_simple(a->desktop_wp_raw, scr_w, scr_h, GDK_INTERP_BILINEAR);
-				} else {
-					double sc = std::min(static_cast<double>(scr_w) / sw, static_cast<double>(scr_h) / sh);
-					int nw = std::max(1, static_cast<int>(sw * sc + 0.5));
-					int nh = std::max(1, static_cast<int>(sh * sc + 0.5));
-					a->desktop_wp_scaled = gdk_pixbuf_scale_simple(a->desktop_wp_raw, nw, nh, GDK_INTERP_BILINEAR);
+				if (!a->desktop_wp_raw && !a->desktop_wallpaper.empty()) {
+					gint iw = 0, ih = 0;
+					if (gdk_pixbuf_get_file_info(a->desktop_wallpaper.c_str(), &iw, &ih) && (iw > 3840 || ih > 2160))
+						a->desktop_wp_raw = gdk_pixbuf_new_from_file_at_scale(a->desktop_wallpaper.c_str(), 3840, 2160, TRUE, nullptr);
+					else
+						a->desktop_wp_raw = gdk_pixbuf_new_from_file(a->desktop_wallpaper.c_str(), nullptr);
+				}
+				if (a->desktop_wp_raw) {
+					int sw = std::max(1, gdk_pixbuf_get_width(a->desktop_wp_raw));
+					int sh = std::max(1, gdk_pixbuf_get_height(a->desktop_wp_raw));
+					if (a->desktop_wp_mode == "center") {
+						a->desktop_wp_scaled = GDK_PIXBUF(g_object_ref(a->desktop_wp_raw));
+					} else if (a->desktop_wp_mode == "stretch") {
+						a->desktop_wp_scaled = gdk_pixbuf_scale_simple(a->desktop_wp_raw, scr_w, scr_h, GDK_INTERP_BILINEAR);
+					} else {
+						double sc = std::min(static_cast<double>(scr_w) / sw, static_cast<double>(scr_h) / sh);
+						int nw = std::max(1, static_cast<int>(sw * sc + 0.5));
+						int nh = std::max(1, static_cast<int>(sh * sc + 0.5));
+						a->desktop_wp_scaled = gdk_pixbuf_scale_simple(a->desktop_wp_raw, nw, nh, GDK_INTERP_BILINEAR);
+					}
+					g_object_unref(a->desktop_wp_raw);
+					a->desktop_wp_raw = nullptr;
 				}
 				a->desktop_wp_w = scr_w;
 				a->desktop_wp_h = scr_h;
 				last_mode = a->desktop_wp_mode;
+				last_wp_path = a->desktop_wallpaper;
 			}
 			if (a->desktop_wp_scaled) {
 				int pw = gdk_pixbuf_get_width(a->desktop_wp_scaled);

@@ -372,7 +372,7 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 		return shell_quote_arg(env_t) + " -e /bin/sh -c " + q_sh;
 	}
 	if (has_program_in_path("xfce4-terminal")) {
-		return std::string("xfce4-terminal") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " -x /bin/sh -c " + q_sh;
+		return std::string("xfce4-terminal") + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + q_sh;
 	}
 	if (has_program_in_path("konsole")) {
 		return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;

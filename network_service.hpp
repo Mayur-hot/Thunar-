@@ -40,7 +40,8 @@ inline void mount_and_open_uri(
 		GError* err = nullptr;
 		GFile* f = G_FILE(src);
 		bool ok = g_file_mount_enclosing_volume_finish(f, res, &err);
-		if (err && g_error_matches(err, G_IO_ERROR, G_IO_ERROR_ALREADY_MOUNTED)) {
+		if (err && (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_ALREADY_MOUNTED) ||
+		            g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED))) {
 			g_error_free(err); err = nullptr; ok = true;
 		}
 		if (ok) {

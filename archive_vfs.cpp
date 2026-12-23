@@ -439,8 +439,9 @@ struct CachedArchive {
 	std::string path;
 	fs::file_time_type mtime{};
 	std::vector<ArchiveEntry> all_entries;
-	std::unordered_map<std::string, std::vector<ArchiveEntry>> dir_index;
-	std::unordered_map<std::string, ArchiveEntry> by_path;
+	std::vector<ArchiveEntry> synth_dirs;
+	std::unordered_map<std::string, std::vector<std::pair<bool, size_t>>> dir_index;
+	std::unordered_map<std::string, size_t> by_path;
 };
 
 std::unordered_map<std::string, fs::file_time_type>& archive_known_mtimes() {
@@ -473,32 +474,47 @@ CachedArchive* get_cached_archive_locked(const std::string& arc_path) {
 		: (str_ends(low, ".squashfs") || str_ends(low, ".sb")) ? read_rar_or_sqfs_entries(arc_path, true, all)
 		: read_tar_entries(arc_path, all);
 	if (!ok) return nullptr;
-	CachedArchive ca{arc_path, mt, all, {}, {}};
-	ca.by_path.reserve(all.size());
+	CachedArchive ca{arc_path, mt, std::move(all), {}, {}, {}};
+	ca.by_path.reserve(ca.all_entries.size());
 	std::unordered_map<std::string, std::unordered_set<std::string>> seen_per_dir;
-	for (auto& e : all) {
-		ca.by_path.emplace(e.inner_path, e);
+	for (size_t idx = 0; idx < ca.all_entries.size(); ++idx) {
+		const auto& e = ca.all_entries[idx];
+		ca.by_path.emplace(e.inner_path, idx);
 		std::string cur = e.inner_path;
 		while (!cur.empty()) {
 			size_t sl = cur.rfind('/');
 			std::string par = (sl == std::string::npos) ? "" : cur.substr(0, sl);
 			std::string bn = (sl == std::string::npos) ? cur : cur.substr(sl + 1);
 			if (!bn.empty() && seen_per_dir[par].insert(bn).second) {
-				if (cur == e.inner_path) ca.dir_index[par].push_back(e);
-				else ca.dir_index[par].push_back({bn, cur, true, 0, 0, e.mtime, 0, 0});
+				if (cur == e.inner_path) ca.dir_index[par].emplace_back(false, idx);
+				else {
+					size_t sidx = ca.synth_dirs.size();
+					ca.synth_dirs.push_back({bn, cur, true, 0, 0, e.mtime, 0, 0});
+					ca.dir_index[par].emplace_back(true, sidx);
+				}
 			}
 			cur = par;
 		}
 	}
 	archive_known_mtimes()[arc_path] = mt;
 	lru.push_front(std::move(ca));
-	while (lru.size() > 4) { archive_known_mtimes().erase(lru.back().path); lru.pop_back(); }
+	while (lru.size() > 2) { archive_known_mtimes().erase(lru.back().path); lru.pop_back(); }
 	return &lru.front();
 }
 
 std::mutex& archive_cache_mutex() {
 	static std::mutex m;
 	return m;
+}
+
+std::vector<ArchiveEntry> materialize_dir_entries(const CachedArchive* ca, const std::string& inner_dir) {
+	auto it = ca->dir_index.find(inner_dir);
+	if (it == ca->dir_index.end()) return {};
+	std::vector<ArchiveEntry> res;
+	res.reserve(it->second.size());
+	for (const auto& ref : it->second)
+		res.push_back(ref.first ? ca->synth_dirs[ref.second] : ca->all_entries[ref.second]);
+	return res;
 }
 
 bool try_list_cached_folder(const std::string& arc_path, const std::string& inner_dir, std::vector<ArchiveEntry>& out) {
@@ -511,8 +527,7 @@ bool try_list_cached_folder(const std::string& arc_path, const std::string& inne
 	if (kit == km.end() || kit->second != mt) return false;
 	CachedArchive* ca = get_cached_archive_locked(arc_path);
 	if (!ca) return false;
-	auto it = ca->dir_index.find(inner_dir);
-	out = (it != ca->dir_index.end()) ? it->second : std::vector<ArchiveEntry>{};
+	out = materialize_dir_entries(ca, inner_dir);
 	return true;
 }
 
@@ -520,8 +535,7 @@ std::vector<ArchiveEntry> list_folder_entries(const std::string& arc_path, const
 	std::lock_guard<std::mutex> lk(archive_cache_mutex());
 	CachedArchive* ca = get_cached_archive_locked(arc_path);
 	if (!ca) return {};
-	auto it = ca->dir_index.find(inner_dir);
-	return (it != ca->dir_index.end()) ? it->second : std::vector<ArchiveEntry>{};
+	return materialize_dir_entries(ca, inner_dir);
 }
 
 bool extract_single_entry(const std::string& arc_path, const std::string& inner_target, std::vector<uint8_t>& out_bytes) {
@@ -531,7 +545,7 @@ bool extract_single_entry(const std::string& arc_path, const std::string& inner_
 		if (CachedArchive* ca = get_cached_archive_locked(arc_path)) {
 			if (ca->dir_index.count(inner_target) > 0) return false;
 			auto eit = ca->by_path.find(inner_target);
-			if (eit != ca->by_path.end() && eit->second.is_dir) return false;
+			if (eit != ca->by_path.end() && ca->all_entries[eit->second].is_dir) return false;
 		}
 	}
 	std::string low = lower_fname(arc_path);
@@ -591,8 +605,8 @@ bool extract_single_entry(const std::string& arc_path, const std::string& inner_
 			CachedArchive* ca = get_cached_archive_locked(arc_path);
 			if (!ca) return false;
 			auto eit = ca->by_path.find(inner_target);
-			if (eit == ca->by_path.end() || eit->second.is_dir) return false;
-			e = eit->second;
+			if (eit == ca->by_path.end() || ca->all_entries[eit->second].is_dir) return false;
+			e = ca->all_entries[eit->second];
 		}
 		{
 			std::ifstream in(arc_path, std::ios::binary);
@@ -709,11 +723,7 @@ size_t extract_uris_to_dir(
 			if (conflict_mode == ArcConflictMode::OVERWRITE) {
 				fs::remove_all(top_dst, ec);
 			} else if (conflict_mode == ArcConflictMode::RENAME) {
-				int n = 2;
-				fs::path cand;
-				do { cand = dst_root / (top_dst.stem().string() + " (" + std::to_string(n++) + ")" + top_dst.extension().string()); }
-				while (fs::symlink_status(cand, ec).type() != fs::file_type::not_found && n < 10000);
-				top_dst = cand;
+				top_dst = make_unique_renamed_path(top_dst);
 			}
 		}
 
@@ -741,10 +751,7 @@ size_t extract_uris_to_dir(
 						if (conflict_mode == ArcConflictMode::SKIP) skip_file = true;
 						else if (conflict_mode == ArcConflictMode::OVERWRITE) { fs::remove_all(out_p, ec); }
 						else if (conflict_mode == ArcConflictMode::RENAME) {
-							int n = 2; fs::path cand;
-							do { cand = out_p.parent_path() / (out_p.stem().string() + " (" + std::to_string(n++) + ")" + out_p.extension().string()); }
-							while (fs::symlink_status(cand, ec).type() != fs::file_type::not_found && n < 10000);
-							out_p = cand;
+							out_p = make_unique_renamed_path(out_p);
 						}
 					}
 					if (!skip_file) {

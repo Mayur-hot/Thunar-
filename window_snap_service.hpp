@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <string>
 #include "xfce_integration.hpp"
+#include "x11_utils.hpp"
 
 void get_desktop_panel_insets(int* top, int* bottom, int* left, int* right);
 
@@ -125,18 +126,9 @@ inline void apply_snap_to_window(Display* dpy, Window w, SnapZone z, const GdkRe
 	unm.xclient.data.l[0] = 0; unm.xclient.data.l[1] = a_mv; unm.xclient.data.l[2] = a_mh; unm.xclient.data.l[3] = 2;
 	XSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &unm);
 
-	long fl = 0, fr = 0, ft = 0, fb = 0;
-	Atom act; int fmt; unsigned long n, af; unsigned char* dt = nullptr;
-	if (XGetWindowProperty(dpy, w, XInternAtom(dpy, "_NET_FRAME_EXTENTS", False), 0, 4, False, XA_CARDINAL, &act, &fmt, &n, &af, &dt) == Success && dt) {
-		if (n >= 4) { long* e = reinterpret_cast<long*>(dt); fl = e[0]; fr = e[1]; ft = e[2]; fb = e[3]; }
-		XFree(dt); dt = nullptr;
-	}
-	long gl = 0, gr = 0, gt = 0, gb = 0;
-	if (fl == 0 && fr == 0 && ft == 0 && fb == 0 &&
-	    XGetWindowProperty(dpy, w, XInternAtom(dpy, "_GTK_FRAME_EXTENTS", False), 0, 4, False, XA_CARDINAL, &act, &fmt, &n, &af, &dt) == Success && dt) {
-		if (n >= 4) { long* e = reinterpret_cast<long*>(dt); gl = e[0]; gr = e[1]; gt = e[2]; gb = e[3]; }
-		XFree(dt);
-	}
+	long fl = 0, fr = 0, ft = 0, fb = 0, gl = 0, gr = 0, gt = 0, gb = 0;
+	if (!x11_get_frame_extents(dpy, w, "_NET_FRAME_EXTENTS", fl, fr, ft, fb))
+		x11_get_frame_extents(dpy, w, "_GTK_FRAME_EXTENTS", gl, gr, gt, gb);
 	GdkRectangle r = zone_rect(z, wa);
 	int fx = r.x - static_cast<int>(gl);
 	int fy = r.y - static_cast<int>(gt);
@@ -177,11 +169,7 @@ inline gboolean poll_mouse_drag(gpointer) {
 	}
 	if (btn1) {
 		if (drag_win == None) {
-			Atom act; int fmt; unsigned long n, af; unsigned char* dt = nullptr;
-			if (XGetWindowProperty(dpy, root, XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False), 0, 1, False, XA_WINDOW, &act, &fmt, &n, &af, &dt) == Success && dt) {
-				if (n > 0) drag_win = *reinterpret_cast<Window*>(dt);
-				XFree(dt);
-			}
+			drag_win = x11_get_active_window(dpy);
 			if (drag_win != None) {
 				if (!get_win_rect(dpy, drag_win, start_wx, start_wy, start_ww, start_wh)) drag_win = None;
 				moved = false; cur_zone = SnapZone::NONE;
@@ -261,12 +249,7 @@ inline void snap_active_window_key(int dir) {
 	if (!gd || !GDK_IS_X11_DISPLAY(gd)) return;
 	gdk_x11_display_error_trap_push(gd);
 	Display* dpy = gdk_x11_display_get_xdisplay(gd);
-	Window root = DefaultRootWindow(dpy), aw = None;
-	Atom act; int fmt; unsigned long n, af; unsigned char* dt = nullptr;
-	if (XGetWindowProperty(dpy, root, XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False), 0, 1, False, XA_WINDOW, &act, &fmt, &n, &af, &dt) == Success && dt) {
-		if (n > 0) aw = *reinterpret_cast<Window*>(dt);
-		XFree(dt);
-	}
+	Window root = DefaultRootWindow(dpy), aw = x11_get_active_window(dpy);
 	int wx = 0, wy = 0, ww = 0, wh = 0;
 	if (aw != None && get_win_rect(dpy, aw, wx, wy, ww, wh)) {
 		GdkRectangle wa = get_usable_workarea(wx + ww / 2, wy + wh / 2);

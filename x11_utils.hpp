@@ -188,6 +188,28 @@ inline void x11_clear_icon_cache() {
 	x11_win_icon_cache().clear();
 }
 
+inline Window x11_get_active_window(Display* dpy) {
+	Window aw = None;
+	Atom act; int fmt; unsigned long n, af; unsigned char* dt = nullptr;
+	if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False), 0, 1, False, XA_WINDOW, &act, &fmt, &n, &af, &dt) == Success && dt) {
+		if (n > 0) aw = *reinterpret_cast<Window*>(dt);
+		XFree(dt);
+	}
+	return aw;
+}
+
+inline bool x11_get_frame_extents(Display* dpy, Window w, const char* prop_name, long& l, long& r, long& t, long& b) {
+	l = r = t = b = 0;
+	Atom act; int fmt; unsigned long n, af; unsigned char* dt = nullptr;
+	if (XGetWindowProperty(dpy, w, XInternAtom(dpy, prop_name, False), 0, 4, False, XA_CARDINAL, &act, &fmt, &n, &af, &dt) == Success && dt) {
+		bool ok = (n >= 4);
+		if (ok) { long* e = reinterpret_cast<long*>(dt); l = e[0]; r = e[1]; t = e[2]; b = e[3]; }
+		XFree(dt);
+		return ok;
+	}
+	return false;
+}
+
 inline GdkPixbuf* x11_get_window_icon(Display* dpy, Window w, int sz) {
 	uint64_t ckey = (static_cast<uint64_t>(w) << 16) | static_cast<uint64_t>(sz);
 	auto& cache = x11_win_icon_cache();

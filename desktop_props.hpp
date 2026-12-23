@@ -38,6 +38,7 @@ void set_desktop_wallpaper_live(AppState* app, const std::string& img_path);
 void set_desktop_wallpaper_mode_live(AppState* app, const std::string& mode);
 void load_desktop_prefs(AppState* app);
 void persist_desktop_prefs_and_refresh(AppState* app);
+void refresh_sidebar(AppState* app);
 
 struct XrandrOutputInfo {
 	std::string name;
@@ -311,7 +312,13 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 	std::string ob_thm;
 	if (theme_has_wm_decor(preferred, "openbox-3")) ob_thm = preferred;
 	else {
-		const char* ob_cands[] = { dark_fallback ? "Nightmare" : "Clearlooks", dark_fallback ? "Onyx" : "Natura", "Syscrash" };
+		const char* ob_cands[] = {
+			dark_fallback ? "Onyx" : "Clearlooks",
+			dark_fallback ? "Nightmare" : "Natura",
+			dark_fallback ? "Onyx-Citrus" : "Bear2",
+			dark_fallback ? "Mikachu" : "Orang",
+			"Syscrash"
+		};
 		for (const char* c : ob_cands) if (theme_has_wm_decor(c, "openbox-3")) { ob_thm = c; break; }
 	}
 	if (!ob_thm.empty() && ob_thm != read_openbox_rc_theme()) {
@@ -339,7 +346,13 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 	if (!fb_init.empty() && fs::is_regular_file(fb_init, fec)) {
 		std::vector<fs::path> fb_dirs = { fs::path(hm) / ".fluxbox/styles", "/usr/share/fluxbox/styles", "/usr/local/share/fluxbox/styles" };
 		std::string fb_style;
-		const char* fb_cands[] = { dark_fallback ? "NightRun" : "Clean", "Meta" };
+		const char* fb_cands[] = {
+			dark_fallback ? "bora_black" : "Clean",
+			dark_fallback ? "NightRun" : "bora_blue",
+			dark_fallback ? "ubuntu-dark" : "ubuntu-light",
+			dark_fallback ? "zimek_darkblue" : "Results",
+			"Meta"
+		};
 		for (const auto& d : fb_dirs) {
 			if (!fb_style.empty()) break;
 			if (fs::exists(d / preferred, fec)) { fb_style = (d / preferred).string(); break; }
@@ -356,7 +369,24 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 			if (std::ofstream out{tmp}) { for (const auto& l : lns) out << l << "\n"; out.close(); fs::rename(tmp, fb_init, fec); if (fec) fs::remove(tmp, fec); }
 			gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>("pgrep -x fluxbox >/dev/null 2>&1 && pkill -HUP -x fluxbox 2>/dev/null || true"), nullptr };
 			g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
-
+		}
+	}
+	fs::path ic_dir = hm ? (fs::path(hm) / ".icewm") : fs::path();
+	if (!ic_dir.empty() && fs::is_directory(ic_dir, fec)) {
+		std::vector<fs::path> ic_dirs = { ic_dir / "themes", "/usr/share/icewm/themes", "/usr/local/share/icewm/themes" };
+		const char* ic_cands[] = {
+			dark_fallback ? "icedesert/default.theme" : "metal2/default.theme",
+			dark_fallback ? "infadel2/default.theme" : "motif/default.theme",
+			"win95/default.theme"
+		};
+		for (const char* cand : ic_cands) {
+			bool hit = false;
+			for (const auto& d : ic_dirs) if (fs::is_regular_file(d / cand, fec)) { hit = true; break; }
+			if (hit) {
+				atomic_write_file(ic_dir / "theme", std::string("Theme=\"") + cand + "\"\n");
+				g_spawn_command_line_async("/bin/sh -c 'pgrep -x icewm >/dev/null 2>&1 && icewm --restart'", nullptr);
+				break;
+			}
 		}
 	}
 }
@@ -1086,9 +1116,9 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (idx >= 0 && idx < static_cast<int>(list.size())) {
 			a->desktop_theme = list[idx].id;
 			apply_win7_or_system_theme(a->desktop_theme, a->desktop_mode);
-			if (!a->desktop_ob_theme.empty()) {
-				apply_wm_decoration_theme(a->desktop_ob_theme, a->desktop_theme == "win7_dark");
-			} 
+			bool is_dk = (a->desktop_theme == "win7_dark") || (a->desktop_theme == "system" && a->desktop_prefer_dark);
+			if (!a->desktop_ob_theme.empty()) apply_wm_decoration_theme(a->desktop_ob_theme, is_dk);
+			else apply_wm_decoration_theme(a->desktop_gtk_theme, is_dk); 
 			persist_desktop_prefs_and_refresh(a);
 		}
 	}), app);
@@ -1600,6 +1630,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_network = gtk_toggle_button_get_active(b);
 		network_service::enabled_ref() = a->service_network;
+		if (a->sidebar_list) refresh_sidebar(a);
 		persist_desktop_prefs_and_refresh(a);
 	}), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), net_chk, FALSE, FALSE, 0);

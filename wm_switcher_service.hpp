@@ -130,6 +130,9 @@ inline void prepare_fluxbox_config() {
 	lines.push_back("session.screen0.edgeSnapThreshold:\t0");
 	lines.push_back("session.screen0.workspacewarping:\tfalse");
 	lines.push_back("session.screen0.rootCommand:\txsetroot -solid '#000000'");
+	bool has_keyfile = false;
+	for (const auto& l : lines) if (l.rfind("session.keyFile:", 0) == 0) { has_keyfile = true; break; }
+	if (!has_keyfile) lines.push_back("session.keyFile:\t" + (dir / "keys").string());
 	std::ostringstream out;
 	for (const auto& l : lines) out << l << "\n";
 	atomic_write_file(init, out.str());
@@ -254,14 +257,27 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 			}
 		}
 	}
-	if (cur_thm.empty() || cur_thm == "Default") cur_thm = "Adwaita";
+	if (cur_thm.empty() || cur_thm == "Default") {
+		std::error_code cec;
+		for (const char* cand : {"Adwaita", "DMZ-White", "breeze_cursors", "Bibata-Modern-Classic", "Oxygen_White"}) {
+			if (fs::is_directory(fs::path("/usr/share/icons") / cand / "cursors", cec)) { cur_thm = cand; break; }
+		}
+	}
 	gchar* qc = g_shell_quote(cur_thm.c_str());
-	std::string qth = qc ? qc : "'Adwaita'";
+	std::string qth = qc ? qc : "''";
 	g_free(qc);
-	std::string cur_env = "export XCURSOR_THEME=" + qth + " XCURSOR_SIZE=" + std::to_string(cur_sz > 0 ? cur_sz : 24) + "; "
+	std::string sz_s = std::to_string(cur_sz > 0 ? cur_sz : 24);
+	std::string cur_env =
+		"export XCURSOR_SIZE=" + sz_s + "; "
+		"if [ -n " + qth + " ]; then "
+		"export XCURSOR_THEME=" + qth + "; "
 		"mkdir -p \"$HOME/.icons/default\" && printf '[Icon Theme]\nInherits=%s\n' " + qth + " > \"$HOME/.icons/default/index.theme\"; "
-		"(command -v xrdb >/dev/null 2>&1 && printf 'Xcursor.theme: %s\nXcursor.size: " + std::to_string(cur_sz > 0 ? cur_sz : 24) + "\n' " + qth + " | xrdb -merge >/dev/null 2>&1 || true); "
-		"xsetroot -cursor_name left_ptr 2>/dev/null; ";
+		"(command -v xrdb >/dev/null 2>&1 && printf 'Xcursor.theme: %s\nXcursor.size: " + sz_s + "\n' " + qth + " | xrdb -merge >/dev/null 2>&1 || true); "
+		"else unset XCURSOR_THEME; rm -f \"$HOME/.icons/default/index.theme\" 2>/dev/null || true; fi; "
+		"if command -v dbus-update-activation-environment >/dev/null 2>&1; then "
+		"dbus-update-activation-environment XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true; "
+		"[ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true; fi; "
+		"command -v xsetroot >/dev/null 2>&1 && xsetroot -cursor_name left_ptr >/dev/null 2>&1 || true; ";
 
 	const char* rdir = std::getenv("XDG_RUNTIME_DIR");
 	std::string rbase = (rdir && *rdir) ? rdir : g_get_user_cache_dir();
@@ -270,16 +286,16 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	std::string lock_f = shell_quote_arg(st_file + ".switching");
 	std::string stop_others =
 		"[ -f " + lock_f + " ] && exit 0; touch " + lock_f + "; trap 'rm -f " + lock_f + "' EXIT; "
+		"for w in openbox-session icewm-session startfluxbox; do pkill -TERM -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 || true; done; "
 		"command -v openbox >/dev/null 2>&1 && pgrep -x openbox >/dev/null 2>&1 && openbox --exit >/dev/null 2>&1 || true; "
 		"command -v fluxbox-remote >/dev/null 2>&1 && pgrep -x fluxbox >/dev/null 2>&1 && fluxbox-remote exit >/dev/null 2>&1 || true; "
 		"for w in openbox icewm icewmtray icewmbg fluxbox; do pkill -TERM -x \"$w\" >/dev/null 2>&1 || true; done; "
-		"for w in openbox-session icewm-session startfluxbox; do pkill -TERM -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 || true; done; "
-		"i=0; while [ $i -lt 20 ]; do "
-		"alive=0; for w in openbox icewm icewmtray icewmbg fluxbox; do pgrep -x \"$w\" >/dev/null 2>&1 && alive=1; done; "
-		"for w in openbox-session icewm-session startfluxbox; do pgrep -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 && alive=1; done; "
+		"i=0; while [ $i -lt 24 ]; do "
+		"alive=0; for w in openbox-session icewm-session startfluxbox; do pgrep -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 && alive=1; done; "
+		"for w in openbox icewm icewmtray icewmbg fluxbox; do pgrep -x \"$w\" >/dev/null 2>&1 && alive=1; done; "
 		"[ \"$alive\" -eq 0 ] && break; sleep 0.05; i=$((i+1)); done; "
-		"for w in openbox icewm icewmtray icewmbg fluxbox; do pkill -KILL -x \"$w\" >/dev/null 2>&1 || true; done; "
-		"for w in openbox-session icewm-session startfluxbox; do pkill -KILL -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 || true; done; ";
+		"for w in openbox-session icewm-session startfluxbox; do pkill -KILL -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 || true; done; "
+		"for w in openbox icewm icewmtray icewmbg fluxbox; do pkill -KILL -x \"$w\" >/dev/null 2>&1 || true; done; ";
 	std::string cmd;
 	if (target == "icewm" && has_program_in_path("icewm")) {
 		prepare_icewm_config();

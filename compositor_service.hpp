@@ -72,7 +72,12 @@ inline void stop() {
 		child_pid_ref() = 0;
 		kill(p, SIGTERM);
 		int st = 0;
-		for (int i = 0; i < 10 && waitpid(p, &st, WNOHANG) == 0; ++i) g_usleep(20000);
+		bool reaped = false;
+		for (int i = 0; i < 25; ++i) {
+			if (waitpid(p, &st, WNOHANG) == p) { reaped = true; break; }
+			g_usleep(20000);
+		}
+		if (!reaped) { kill(p, SIGKILL); waitpid(p, &st, 0); }
 		g_spawn_close_pid(p);
 	}
 	if (!enabled_ref()) {

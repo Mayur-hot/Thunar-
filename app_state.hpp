@@ -193,6 +193,7 @@ struct AppState {
 	int icon_cache_size = 0;
 	std::unordered_map<std::string, std::pair<GdkPixbuf*, GdkPixbuf*>> icon_cache;
 	std::unordered_map<std::string, std::pair<GdkPixbuf*, GdkPixbuf*>> thumb_cache;
+	std::unordered_map<GdkPixbuf*, GdkPixbuf*> faded_pix_cache;
 	std::string last_crumb_path;
 
 	struct DirCacheEntry {
