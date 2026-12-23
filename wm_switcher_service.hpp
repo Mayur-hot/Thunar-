@@ -281,7 +281,17 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	std::string qth = qc ? qc : "''";
 	g_free(qc);
 	std::string sz_s = std::to_string(cur_sz > 0 ? cur_sz : 24);
-	std::string cur_env =
+	const char* disp_e = std::getenv("DISPLAY");
+	const char* xauth_e = std::getenv("XAUTHORITY");
+	const char* dbus_e = std::getenv("DBUS_SESSION_BUS_ADDRESS");
+	gchar* qdisp = g_shell_quote(disp_e ? disp_e : ":0");
+	gchar* qxauth = g_shell_quote(xauth_e ? xauth_e : "");
+	gchar* qdbus = g_shell_quote(dbus_e ? dbus_e : "");
+	std::string disp_exports = std::string("export DISPLAY=") + qdisp +
+		(xauth_e && *xauth_e ? (std::string(" XAUTHORITY=") + qxauth) : "") +
+		(dbus_e && *dbus_e ? (std::string(" DBUS_SESSION_BUS_ADDRESS=") + qdbus) : "") + "; ";
+	g_free(qdisp); g_free(qxauth); g_free(qdbus);
+	std::string cur_env = disp_exports +
 		"export XCURSOR_SIZE=" + sz_s + "; "
 		"if [ -n " + qth + " ]; then "
 		"export XCURSOR_THEME=" + qth + "; "
@@ -317,12 +327,12 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	std::string cmd;
 	if (target == "icewm" && has_program_in_path("icewm")) {
 		prepare_icewm_config();
-		const char* ic_bin = has_program_in_path("icewm-session") ? "icewm-session -n" : "icewm";
+		const char* ic_bin = "icewm";
 		if (!force_launch && detect_running_wm() == "icewm") cmd = cur_env + "icewm --restart >/dev/null 2>&1 || pkill -HUP -x icewm";
 		else cmd = cur_env + stop_others + "nohup " + ic_bin + " >/dev/null 2>&1 & j=0; while [ $j -lt 30 ] && ! pgrep -x icewm >/dev/null 2>&1; do sleep 0.05; j=$((j+1)); done; ";
 	} else if (target == "fluxbox" && has_program_in_path("fluxbox")) {
 		prepare_fluxbox_config();
-		const char* fb_bin = has_program_in_path("startfluxbox") ? "startfluxbox" : "fluxbox";
+		const char* fb_bin = "fluxbox";
 		if (!force_launch && detect_running_wm() == "fluxbox") cmd = cur_env + "pkill -HUP -x fluxbox >/dev/null 2>&1 || true";
 		else cmd = cur_env + stop_others + "nohup " + fb_bin + " >/dev/null 2>&1 & j=0; while [ $j -lt 30 ] && ! pgrep -x fluxbox >/dev/null 2>&1; do sleep 0.05; j=$((j+1)); done; ";
 	} else if (target == "openbox" && has_program_in_path("openbox")) {

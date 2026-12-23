@@ -51,6 +51,7 @@ namespace fs = std::filesystem;
 #include "archive_vfs.hpp"
 #include "archive_ui.hpp"
 #include "deb_installer.hpp"
+#include "disk_monitor.hpp"
 
 GIcon* create_file_gicon(const std::string& full_path, const std::string& filename);
 void apply_display_res_and_dpi(const std::string& output_name, const std::string& mode, double dpi);
@@ -6516,6 +6517,12 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 				update_selection_statusbar(app, tab);
 				return TRUE;
 			}
+			if (event->keyval == GDK_KEY_Escape && app->typeahead_query.empty() &&
+			    app->search_bar && GTK_IS_REVEALER(app->search_bar) &&
+			    gtk_revealer_get_reveal_child(GTK_REVEALER(app->search_bar))) {
+				toggle_search_bar(app, false);
+				return TRUE;
+			}
 			if (event->keyval == GDK_KEY_BackSpace) {
 				if (app->typeahead_query.empty()) {
 					if (!shift) go_back(app, tab);
@@ -6981,7 +6988,63 @@ static void mount_volume_and_open(AppState* app, GVolume* vol, bool open_new_tab
 	g_object_unref(op);
 }
 
-static void unmount_path_volume(AppState* app, const std::string& mount_path) {
+static std::string detect_busy_processes_on_mount(const std::string& mount_path) {
+	if (mount_path.empty()) return "";
+	std::string mnorm = mount_path;
+	while (mnorm.size() > 1 && mnorm.back() == '/') mnorm.pop_back();
+	std::vector<std::string> hits;
+	std::unordered_set<pid_t> seen_pids;
+	DIR* dp = opendir("/proc");
+	if (dp) {
+		struct dirent* de = nullptr;
+		char lbuf[4096], cbuf[128];
+		while ((de = readdir(dp)) != nullptr && hits.size() < 8) {
+			if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+			pid_t pid = static_cast<pid_t>(std::atoi(de->d_name));
+			if (pid <= 1 || seen_pids.count(pid)) continue;
+			std::string pdir = std::string("/proc/") + de->d_name;
+			bool busy = false;
+			ssize_t cl = readlink((pdir + "/cwd").c_str(), lbuf, sizeof(lbuf) - 1);
+			if (cl > 0) {
+				lbuf[cl] = '\0';
+				std::string cwd(lbuf, cl);
+				if (cwd == mnorm || cwd.rfind(mnorm + "/", 0) == 0) busy = true;
+			}
+			if (!busy) {
+				if (DIR* fdp = opendir((pdir + "/fd").c_str())) {
+					struct dirent* fde = nullptr;
+					while ((fde = readdir(fdp)) != nullptr) {
+						if (fde->d_name[0] == '.') continue;
+						ssize_t fl = readlink((pdir + "/fd/" + fde->d_name).c_str(), lbuf, sizeof(lbuf) - 1);
+						if (fl > 0) {
+							lbuf[fl] = '\0';
+							std::string fp(lbuf, fl);
+							if (fp == mnorm || fp.rfind(mnorm + "/", 0) == 0) { busy = true; break; }
+						}
+					}
+					closedir(fdp);
+				}
+			}
+			if (busy && seen_pids.insert(pid).second) {
+				std::string comm = "process";
+				int cfd = open((pdir + "/comm").c_str(), O_RDONLY | O_CLOEXEC);
+				if (cfd >= 0) {
+					ssize_t cr = read(cfd, cbuf, sizeof(cbuf) - 1);
+					close(cfd);
+					if (cr > 0) { while (cr > 0 && (cbuf[cr - 1] == '\n' || cbuf[cr - 1] == '\r')) --cr; cbuf[cr] = '\0'; comm = cbuf; }
+				}
+				hits.push_back(comm + " (PID " + std::to_string(pid) + ")");
+			}
+		}
+		closedir(dp);
+	}
+	if (hits.empty()) return "";
+	std::string out = "\n\nProcesses using this drive:\n";
+	for (const auto& h : hits) out += "  • " + h + "\n";
+	return out;
+}
+
+static void run_mount_teardown_op(AppState* app, const std::string& mount_path, bool eject) {
 	if (!app || mount_path.empty()) return;
 	GFile* gf = g_file_new_for_path(mount_path.c_str());
 	GError* err = nullptr;
@@ -6989,29 +7052,44 @@ static void unmount_path_volume(AppState* app, const std::string& mount_path) {
 	g_object_unref(gf);
 	if (!mnt) {
 		if (err) g_error_free(err);
+		gchar* qm = g_shell_quote(mount_path.c_str());
+		std::string rcmd = (eject ? "eject " : "umount ") + std::string(qm);
+		show_root_auth_and_run(rcmd, (app->window && GTK_IS_WINDOW(app->window)) ? GTK_WINDOW(app->window) : nullptr);
+		g_free(qm);
 		return;
 	}
-	GMountOperation* op = gtk_mount_operation_new(GTK_WINDOW(app->window));
-	auto* uctx = new std::pair<AppState*, GtkWidget*>(app, app->window);
-	if (uctx->second) g_object_add_weak_pointer(G_OBJECT(uctx->second), reinterpret_cast<gpointer*>(&uctx->second));
-	g_mount_unmount_with_operation(mnt, G_MOUNT_UNMOUNT_NONE, op, nullptr, +[](GObject* src, GAsyncResult* res, gpointer d) {
-		std::unique_ptr<std::pair<AppState*, GtkWidget*>> h(static_cast<std::pair<AppState*, GtkWidget*>*>(d));
-		if (!h->second || !h->first || h->first->window != h->second) return;
-		g_object_remove_weak_pointer(G_OBJECT(h->second), reinterpret_cast<gpointer*>(&h->second));
-		auto* a = h->first;
+	GtkWindow* pwin = (app->window && GTK_IS_WINDOW(app->window)) ? GTK_WINDOW(app->window) : nullptr;
+	GMountOperation* op = gtk_mount_operation_new(pwin);
+	struct TeardownCtx { AppState* app; GtkWidget* win; std::string mpath; GMountOperation* op; bool eject; };
+	auto* ctx = new TeardownCtx{app, app->window, mount_path, op, eject};
+	if (ctx->win) g_object_add_weak_pointer(G_OBJECT(ctx->win), reinterpret_cast<gpointer*>(&ctx->win));
+	auto on_done = +[](GObject* src, GAsyncResult* res, gpointer d) {
+		std::unique_ptr<TeardownCtx> h(static_cast<TeardownCtx*>(d));
+		if (h->op) g_object_unref(h->op);
+		if (!h->win || !h->app || h->app->window != h->win) return;
+		g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win));
+		auto* a = h->app;
 		GError* uerr = nullptr;
-		if (!g_mount_unmount_with_operation_finish(G_MOUNT(src), res, &uerr)) {
-			if (uerr) {
-				if (!g_error_matches(uerr, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
-					GtkWidget* md = gtk_message_dialog_new(
-						GTK_WINDOW(a->window), GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK,
-						"Failed to unmount volume: %s", uerr->message);
-					gtk_dialog_run(GTK_DIALOG(md));
-					gtk_widget_destroy(md);
-				}
-				g_error_free(uerr);
+		bool ok = h->eject ? g_mount_eject_with_operation_finish(G_MOUNT(src), res, &uerr)
+		                   : g_mount_unmount_with_operation_finish(G_MOUNT(src), res, &uerr);
+		if (!ok && uerr) {
+			std::string msg = uerr->message ? uerr->message : "";
+			bool not_auth = (msg.find("Not authorized") != std::string::npos || msg.find("superuser") != std::string::npos);
+			bool cancelled = g_error_matches(uerr, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+			g_error_free(uerr);
+			if (not_auth) {
+				gchar* qm = g_shell_quote(h->mpath.c_str());
+				show_root_auth_and_run((h->eject ? "eject " : "umount ") + std::string(qm), GTK_WINDOW(a->window));
+				g_free(qm);
+			} else if (!cancelled && a->window && GTK_IS_WINDOW(a->window)) {
+				std::string busy_info = detect_busy_processes_on_mount(h->mpath);
+				GtkWidget* md = gtk_message_dialog_new(
+					GTK_WINDOW(a->window), GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK,
+					"Failed to %s volume: %s%s", h->eject ? "eject" : "unmount", msg.c_str(), busy_info.c_str());
+				gtk_dialog_run(GTK_DIALOG(md));
+				gtk_widget_destroy(md);
 			}
-		} else {
+		} else if (ok) {
 			refresh_sidebar(a);
 			if (a->desktop_mode) app_refresh_active_dir(a);
 			const char* home = std::getenv("HOME");
@@ -7021,9 +7099,14 @@ static void unmount_path_volume(AppState* app, const std::string& mount_path) {
 				navigate_to(a, tab, home ? home : "/");
 			}
 		}
-	}, uctx);
-	g_object_unref(op);
+	};
+	if (eject) g_mount_eject_with_operation(mnt, G_MOUNT_UNMOUNT_NONE, op, nullptr, on_done, ctx);
+	else g_mount_unmount_with_operation(mnt, G_MOUNT_UNMOUNT_NONE, op, nullptr, on_done, ctx);
 	g_object_unref(mnt);
+}
+
+static void unmount_path_volume(AppState* app, const std::string& mount_path) {
+	run_mount_teardown_op(app, mount_path, false);
 }
 
 static guint64 g_vol_cache_ts = 0;
@@ -7080,51 +7163,7 @@ bool is_mounted_volume_root(const std::string& path, bool* out_can_eject = nullp
 }
 
 void eject_or_unmount_path_volume(AppState* app, const std::string& mount_path, bool eject) {
-	if (!app || mount_path.empty()) return;
-	if (!eject) {
-		unmount_path_volume(app, mount_path);
-		return;
-	}
-	GFile* gf = g_file_new_for_path(mount_path.c_str());
-	GError* err = nullptr;
-	GMount* mnt = g_file_find_enclosing_mount(gf, nullptr, &err);
-	g_object_unref(gf);
-	if (!mnt) {
-		if (err) g_error_free(err);
-		return;
-	}
-	GMountOperation* op = gtk_mount_operation_new(GTK_WINDOW(app->window));
-	auto* ectx = new std::pair<AppState*, GtkWidget*>(app, app->window);
-	if (ectx->second) g_object_add_weak_pointer(G_OBJECT(ectx->second), reinterpret_cast<gpointer*>(&ectx->second));
-	g_mount_eject_with_operation(mnt, G_MOUNT_UNMOUNT_NONE, op, nullptr, +[](GObject* src, GAsyncResult* res, gpointer d) {
-		std::unique_ptr<std::pair<AppState*, GtkWidget*>> h(static_cast<std::pair<AppState*, GtkWidget*>*>(d));
-		if (!h->second || !h->first || h->first->window != h->second) return;
-		g_object_remove_weak_pointer(G_OBJECT(h->second), reinterpret_cast<gpointer*>(&h->second));
-		auto* a = h->first;
-		GError* eerr = nullptr;
-		if (!g_mount_eject_with_operation_finish(G_MOUNT(src), res, &eerr)) {
-			if (eerr) {
-				if (!g_error_matches(eerr, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
-					GtkWidget* md = gtk_message_dialog_new(
-						GTK_WINDOW(a->window), GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK,
-						"Failed to eject volume: %s", eerr->message);
-					gtk_dialog_run(GTK_DIALOG(md));
-					gtk_widget_destroy(md);
-				}
-				g_error_free(eerr);
-			}
-		} else {
-			refresh_sidebar(a);
-			if (a->desktop_mode) app_refresh_active_dir(a);
-			const char* home = std::getenv("HOME");
-			TabContext* tab = get_active_tab(a);
-			if (tab && !fs::exists(tab->current_path)) {
-				navigate_to(a, tab, home ? home : "/");
-			}
-		}
-	}, ectx);
-	g_object_unref(op);
-	g_object_unref(mnt);
+	run_mount_teardown_op(app, mount_path, eject);
 }
 
 static void on_sidebar_row_activated(GtkListBox*, GtkListBoxRow* row, gpointer data) {
@@ -7498,7 +7537,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.43"
+#define THUNAR_CPP_VERSION "1.0.44"
 
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
@@ -8644,6 +8683,9 @@ static void build_fm_window_ui(AppState& app) {
 }
 
 int main(int argc, char* argv[]) {
+	if (argc >= 2 && std::strcmp(argv[1], "--diskmon-helper") == 0) {
+		return run_diskmon_root_helper();
+	}
 	std::setlocale(LC_CTYPE, "");
 	std::setlocale(LC_COLLATE, "");
 	i18n::init();

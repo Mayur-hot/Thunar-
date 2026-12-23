@@ -1,0 +1,62 @@
+#!/bin/sh
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && command -v dbus-run-session >/dev/null 2>&1; then
+    exec dbus-run-session -- "$0" "$@"
+fi
+
+export TPP_XSESSION=1
+export XDG_SESSION_TYPE=x11
+export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-XFCE}"
+
+[ -f "$HOME/.profile" ] && . "$HOME/.profile" >/dev/null 2>&1 || true
+[ -f "$HOME/.Xresources" ] && command -v xrdb >/dev/null 2>&1 && xrdb -merge "$HOME/.Xresources" >/dev/null 2>&1 || true
+
+for agent in \
+    /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 \
+    /usr/libexec/polkit-gnome-authentication-agent-1 \
+    /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
+    /usr/libexec/lxqt-policykit-agent \
+    /usr/bin/lxpolkit; do
+    if [ -x "$agent" ]; then
+        "$agent" >/dev/null 2>&1 &
+        break
+    fi
+done
+
+CFG_WM=""
+if [ -f "$HOME/.config/thunar-cpp/desktop.ini" ]; then
+    CFG_WM=$(awk -F= '/^service_window_manager=/{print $2; exit}' "$HOME/.config/thunar-cpp/desktop.ini")
+fi
+
+pick_wm() {
+    for cand in "$1" openbox icewm fluxbox; do
+        [ -z "$cand" ] || [ "$cand" = "auto" ] && continue
+        command -v "$cand" >/dev/null 2>&1 && echo "$cand" && return
+    done
+}
+
+WM_BIN=$(pick_wm "$CFG_WM")
+STATE_FILE="${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-$(id -u)"
+[ -n "$WM_BIN" ] && printf '%s' "$WM_BIN" > "$STATE_FILE"
+
+(
+    while true; do
+        WANT_WM=$(cat "$STATE_FILE" 2>/dev/null)
+        [ -z "$WANT_WM" ] && WANT_WM="$WM_BIN"
+        [ -z "$WANT_WM" ] && break
+        if ! pgrep -x "$WANT_WM" >/dev/null 2>&1; then
+            "$WANT_WM" >/dev/null 2>&1 &
+        fi
+        sleep 1
+    done
+) &
+SUP_PID=$!
+
+"@CMAKE_INSTALL_FULL_BINDIR@/thunarcpp" -d "$@"
+RC=$?
+
+kill "$SUP_PID" >/dev/null 2>&1 || true
+rm -f "$STATE_FILE" >/dev/null 2>&1 || true
+for w in openbox icewm fluxbox; do
+    pkill -TERM -x "$w" >/dev/null 2>&1 || true
+done
+exit "$RC"

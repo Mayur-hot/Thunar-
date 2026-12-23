@@ -1,4 +1,4 @@
-# Thunar++ (`thunar-cpp` v1.0.43) — Project Context & Architecture
+# Thunar++ (`thunar-cpp` v1.0.44) — Project Context & Architecture
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and desktop icon/wallpaper manager built as a modern replacement and companion for XFCE4 Thunar and `xfdesktop`. It preserves full compatibility with native `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding Opera/Chromium-style titlebar-mixed tabs, dual-pane split view, a lazy-loaded directory tree side pane, a Windows 7 Drive & NTFS Partition view, in-place archive browsing, LRU directory caching, viewport-lazy thumbnail decoding, POSIX sequential I/O transfers, a Windows 7-style interactive desktop icon grid, and instant type-ahead navigation.
 
@@ -21,7 +21,7 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
 
 ---
 
-## Recent Features & Hardening (`v1.0.43`)
+## Recent Features & Hardening (`v1.0.44`)
 
 * **Computer View Unmount Crash Fix, Multi-Tab Drive Sync & Async Mount Safety (`drive_view.cpp/.hpp`, `main.cpp`):** Added `GtkWindow` weak-pointer guards to `TileClickCtx`, marked `GtkFlowBox` during teardown so `selected-children-changed` cannot fire on destroyed tiles when toggling **Disable Automount -> Unmount Volume**, refreshed all open `computer:///` tabs on USB hotplug/unmount, and ref-guarded `GVolume*` across async `g_volume_mount()`.
 * **Cross-Distro Multi-WM Session, Dark Mode Persistence & `xfce4-terminal` (`CMakeLists.txt`, `wm_switcher_service.hpp`, `desktop_panel.cpp`, `xfce_integration.hpp`, `main.cpp`):** Exported `XDG_CONFIG_DIRS=/etc/xdg` and `GTK_THEME` (`:dark`) in `thunarcpp-xsession` for logout/quick re-login dark-mode persistence, added `openbox-session` & `--config-file=` detection, fixed Fluxbox `rootCommand` quoting, updated `xfce4-terminal` to `--disable-server -e`, and fixed Wi-Fi toggle signal-block recursion.
@@ -122,3 +122,8 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
 * **`desktop_grid.hpp`, `desktop_panel.hpp/.cpp`, `desktop_props.hpp`, `session_dialogs.hpp`:** Windows 7 / 11 desktop panel with mouse-wheel window switching, `Super+R` Run dialog, 32-bit ARGB System Tray, single-instance `htop` monitor, `nmcli` Wi-Fi/DNS manager, Battery/Brightness/Night Light/Power menu, desktop icon grid, non-blocking settings dialogs, and 5-tab Desktop Properties.
 * **`unity_service.hpp`, `unity_shim.c`, `window_snap_service.hpp`, `folder_color_service.hpp`, `clipboard_service.hpp`, `media_preview_service.hpp`, `filemanager1_service.hpp`, `wm_switcher_service.hpp`, `task_manager_service.hpp`, `wm_theme_gallery.hpp`:** Modular, opt-in background services configured in Desktop Properties -> **Services** (including live Openbox/IceWM/Fluxbox switching, `thunarcpp-xsession`, task manager selection, and modeless Cairo WM theme galleries).
 * **`drive_view.hpp/.cpp`, `archive_vfs.hpp/.cpp`, `archive_ui.hpp`, `deb_installer.hpp`, `properties.cpp`, `thunarx_host.*`, `file_transfer.hpp/.cpp`, `bulk_rename.hpp`, `recursive_search.hpp`, `uca_and_plugins_ui.hpp`, `sendto.hpp`, `bookmarks_and_openwith.hpp`, `metadata.hpp`, `xfce_integration.hpp`:** Drive analyzer, virtual archive VFS (`7z`/`7zz`/`7za` + native ZIP/TAR), built-in `.deb` installer, POSIX Properties & checksums, `GModule` `thunarx-3` plugin host, 128 KB Copy/Move engine, Bulk Rename, async recursive search, `uca.xml`/`sendto.conf` editors, bookmarks, and cross-distro desktop/terminal integration.
+
+### New Modules in v1.0.44
+- `disk_monitor.hpp`: Header-only `fanotify` (`FAN_MARK_MOUNT` + `FAN_REPORT_DFID_NAME`) root helper (`--diskmon-helper`) and GTK3 live Disk Activity Monitor UI with 50 ms batching, path exclusions, and CSV export.
+- `net_monitor.hpp`: Header-only `/proc/net/*` + `/proc/<pid>/fd` socket attribution scanner, `/proc/net/dev` per-interface throughput tracker, async `getnameinfo()` reverse-DNS cache, and GTK3 NetMon dialog.
+- `thunarcpp-xsession.in` & `thunarcpp-xsession.desktop.in`: Cross-distro POSIX X11 session launcher with Polkit agent auto-detection and live Openbox/IceWM/Fluxbox supervisor loop.

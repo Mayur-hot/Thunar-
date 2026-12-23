@@ -509,8 +509,20 @@ inline void clear_desk_ico_cache() {
 }
 
 inline void Win7DesktopGrid::reload() {
-	if (!app || !fixed) return;
-	if (reloading) { pending_reload = true; return; }
+	if (!app || !fixed || !GTK_IS_WIDGET(fixed)) return;
+	if (reloading || gtk_grab_get_current() != nullptr) {
+		if (!pending_reload) {
+			pending_reload = true;
+			g_timeout_add(180, +[](gpointer) -> gboolean {
+				if (!g_win7_desk) return G_SOURCE_REMOVE;
+				if (g_win7_desk->reloading || gtk_grab_get_current() != nullptr) return G_SOURCE_CONTINUE;
+				g_win7_desk->pending_reload = false;
+				g_win7_desk->reload();
+				return G_SOURCE_REMOVE;
+			}, nullptr);
+		}
+		return;
+	}
 	reloading = true;
 	pending_reload = false;
 	uint64_t cur_gen = ++reload_gen;
@@ -839,7 +851,9 @@ inline void Win7DesktopGrid::reload() {
 						grid->update_selection_styles();
 					}
 					std::vector<std::string> sel(grid->selected.begin(), grid->selected.end());
+					g_object_ref(w);
 					show_context_menu(grid->app, ev, sel, false);
+					g_object_unref(w);
 					return TRUE;
 				}
 			}

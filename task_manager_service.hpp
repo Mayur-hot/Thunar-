@@ -52,6 +52,23 @@ inline std::string resolve_command(std::string* out_warning = nullptr) {
 	return auto_detect_command();
 }
 
+inline std::vector<std::pair<std::string, std::string>> installed_monitors() {
+	std::vector<std::pair<std::string, std::string>> out;
+	if (mode_ref() == "custom" && !custom_cmd_ref().empty()) {
+		out.emplace_back("Custom (" + custom_cmd_ref() + ")", custom_cmd_ref());
+	}
+	for (const char* bin : {"lxtask", "xfce4-taskmanager", "mate-system-monitor", "gnome-system-monitor", "plasma-systemmonitor", "ksysguard"}) {
+		if (has_program_in_path(bin)) out.emplace_back(bin, bin);
+	}
+	if (has_program_in_path("btop"))
+		out.emplace_back("btop (Terminal)", build_terminal_exec_cmd("exec btop", false, "btop"));
+	if (has_program_in_path("htop"))
+		out.emplace_back("htop (Terminal)", build_terminal_exec_cmd("exec htop", false, "htop"));
+	else if (has_program_in_path("top"))
+		out.emplace_back("top (Terminal)", build_terminal_exec_cmd("exec top", false, "top"));
+	return out;
+}
+
 inline std::string menu_label() {
 	const std::string& m = mode_ref();
 	if (m == "custom" && !custom_cmd_ref().empty()) return "Task Manager (" + custom_cmd_ref() + ")";

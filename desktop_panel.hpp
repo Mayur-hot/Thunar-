@@ -20,7 +20,7 @@ struct DesktopPanelConfig {
 	bool autohide = false;
 	bool show_date = false;
 	bool show_battery_pct = false;
-	bool sysmon_cpu = true, sysmon_ram = true, sysmon_disk = true, sysmon_graph = false;
+	bool sysmon_cpu = true, sysmon_ram = true, sysmon_disk = true, sysmon_net = true, sysmon_graph = false;
 	bool win11_style = false;
 	std::string window_grouping = "none"; // "none", "full", "always"
 	bool wheel_switch_windows = true;

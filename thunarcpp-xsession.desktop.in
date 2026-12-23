@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Name=Thunar++ Multi-WM Desktop
+Comment=Lightweight X11 Desktop Session with Live Openbox / IceWM / Fluxbox Switching
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/thunarcpp-xsession
+TryExec=@CMAKE_INSTALL_FULL_BINDIR@/thunarcpp
+Icon=system-file-manager
+Type=Application
+DesktopNames=XFCE;Openbox;

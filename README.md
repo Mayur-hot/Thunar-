@@ -1,10 +1,17 @@
-# Thunar++ (`thunar-cpp` v1.0.43)
+# Thunar++ (`thunar-cpp` v1.0.44)
+
+## New in v1.0.44
+- **System Monitor Panel Plugin (`CPU`, `RAM`, `DSK`, `NET`)**: Live panel readout, dynamic tooltip synced with enabled metrics, color-coded 4-trace Activity Graph with legend, and right-click launcher for all installed system monitors (`lxtask`, `xfce4-taskmanager`, `mate-system-monitor`, `gnome-system-monitor`, `plasma-systemmonitor`, `btop`, `htop`, `top`, or custom command).
+- **Live Disk Activity Monitor (`disk_monitor.hpp`)**: Real-time `fanotify` file I/O monitor (`CREATE`, `WRITE`, `DELETE`, `RENAME`, `READ`, `OPEN`) supporting mixed `overlayfs` + `squashfs` + `ext3` + `NTFS` filesystems, color-coded operations, 50 ms UI batching, configurable line cap (up to 10,000), folder/path exclusions, double-click reveal in Thunar++, and CSV export.
+- **Live Network Activity Monitor (`net_monitor.hpp`)**: Real-time `/proc/net/{tcp,tcp6,udp,udp6}` + `/proc/<pid>/fd` per-process socket monitor with color-coded states, asynchronous reverse-DNS hostname resolution, per-interface RX/TX speeds, CSV export, and process controls.
+- **Multi-WM X11 Session (`thunarcpp-xsession`) & Cross-Distro `xfce4-terminal`**: Installs `/usr/bin/thunarcpp-xsession` and `/usr/share/xsessions/thunarcpp.desktop` for Display Managers across Ubuntu/Debian, Fedora, Arch, and openSUSE with live Openbox / IceWM / Fluxbox switching, safe drive unmount/eject with busy-PID reporting, and `Esc` search-bar dismissal.
+
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and Windows 7/11-style desktop environment for X11/XFCE4. It preserves full runtime compatibility with `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding titlebar-mixed tabs, dual-pane split view, virtual archive browsing, Windows 7 Drive & NTFS Partition view, and a live-switchable multi-WM desktop shell.
 
 ---
 
-### ✨ Core Features (Synced with `v1.0.43` Source)
+### ✨ Core Features (Synced with `v1.0.44` Source)
 
 #### File Manager & Browsing
 * **Three View Modes & Viewport-Lazy Thumbnails:** Icon View, Details View (toggleable `Type`, `Date Created`, `Permissions`, and `Owner` columns), and Compact List View with unified zoom (`24px`–`256px`), per-folder view/sort memory (`folder_prefs.ini`), LRU folder caching (`0`–`50` folders), and async thumbnail caching (`~/.cache/thumbnails`).
@@ -73,7 +80,7 @@ cmake --build build -j
 | `-w`, `--wallpaper <path>` / `--wallpaper=<path>` | Set desktop wallpaper image on startup |
 | `-panel` / `-panel=<mode>` | Override panel mode (`auto`, `override`/`always`, `off`/`never`) |
 | `--debug` | Print all GTK/GLib theme parsing and runtime warnings |
-| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.43`) or CLI help |
+| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.44`) or CLI help |
 
 ---
 

@@ -391,12 +391,17 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 	std::string q_sh = shell_quote_arg(eff_sh);
 	std::string q_raw = shell_quote_arg(shell_cmd);
 	std::string q_t = title.empty() ? "" : shell_quote_arg(title);
-	if (const char* env_t = std::getenv("TERMINAL"); env_t && *env_t && has_program_in_path(env_t)) {
-		return shell_quote_arg(env_t) + " -e /bin/sh -c " + q_sh;
+	if (const char* env_t = std::getenv("TERMINAL"); env_t && *env_t) {
+		std::string tstr(env_t);
+		std::string tbin = tstr.substr(0, tstr.find(' '));
+		if (has_program_in_path(tbin.c_str())) {
+			return tstr + " -e /bin/sh -c " + q_sh;
+		}
 	}
 	if (has_program_in_path("xfce4-terminal")) {
-		std::string inner = shell_quote_arg("/bin/sh -c " + q_sh);
-		return std::string("xfce4-terminal --disable-server") + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -e " + inner;
+		const char* dbus_env = std::getenv("DBUS_SESSION_BUS_ADDRESS");
+		std::string srv_flag = (dbus_env && *dbus_env) ? "" : " --disable-server";
+		return std::string("xfce4-terminal") + srv_flag + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + q_sh;
 	}
 	if (has_program_in_path("konsole")) {
 		return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;
@@ -452,7 +457,10 @@ inline std::string detect_default_terminal_cmd() {
 		std::string bin = tstr.substr(0, tstr.find(' '));
 		if (has_program_in_path(bin.c_str())) return tstr;
 	}
-	if (has_program_in_path("xfce4-terminal")) return "xfce4-terminal --disable-server";
+	if (has_program_in_path("xfce4-terminal")) {
+		const char* dbus_env = std::getenv("DBUS_SESSION_BUS_ADDRESS");
+		return (dbus_env && *dbus_env) ? "xfce4-terminal" : "xfce4-terminal --disable-server";
+	}
 	for (const char* term : {"ptyxis", "konsole", "gnome-terminal", "kgx", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "foot", "kitty", "alacritty", "wezterm", "urxvt", "xterm", "x-terminal-emulator"}) {
 		if (has_program_in_path(term)) return term;
 	}

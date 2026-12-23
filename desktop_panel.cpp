@@ -8,6 +8,8 @@
 #include "clipboard_service.hpp"
 #include "task_manager_service.hpp"
 #include "wm_switcher_service.hpp"
+#include "disk_monitor.hpp"
+#include "net_monitor.hpp"
 #include <gdk/gdkx.h>
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
@@ -202,7 +204,7 @@ std::vector<PanelPluginItem> DesktopPanelConfig::default_plugins() {
 		{"separator", "Separator (Spacer)", true},
 		{"systray", "System Tray", true},
 		{"volume", "Volume Controller", true},
-		{"sysmon", "CPU & RAM Monitor", false},
+		{"sysmon", "System Monitor", false},
 		{"network", "Wi-Fi & Network Manager", true},
 		{"battery", "Power / Battery Manager", true},
 		{"workspace", "Workspace Switcher", true},
@@ -238,6 +240,7 @@ void DesktopPanelConfig::load() {
 		else if (line.rfind("sysmon_cpu=", 0) == 0) sysmon_cpu = (line.substr(11) != "0");
 		else if (line.rfind("sysmon_ram=", 0) == 0) sysmon_ram = (line.substr(11) != "0");
 		else if (line.rfind("sysmon_disk=", 0) == 0) sysmon_disk = (line.substr(12) != "0");
+		else if (line.rfind("sysmon_net=", 0) == 0) sysmon_net = (line.substr(11) != "0");
 		else if (line.rfind("sysmon_graph=", 0) == 0) sysmon_graph = (line.substr(13) == "1");
 		else if (line.rfind("win11_style=", 0) == 0) win11_style = (line.substr(12) == "1");
 		else if (line.rfind("window_grouping=", 0) == 0) { std::string wg = line.substr(16); if (wg == "none" || wg == "full" || wg == "always") window_grouping = wg; }
@@ -316,8 +319,8 @@ void DesktopPanelConfig::load() {
 				size_t c2 = qa.rfind(';');
 				std::string cur_tbin = (c2 != std::string::npos) ? qa.substr(c2 + 1) : "";
 				std::string bin_only = cur_tbin.substr(0, cur_tbin.find(' '));
-				if (cur_tbin == "xfce4-terminal")
-					qa = "Terminal;utilities-terminal;xfce4-terminal --disable-server";
+				if (cur_tbin == "xfce4-terminal" || cur_tbin == "xfce4-terminal --disable-server")
+					qa = "Terminal;utilities-terminal;" + detect_default_terminal_cmd();
 				else if (cur_tbin.rfind("exo-open", 0) == 0 || (!bin_only.empty() && !has_program_in_path(bin_only.c_str())))
 					qa = "Terminal;utilities-terminal;" + detect_default_terminal_cmd();
 			}
@@ -339,6 +342,7 @@ void DesktopPanelConfig::save() const {
 	out << "sysmon_cpu=" << (sysmon_cpu ? 1 : 0) << "\n";
 	out << "sysmon_ram=" << (sysmon_ram ? 1 : 0) << "\n";
 	out << "sysmon_disk=" << (sysmon_disk ? 1 : 0) << "\n";
+	out << "sysmon_net=" << (sysmon_net ? 1 : 0) << "\n";
 	out << "sysmon_graph=" << (sysmon_graph ? 1 : 0) << "\n";
 	out << "position=" << position << "\n";
 	out << "size=" << size << "\n";
@@ -594,7 +598,7 @@ struct PanelRuntime {
 	GtkWidget* sysmon_lbl = nullptr;
 	GtkWidget* sysmon_graph_win = nullptr;
 	GtkWidget* sysmon_graph_da = nullptr;
-	std::vector<double> hist_cpu, hist_ram, hist_dsk;
+	std::vector<double> hist_cpu, hist_ram, hist_dsk, hist_net;
 	uint64_t prev_cpu_tot = 0, prev_cpu_idle = 0;
 	bool hidden_now = false;
 	guint hide_timer = 0;
@@ -1642,7 +1646,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 						for (const char* tb : {"xfce4-terminal","ptyxis","konsole","gnome-terminal","kgx","mate-terminal","qterminal","sakura","kitty","alacritty","wezterm","lxterminal","tilix","terminator","foot","urxvt","xterm"}) {
 							if (t->wm_class.find(tb) != std::string::npos) {
 								if (std::strcmp(tb, "xfce4-terminal") == 0 && has_program_in_path("xfce4-terminal"))
-									launch_cmd = "xfce4-terminal --disable-server";
+									launch_cmd = detect_default_terminal_cmd();
 								else
 									launch_cmd = has_program_in_path(tb) ? std::string(tb) : detect_default_terminal_cmd();
 								break;
@@ -3130,6 +3134,7 @@ static void toggle_sysmon_graph_window(PanelRuntime* pr, bool show) {
 		pr->hist_cpu.clear(); pr->hist_cpu.shrink_to_fit();
 		pr->hist_ram.clear(); pr->hist_ram.shrink_to_fit();
 		pr->hist_dsk.clear(); pr->hist_dsk.shrink_to_fit();
+		pr->hist_net.clear(); pr->hist_net.shrink_to_fit();
 		return;
 	}
 	if (!pr->sysmon_btn) return;
@@ -3195,6 +3200,21 @@ static void toggle_sysmon_graph_window(PanelRuntime* pr, bool show) {
 		if (rt->cfg.sysmon_cpu) draw_series(rt->hist_cpu, 0.22, 0.72, 1.0);
 		if (rt->cfg.sysmon_ram) draw_series(rt->hist_ram, 0.20, 0.85, 0.48);
 		if (rt->cfg.sysmon_disk) draw_series(rt->hist_dsk, 0.98, 0.65, 0.16);
+		if (rt->cfg.sysmon_net) draw_series(rt->hist_net, 0.78, 0.42, 0.98);
+		double lx = 6.0;
+		cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+		cairo_set_font_size(cr, 9.5);
+		auto draw_leg = [&](bool on, const char* lbl, double r, double g, double b) {
+			if (!on) return;
+			cairo_set_source_rgba(cr, r, g, b, 0.95);
+			cairo_rectangle(cr, lx, 5.0, 7.0, 7.0); cairo_fill(cr);
+			cairo_move_to(cr, lx + 10.0, 12.0); cairo_show_text(cr, lbl);
+			lx += 36.0;
+		};
+		draw_leg(rt->cfg.sysmon_cpu, "CPU", 0.22, 0.72, 1.0);
+		draw_leg(rt->cfg.sysmon_ram, "RAM", 0.20, 0.85, 0.48);
+		draw_leg(rt->cfg.sysmon_disk, "DSK", 0.98, 0.65, 0.16);
+		draw_leg(rt->cfg.sysmon_net, "NET", 0.78, 0.42, 0.98);
 		cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.24);
 		cairo_rectangle(cr, 0.5, 0.5, aw - 1.0, ah - 1.0); cairo_stroke(cr);
 		return FALSE;
@@ -3276,11 +3296,29 @@ static void update_sysmon_label(PanelRuntime* pr) {
 	char dsk_str[24];
 	if (tot_kbps >= 1024.0) std::snprintf(dsk_str, sizeof(dsk_str), "%.1fM/s", tot_kbps / 1024.0);
 	else std::snprintf(dsk_str, sizeof(dsk_str), "%.0fK/s", tot_kbps);
+	static uint64_t prev_rx_b = 0, prev_tx_b = 0, prev_net_us = 0;
+	double rx_kbps = 0.0, tx_kbps = 0.0;
+	if (pr->cfg.sysmon_net || need_graph) {
+		uint64_t cur_rx = 0, cur_tx = 0;
+		for (const auto& kv : read_iface_net_bytes()) { cur_rx += kv.second.first; cur_tx += kv.second.second; }
+		uint64_t now_us = g_get_monotonic_time();
+		if (prev_net_us > 0 && now_us > prev_net_us && cur_rx >= prev_rx_b && cur_tx >= prev_tx_b) {
+			double dt = (now_us - prev_net_us) / 1000000.0;
+			rx_kbps = ((cur_rx - prev_rx_b) / 1024.0) / dt;
+			tx_kbps = ((cur_tx - prev_tx_b) / 1024.0) / dt;
+		}
+		prev_rx_b = cur_rx; prev_tx_b = cur_tx; prev_net_us = now_us;
+	}
+	double net_tot_kbps = rx_kbps + tx_kbps;
+	char net_str[24];
+	if (net_tot_kbps >= 1024.0) std::snprintf(net_str, sizeof(net_str), "%.1fM/s", net_tot_kbps / 1024.0);
+	else std::snprintf(net_str, sizeof(net_str), "%.0fK/s", net_tot_kbps);
 	bool vert = (pr->cfg.position == "left" || pr->cfg.position == "right");
 	std::vector<std::string> parts;
 	if (pr->cfg.sysmon_cpu) parts.push_back("CPU " + std::to_string(cpu_pct) + "%");
 	if (pr->cfg.sysmon_ram) parts.push_back("RAM " + std::to_string(ram_pct) + "%");
 	if (pr->cfg.sysmon_disk) parts.push_back(std::string("DSK ") + dsk_str);
+	if (pr->cfg.sysmon_net) parts.push_back(std::string("NET ") + net_str);
 	if (parts.empty()) parts.push_back("CPU " + std::to_string(cpu_pct) + "%");
 	std::string joined;
 	for (size_t i = 0; i < parts.size(); ++i) {
@@ -3288,18 +3326,29 @@ static void update_sysmon_label(PanelRuntime* pr) {
 		joined += parts[i];
 	}
 	gtk_label_set_text(GTK_LABEL(pr->sysmon_lbl), joined.c_str());
-	char tip[160];
-	std::snprintf(tip, sizeof(tip), "CPU: %d%%   RAM: %d%%\nDisk Read: %.1f KB/s   Write: %.1f KB/s\nClick to open Task Manager / htop", cpu_pct, ram_pct, rd_kbps, wr_kbps);
-	gtk_widget_set_tooltip_text(pr->sysmon_lbl, tip);
+	std::vector<std::string> tip_lines;
+	std::string row1;
+	if (pr->cfg.sysmon_cpu) row1 += "CPU: " + std::to_string(cpu_pct) + "%";
+	if (pr->cfg.sysmon_ram) { if (!row1.empty()) row1 += "   "; row1 += "RAM: " + std::to_string(ram_pct) + "%"; }
+	if (!row1.empty()) tip_lines.push_back(std::move(row1));
+	if (pr->cfg.sysmon_disk) {
+		char dbuf[96]; std::snprintf(dbuf, sizeof(dbuf), "Disk Read: %.1f KB/s   Write: %.1f KB/s", rd_kbps, wr_kbps);
+		tip_lines.emplace_back(dbuf);
+	}
+	if (pr->cfg.sysmon_net) {
+		char nbuf[96]; std::snprintf(nbuf, sizeof(nbuf), "Net Download: %.1f KB/s   Upload: %.1f KB/s", rx_kbps, tx_kbps);
+		tip_lines.emplace_back(nbuf);
+	}
+	tip_lines.push_back("Left-click: Open " + task_manager_service::menu_label() + " • Right-click: Options");
+	std::string tip_str;
+	for (size_t i = 0; i < tip_lines.size(); ++i) { if (i > 0) tip_str += "\n"; tip_str += tip_lines[i]; }
+	if (pr->sysmon_btn) gtk_widget_set_tooltip_text(pr->sysmon_btn, tip_str.c_str());
 	if (pr->sysmon_graph_win && pr->sysmon_graph_da && GTK_IS_WIDGET(pr->sysmon_graph_da)) {
-		auto push_hist = [](std::vector<double>& v, double val) {
-			if (v.size() >= 60) v.erase(v.begin());
-			v.push_back(val);
-		};
-		double dsk_pct = std::clamp((tot_kbps / 10240.0) * 100.0, 0.0, 100.0);
+		auto push_hist = [](std::vector<double>& v, double val) { if (v.size() >= 60) v.erase(v.begin()); v.push_back(val); };
 		push_hist(pr->hist_cpu, static_cast<double>(cpu_pct));
 		push_hist(pr->hist_ram, static_cast<double>(ram_pct));
-		push_hist(pr->hist_dsk, dsk_pct);
+		push_hist(pr->hist_dsk, std::clamp((tot_kbps / 10240.0) * 100.0, 0.0, 100.0));
+		push_hist(pr->hist_net, std::clamp((net_tot_kbps / 5120.0) * 100.0, 0.0, 100.0));
 		gtk_widget_queue_draw(pr->sysmon_graph_da);
 	}
 }
@@ -4322,13 +4371,17 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 		KeySym ks = XLookupKeysym(&ev->xkey, 0);
 		if ((ks == XK_Super_L || ks == XK_Super_R) && pr->super_armed) {
 			pr->super_armed = false;
-			guint64 now_us = g_get_monotonic_time();
-			if (pr->start_pop && gtk_widget_get_visible(pr->start_pop)) {
-				pr->start_last_hidden_us = now_us;
-				close_active_panel_popup();
-			} else if (now_us - pr->start_last_hidden_us > 120000ULL) {
-				gtk_button_clicked(GTK_BUTTON(pr->start_btn));
-			}
+			g_idle_add(+[](gpointer) -> gboolean {
+				if (!g_panel || !g_panel->start_btn || !GTK_IS_BUTTON(g_panel->start_btn)) return G_SOURCE_REMOVE;
+				guint64 now_us = g_get_monotonic_time();
+				if (g_panel->start_pop && GTK_IS_WIDGET(g_panel->start_pop) && gtk_widget_get_visible(g_panel->start_pop)) {
+					g_panel->start_last_hidden_us = now_us;
+					close_active_panel_popup();
+				} else if (now_us - g_panel->start_last_hidden_us > 120000ULL) {
+					gtk_button_clicked(GTK_BUTTON(g_panel->start_btn));
+				}
+				return G_SOURCE_REMOVE;
+			}, nullptr);
 			return GDK_FILTER_REMOVE;
 		}
 		pr->super_armed = false;
@@ -5135,6 +5188,10 @@ static void claim_system_tray(PanelRuntime* pr);
 static void rebuild_panel_widgets(PanelRuntime* pr) {
 	if (!pr || !pr->win) return;
 	close_active_panel_popup();
+	if (pr->start_pop && GTK_IS_WIDGET(pr->start_pop)) {
+		gtk_widget_hide(pr->start_pop);
+		pr->start_pop = nullptr;
+	}
 	GtkWidget* preserved_tray = nullptr;
 	if (pr->tray_box && GTK_IS_WIDGET(pr->tray_box)) {
 		preserved_tray = GTK_WIDGET(g_object_ref(pr->tray_box));
@@ -5493,9 +5550,16 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					show_wifi_connection_editor(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr, ssid, false);
 				}
 			})), nullptr);
+			GtkWidget* nm_btn = gtk_button_new_with_label("Network Activity Monitor (Live Connections)...");
+			g_signal_connect(nm_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
+				close_active_panel_popup();
+				show_network_monitor_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr);
+			})), nullptr);
 			gtk_box_pack_start(GTK_BOX(nvb), hdr_row, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(nvb), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 			gtk_box_pack_start(GTK_BOX(nvb), nsc, TRUE, TRUE, 0);
+			gtk_box_pack_start(GTK_BOX(nvb), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
+			gtk_box_pack_start(GTK_BOX(nvb), nm_btn, FALSE, FALSE, 0);
 			GtkWidget* npop = make_panel_popup_window(nvb);
 			g_object_set_data_full(G_OBJECT(pr->net_btn), "npop", npop, reinterpret_cast<GDestroyNotify>(gtk_widget_destroy));
 			g_object_set_data(G_OBJECT(npop), "wf_sw", wf_sw); g_object_set_data(G_OBJECT(npop), "net_list", net_list);
@@ -5820,38 +5884,50 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_button_set_relief(GTK_BUTTON(sb), GTK_RELIEF_NONE);
 			pr->sysmon_lbl = gtk_label_new("CPU 0%  RAM 0%");
 			gtk_container_add(GTK_CONTAINER(sb), pr->sysmon_lbl);
-			gtk_widget_set_tooltip_text(sb, "Left-click: Toggle htop / Task Manager • Right-click: Options");
 			g_signal_connect(sb, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
 				static guint64 last_sm_us = 0;
 				guint64 now_us = g_get_monotonic_time();
 				if (now_us - last_sm_us < 320000ULL) return;
 				last_sm_us = now_us;
+				std::string warn;
+				std::string cmd = task_manager_service::resolve_command(&warn);
+				if (!warn.empty() && g_panel && g_panel->app) show_desktop_osd(g_panel->app, warn);
 				if (g_panel) {
+					std::string base = to_lower(fs::path(cmd.substr(0, cmd.find(' '))).filename().string());
+					const std::string& m = task_manager_service::mode_ref();
+					std::string needle = (m == "htop" || cmd.find("exec htop") != std::string::npos) ? "htop"
+					                   : (cmd.find("exec btop") != std::string::npos ? "btop" : base);
 					for (const auto& tw : g_panel->all_tracked_wins) {
 						std::string tl = to_lower(tw.title);
-						if (tl == "htop" || tl.find("htop") != std::string::npos ||
-						    tw.wm_class.find("taskmanager") != std::string::npos || tw.wm_class.find("lxtask") != std::string::npos) {
+						if (!needle.empty() && (tl == needle || tl.find(needle) != std::string::npos || tw.wm_class.find(needle) != std::string::npos)) {
 							x11_activate_or_min_window(tw.w);
 							return;
 						}
 					}
 				}
-				spawn_detached_cmd(build_terminal_exec_cmd("command -v htop >/dev/null 2>&1 && exec htop || exec top", false, "htop"));
+				spawn_detached_cmd(cmd);
 			})), nullptr);
 			gtk_widget_add_events(sb, GDK_BUTTON_PRESS_MASK);
 			g_signal_connect(sb, "button-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventButton* ev, gpointer) -> gboolean {
 				if (ev->type != GDK_BUTTON_PRESS || ev->button != 3) return FALSE;
 				GtkWidget* m = create_self_unreffing_menu();
-				GtkWidget* i1 = gtk_menu_item_new_with_label("Open htop in Terminal");
-				g_signal_connect(i1, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
-					spawn_detached_cmd(build_terminal_exec_cmd("command -v htop >/dev/null 2>&1 && exec htop || exec top", false, "htop"));
+				for (const auto& mon : task_manager_service::installed_monitors()) {
+					GtkWidget* mi = gtk_menu_item_new_with_label(("Open " + mon.first).c_str());
+					g_signal_connect_data(mi, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+						spawn_detached_cmd(*static_cast<std::string*>(d));
+					})), new std::string(mon.second), [](gpointer d, GClosure*) { delete static_cast<std::string*>(d); }, static_cast<GConnectFlags>(0));
+					gtk_menu_shell_append(GTK_MENU_SHELL(m), mi);
+				}
+				GtkWidget* dm_it = gtk_menu_item_new_with_label("Disk Activity Monitor (Live File I/O)...");
+				g_signal_connect(dm_it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
+					show_disk_monitor_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr);
 				})), nullptr);
-				GtkWidget* i2 = gtk_menu_item_new_with_label(("Open " + task_manager_service::menu_label()).c_str());
-				g_signal_connect(i2, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
-					{ std::string warn; std::string cmd = task_manager_service::resolve_command(&warn); if (!warn.empty() && g_panel && g_panel->app) show_desktop_osd(g_panel->app, warn); spawn_detached_cmd(cmd); }
+				gtk_menu_shell_append(GTK_MENU_SHELL(m), dm_it);
+				GtkWidget* nm_it = gtk_menu_item_new_with_label("Network Activity Monitor (Live Connections)...");
+				g_signal_connect(nm_it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
+					show_network_monitor_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr);
 				})), nullptr);
-				gtk_menu_shell_append(GTK_MENU_SHELL(m), i1);
-				gtk_menu_shell_append(GTK_MENU_SHELL(m), i2);
+				gtk_menu_shell_append(GTK_MENU_SHELL(m), nm_it);
 				if (g_panel) {
 					gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
 					auto add_chk = [&](const char* lbl, bool cur, int which) {
@@ -5865,7 +5941,8 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 							if (w == 1) c.sysmon_cpu = act;
 							else if (w == 2) c.sysmon_ram = act;
 							else if (w == 3) c.sysmon_disk = act;
-							if (!c.sysmon_cpu && !c.sysmon_ram && !c.sysmon_disk) c.sysmon_cpu = true;
+							else if (w == 4) c.sysmon_net = act;
+							if (!c.sysmon_cpu && !c.sysmon_ram && !c.sysmon_disk && !c.sysmon_net) c.sysmon_cpu = true;
 							c.save();
 							update_sysmon_label(g_panel);
 						})), GINT_TO_POINTER(which));
@@ -5874,6 +5951,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					add_chk(tr("Show CPU"), g_panel->cfg.sysmon_cpu, 1);
 					add_chk(tr("Show RAM"), g_panel->cfg.sysmon_ram, 2);
 					add_chk(tr("Show Disk Activity"), g_panel->cfg.sysmon_disk, 3);
+					add_chk(tr("Show Network Activity"), g_panel->cfg.sysmon_net, 4);
 					gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
 					GtkWidget* gchk = gtk_check_menu_item_new_with_label("Show Activity Graph");
 					gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(gchk), g_panel->cfg.sysmon_graph);
@@ -6595,6 +6673,16 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 				{ std::string warn; std::string cmd = task_manager_service::resolve_command(&warn); if (!warn.empty() && g_panel && g_panel->app) show_desktop_osd(g_panel->app, warn); spawn_detached_cmd(cmd); }
 			})), nullptr);
 			gtk_menu_shell_append(GTK_MENU_SHELL(m), tm_it);
+			GtkWidget* pdm_it = gtk_menu_item_new_with_label("Disk Activity Monitor...");
+			g_signal_connect(pdm_it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
+				show_disk_monitor_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr);
+			})), nullptr);
+			gtk_menu_shell_append(GTK_MENU_SHELL(m), pdm_it);
+			GtkWidget* pnm_it = gtk_menu_item_new_with_label("Network Activity Monitor...");
+			g_signal_connect(pnm_it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
+				show_network_monitor_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr);
+			})), nullptr);
+			gtk_menu_shell_append(GTK_MENU_SHELL(m), pnm_it);
 			gtk_widget_show_all(m);
 			safe_popup_menu_at_pointer(m, ev);
 			return TRUE;
@@ -6812,6 +6900,8 @@ void destroy_desktop_panel() {
 	clear_cached_root_pw();
 	x11_clear_icon_cache();
 	destroy_lock_window();
+	destroy_disk_monitor_dialog();
+	destroy_network_monitor_dialog();
 	if (g_shot_cd_tid != 0) { g_source_remove(g_shot_cd_tid); g_shot_cd_tid = 0; }
 	if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
 	if (g_shot_toast && GTK_IS_WIDGET(g_shot_toast)) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }

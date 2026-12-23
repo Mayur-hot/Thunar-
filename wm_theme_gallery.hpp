@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <functional>
 #include <cstdio>
+#include <malloc.h>
 #include "xfce_integration.hpp"
 
 namespace fs = std::filesystem;
@@ -478,7 +479,7 @@ inline void show_wm_theme_gallery_dialog(GtkWindow* parent, const char* title,
 	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), vb, TRUE, TRUE, 0);
 	g_signal_connect(dlg, "response", G_CALLBACK(+[](GtkDialog* d, gint, gpointer) { gtk_widget_destroy(GTK_WIDGET(d)); }), nullptr);
 	g_signal_connect_data(dlg, "destroy", G_CALLBACK(+[](GtkWidget* w, gpointer) { if (active_gal == w) active_gal = nullptr; }), ctx, [](gpointer d, GClosure*) {
-		auto* c = static_cast<GalCtx*>(d); for (GdkPixbuf* pb : c->thumbs) if (pb) g_object_unref(pb); delete c;
+		auto* c = static_cast<GalCtx*>(d); for (GdkPixbuf* pb : c->thumbs) if (pb) g_object_unref(pb); delete c; malloc_trim(0);
 	}, static_cast<GConnectFlags>(0));
 	gtk_widget_show_all(dlg);
 	gtk_window_present(GTK_WINDOW(dlg));

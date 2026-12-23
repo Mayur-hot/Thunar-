@@ -602,7 +602,6 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		std::condition_variable cv;
 		std::vector<std::pair<int, std::string>> pending_jobs;
 		uint64_t batch_gen = 0;
-		std::thread worker;
 	};
 	auto bg_ctx = std::make_shared<BgLoaderCtx>();
 	bg_ctx->store = bg_store;
@@ -610,7 +609,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	bg_ctx->placeholder = placeholder_pb;
 	bg_ctx->current_wp = app->desktop_wallpaper;
 
-	bg_ctx->worker = std::thread([bg_ctx]() {
+	std::thread([bg_ctx]() {
 		while (bg_ctx->alive.load()) {
 			std::vector<std::pair<int, std::string>> batch;
 			uint64_t gen = 0;
@@ -750,7 +749,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			bool is_reg = c->dir_it->is_regular_file(ec);
 			ec.clear();
 			c->dir_it.increment(ec);
-			if (ec) { ec.clear(); c->scanning_dir = false; }
+			if (ec || c->dir_it == fs::recursive_directory_iterator()) { ec.clear(); c->scanning_dir = false; }
 
 			if (!is_reg) continue;
 			std::string ext = fp.extension().string();
@@ -1741,9 +1740,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (wc->bg->idle_id != 0) { g_source_remove(wc->bg->idle_id); wc->bg->idle_id = 0; }
 		if (wc->bg->scroll_timer_id != 0) { g_source_remove(wc->bg->scroll_timer_id); wc->bg->scroll_timer_id = 0; }
 		if (wc->bg->placeholder) { g_object_unref(wc->bg->placeholder); wc->bg->placeholder = nullptr; }
-		g_object_unref(wc->bg->store);
-		wc->bg->store = nullptr;
-		if (wc->bg->worker.joinable()) wc->bg->worker.detach();
+		if (wc->bg->store) { g_object_unref(wc->bg->store); wc->bg->store = nullptr; }
+		wc->bg->iv = nullptr;
 		malloc_trim(0);
 	}), wclean, [](gpointer d, GClosure*) { delete static_cast<WinCleanupCtx*>(d); }, static_cast<GConnectFlags>(0));
 

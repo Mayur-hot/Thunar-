@@ -597,9 +597,21 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 					}), mc, "tab-new-symbolic");
 					if (!c->is_root) {
 						gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-						add_menu_item(menu, "Unmount Volume", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
-							auto* x = static_cast<TileClickCtx*>(d); eject_or_unmount_path_volume(x->app, x->mpath, false);
-						}), mc, "media-eject-symbolic");
+						add_menu_item(menu, "Unmount Volume", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+							auto* x = static_cast<TileClickCtx*>(d);
+							if (!x || !x->app || x->mpath.empty()) return;
+							struct UnmountReq { AppState* app; GtkWidget* win; std::string mpath; };
+							auto* req = new UnmountReq{x->app, x->app->window, x->mpath};
+							if (req->win) g_object_add_weak_pointer(G_OBJECT(req->win), reinterpret_cast<gpointer*>(&req->win));
+							g_idle_add(+[](gpointer p) -> gboolean {
+								std::unique_ptr<UnmountReq> h(static_cast<UnmountReq*>(p));
+								if (h->win) {
+									g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win));
+									if (h->app && h->app->window == h->win) eject_or_unmount_path_volume(h->app, h->mpath, false);
+								}
+								return G_SOURCE_REMOVE;
+							}, req);
+						})), mc, "media-eject-symbolic");
 					}
 					gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 					add_menu_item(menu, "Properties...", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
@@ -676,6 +688,7 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		}
 	}), reinterpret_cast<gpointer>(+show_drive_preview));
 	g_signal_connect(flow, "destroy", G_CALLBACK(+[](GtkWidget* w, gpointer d) {
+		g_object_set_data(G_OBJECT(w), "tearing_down", GINT_TO_POINTER(1));
 		gulong id = static_cast<gulong>(reinterpret_cast<uintptr_t>(d));
 		if (g_signal_handler_is_connected(w, id)) g_signal_handler_disconnect(w, id);
 	}), reinterpret_cast<gpointer>(static_cast<uintptr_t>(sel_hid)));
