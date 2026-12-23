@@ -400,6 +400,27 @@ inline void show_disk_monitor_dialog(GtkWindow* parent) {
 			else valid = gtk_tree_model_iter_next(m, &it);
 		}
 	})), new std::shared_ptr<DmCtx>(ctx), [](gpointer p, GClosure*){ delete static_cast<std::shared_ptr<DmCtx>*>(p); }, static_cast<GConnectFlags>(0));
+	auto filter_op_rows = +[](GtkToggleButton*, gpointer p) {
+		auto& c = *static_cast<std::shared_ptr<DmCtx>*>(p);
+		bool sw = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->cw));
+		bool sc = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->cc));
+		bool sr = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->cr));
+		bool so = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->co));
+		GtkTreeIter it; GtkTreeModel* m = GTK_TREE_MODEL(c->st);
+		gboolean valid = gtk_tree_model_get_iter_first(m, &it);
+		while (valid) {
+			gchar* op = nullptr;
+			gtk_tree_model_get(m, &it, 2, &op, -1);
+			std::string op_s = op ? op : "";
+			g_free(op);
+			bool is_cdr = (op_s == "CREATE" || op_s == "DELETE" || op_s == "RENAME");
+			bool keep = (op_s == "WRITE" && sw) || (is_cdr && sc) || (op_s == "READ" && sr) || (op_s == "OPEN" && so);
+			if (!keep) { valid = gtk_list_store_remove(c->st, &it); c->row_count = std::max(0, c->row_count - 1); }
+			else valid = gtk_tree_model_iter_next(m, &it);
+		}
+	};
+	for (GtkWidget* op_cb : {chk_w, chk_c, chk_r, chk_o})
+		g_signal_connect_data(op_cb, "toggled", G_CALLBACK(filter_op_rows), new std::shared_ptr<DmCtx>(ctx), [](gpointer p, GClosure*){ delete static_cast<std::shared_ptr<DmCtx>*>(p); }, static_cast<GConnectFlags>(0));
 	g_signal_connect_data(clr_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer p) {
 		auto& c = *static_cast<std::shared_ptr<DmCtx>*>(p);
 		c->pending.clear(); gtk_list_store_clear(c->st); c->row_count = 0; c->total_seen = 0;
@@ -462,7 +483,7 @@ inline void show_disk_monitor_dialog(GtkWindow* parent) {
 					            (is_cdr          && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->cc))) ||
 					            (op_s == "READ"  && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->cr))) ||
 					            (op_s == "OPEN"  && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->co)));
-					c->total_seen++;
+					if (show) c->total_seen++;
 					bool excl = false;
 					for (const auto& ex : c->excludes) if (fp_s == ex || fp_s.rfind(ex + "/", 0) == 0) { excl = true; break; }
 					std::string q = to_lower(gtk_entry_get_text(GTK_ENTRY(c->flt)));
@@ -515,7 +536,7 @@ inline void show_disk_monitor_dialog(GtkWindow* parent) {
 		});
 		add_mi("Copy File Path", [path_s]() { gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), path_s.c_str(), -1); });
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-		if (!proc_name.empty()) add_mi("Filter by Process: " + proc_name, [c, proc_name]() { gtk_entry_set_text(GTK_ENTRY(c->flt), proc_name.c_str()); });
+		if (!proc_name.empty() && proc_name != "pid:0") add_mi("Filter by Process: " + proc_name, [c, proc_name]() { gtk_entry_set_text(GTK_ENTRY(c->flt), proc_name.c_str()); });
 		if (!dir_s.empty()) add_mi("Filter by Folder: " + fs::path(dir_s).filename().string(), [c, dir_s]() { gtk_entry_set_text(GTK_ENTRY(c->flt), dir_s.c_str()); });
 		add_mi("Exclude Path: " + fs::path(path_s).filename().string(), [c, path_s]() {
 			c->excludes.push_back(path_s);

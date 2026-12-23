@@ -10,21 +10,34 @@ export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-XFCE}"
 [ -f "$HOME/.profile" ] && . "$HOME/.profile" >/dev/null 2>&1 || true
 [ -f "$HOME/.Xresources" ] && command -v xrdb >/dev/null 2>&1 && xrdb -merge "$HOME/.Xresources" >/dev/null 2>&1 || true
 
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE TPP_XSESSION >/dev/null 2>&1 || true
+    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE TPP_XSESSION >/dev/null 2>&1 || true
+fi
+
+POLKIT_PID=""
 for agent in \
     /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 \
     /usr/libexec/polkit-gnome-authentication-agent-1 \
     /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
+    /usr/lib/mate-polkit/polkit-mate-authentication-agent-1 \
+    /usr/libexec/polkit-mate-authentication-agent-1 \
+    /usr/lib/polkit-kde-authentication-agent-1 \
+    /usr/libexec/kf5/polkit-kde-authentication-agent-1 \
+    /usr/libexec/kf6/polkit-kde-authentication-agent-1 \
     /usr/libexec/lxqt-policykit-agent \
     /usr/bin/lxpolkit; do
     if [ -x "$agent" ]; then
         "$agent" >/dev/null 2>&1 &
+        POLKIT_PID=$!
         break
     fi
 done
 
 CFG_WM=""
-if [ -f "$HOME/.config/thunar-cpp/desktop.ini" ]; then
-    CFG_WM=$(awk -F= '/^service_window_manager=/{print $2; exit}' "$HOME/.config/thunar-cpp/desktop.ini")
+CFG_INI="${XDG_CONFIG_HOME:-$HOME/.config}/thunar-cpp/desktop.ini"
+if [ -f "$CFG_INI" ]; then
+    CFG_WM=$(awk -F= '/^service_window_manager=/{print $2; exit}' "$CFG_INI")
 fi
 
 pick_wm() {
@@ -35,28 +48,55 @@ pick_wm() {
 }
 
 WM_BIN=$(pick_wm "$CFG_WM")
-STATE_FILE="${XDG_RUNTIME_DIR:-/tmp}/thunarcpp-active-wm-$(id -u)"
+if [ -n "$XDG_RUNTIME_DIR" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
+    STATE_BASE="$XDG_RUNTIME_DIR"
+else
+    STATE_BASE="${XDG_CACHE_HOME:-$HOME/.cache}"
+    mkdir -p "$STATE_BASE" >/dev/null 2>&1 || true
+fi
+STATE_FILE="$STATE_BASE/thunarcpp-active-wm-$(id -u)"
+LOCK_FILE="$STATE_FILE.switching"
+rm -f "$LOCK_FILE" >/dev/null 2>&1 || true
 [ -n "$WM_BIN" ] && printf '%s' "$WM_BIN" > "$STATE_FILE"
+
+if [ -n "$WM_BIN" ] && ! pgrep -u "$(id -u)" -x "$WM_BIN" >/dev/null 2>&1; then
+    "$WM_BIN" >/dev/null 2>&1 &
+    i=0
+    while [ $i -lt 30 ]; do
+        if command -v xprop >/dev/null 2>&1 && xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id # 0x'; then
+            break
+        fi
+        sleep 0.05
+        i=$((i + 1))
+    done
+fi
 
 (
     while true; do
+        if [ -f "$LOCK_FILE" ]; then
+            sleep 0.2
+            continue
+        fi
         WANT_WM=$(cat "$STATE_FILE" 2>/dev/null)
         [ -z "$WANT_WM" ] && WANT_WM="$WM_BIN"
         [ -z "$WANT_WM" ] && break
-        if ! pgrep -x "$WANT_WM" >/dev/null 2>&1; then
+        if ! pgrep -u "$(id -u)" -x "$WANT_WM" >/dev/null 2>&1; then
             "$WANT_WM" >/dev/null 2>&1 &
+            sleep 0.3
         fi
         sleep 1
     done
 ) &
 SUP_PID=$!
 
-"@CMAKE_INSTALL_FULL_BINDIR@/thunarcpp" -d "$@"
-RC=$?
+cleanup_session() {
+    kill "$SUP_PID" >/dev/null 2>&1 || true
+    [ -n "$POLKIT_PID" ] && kill "$POLKIT_PID" >/dev/null 2>&1 || true
+    rm -f "$STATE_FILE" "$LOCK_FILE" >/dev/null 2>&1 || true
+    for w in openbox icewm fluxbox; do
+        pkill -u "$(id -u)" -TERM -x "$w" >/dev/null 2>&1 || true
+    done
+}
+trap cleanup_session EXIT INT TERM
 
-kill "$SUP_PID" >/dev/null 2>&1 || true
-rm -f "$STATE_FILE" >/dev/null 2>&1 || true
-for w in openbox icewm fluxbox; do
-    pkill -TERM -x "$w" >/dev/null 2>&1 || true
-done
-exit "$RC"
+"@CMAKE_INSTALL_FULL_BINDIR@/thunarcpp" -d "$@"

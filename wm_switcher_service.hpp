@@ -227,8 +227,9 @@ inline void restore_all_wm_backups() {
 
 inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	selected_wm_ref() = target;
+	std::error_code r_ec0;
 	const char* rdir0 = std::getenv("XDG_RUNTIME_DIR");
-	std::string rbase0 = (rdir0 && *rdir0) ? rdir0 : g_get_user_cache_dir();
+	std::string rbase0 = (rdir0 && *rdir0 && fs::is_directory(rdir0, r_ec0)) ? rdir0 : g_get_user_cache_dir();
 	std::string st_file0 = rbase0 + "/thunarcpp-active-wm-" + std::to_string(getuid());
 	if (target == "auto" || target.empty()) {
 		std::error_code ec;
@@ -303,8 +304,9 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 		"[ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true; fi; "
 		"command -v xsetroot >/dev/null 2>&1 && xsetroot -cursor_name left_ptr >/dev/null 2>&1 || true; ";
 
+	std::error_code r_ec;
 	const char* rdir = std::getenv("XDG_RUNTIME_DIR");
-	std::string rbase = (rdir && *rdir) ? rdir : g_get_user_cache_dir();
+	std::string rbase = (rdir && *rdir && fs::is_directory(rdir, r_ec)) ? rdir : g_get_user_cache_dir();
 	std::string st_file = rbase + "/thunarcpp-active-wm-" + std::to_string(getuid());
 	atomic_write_file(st_file, target);
 	std::string lock_f = shell_quote_arg(st_file + ".switching");
@@ -314,16 +316,17 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 		"[ -n \"$lpid\" ] && kill -0 \"$lpid\" 2>/dev/null && exit 0; "
 		"rm -f " + lock_f + "; fi; "
 		"printf '%s' \"$$\" > " + lock_f + "; trap 'rm -f " + lock_f + "' EXIT; "
-		"for w in openbox-session icewm-session startfluxbox; do pkill -TERM -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 || true; done; "
-		"command -v openbox >/dev/null 2>&1 && pgrep -x openbox >/dev/null 2>&1 && openbox --exit >/dev/null 2>&1 || true; "
-		"command -v fluxbox-remote >/dev/null 2>&1 && pgrep -x fluxbox >/dev/null 2>&1 && fluxbox-remote exit >/dev/null 2>&1 || true; "
-		"for w in openbox icewm icewmtray icewmbg fluxbox; do pkill -TERM -x \"$w\" >/dev/null 2>&1 || true; done; "
+		"UID_N=$(id -u); "
+		"for w in openbox-session icewm-session startfluxbox; do pkill -u \"$UID_N\" -TERM -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 || true; done; "
+		"command -v openbox >/dev/null 2>&1 && pgrep -u \"$UID_N\" -x openbox >/dev/null 2>&1 && openbox --exit >/dev/null 2>&1 || true; "
+		"command -v fluxbox-remote >/dev/null 2>&1 && pgrep -u \"$UID_N\" -x fluxbox >/dev/null 2>&1 && fluxbox-remote exit >/dev/null 2>&1 || true; "
+		"for w in openbox icewm icewmtray icewmbg fluxbox; do pkill -u \"$UID_N\" -TERM -x \"$w\" >/dev/null 2>&1 || true; done; "
 		"i=0; while [ $i -lt 24 ]; do "
-		"alive=0; for w in openbox-session icewm-session startfluxbox; do pgrep -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 && alive=1; done; "
-		"for w in openbox icewm icewmtray icewmbg fluxbox; do pgrep -x \"$w\" >/dev/null 2>&1 && alive=1; done; "
+		"alive=0; for w in openbox-session icewm-session startfluxbox; do pgrep -u \"$UID_N\" -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 && alive=1; done; "
+		"for w in openbox icewm icewmtray icewmbg fluxbox; do pgrep -u \"$UID_N\" -x \"$w\" >/dev/null 2>&1 && alive=1; done; "
 		"[ \"$alive\" -eq 0 ] && break; sleep 0.05; i=$((i+1)); done; "
-		"for w in openbox-session icewm-session startfluxbox; do pkill -KILL -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 || true; done; "
-		"for w in openbox icewm icewmtray icewmbg fluxbox; do pkill -KILL -x \"$w\" >/dev/null 2>&1 || true; done; ";
+		"for w in openbox-session icewm-session startfluxbox; do pkill -u \"$UID_N\" -KILL -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 || true; done; "
+		"for w in openbox icewm icewmtray icewmbg fluxbox; do pkill -u \"$UID_N\" -KILL -x \"$w\" >/dev/null 2>&1 || true; done; ";
 	std::string cmd;
 	if (target == "icewm" && has_program_in_path("icewm")) {
 		prepare_icewm_config();

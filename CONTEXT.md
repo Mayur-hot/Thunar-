@@ -139,3 +139,17 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
   - Added XDG `~/.config/autostart/*.desktop` execution in `TPP_XSESSION`, `org.freedesktop.login1.Manager` `PrepareForSleep` screen auto-lock, and multi-terminal fallback chaining in `build_terminal_exec_cmd()`.
 - **File Manager & Drag-and-Drop (`main.cpp`, `properties.cpp`)**:
   - Preserved multi-selection across `button-press-event` / `selection-changed` (`multi_drag_paths`) with a Cairo item-count badge on `drag-begin`, self-drop protection, `Esc` cancellation guard, taskbar window hover-to-raise (450 ms), Quick Launch URI drop-to-open, `Ctrl+Shift+T` (`closed_tabs_history`), and live MD5/SHA-1/SHA-256 comparison in `properties.cpp`.
+
+## Recent Refinements & Cross-Distro Hardening
+- **Multi-WM Session (`thunarcpp-xsession.in`, `wm_switcher_service.hpp`):**
+  - Unified active WM state path (`XDG_RUNTIME_DIR` -> `XDG_CACHE_HOME` / `~/.cache`) across supervisor and live WM switcher.
+  - Added synchronous EWMH `_NET_SUPPORTING_WM_CHECK` readiness wait before launching `thunarcpp -d`, cross-distro Polkit agent detection (GNOME, MATE, KDE, LXQt), D-Bus activation environment sync, and UID-scoped process cleanup on logout.
+- **Cross-Distro `xfce4-terminal` (`xfce_integration.hpp`, `desktop_panel.cpp`, `uca_and_plugins_ui.hpp`):**
+  - Automatically passes `--disable-server` when `TPP_XSESSION` is active or `xfce4-session` is absent to prevent 25-second D-Bus activation hangs, eliminates `--hold` + `read` double-freezes, and deduplicates `--disable-server` flags in UCA/panel actions.
+- **Zero-Redraw Auto-Hide, Desktop Grid & File Manager Views (`desktop_panel.cpp`, `desktop_grid.hpp`, `main.cpp`):**
+  - Unified off-edge `1px` panel sliding with X11 `CWBackingStore = Always` and skipped redundant `gtk_window_resize()` calls in both composited and non-composited modes.
+  - Added in-place desktop Trash icon refresh (`refresh_trash_icon_in_place()`), kept file manager view models attached until fresh `GtkListStore` swaps to eliminate blank-frame flicker, and freed transient wallpaper/theme/icon-gallery buffers with `malloc_trim(0)`.
+- **Multi-Select, Drag-and-Drop & System Monitors (`main.cpp`, `desktop_grid.hpp`, `x11_utils.hpp`, `net_monitor.hpp`, `disk_monitor.hpp`):**
+  - Fixed `Ctrl+Click` / `Shift+Click` cell-padding deselection, cross-row `Shift+Arrow` range anchor shrinking, `Ctrl+Drag` / `Shift+Drag` selection preservation, same-folder self-drop blocking, shared `x11_create_drag_badge_surface()` badges, drop-into folder highlighting across all views, `Ctrl+Shift+V` paste-into-folder, and double-click empty space to navigate up.
+  - Deduplicated Bluetooth codec switching (`select_bt_preferred_codec()`), tightened LED clock minute-tens `1` rendering, preserved scroll position in NetMon with IPv4-mapped IPv6 DNS unwrapping, and added live row filtering in DiskMon.
+- **Build Compaction (`CMakeLists.txt`):** Added `-ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,-s` for dead-section elimination and symbol stripping.

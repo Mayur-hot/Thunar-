@@ -10,6 +10,7 @@
 #include <sstream>
 #include "app_state.hpp"
 #include "xfce_integration.hpp"
+#include "unity_service.hpp"
 
 struct DrivePrefEntry {
 	bool automount = false;
@@ -80,11 +81,27 @@ inline void trigger_lazy_automount_volumes(GVolumeMonitor* shared_vmon = nullptr
 	GList* vols = g_volume_monitor_get_volumes(vmon);
 	const auto m = get_drive_prefs_map();
 	auto& attempted = automount_attempted_ids();
+	std::unordered_set<std::string> proc_mounted_devs;
+	{
+		std::ifstream pm("/proc/mounts");
+		std::string pdev, pmnt, pfst;
+		while (pm >> pdev >> pmnt >> pfst) {
+			if (pdev.rfind("/dev/", 0) == 0) proc_mounted_devs.insert(pdev);
+			pm.ignore(4096, '\n');
+		}
+	}
 	for (GList* l = vols; l != nullptr; l = l->next) {
 		GVolume* vol = G_VOLUME(l->data);
 		if (!vol || !G_IS_VOLUME(vol)) continue;
 		GMount* mnt = g_volume_get_mount(vol);
 		if (mnt) { g_object_unref(mnt); continue; }
+		if (char* udev = g_volume_get_identifier(vol, G_VOLUME_IDENTIFIER_KIND_UNIX_DEVICE)) {
+			bool already = proc_mounted_devs.count(udev) > 0;
+			if (already && unity_service::debug_log_ref())
+				std::fprintf(stderr, "[automount] %s is already mounted in /proc/mounts\n", udev);
+			g_free(udev);
+			if (already) continue;
+		}
 		if (!g_volume_can_mount(vol)) continue;
 		std::string id = get_gvolume_pref_id(vol);
 		if (id.empty()) continue;
@@ -102,8 +119,11 @@ inline void trigger_lazy_automount_volumes(GVolumeMonitor* shared_vmon = nullptr
 		}), nullptr);
 		g_volume_mount(vol, G_MOUNT_MOUNT_NONE, op, nullptr, +[](GObject* src, GAsyncResult* res, gpointer d) {
 			GError* err = nullptr;
-			g_volume_mount_finish(G_VOLUME(src), res, &err);
-			if (err) g_error_free(err);
+			if (!g_volume_mount_finish(G_VOLUME(src), res, &err) && err) {
+				if (unity_service::debug_log_ref())
+					std::fprintf(stderr, "[automount] mount error: %s\n", err->message);
+				g_error_free(err);
+			}
 			g_object_unref(G_VOLUME(d));
 		}, g_object_ref(vol));
 		g_object_unref(op);

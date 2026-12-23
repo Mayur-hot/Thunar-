@@ -262,3 +262,19 @@ inline GdkPixbuf* x11_get_window_icon(Display* dpy, Window w, int sz) {
 	cache[ckey] = out ? GDK_PIXBUF(g_object_ref(out)) : nullptr;
 	return out;
 }
+
+inline cairo_surface_t* x11_create_drag_badge_surface(size_t count) {
+	cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 64, 64);
+	cairo_t* cr = cairo_create(surf);
+	if (GdkPixbuf* pb = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "document-multiple", 48, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr)) {
+		gdk_cairo_set_source_pixbuf(cr, pb, 4, 8); cairo_paint(cr); g_object_unref(pb);
+	}
+	cairo_arc(cr, 48, 16, 13, 0, 6.2832); cairo_set_source_rgb(cr, 0.16, 0.50, 0.92); cairo_fill(cr);
+	cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+	cairo_set_font_size(cr, 12.0); cairo_set_source_rgb(cr, 1, 1, 1);
+	std::string txt = std::to_string(count);
+	cairo_text_extents_t ext{}; cairo_text_extents(cr, txt.c_str(), &ext);
+	cairo_move_to(cr, 48 - ext.width * 0.5, 16 + ext.height * 0.5); cairo_show_text(cr, txt.c_str());
+	cairo_destroy(cr);
+	return surf;
+}

@@ -32,6 +32,7 @@ GIcon* create_file_gicon(const std::string& full_path, const std::string& filena
 bool is_supported_image(const std::string& ext);
 bool is_supported_audio(const std::string& ext);
 void app_append_property_pages(AppState* app, GtkNotebook* notebook, const std::vector<std::string>& paths);
+void app_refresh_active_dir(AppState* app);
 
 static std::string format_bytes_human(uintmax_t bytes) {
 	const char* units[] = {"B", "KB", "MB", "GB", "TB"};
@@ -62,6 +63,7 @@ struct PermDialogCtx {
 	GtkWidget* exec_check;
 	GtkWidget* mode_label;
 	bool updating = false;
+	bool changed = false;
 };
 
 static void apply_permissions_from_ui(PermDialogCtx* ctx) {
@@ -89,6 +91,7 @@ static void apply_permissions_from_ui(PermDialogCtx* ctx) {
 
 	char mode_str[96];
 	if (chmod(ctx->filepath.c_str(), new_mode) == 0) {
+		ctx->changed = true;
 		snprintf(mode_str, sizeof(mode_str), "Mode: 0%o", new_mode & 0777);
 	} else {
 		snprintf(mode_str, sizeof(mode_str), "Mode: 0%o (Permission denied)", st.st_mode & 0777);
@@ -569,8 +572,10 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 	if (dir_scan->poll_id != 0) { g_source_remove(dir_scan->poll_id); dir_scan->poll_id = 0; }
 	hash_state->cancel.store(true);
 	if (hash_state->poll_id != 0) { g_source_remove(hash_state->poll_id); hash_state->poll_id = 0; }
+	bool perm_changed = pctx->changed;
 	gtk_widget_destroy(dialog);
 	delete pctx;
+	if (perm_changed && app) app_refresh_active_dir(app);
 }
 
 void show_multi_properties_dialog_win(GtkWindow* parent, AppState* app, const std::vector<std::string>& paths) {

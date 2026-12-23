@@ -473,6 +473,7 @@ struct Win7DesktopGrid {
 		}
 	}
 
+	void refresh_trash_icon_in_place();
 	void reload();
 };
 
@@ -506,6 +507,39 @@ inline std::unordered_map<std::string, GdkPixbuf*>& desk_ico_cache_ref() {
 inline void clear_desk_ico_cache() {
 	for (auto& kv : desk_ico_cache_ref()) if (kv.second) g_object_unref(kv.second);
 	desk_ico_cache_ref().clear();
+}
+
+inline void Win7DesktopGrid::refresh_trash_icon_in_place() {
+	if (!app || !fixed || !GTK_IS_WIDGET(fixed)) return;
+	bool full = false;
+	std::error_code ec;
+	fs::path tf = fs::path(g_get_user_data_dir()) / "Trash/files";
+	if (fs::exists(tf, ec) && fs::is_directory(tf, ec)) {
+		auto dit = fs::directory_iterator(tf, ec);
+		full = (!ec && dit != fs::directory_iterator());
+	}
+	double _dpi = (app->desktop_dpi >= 48.0) ? app->desktop_dpi : 96.0;
+	int ico_sz = std::clamp(static_cast<int>(app->config.icon_size * std::clamp(_dpi / 96.0, 0.75, 2.5) + 0.5), 24, 256);
+	GIcon* gi = g_themed_icon_new_with_default_fallbacks(full ? "user-trash-full" : "user-trash");
+	GtkIconInfo* info = gtk_icon_theme_lookup_by_gicon(gtk_icon_theme_get_default(), gi, ico_sz,
+		static_cast<GtkIconLookupFlags>(GTK_ICON_LOOKUP_USE_BUILTIN | GTK_ICON_LOOKUP_FORCE_SIZE));
+	GdkPixbuf* pb = info ? gtk_icon_info_load_icon(info, nullptr) : nullptr;
+	if (info) g_object_unref(info);
+	g_object_unref(gi);
+	if (!pb) return;
+	for (auto& it : items) {
+		if (it.path == "trash:///" && it.event_box && GTK_IS_WIDGET(it.event_box)) {
+			if (it.pixbuf) g_object_unref(it.pixbuf);
+			it.pixbuf = pb;
+			if (GtkWidget* vb = gtk_bin_get_child(GTK_BIN(it.event_box)); vb && GTK_IS_CONTAINER(vb)) {
+				GList* ch = gtk_container_get_children(GTK_CONTAINER(vb));
+				if (ch && GTK_IS_IMAGE(ch->data)) gtk_image_set_from_pixbuf(GTK_IMAGE(ch->data), pb);
+				g_list_free(ch);
+			}
+			return;
+		}
+	}
+	g_object_unref(pb);
 }
 
 inline void Win7DesktopGrid::reload() {
@@ -820,7 +854,7 @@ inline void Win7DesktopGrid::reload() {
 			if (ev->type == GDK_BUTTON_PRESS) {
 				if (grid->app && grid->app->window) gtk_window_present(GTK_WINDOW(grid->app->window));
 				if (grid->fixed) gtk_widget_grab_focus(grid->fixed);
-				bool ctrl = (ev->state & GDK_CONTROL_MASK) != 0;
+				bool ctrl = (ev->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) != 0;
 				if (ev->button == 1) {
 					bool was_sole_sel = (!ctrl && grid->selected.size() == 1 && grid->selected.count(path) == 1);
 					cancel_desk_slow_ren();
@@ -850,6 +884,7 @@ inline void Win7DesktopGrid::reload() {
 					return FALSE;
 				}
 				if (ev->button == 3) {
+					grid->last_focused_path = path;
 					if (!grid->selected.count(path)) {
 						grid->selected.clear();
 						grid->selected.insert(path);
@@ -895,12 +930,19 @@ inline void Win7DesktopGrid::reload() {
 		})), this);
 		gtk_drag_source_set(ebox, GDK_BUTTON1_MASK, win7_desk_dnd_targets, 1, static_cast<GdkDragAction>(GDK_ACTION_MOVE | GDK_ACTION_COPY));
 		if (it.pixbuf) gtk_drag_source_set_icon_pixbuf(ebox, it.pixbuf);
-		g_signal_connect(ebox, "drag-begin", G_CALLBACK((+[](GtkWidget*, GdkDragContext*, gpointer d) {
+		g_signal_connect(ebox, "drag-begin", G_CALLBACK((+[](GtkWidget* w, GdkDragContext* ctx, gpointer d) {
 			auto* grid = static_cast<Win7DesktopGrid*>(d);
 			if (grid->app && grid->app->slow_rename_timer != 0) {
 				g_source_remove(grid->app->slow_rename_timer);
 				grid->app->slow_rename_timer = 0;
 				grid->app->slow_rename_path.clear();
+			}
+			const char* p = static_cast<const char*>(g_object_get_data(G_OBJECT(w), "item_path"));
+			size_t cnt = (p && grid->selected.count(p)) ? grid->selected.size() : 1;
+			if (cnt > 1) {
+				cairo_surface_t* surf = x11_create_drag_badge_surface(cnt);
+				gtk_drag_set_icon_surface(ctx, surf);
+				cairo_surface_destroy(surf);
 			}
 		})), this);
 		g_signal_connect(ebox, "drag-data-get", G_CALLBACK((+[](GtkWidget* w, GdkDragContext*, GtkSelectionData* sel_data, guint, guint, gpointer d) {
@@ -1046,6 +1088,7 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 					}
 					g_object_unref(a->desktop_wp_raw);
 					a->desktop_wp_raw = nullptr;
+					malloc_trim(0);
 				}
 				a->desktop_wp_w = scr_w;
 				a->desktop_wp_h = scr_h;
@@ -1147,6 +1190,11 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 	g_signal_connect(grid->fixed, "motion-notify-event", G_CALLBACK((+[](GtkWidget* w, GdkEventMotion* ev, gpointer d) -> gboolean {
 		auto* g = static_cast<Win7DesktopGrid*>(d);
 		if (!g->rb_active) return FALSE;
+		if ((ev->state & GDK_BUTTON1_MASK) == 0) {
+			g->rb_active = false;
+			gtk_widget_queue_draw(w);
+			return FALSE;
+		}
 		g->rb_x1 = ev->x;
 		g->rb_y1 = ev->y;
 		GdkRectangle rbox{

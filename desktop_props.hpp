@@ -42,6 +42,7 @@ void set_desktop_wallpaper_mode_live(AppState* app, const std::string& mode);
 void load_desktop_prefs(AppState* app);
 void persist_desktop_prefs_and_refresh(AppState* app);
 void refresh_sidebar(AppState* app);
+inline void sync_desktop_props_ui(AppState* app);
 
 struct XrandrOutputInfo {
 	std::string name;
@@ -232,24 +233,6 @@ struct AppearanceLists {
 };
 
 inline AppearanceLists scan_system_appearance() {
-	static bool cached = false;
-	static AppearanceLists cached_out;
-	static uint64_t last_sig = 0;
-	uint64_t cur_sig = 0;
-	std::error_code sec;
-	const char* hm_s = std::getenv("HOME");
-	for (const fs::path& chk : {fs::path("/usr/share/themes"), fs::path("/usr/share/icons"),
-	                            hm_s ? (fs::path(hm_s) / ".themes") : fs::path(),
-	                            hm_s ? (fs::path(hm_s) / ".local/share/themes") : fs::path(),
-	                            hm_s ? (fs::path(hm_s) / ".icons") : fs::path(),
-	                            hm_s ? (fs::path(hm_s) / ".local/share/icons") : fs::path()}) {
-		if (!chk.empty() && fs::exists(chk, sec)) {
-			auto mt = fs::last_write_time(chk, sec);
-			if (!sec) cur_sig ^= static_cast<uint64_t>(mt.time_since_epoch().count()) + 0x9e3779b97f4a7c15ULL;
-		}
-	}
-	if (cached && cur_sig == last_sig) return cached_out;
-	last_sig = cur_sig;
 	AppearanceLists out;
 	std::unordered_set<std::string> seen_g, seen_i, seen_c;
 	const char* hm = std::getenv("HOME");
@@ -282,9 +265,7 @@ inline AppearanceLists scan_system_appearance() {
 	};
 	ci_sort(out.gtk_themes); ci_sort(out.icon_themes); ci_sort(out.cursor_themes);
 	out.cursor_themes.insert(out.cursor_themes.begin(), "Default");
-	cached_out = out;
-	cached = true;
-	return cached_out;
+	return out;
 }
 
 inline bool theme_has_wm_decor(const std::string& name, const char* subdir) {
@@ -533,11 +514,14 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_widget_set_halign(gen_hdr, GTK_ALIGN_START);
 	gtk_box_pack_start(GTK_BOX(gen_vbox), gen_hdr, FALSE, FALSE, 4);
 
+	std::vector<std::pair<GtkWidget*, bool*>> icon_chks;
 	auto add_icon_toggle = [&](const char* label, bool* flag_ptr) {
 		GtkWidget* chk = gtk_check_button_new_with_label(label);
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk), *flag_ptr);
+		icon_chks.emplace_back(chk, flag_ptr);
 		auto* pair = new std::pair<AppState*, bool*>(app, flag_ptr);
 		g_signal_connect_data(chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+			if (g_object_get_data(G_OBJECT(b), "syncing")) return;
 			auto* p = static_cast<std::pair<AppState*, bool*>*>(d);
 			*(p->second) = gtk_toggle_button_get_active(b);
 			persist_desktop_prefs_and_refresh(p->first);
@@ -562,6 +546,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	for (int i = 0; i < 5; ++i) if (app->config.icon_size == isz_vals[i]) { active_isz = i; break; }
 	gtk_combo_box_set_active(GTK_COMBO_BOX(isz_cb), active_isz);
 	g_signal_connect(isz_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		if (g_object_get_data(G_OBJECT(cb), "syncing")) return;
 		auto* a = static_cast<AppState*>(d);
 		const int vals[] = {36, 48, 64, 80, 96};
 		int i = gtk_combo_box_get_active(cb);
@@ -570,6 +555,25 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			persist_desktop_prefs_and_refresh(a);
 		}
 	})), app);
+	auto* sync_fn = new std::function<void()>([app, icon_chks, isz_cb]() {
+		for (const auto& kv : icon_chks) {
+			if (GTK_IS_TOGGLE_BUTTON(kv.first)) {
+				g_object_set_data(G_OBJECT(kv.first), "syncing", GINT_TO_POINTER(1));
+				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(kv.first), *kv.second);
+				g_object_set_data(G_OBJECT(kv.first), "syncing", nullptr);
+			}
+		}
+		if (GTK_IS_COMBO_BOX(isz_cb)) {
+			const int vals[] = {36, 48, 64, 80, 96};
+			int idx = 5;
+			for (int i = 0; i < 5; ++i) if (app->config.icon_size == vals[i]) { idx = i; break; }
+			g_object_set_data(G_OBJECT(isz_cb), "syncing", GINT_TO_POINTER(1));
+			gtk_combo_box_set_active(GTK_COMBO_BOX(isz_cb), idx);
+			g_object_set_data(G_OBJECT(isz_cb), "syncing", nullptr);
+		}
+	});
+	g_object_set_data_full(G_OBJECT(win), "sync_gen_fn", sync_fn, [](gpointer d){ delete static_cast<std::function<void()>*>(d); });
+	if (app->window) g_object_set_data(G_OBJECT(app->window), "tpp_props_win", win);
 	gtk_box_pack_start(GTK_BOX(ico_sz_row), isz_cb, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(gen_vbox), ico_sz_row, FALSE, FALSE, 0);
 
@@ -1776,6 +1780,10 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	g_signal_connect_data(win, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer d) {
 		auto* wc = static_cast<WinCleanupCtx*>(d);
 		if (wc->disp) wc->disp->alive = false;
+		if (active_win) {
+			auto* fn = static_cast<std::function<void()>*>(g_object_get_data(G_OBJECT(active_win), "sync_gen_fn"));
+			(void)fn;
+		}
 		active_win = nullptr;
 		wc->bg->alive.store(false);
 		wc->bg->cv.notify_all();
@@ -1790,4 +1798,11 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_widget_show_all(win);
 	sync_wm_btns(wbs);
 	gtk_window_present(GTK_WINDOW(win));
+}
+
+inline void sync_desktop_props_ui(AppState* app) {
+	if (!app || !app->window) return;
+	GtkWidget* pw = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(app->window), "tpp_props_win"));
+	if (!pw || !GTK_IS_WINDOW(pw)) return;
+	if (auto* fn = static_cast<std::function<void()>*>(g_object_get_data(G_OBJECT(pw), "sync_gen_fn"))) (*fn)();
 }

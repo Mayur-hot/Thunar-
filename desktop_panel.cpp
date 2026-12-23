@@ -191,7 +191,9 @@ static void spawn_detached_cmd(const std::string& raw_cmd) {
 		if (cmd.rfind(leg, 0) == 0) { show_root_auth_and_run(cmd.substr(l), nullptr); return; }
 	}
 	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
-	g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH,
+	int sflags = G_SPAWN_SEARCH_PATH;
+	if (!unity_service::debug_log_ref()) sflags |= (G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL);
+	g_spawn_async(nullptr, argv, nullptr, static_cast<GSpawnFlags>(sflags),
 	              +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 }
 
@@ -1698,7 +1700,9 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 							for (const auto& act : best_ap->extra_actions) {
 								if (to_lower(act.first).find("new") != std::string::npos) has_new_action = true;
 								GtkWidget* ait = gtk_menu_item_new_with_label(act.first.c_str());
-								auto* acmd = new std::string(act.second);
+								std::string fixed_act = act.second;
+									if (fixed_act == "xfce4-terminal") fixed_act = detect_default_terminal_cmd();
+									auto* acmd = new std::string(std::move(fixed_act));
 								g_signal_connect_data(ait, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
 									spawn_detached_cmd(*static_cast<std::string*>(p));
 								})), acmd, [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
@@ -1894,12 +1898,14 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 }
 
 static void close_active_panel_popup();
+static void schedule_panel_autohide_check(PanelRuntime* p);
 static void close_active_panel_popup() {
 	if (g_active_panel_popup && GTK_IS_WIDGET(g_active_panel_popup)) {
 		if (g_panel && g_panel->start_pop == g_active_panel_popup) clear_installed_apps_cache();
 		gtk_widget_hide(g_active_panel_popup);
 	}
 	g_active_panel_popup = nullptr;
+	if (g_panel && g_panel->cfg.autohide) schedule_panel_autohide_check(g_panel);
 }
 
 static void toggle_panel_popup_window(GtkWidget* btn, GtkWidget* popup_win) {
@@ -1959,7 +1965,14 @@ static GtkWidget* make_panel_popup_window(GtkWidget* child) {
 	gtk_window_set_type_hint(GTK_WINDOW(pw), GDK_WINDOW_TYPE_HINT_POPUP_MENU);
 	gtk_window_set_keep_above(GTK_WINDOW(pw), TRUE);
 	g_signal_connect(pw, "realize", G_CALLBACK((+[](GtkWidget* w, gpointer) {
-		if (GdkWindow* gw = gtk_widget_get_window(w)) gdk_window_set_decorations(gw, static_cast<GdkWMDecoration>(0));
+		if (GdkWindow* gw = gtk_widget_get_window(w)) {
+			gdk_window_set_decorations(gw, static_cast<GdkWMDecoration>(0));
+			if (GDK_IS_X11_WINDOW(gw)) {
+				XSetWindowAttributes xwa{};
+				xwa.backing_store = Always;
+				XChangeWindowAttributes(GDK_WINDOW_XDISPLAY(gw), GDK_WINDOW_XID(gw), CWBackingStore, &xwa);
+			}
+		}
 	})), nullptr);
 	gtk_style_context_add_class(gtk_widget_get_style_context(pw), "tpp-panel");
 	GtkWidget* frame = gtk_frame_new(nullptr);
@@ -1976,6 +1989,7 @@ static GtkWidget* make_panel_popup_window(GtkWidget* child) {
 			clear_installed_apps_cache();
 		}
 		gtk_widget_hide(w);
+		if (g_panel && g_panel->cfg.autohide) schedule_panel_autohide_check(g_panel);
 		return FALSE;
 	})), nullptr);
 	g_signal_connect(pw, "key-press-event", G_CALLBACK((+[](GtkWidget* w, GdkEventKey* ev, gpointer) -> gboolean {
@@ -2017,11 +2031,12 @@ function flush_c(){ if(is_bt && mac!=""){ printf "%s\t1\t%s\n",mac,(desc!=""?des
 /device\.alias =/{if(desc==""){sub(/^.*= "/,""); sub(/"$/,""); desc=$0}}
 END{flush_c()}'
 if command -v bluetoothctl >/dev/null 2>&1; then
-  devs=$(bluetoothctl devices Paired 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -E '^[[:space:]]*Device ')
-  [ -z "$devs" ] && devs=$(bluetoothctl devices 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -E '^[[:space:]]*Device ')
+  BT_CMD="bluetoothctl"; command -v timeout >/dev/null 2>&1 && BT_CMD="timeout 0.6 bluetoothctl"
+  devs=$($BT_CMD devices Paired 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -E '^[[:space:]]*Device ')
+  [ -z "$devs" ] && devs=$($BT_CMD devices 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -E '^[[:space:]]*Device ')
   printf '%s\n' "$devs" | while read -r _ mac name; do
     [ -z "$mac" ] && continue
-    info=$(bluetoothctl info "$mac" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')
+    info=$($BT_CMD info "$mac" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')
     printf '%s' "$info" | grep -qiE '0000110b|0000111e|00001108|Audio Sink|Handsfree|Headset|audio-headset|audio-headphones|audio-card' || continue
     conn=$(printf '%s' "$info" | awk '/^[[:space:]]*Connected:/{print ($2=="yes"?1:0); exit}')
     printf '%s\t%s\t%s\n' "$mac" "${conn:-0}" "$name"
@@ -2053,8 +2068,12 @@ fi)SH";
 	return out;
 }
 
-static void apply_bt_default_and_codec_async(const std::string& mac = "") {
+static std::atomic<guint64> g_bt_switching_until_us{0};
+static void apply_bt_default_and_codec_async(const std::string& mac = "", bool user_initiated = false) {
 	if (!has_program_in_path("pactl")) return;
+	guint64 now_us = g_get_monotonic_time();
+	if (user_initiated) g_bt_switching_until_us.store(now_us + 1500000ULL);
+	else if (now_us < g_bt_switching_until_us.load()) return;
 	std::string pref = g_panel ? g_panel->cfg.bt_preferred_codec : "aac";
 	std::string mac_us = mac;
 	for (char& ch : mac_us) if (ch == ':') ch = '_';
@@ -2087,6 +2106,21 @@ if [ -n "$bsink" ]; then
 fi)SH";
 	g_free(qp); g_free(qm);
 	spawn_detached_cmd(cmd);
+}
+
+static std::string bt_codec_osd_label(const std::string& id) {
+	if (id == "headset") return "Bluetooth: Handsfree / Mic (HFP)";
+	if (id == "sbc") return "Bluetooth: SBC / SBC-XQ";
+	if (id == "auto") return "Bluetooth: Auto Codec";
+	return "Bluetooth: AAC (High Quality)";
+}
+
+static void select_bt_preferred_codec(const std::string& id) {
+	if (!g_panel || id.empty()) return;
+	g_panel->cfg.bt_preferred_codec = id;
+	g_panel->cfg.save();
+	apply_bt_default_and_codec_async("", true);
+	if (g_panel->app) show_desktop_osd(g_panel->app, bt_codec_osd_label(id));
 }
 
 static void toggle_bt_audio_device_async(const std::string& mac, const std::string& name, bool connect_dev, std::function<void()> on_done = nullptr) {
@@ -2382,7 +2416,17 @@ END{flush_a()}'
 				gtk_combo_box_set_active(GTK_COMBO_BOX(c_cb), act_c);
 				g_signal_connect(c_cb, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
 					const char* id = gtk_combo_box_get_active_id(cb);
-					if (g_panel && id) { g_panel->cfg.bt_preferred_codec = id; g_panel->cfg.save(); apply_bt_default_and_codec_async(); }
+					if (!g_panel || !id) return;
+					gtk_widget_set_sensitive(GTK_WIDGET(cb), FALSE);
+					select_bt_preferred_codec(id);
+					GtkWidget* dlg_w = gtk_widget_get_toplevel(GTK_WIDGET(cb));
+					if (GTK_IS_DIALOG(dlg_w)) {
+						g_timeout_add_full(G_PRIORITY_DEFAULT, 650, +[](gpointer p) -> gboolean {
+							GtkWidget* dw = GTK_WIDGET(p);
+							if (GTK_IS_DIALOG(dw)) gtk_dialog_response(GTK_DIALOG(dw), GTK_RESPONSE_APPLY);
+							return G_SOURCE_REMOVE;
+						}, g_object_ref(dlg_w), g_object_unref);
+					}
 				}), nullptr);
 				gtk_box_pack_end(GTK_BOX(c_row), c_cb, FALSE, FALSE, 0);
 				gtk_box_pack_start(GTK_BOX(c->out), c_row, FALSE, FALSE, 4);
@@ -4913,17 +4957,18 @@ static void animate_panel_autohide_opacity(PanelRuntime* pr, bool target_hidden)
 		gtk_widget_set_opacity(pr->win, 1.0);
 		return;
 	}
+	static guint fade_tid = 0;
+	static double cur_op = 1.0;
+	static double goal_op = 1.0;
 	int st_i = target_hidden ? 1 : 0;
 	if (g_panel_last_hide_state == -1) {
 		g_panel_last_hide_state = st_i;
-		gtk_widget_set_opacity(pr->win, target_hidden ? 0.02 : 1.0);
+		cur_op = goal_op = target_hidden ? 0.02 : 1.0;
+		gtk_widget_set_opacity(pr->win, cur_op);
 		return;
 	}
 	if (g_panel_last_hide_state == st_i) return;
 	g_panel_last_hide_state = st_i;
-	static guint fade_tid = 0;
-	static double cur_op = 1.0;
-	static double goal_op = 1.0;
 	goal_op = target_hidden ? 0.02 : 1.0;
 	if (target_hidden && pr->tray_box && GTK_IS_WIDGET(pr->tray_box)) gtk_widget_hide(pr->tray_box);
 	if (fade_tid != 0) return;
@@ -4934,7 +4979,6 @@ static void animate_panel_autohide_opacity(PanelRuntime* pr, bool target_hidden)
 			cur_op = goal_op;
 			gtk_widget_set_opacity(g_panel->win, cur_op);
 			if (goal_op < 0.1 && g_panel->cfg.autohide && g_panel->hidden_now) {
-				if (g_panel->box) gtk_widget_hide(g_panel->box);
 				apply_panel_geometry(g_panel);
 			} else if (cur_op >= 0.99 && g_panel->tray_box && GTK_IS_CONTAINER(g_panel->tray_box)) {
 				gtk_widget_show(g_panel->tray_box);
@@ -4955,6 +4999,15 @@ static void animate_panel_autohide_opacity(PanelRuntime* pr, bool target_hidden)
 	}, nullptr);
 }
 
+static std::pair<int, int> compute_panel_target_pos(const DesktopPanelConfig& cfg, const GdkRectangle& wa, int w, int h, bool slide_edge) {
+	int x = wa.x, y = wa.y;
+	if (cfg.position == "bottom") y = slide_edge ? (wa.y + wa.height - 1) : (wa.y + wa.height - h);
+	else if (cfg.position == "top") y = slide_edge ? (wa.y - (h - 1)) : wa.y;
+	else if (cfg.position == "left") x = slide_edge ? (wa.x - (w - 1)) : wa.x;
+	else if (cfg.position == "right") x = slide_edge ? (wa.x + wa.width - 1) : (wa.x + wa.width - w);
+	return {x, y};
+}
+
 static void apply_panel_geometry(PanelRuntime* pr) {
 	if (!pr || !pr->win) return;
 	GdkDisplay* gd = gdk_display_get_default();
@@ -4965,24 +5018,25 @@ static void apply_panel_geometry(PanelRuntime* pr) {
 	bool want_hide = (pr->cfg.autohide && pr->hidden_now);
 	animate_panel_autohide_opacity(pr, want_hide);
 	bool is_collapsed = want_hide && (!comp0 || gtk_widget_get_opacity(pr->win) <= 0.05);
-	if (pr->box) {
-		if (is_collapsed) gtk_widget_hide(pr->box);
-		else gtk_widget_show(pr->box);
-	}
+	bool slide_edge = is_collapsed;
+	if (pr->box && !gtk_widget_get_visible(pr->box)) gtk_widget_show(pr->box);
 	bool vert = (pr->cfg.position == "left" || pr->cfg.position == "right");
-	int eff_sz = is_collapsed ? 3 : pr->cfg.size;
+	int eff_sz = pr->cfg.size;
 	int w = vert ? eff_sz : wa.width;
 	int h = vert ? wa.height : eff_sz;
-	int x = wa.x, y = wa.y;
-	if (pr->cfg.position == "bottom") y = wa.y + wa.height - h;
-	else if (pr->cfg.position == "right") x = wa.x + wa.width - w;
+	auto [x, y] = compute_panel_target_pos(pr->cfg, wa, w, h, slide_edge);
 
-	GdkGeometry hints{};
-	hints.min_width = w; hints.max_width = w;
-	hints.min_height = h; hints.max_height = h;
-	gtk_window_set_geometry_hints(GTK_WINDOW(pr->win), nullptr, &hints,
-		static_cast<GdkWindowHints>(GDK_HINT_MIN_SIZE | GDK_HINT_MAX_SIZE));
-	gtk_window_resize(GTK_WINDOW(pr->win), w, h);
+	int prev_sig = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(pr->win), "tpp_geom_sig"));
+	int cur_sig = (w << 16) ^ h;
+	if (cur_sig != prev_sig) {
+		g_object_set_data(G_OBJECT(pr->win), "tpp_geom_sig", GINT_TO_POINTER(cur_sig));
+		GdkGeometry hints{};
+		hints.min_width = w; hints.max_width = w;
+		hints.min_height = h; hints.max_height = h;
+		gtk_window_set_geometry_hints(GTK_WINDOW(pr->win), nullptr, &hints,
+			static_cast<GdkWindowHints>(GDK_HINT_MIN_SIZE | GDK_HINT_MAX_SIZE));
+		gtk_window_resize(GTK_WINDOW(pr->win), w, h);
+	}
 	gtk_window_move(GTK_WINDOW(pr->win), x, y);
 
 	GdkWindow* gw = gtk_widget_get_window(pr->win);
@@ -4994,6 +5048,9 @@ static void apply_panel_geometry(PanelRuntime* pr) {
 		sh.x = x; sh.y = y;
 		sh.width = sh.min_width = sh.max_width = w;
 		sh.height = sh.min_height = sh.max_height = h;
+		XSetWindowAttributes xwa{};
+		xwa.backing_store = Always;
+		XChangeWindowAttributes(dpy, xw, CWBackingStore, &xwa);
 		XSetWMNormalHints(dpy, xw, &sh);
 		XMoveResizeWindow(dpy, xw, x, y, static_cast<unsigned int>(w), static_cast<unsigned int>(h));
 		Atom a_strut = XInternAtom(dpy, "_NET_WM_STRUT_PARTIAL", False);
@@ -5377,6 +5434,10 @@ static std::string show_system_icon_grid_picker(GtkWindow* parent) {
 	}
 	gtk_widget_destroy(dlg);
 	delete gctx;
+	all_names.clear();
+	all_names.shrink_to_fit();
+	cached_theme.clear();
+	malloc_trim(0);
 	return picked;
 }
 
@@ -5592,6 +5653,22 @@ static void draw_7seg_digit(cairo_t* cr, double x, double y, double dw, double d
 		cairo_rectangle(cr, r[k][0], r[k][1], r[k][2], r[k][3]);
 		cairo_fill(cr);
 	}
+}
+
+static double draw_7seg_slim_one(cairo_t* cr, double x, double y, double dh, const GdkRGBA& fg) {
+	double t1 = std::max(1.8, dh * 0.125);
+	cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, 0.95);
+	cairo_rectangle(cr, x, y + t1, t1, dh * 0.5 - 1.5 * t1);
+	cairo_rectangle(cr, x, y + dh * 0.5 + 0.5 * t1, t1, dh * 0.5 - 1.5 * t1);
+	cairo_fill(cr);
+	return t1;
+}
+
+static void update_clock_tooltip(PanelRuntime* pr, const struct tm& tb) {
+	if (!pr || !pr->clock_btn) return;
+	char tip_buf[128];
+	std::strftime(tip_buf, sizeof(tip_buf), pr->cfg.clock_24h ? "%A, %d %B %Y  •  %H:%M" : "%A, %d %B %Y  •  %I:%M %p", &tb);
+	gtk_widget_set_tooltip_text(pr->clock_btn, tip_buf);
 }
 
 static void draw_7seg_percent(cairo_t* cr, double x, double y, double dh, const GdkRGBA& fg) {
@@ -6289,48 +6366,56 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				if (GtkWidget* mmb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "mic_mbtn")))
 					gtk_button_set_image(GTK_BUTTON(mmb), gtk_image_new_from_icon_name(mm ? "microphone-sensitivity-muted-symbolic" : "audio-input-microphone-symbolic", GTK_ICON_SIZE_MENU));
 				if (GtkWidget* btb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "bt_box"))) {
-					GList* ch = gtk_container_get_children(GTK_CONTAINER(btb));
-					for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
-					g_list_free(ch);
-					auto bdevs = query_paired_bt_audio_devices();
-					if (bdevs.empty()) { gtk_widget_set_no_show_all(btb, TRUE); gtk_widget_hide(btb); }
-					else {
-						gtk_widget_set_no_show_all(btb, FALSE);
-						gtk_box_pack_start(GTK_BOX(btb), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
-						for (const auto& bd : bdevs) {
-							GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-							gtk_box_pack_start(GTK_BOX(row), gtk_image_new_from_icon_name("audio-headphones-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
-							GtkWidget* lbl = gtk_label_new(bd.name.c_str());
-							gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
-							gtk_widget_set_halign(lbl, GTK_ALIGN_START);
-							GtkWidget* cbtn = gtk_button_new_with_label(bd.connected ? "Disconnect" : "Connect");
-							struct BtPopAct { std::string mac, name; bool conn; };
-							g_signal_connect_data(cbtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer p) {
-								auto* a = static_cast<BtPopAct*>(p);
-								close_active_panel_popup();
-								toggle_bt_audio_device_async(a->mac, a->name, a->conn);
-							}), new BtPopAct{bd.mac, bd.name, !bd.connected}, [](gpointer p, GClosure*){ delete static_cast<BtPopAct*>(p); }, static_cast<GConnectFlags>(0));
-							gtk_box_pack_start(GTK_BOX(row), lbl, TRUE, TRUE, 0);
-							gtk_box_pack_end(GTK_BOX(row), cbtn, FALSE, FALSE, 0);
-							if (bd.connected && g_panel) {
-								bool is_mic = (g_panel->cfg.bt_preferred_codec == "headset");
-								GtkWidget* pbtn = gtk_button_new_with_label(is_mic ? "Mic" : "AAC");
-								gtk_widget_set_tooltip_text(pbtn, "Toggle Music Mode (AAC) / Call Mic Mode (HFP)");
-								g_signal_connect(pbtn, "clicked", G_CALLBACK(+[](GtkButton* pb, gpointer) {
-									if (!g_panel) return;
-									bool to_mic = (g_panel->cfg.bt_preferred_codec != "headset");
-									g_panel->cfg.bt_preferred_codec = to_mic ? "headset" : "aac";
-									g_panel->cfg.save();
-									gtk_button_set_label(pb, to_mic ? "Mic" : "AAC");
-									apply_bt_default_and_codec_async();
-									if (g_panel->app) show_desktop_osd(g_panel->app, to_mic ? "Bluetooth: Mic Mode (HFP)" : "Bluetooth: Music Mode (AAC)");
-								}), nullptr);
-								gtk_box_pack_end(GTK_BOX(row), pbtn, FALSE, FALSE, 0);
+					struct BtAsyncFill { GtkWidget* box; std::vector<BtAudioDevice> devs; };
+					auto* req = new BtAsyncFill{btb, {}};
+					g_object_add_weak_pointer(G_OBJECT(btb), reinterpret_cast<gpointer*>(&req->box));
+					std::thread([req]() {
+						req->devs = query_paired_bt_audio_devices();
+						g_idle_add(+[](gpointer ptr) -> gboolean {
+							std::unique_ptr<BtAsyncFill> h(static_cast<BtAsyncFill*>(ptr));
+							if (!h->box || !GTK_IS_BOX(h->box)) return G_SOURCE_REMOVE;
+							g_object_remove_weak_pointer(G_OBJECT(h->box), reinterpret_cast<gpointer*>(&h->box));
+							GList* ch = gtk_container_get_children(GTK_CONTAINER(h->box));
+							for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
+							g_list_free(ch);
+							if (h->devs.empty()) { gtk_widget_set_no_show_all(h->box, TRUE); gtk_widget_hide(h->box); return G_SOURCE_REMOVE; }
+							gtk_widget_set_no_show_all(h->box, FALSE);
+							gtk_box_pack_start(GTK_BOX(h->box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
+							for (const auto& bd : h->devs) {
+								GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+								gtk_box_pack_start(GTK_BOX(row), gtk_image_new_from_icon_name("audio-headphones-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
+								GtkWidget* lbl = gtk_label_new(bd.name.c_str());
+								gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+								gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+								GtkWidget* cbtn = gtk_button_new_with_label(bd.connected ? "Disconnect" : "Connect");
+								struct BtPopAct { std::string mac, name; bool conn; };
+								g_signal_connect_data(cbtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer p) {
+									auto* a = static_cast<BtPopAct*>(p);
+									close_active_panel_popup();
+									toggle_bt_audio_device_async(a->mac, a->name, a->conn);
+								}), new BtPopAct{bd.mac, bd.name, !bd.connected}, [](gpointer p, GClosure*){ delete static_cast<BtPopAct*>(p); }, static_cast<GConnectFlags>(0));
+								gtk_box_pack_start(GTK_BOX(row), lbl, TRUE, TRUE, 0);
+								gtk_box_pack_end(GTK_BOX(row), cbtn, FALSE, FALSE, 0);
+								if (bd.connected && g_panel) {
+									const std::string& cur_c = g_panel->cfg.bt_preferred_codec;
+									const char* blbl = (cur_c == "headset") ? "Mic" : (cur_c == "sbc" ? "SBC" : (cur_c == "auto" ? "Auto" : "AAC"));
+									GtkWidget* pbtn = gtk_button_new_with_label(blbl);
+									gtk_widget_set_tooltip_text(pbtn, "Toggle Audio Mode (A2DP) / Call Mic Mode (HFP)");
+									g_signal_connect(pbtn, "clicked", G_CALLBACK(+[](GtkButton* pb, gpointer) {
+										if (!g_panel) return;
+										bool to_mic = (g_panel->cfg.bt_preferred_codec != "headset");
+										std::string next_id = to_mic ? "headset" : "aac";
+										gtk_button_set_label(pb, to_mic ? "Mic" : "AAC");
+										select_bt_preferred_codec(next_id);
+									}), nullptr);
+									gtk_box_pack_end(GTK_BOX(row), pbtn, FALSE, FALSE, 0);
+								}
+								gtk_box_pack_start(GTK_BOX(h->box), row, FALSE, FALSE, 0);
 							}
-							gtk_box_pack_start(GTK_BOX(btb), row, FALSE, FALSE, 0);
-						}
-						gtk_widget_show_all(btb);
-					}
+							gtk_widget_show_all(h->box);
+							return G_SOURCE_REMOVE;
+						}, req);
+					}).detach();
 				}
 				toggle_panel_popup_window(GTK_WIDGET(b), GTK_WIDGET(d));
 			})), vpop);
@@ -6902,12 +6987,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					oy = std::max(1.0, (ah - dh) * 0.5);
 					double x = ox;
 					if (!is24 && d[0] == 1) {
-						double t1 = std::max(1.8, dh * 0.125);
-						cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, 0.95);
-						cairo_rectangle(cr, x, oy + t1, t1, dh * 0.5 - 1.5 * t1);
-						cairo_rectangle(cr, x, oy + dh * 0.5 + 0.5 * t1, t1, dh * 0.5 - 1.5 * t1);
-						cairo_fill(cr);
-						x += t1 + gap;
+						x += draw_7seg_slim_one(cr, x, oy, dh, fg) + gap;
 					} else if (is24) {
 						draw_7seg_digit(cr, x, oy, dw, dh, d[0], fg, false); x += dw + gap;
 					}
@@ -6916,7 +6996,11 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					cairo_arc(cr, x + 1.0, oy + dh * 0.32, std::max(1.4, dh * 0.075), 0, 6.283);
 					cairo_arc(cr, x + 1.0, oy + dh * 0.68, std::max(1.4, dh * 0.075), 0, 6.283); cairo_fill(cr);
 					x += gap * 1.4;
-					draw_7seg_digit(cr, x, oy, dw, dh, d[2], fg); x += dw + gap;
+					if (d[2] == 1) {
+						x += draw_7seg_slim_one(cr, x, oy, dh, fg) + gap;
+					} else {
+						draw_7seg_digit(cr, x, oy, dw, dh, d[2], fg); x += dw + gap;
+					}
 					draw_7seg_digit(cr, x, oy, dw, dh, d[3], fg); x += dw + gap * 1.5;
 					double text_x = x;
 					if (!is24) {
@@ -6986,9 +7070,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 	if (pr->clock_btn) {
 		time_t nt = time(nullptr); struct tm tb{}; localtime_r(&nt, &tb);
 		pr->last_clock_min = tb.tm_min;
-		char tip_buf[128];
-		std::strftime(tip_buf, sizeof(tip_buf), pr->cfg.clock_24h ? "%A, %d %B %Y  •  %H:%M" : "%A, %d %B %Y  •  %I:%M %p", &tb);
-		gtk_widget_set_tooltip_text(pr->clock_btn, tip_buf);
+		update_clock_tooltip(pr, tb);
 	}
 	gtk_widget_show_all(pr->win);
 	refresh_window_buttons(pr, true);
@@ -7039,6 +7121,31 @@ static void claim_system_tray(PanelRuntime* pr) {
 		gdk_window_add_filter(gw, x11_tray_filter, pr);
 		apply_panel_geometry(pr);
 	}
+}
+
+static void schedule_panel_autohide_check(PanelRuntime* p) {
+	if (!p || !p->win || !p->cfg.autohide) return;
+	if (p->hide_timer) g_source_remove(p->hide_timer);
+	p->hide_timer = g_timeout_add(450, +[](gpointer x) -> gboolean {
+		auto* rt = static_cast<PanelRuntime*>(x);
+		if (!rt || !rt->win || !rt->cfg.autohide) { if (rt) rt->hide_timer = 0; return G_SOURCE_REMOVE; }
+		if ((g_active_panel_popup && gtk_widget_get_visible(g_active_panel_popup)) || gtk_grab_get_current() != nullptr)
+			return G_SOURCE_CONTINUE;
+		GdkWindow* gw = gtk_widget_get_window(rt->win);
+		GdkDisplay* gd = gw ? gdk_window_get_display(gw) : nullptr;
+		GdkSeat* seat = gd ? gdk_display_get_default_seat(gd) : nullptr;
+		GdkDevice* ptr = seat ? gdk_seat_get_pointer(seat) : nullptr;
+		if (gw && ptr) {
+			gint px = 0, py = 0;
+			gdk_window_get_device_position(gw, ptr, &px, &py, nullptr);
+			if (px >= 0 && py >= 0 && px < gtk_widget_get_allocated_width(rt->win) && py < gtk_widget_get_allocated_height(rt->win)) {
+				rt->hide_timer = 0; return G_SOURCE_REMOVE;
+			}
+		}
+		rt->hide_timer = 0;
+		rt->hidden_now = true; apply_panel_geometry(rt);
+		return G_SOURCE_REMOVE;
+	}, p);
 }
 
 void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool safe_mode) {
@@ -7104,29 +7211,7 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 		if (!p->cfg.autohide || ev->detail == GDK_NOTIFY_INFERIOR) return FALSE;
 		int alloc_w = gtk_widget_get_allocated_width(w), alloc_h = gtk_widget_get_allocated_height(w);
 		if (ev->x >= 0 && ev->y >= 0 && ev->x < alloc_w && ev->y < alloc_h) return FALSE;
-		if (g_active_panel_popup && gtk_widget_get_visible(g_active_panel_popup)) return FALSE;
-		if (p->hide_timer) g_source_remove(p->hide_timer);
-		p->hide_timer = g_timeout_add(500, +[](gpointer x) -> gboolean {
-			auto* rt = static_cast<PanelRuntime*>(x);
-			rt->hide_timer = 0;
-			if (!rt->win || !rt->cfg.autohide) return G_SOURCE_REMOVE;
-			if (g_active_panel_popup && gtk_widget_get_visible(g_active_panel_popup)) return G_SOURCE_REMOVE;
-			if (GdkWindow* gw = gtk_widget_get_window(rt->win)) {
-				if (GdkDisplay* gd = gdk_window_get_display(gw)) {
-					if (GdkSeat* seat = gdk_display_get_default_seat(gd)) {
-						if (GdkDevice* ptr = gdk_seat_get_pointer(seat)) {
-							gint px = 0, py = 0;
-							gdk_window_get_device_position(gw, ptr, &px, &py, nullptr);
-							if (px >= 0 && py >= 0 && px < gtk_widget_get_allocated_width(rt->win) && py < gtk_widget_get_allocated_height(rt->win)) {
-								return G_SOURCE_REMOVE;
-							}
-						}
-					}
-				}
-			}
-			rt->hidden_now = true; if (rt->box) gtk_widget_hide(rt->box); apply_panel_geometry(rt);
-			return G_SOURCE_REMOVE;
-		}, p);
+		schedule_panel_autohide_check(p);
 		return FALSE;
 	})), pr);
 	g_signal_connect(pr->win, "button-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventButton* ev, gpointer d) -> gboolean {
@@ -7186,11 +7271,7 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 		if (p->clock_lbl && cur_tm.tm_min != p->last_clock_min) {
 			p->last_clock_min = cur_tm.tm_min;
 			gtk_widget_queue_draw(p->clock_lbl);
-			if (p->clock_btn) {
-				char tip_buf[128];
-				std::strftime(tip_buf, sizeof(tip_buf), p->cfg.clock_24h ? "%A, %d %B %Y  •  %H:%M" : "%A, %d %B %Y  •  %I:%M %p", &cur_tm);
-				gtk_widget_set_tooltip_text(p->clock_btn, tip_buf);
-			}
+			update_clock_tooltip(p, cur_tm);
 		}
 		static int slow_sync = 0;
 		if (++slow_sync >= 5) { slow_sync = 0; update_battery_button(p); }
@@ -7249,9 +7330,8 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 		auto* rt = static_cast<PanelRuntime*>(d);
 		if (!rt || !al || al->height <= 0 || al->width <= 0) return;
 		GdkRectangle wa = get_primary_monitor_rect(false);
-		int tx = wa.x, ty = wa.y;
-		if (rt->cfg.position == "bottom") ty = wa.y + wa.height - al->height;
-		else if (rt->cfg.position == "right") tx = wa.x + wa.width - al->width;
+		bool slide_sa = (rt->cfg.autohide && rt->hidden_now);
+		auto [tx, ty] = compute_panel_target_pos(rt->cfg, wa, al->width, al->height, slide_sa);
 		int cx = 0, cy = 0;
 		gtk_window_get_position(GTK_WINDOW(w), &cx, &cy);
 		if (cx != tx || cy != ty) {

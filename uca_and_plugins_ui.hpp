@@ -298,8 +298,10 @@ public:
 		} else if (cmd.rfind("xfce4-terminal", 0) == 0) {
 			if (has_program_in_path("xfce4-terminal")) {
 				std::string tbase = detect_default_terminal_cmd();
-				if (cmd.find("--disable-server") == std::string::npos && tbase.find("--disable-server") != std::string::npos)
-					cmd.replace(0, 14, tbase);
+				const std::string ds_flag = " --disable-server";
+				size_t dsp = cmd.find(ds_flag);
+				if (dsp != std::string::npos) cmd.erase(dsp, ds_flag.size());
+				cmd.replace(0, 14, tbase);
 				if (!work_dir.empty() && cmd.find("--working-directory=") != std::string::npos && !fs::is_directory(paths[0], ec)) {
 					size_t wp = cmd.find("--working-directory=");
 					cmd.replace(wp, std::string::npos, "--working-directory=" + shell_quote_arg(work_dir));

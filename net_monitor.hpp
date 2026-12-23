@@ -81,8 +81,14 @@ inline std::string resolve_remote_endpoint_async(const std::string& ep) {
 			sa4.sin_family = AF_INET;
 			if (getnameinfo(reinterpret_cast<sockaddr*>(&sa4), sizeof(sa4), hbuf, sizeof(hbuf), nullptr, 0, NI_NAMEREQD) == 0) host = hbuf;
 		} else if (inet_pton(AF_INET6, ip.c_str(), &sa6.sin6_addr) == 1) {
+			if (IN6_IS_ADDR_V4MAPPED(&sa6.sin6_addr)) {
+			sa4.sin_family = AF_INET;
+			std::memcpy(&sa4.sin_addr, &sa6.sin6_addr.s6_addr[12], 4);
+			if (getnameinfo(reinterpret_cast<sockaddr*>(&sa4), sizeof(sa4), hbuf, sizeof(hbuf), nullptr, 0, NI_NAMEREQD) == 0) host = hbuf;
+		} else {
 			sa6.sin6_family = AF_INET6;
 			if (getnameinfo(reinterpret_cast<sockaddr*>(&sa6), sizeof(sa6), hbuf, sizeof(hbuf), nullptr, 0, NI_NAMEREQD) == 0) host = hbuf;
+		}
 		}
 		std::lock_guard<std::mutex> lk(dns_mtx);
 		in_flight.erase(ip);
@@ -272,7 +278,12 @@ inline void show_network_monitor_dialog(GtkWindow* parent) {
 	auto refresh_fn = +[](gpointer p) -> gboolean {
 		auto& c = *static_cast<std::shared_ptr<NmCtx>*>(p);
 		if (!c->alive) { c->tid = 0; return G_SOURCE_REMOVE; }
-		if (c->menu_open || gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->cp))) return G_SOURCE_CONTINUE;
+		bool force_ui = (g_object_get_data(G_OBJECT(c->st), "force_ui") != nullptr);
+		if (force_ui) g_object_set_data(G_OBJECT(c->st), "force_ui", nullptr);
+		if (!force_ui && (c->menu_open || gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->cp)))) return G_SOURCE_CONTINUE;
+		double saved_vscroll = 0.0;
+		if (GtkWidget* sw = GTK_IS_TREE_VIEW(c->tv) ? gtk_widget_get_parent(c->tv) : nullptr; GTK_IS_SCROLLED_WINDOW(sw))
+			if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw))) saved_vscroll = gtk_adjustment_get_value(va);
 		std::string sel_key;
 		if (GTK_IS_TREE_VIEW(c->tv)) {
 			GtkTreeIter sit; GtkTreeModel* sm = nullptr;
@@ -323,6 +334,9 @@ inline void show_network_monitor_dialog(GtkWindow* parent) {
 			++shown;
 		}
 		g_object_thaw_notify(G_OBJECT(c->st));
+		if (GtkWidget* sw = GTK_IS_TREE_VIEW(c->tv) ? gtk_widget_get_parent(c->tv) : nullptr; GTK_IS_SCROLLED_WINDOW(sw))
+			if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw)))
+				gtk_adjustment_set_value(va, std::min(saved_vscroll, std::max(0.0, gtk_adjustment_get_upper(va) - gtk_adjustment_get_page_size(va))));
 		std::string status = "Connections: " + std::to_string(shown) + " / " + std::to_string(rows.size()) + (if_summary.empty() ? "" : ("   |   " + if_summary));
 		gtk_label_set_text(GTK_LABEL(c->stat_lbl), status.c_str());
 		return G_SOURCE_CONTINUE;
@@ -330,27 +344,12 @@ inline void show_network_monitor_dialog(GtkWindow* parent) {
 	auto* t_holder = new std::shared_ptr<NmCtx>(ctx);
 	refresh_fn(t_holder);
 	ctx->tid = g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 1, refresh_fn, t_holder, [](gpointer p) { delete static_cast<std::shared_ptr<NmCtx>*>(p); });
+	g_object_set_data(G_OBJECT(st), "ref_fn", reinterpret_cast<gpointer>(+refresh_fn));
 	auto trig_now = +[](gpointer p) {
 		auto& c = *static_cast<std::shared_ptr<NmCtx>*>(p);
-		if (!c->alive) return;
-		auto rows = scan_network_connections();
-		bool stcp = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->ctcp));
-		bool sudp = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->cudp));
-		bool slst = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->clst));
-		bool sdns = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->cdns));
-		std::string q = to_lower(gtk_entry_get_text(GTK_ENTRY(c->flt)));
-		g_object_freeze_notify(G_OBJECT(c->st));
-		gtk_list_store_clear(c->st);
-		for (const auto& r : rows) {
-			bool itcp = (r.proto.rfind("TCP", 0) == 0);
-			if ((itcp && !stcp) || (!itcp && !sudp) || (!slst && r.state == "LISTEN")) continue;
-			std::string rem = sdns ? resolve_remote_endpoint_async(r.remote_ep) : r.remote_ep;
-			if (!q.empty() && to_lower(r.proc).find(q) == std::string::npos && to_lower(rem).find(q) == std::string::npos &&
-			    to_lower(r.local_ep).find(q) == std::string::npos && to_lower(r.state).find(q) == std::string::npos) continue;
-			GtkTreeIter it; gtk_list_store_append(c->st, &it);
-			gtk_list_store_set(c->st, &it, 0, r.proc.c_str(), 1, r.proto.c_str(), 2, r.state.c_str(), 3, r.local_ep.c_str(), 4, rem.c_str(), 5, static_cast<int>(r.pid), 6, r.remote_ep.c_str(), -1);
-		}
-		g_object_thaw_notify(G_OBJECT(c->st));
+		if (!c->alive || !GTK_IS_LIST_STORE(c->st)) return;
+		g_object_set_data(G_OBJECT(c->st), "force_ui", GINT_TO_POINTER(1));
+		if (auto fn = reinterpret_cast<gboolean(*)(gpointer)>(g_object_get_data(G_OBJECT(c->st), "ref_fn"))) fn(p);
 	};
 	g_signal_connect_data(flt, "search-changed", G_CALLBACK(trig_now), new std::shared_ptr<NmCtx>(ctx), [](gpointer p, GClosure*){ delete static_cast<std::shared_ptr<NmCtx>*>(p); }, static_cast<GConnectFlags>(0));
 	for (GtkWidget* cb : {chk_tcp, chk_udp, chk_lst, chk_dns})
