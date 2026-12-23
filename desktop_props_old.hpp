@@ -1,0 +1,1753 @@
+#pragma once
+#include <gtk/gtk.h>
+#include <filesystem>
+#include <vector>
+#include <string>
+#include <sstream>
+#include <cstdio>
+#include <malloc.h>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <algorithm>
+#include <functional>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <atomic>
+#include "app_state.hpp"
+#include "desktop_panel.hpp"
+#include "i18n.hpp"
+#include "win7_theme.hpp"
+#include "unity_service.hpp"
+#include "window_snap_service.hpp"
+#include "folder_color_service.hpp"
+#include "clipboard_service.hpp"
+#include "filemanager1_service.hpp"
+#include "wm_switcher_service.hpp"
+#include "task_manager_service.hpp"
+#include "compositor_service.hpp"
+#include "wm_theme_gallery.hpp"
+
+namespace fs = std::filesystem;
+
+std::string get_freedesktop_thumb_path(const std::string& filepath, bool large);
+struct AppState;
+void set_desktop_wallpaper_live(AppState* app, const std::string& img_path);
+void set_desktop_wallpaper_mode_live(AppState* app, const std::string& mode);
+void load_desktop_prefs(AppState* app);
+void persist_desktop_prefs_and_refresh(AppState* app);
+void refresh_sidebar(AppState* app);
+
+struct XrandrOutputInfo {
+	std::string name;
+	std::string current_mode;
+	std::vector<std::string> modes;
+};
+
+inline std::vector<XrandrOutputInfo> query_xrandr_outputs() {
+	std::vector<XrandrOutputInfo> out_list;
+	gchar* stdout_buf = nullptr;
+	gchar* argv[] = { const_cast<gchar*>("xrandr"), const_cast<gchar*>("--query"), nullptr };
+	if (!g_spawn_sync(nullptr, argv, nullptr,
+	                  static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL),
+	                  nullptr, nullptr, &stdout_buf, nullptr, nullptr, nullptr) || !stdout_buf) {
+		g_free(stdout_buf);
+		return out_list;
+	}
+
+	std::istringstream all_lines(stdout_buf);
+	g_free(stdout_buf);
+	std::string line;
+	XrandrOutputInfo* cur = nullptr;
+	while (std::getline(all_lines, line)) {
+		while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+		if (line.empty()) continue;
+
+		if (line[0] != ' ' && line[0] != '\t') {
+			size_t sp = line.find(' ');
+			if (sp != std::string::npos && line.find(" connected", sp) != std::string::npos) {
+				out_list.push_back({line.substr(0, sp), "", {}});
+				cur = &out_list.back();
+			} else {
+				cur = nullptr;
+			}
+		} else if (cur) {
+			std::istringstream iss(line);
+			std::string mode_str;
+			iss >> mode_str;
+			if (mode_str.find('x') != std::string::npos) {
+				if (std::find(cur->modes.begin(), cur->modes.end(), mode_str) == cur->modes.end()) {
+					cur->modes.push_back(mode_str);
+				}
+				if (line.find('*') != std::string::npos) {
+					cur->current_mode = mode_str;
+				}
+			}
+		}
+	}
+	return out_list;
+}
+
+inline double query_current_dpi() {
+	if (GtkSettings* gs = gtk_settings_get_default()) {
+		gint xft = 0;
+		g_object_get(gs, "gtk-xft-dpi", &xft, nullptr);
+		if (xft > 0) return static_cast<double>(xft) / 1024.0;
+	}
+	GdkScreen* scr = gdk_screen_get_default();
+	if (scr) {
+		double r = gdk_screen_get_resolution(scr);
+		if (r > 0.0) return r;
+	}
+	return 96.0;
+}
+
+inline void apply_display_res_and_dpi(const std::string& output_name, const std::string& mode, double dpi) {
+	if (!output_name.empty() && !mode.empty()) {
+		gchar* argv[] = {
+			const_cast<gchar*>("xrandr"),
+			const_cast<gchar*>("--output"), const_cast<gchar*>(output_name.c_str()),
+			const_cast<gchar*>("--mode"), const_cast<gchar*>(mode.c_str()),
+			nullptr
+		};
+		g_spawn_sync(nullptr, argv, nullptr,
+		             static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
+		             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+	}
+	if (dpi >= 48.0 && dpi <= 480.0) {
+		int xft_dpi = static_cast<int>(dpi * 1024.0 + 0.5);
+		if (GtkSettings* gs = gtk_settings_get_default())
+			g_object_set(gs, "gtk-xft-dpi", xft_dpi, nullptr);
+		if (GdkScreen* scr = gdk_screen_get_default())
+			gdk_screen_set_resolution(scr, dpi);
+		fs::path ini = fs::path(g_get_user_config_dir()) / "gtk-3.0/settings.ini";
+		std::error_code ec; fs::create_directories(ini.parent_path(), ec);
+		std::vector<std::string> lns;
+		if (std::ifstream in{ini}) {
+			std::string ln;
+			while (std::getline(in, ln)) {
+				while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+				if (ln == "[Settings]" || ln.rfind("gtk-xft-dpi=", 0) == 0 || ln.empty()) continue;
+				lns.push_back(ln);
+			}
+		}
+		fs::path tmp = ini.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+		if (std::ofstream out{tmp}) {
+			out << "[Settings]\ngtk-xft-dpi=" << xft_dpi << "\n";
+			for (const auto& l : lns) out << l << "\n";
+			out.close(); fs::rename(tmp, ini, ec); if (ec) fs::remove(tmp, ec);
+		}
+		char dpi_buf[32];
+		std::snprintf(dpi_buf, sizeof(dpi_buf), "%.2f", dpi);
+		std::string dcmd = std::string("xrandr --dpi ") + dpi_buf + " 2>/dev/null; "
+		                 + "printf 'Xft.dpi: %s\\n' " + dpi_buf + " | xrdb -merge 2>/dev/null; "
+		                 + "xfconf-query -c xsettings -p /Xft/DPI -s " + dpi_buf + " 2>/dev/null; "
+		                 + "true";
+		gchar* d_argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(dcmd.c_str()), nullptr };
+		g_spawn_async(nullptr, d_argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+	}
+}
+
+inline void confirm_resolution_change(
+	GtkWindow* parent,
+	const std::string& output_name,
+	const std::string& prev_mode,
+	const std::string& new_mode,
+	std::function<void(bool kept)> on_done
+) {
+	GtkWidget* dlg = gtk_dialog_new_with_buttons(
+		"Keep New Resolution?",
+		parent,
+		GTK_DIALOG_MODAL,
+		"_Revert", GTK_RESPONSE_CANCEL,
+		"_Keep Resolution", GTK_RESPONSE_ACCEPT,
+		nullptr
+	);
+	gtk_window_set_position(GTK_WINDOW(dlg), GTK_WIN_POS_CENTER);
+	gtk_window_set_keep_above(GTK_WINDOW(dlg), TRUE);
+	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_CANCEL);
+
+	GtkWidget* content = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+	GtkWidget* vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(vbox), 14);
+
+	std::string hdr_txt = "Switched " + output_name + " to " + new_mode + ".";
+	GtkWidget* hdr_lbl = gtk_label_new(nullptr);
+	gchar* esc = g_markup_escape_text(hdr_txt.c_str(), -1);
+	gchar* mk = g_strdup_printf("<b>%s</b>", esc);
+	gtk_label_set_markup(GTK_LABEL(hdr_lbl), mk);
+	gtk_widget_set_halign(hdr_lbl, GTK_ALIGN_START);
+	g_free(esc);
+	g_free(mk);
+
+	GtkWidget* count_lbl = gtk_label_new("Reverting to previous resolution in 10 seconds...");
+	gtk_widget_set_halign(count_lbl, GTK_ALIGN_START);
+
+	gtk_box_pack_start(GTK_BOX(vbox), hdr_lbl, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(vbox), count_lbl, FALSE, FALSE, 0);
+	gtk_container_add(GTK_CONTAINER(content), vbox);
+	gtk_widget_show_all(dlg);
+
+	struct CountdownCtx {
+		GtkDialog* dlg;
+		GtkLabel* lbl;
+		int secs_left = 10;
+	};
+	CountdownCtx ctx{GTK_DIALOG(dlg), GTK_LABEL(count_lbl), 10};
+
+	guint timer_id = g_timeout_add_seconds(1, +[](gpointer d) -> gboolean {
+		auto* c = static_cast<CountdownCtx*>(d);
+		c->secs_left--;
+		if (c->secs_left <= 0) {
+			gtk_dialog_response(c->dlg, GTK_RESPONSE_CANCEL);
+			return G_SOURCE_REMOVE;
+		}
+		std::string msg = "Reverting to previous resolution in " + std::to_string(c->secs_left) +
+			(c->secs_left == 1 ? " second..." : " seconds...");
+		gtk_label_set_text(c->lbl, msg.c_str());
+		return G_SOURCE_CONTINUE;
+	}, &ctx);
+
+	gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
+	if (timer_id != 0) g_source_remove(timer_id);
+	gtk_widget_destroy(dlg);
+
+	bool kept = (resp == GTK_RESPONSE_ACCEPT);
+	if (!kept && !prev_mode.empty()) {
+		apply_display_res_and_dpi(output_name, prev_mode, query_current_dpi());
+		resync_desktop_panel_wm();
+	}
+	if (on_done) on_done(kept);
+}
+
+struct AppearanceLists {
+	std::vector<std::string> gtk_themes;
+	std::vector<std::string> icon_themes;
+	std::vector<std::string> cursor_themes;
+};
+
+inline AppearanceLists scan_system_appearance() {
+	static bool cached = false;
+	static AppearanceLists cached_out;
+	static uint64_t last_sig = 0;
+	uint64_t cur_sig = 0;
+	std::error_code sec;
+	const char* hm_s = std::getenv("HOME");
+	for (const fs::path& chk : {fs::path("/usr/share/themes"), fs::path("/usr/share/icons"),
+	                            hm_s ? (fs::path(hm_s) / ".themes") : fs::path(),
+	                            hm_s ? (fs::path(hm_s) / ".local/share/themes") : fs::path(),
+	                            hm_s ? (fs::path(hm_s) / ".icons") : fs::path(),
+	                            hm_s ? (fs::path(hm_s) / ".local/share/icons") : fs::path()}) {
+		if (!chk.empty() && fs::exists(chk, sec)) {
+			auto mt = fs::last_write_time(chk, sec);
+			if (!sec) cur_sig ^= static_cast<uint64_t>(mt.time_since_epoch().count()) + 0x9e3779b97f4a7c15ULL;
+		}
+	}
+	if (cached && cur_sig == last_sig) return cached_out;
+	last_sig = cur_sig;
+	AppearanceLists out;
+	std::unordered_set<std::string> seen_g, seen_i, seen_c;
+	const char* hm = std::getenv("HOME");
+	std::vector<fs::path> tdirs = {"/usr/share/themes", "/usr/local/share/themes"};
+	std::vector<fs::path> idirs = {"/usr/share/icons", "/usr/local/share/icons"};
+	if (hm) {
+		tdirs.push_back(fs::path(hm) / ".themes"); tdirs.push_back(fs::path(hm) / ".local/share/themes");
+		idirs.push_back(fs::path(hm) / ".icons"); idirs.push_back(fs::path(hm) / ".local/share/icons");
+	}
+	std::error_code ec;
+	for (const auto& d : tdirs) {
+		if (!fs::is_directory(d, ec)) continue;
+		for (const auto& de : fs::directory_iterator(d, fs::directory_options::skip_permission_denied, ec)) {
+			std::string nm = de.path().filename().string();
+			if (!nm.empty() && nm[0] != '.' && (fs::exists(de.path() / "gtk-3.0", ec) || fs::exists(de.path() / "gtk-3.20", ec)))
+				if (seen_g.insert(nm).second) out.gtk_themes.push_back(nm);
+		}
+	}
+	for (const auto& d : idirs) {
+		if (!fs::is_directory(d, ec)) continue;
+		for (const auto& de : fs::directory_iterator(d, fs::directory_options::skip_permission_denied, ec)) {
+			std::string nm = de.path().filename().string();
+			if (nm.empty() || nm[0] == '.' || nm == "default" || nm == "hicolor") continue;
+			if (fs::is_directory(de.path() / "cursors", ec) && seen_c.insert(nm).second) out.cursor_themes.push_back(nm);
+			if (fs::exists(de.path() / "index.theme", ec) && seen_i.insert(nm).second) out.icon_themes.push_back(nm);
+		}
+	}
+	auto ci_sort = [](std::vector<std::string>& v) {
+		std::sort(v.begin(), v.end(), [](const std::string& a, const std::string& b) { return g_ascii_strcasecmp(a.c_str(), b.c_str()) < 0; });
+	};
+	ci_sort(out.gtk_themes); ci_sort(out.icon_themes); ci_sort(out.cursor_themes);
+	out.cursor_themes.insert(out.cursor_themes.begin(), "Default");
+	cached_out = out;
+	cached = true;
+	return cached_out;
+}
+
+inline bool theme_has_wm_decor(const std::string& name, const char* subdir) {
+	if (name.empty()) return false;
+	const char* hm = std::getenv("HOME");
+	std::error_code ec;
+	std::vector<fs::path> dirs = {"/usr/share/themes", "/usr/local/share/themes"};
+	if (hm) { dirs.insert(dirs.begin(), fs::path(hm) / ".local/share/themes"); dirs.insert(dirs.begin(), fs::path(hm) / ".themes"); }
+	for (const auto& d : dirs) if (fs::is_directory(d / name / subdir, ec)) return true;
+	return false;
+}
+
+inline std::string read_openbox_rc_theme() {
+	std::string xml = read_openbox_rc();
+	if (xml.empty()) return "";
+	size_t tp = xml.find("<theme>");
+	size_t n1 = (tp != std::string::npos) ? xml.find("<name>", tp) : std::string::npos;
+	size_t n2 = (n1 != std::string::npos) ? xml.find("</name>", n1) : std::string::npos;
+	return (n2 != std::string::npos) ? xml.substr(n1 + 6, n2 - (n1 + 6)) : "";
+}
+
+inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fallback = false) {
+	std::string wm_thm;
+	if (theme_has_wm_decor(preferred, "xfwm4")) wm_thm = preferred;
+	else {
+		const char* cands[] = { dark_fallback ? "Adwaita-dark" : "Adwaita", dark_fallback ? "Arc-Dark" : "Arc", "Greybird", "Default", "Kokodi" };
+		for (const char* c : cands) if (theme_has_wm_decor(c, "xfwm4")) { wm_thm = c; break; }
+	}
+	std::string ob_thm;
+	if (theme_has_wm_decor(preferred, "openbox-3")) ob_thm = preferred;
+	else {
+		const char* ob_cands[] = {
+			dark_fallback ? "Onyx" : "Clearlooks",
+			dark_fallback ? "Nightmare" : "Natura",
+			dark_fallback ? "Onyx-Citrus" : "Bear2",
+			dark_fallback ? "Mikachu" : "Orang",
+			"Syscrash"
+		};
+		for (const char* c : ob_cands) if (theme_has_wm_decor(c, "openbox-3")) { ob_thm = c; break; }
+	}
+	if (!ob_thm.empty() && ob_thm != read_openbox_rc_theme()) {
+		std::string xml = read_openbox_rc();
+		size_t tp = xml.find("<theme>");
+		size_t n1 = (tp != std::string::npos) ? xml.find("<name>", tp) : std::string::npos;
+		size_t n2 = (n1 != std::string::npos) ? xml.find("</name>", n1) : std::string::npos;
+		if (n2 != std::string::npos) {
+			xml.replace(n1 + 6, n2 - (n1 + 6), ob_thm);
+			write_openbox_rc(xml, false);
+		}
+	}
+	if (!ob_thm.empty()) reconfigure_openbox();
+	if (!wm_thm.empty()) {
+		gchar* qw = g_shell_quote(wm_thm.c_str());
+		std::string cmd = std::string("xfconf-query -c xfwm4 -p /general/theme -s ") + qw + " 2>/dev/null; "
+		                + "gsettings set org.gnome.Marco.general theme " + qw + " 2>/dev/null; true";
+		g_free(qw);
+		gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
+		g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
+	}
+	const char* hm = std::getenv("HOME");
+	fs::path fb_init = hm ? (fs::path(hm) / ".fluxbox/init") : fs::path();
+	std::error_code fec;
+	if (!fb_init.empty() && fs::is_regular_file(fb_init, fec)) {
+		std::vector<fs::path> fb_dirs = { fs::path(hm) / ".fluxbox/styles", "/usr/share/fluxbox/styles", "/usr/local/share/fluxbox/styles" };
+		std::string fb_style;
+		const char* fb_cands[] = {
+			dark_fallback ? "bora_black" : "Clean",
+			dark_fallback ? "NightRun" : "bora_blue",
+			dark_fallback ? "ubuntu-dark" : "ubuntu-light",
+			dark_fallback ? "zimek_darkblue" : "Results",
+			"Meta"
+		};
+		for (const auto& d : fb_dirs) {
+			if (!fb_style.empty()) break;
+			if (fs::exists(d / preferred, fec)) { fb_style = (d / preferred).string(); break; }
+			for (const char* c : fb_cands) if (fs::exists(d / c, fec)) { fb_style = (d / c).string(); break; }
+		}
+		if (!fb_style.empty()) {
+			std::ifstream in(fb_init); std::vector<std::string> lns; std::string ln; bool found = false;
+			while (std::getline(in, ln)) {
+				if (ln.rfind("session.styleFile:", 0) == 0) { lns.push_back("session.styleFile:	" + fb_style); found = true; }
+				else lns.push_back(ln);
+			}
+			if (!found) lns.push_back("session.styleFile:	" + fb_style);
+			fs::path tmp = fb_init.string() + ".tmp." + std::to_string(g_get_monotonic_time());
+			if (std::ofstream out{tmp}) { for (const auto& l : lns) out << l << "\n"; out.close(); fs::rename(tmp, fb_init, fec); if (fec) fs::remove(tmp, fec); }
+			gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>("pgrep -x fluxbox >/dev/null 2>&1 && pkill -HUP -x fluxbox 2>/dev/null || true"), nullptr };
+			g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+		}
+	}
+	fs::path ic_dir = hm ? (fs::path(hm) / ".icewm") : fs::path();
+	if (!ic_dir.empty() && fs::is_directory(ic_dir, fec)) {
+		std::vector<fs::path> ic_dirs = { ic_dir / "themes", "/usr/share/icewm/themes", "/usr/local/share/icewm/themes" };
+		const char* ic_cands[] = {
+			dark_fallback ? "icedesert/default.theme" : "metal2/default.theme",
+			dark_fallback ? "infadel2/default.theme" : "motif/default.theme",
+			"win95/default.theme"
+		};
+		for (const char* cand : ic_cands) {
+			bool hit = false;
+			for (const auto& d : ic_dirs) if (fs::is_regular_file(d / cand, fec)) { hit = true; break; }
+			if (hit) {
+				atomic_write_file(ic_dir / "theme", std::string("Theme=\"") + cand + "\"\n");
+				g_spawn_command_line_async("/bin/sh -c 'pgrep -x icewm >/dev/null 2>&1 && icewm --restart'", nullptr);
+				break;
+			}
+		}
+	}
+}
+
+inline std::string resolve_paired_icon_theme(
+	const std::string& base_ico, bool want_dark,
+	const std::vector<std::string>& installed
+) {
+	if (base_ico.empty()) return base_ico;
+	std::string stem = base_ico;
+	for (const char* suf : {"-Dark", "-dark", "-Light", "-light"}) {
+		size_t n = std::strlen(suf);
+		if (stem.size() > n && stem.compare(stem.size() - n, n, suf) == 0) {
+			stem.resize(stem.size() - n);
+			break;
+		}
+	}
+	auto find_ic = [&](const std::string& cand) -> std::string {
+		for (const auto& it : installed)
+			if (g_ascii_strcasecmp(it.c_str(), cand.c_str()) == 0) return it;
+		return "";
+	};
+	if (want_dark) {
+		for (const char* s : {"-Dark", "-dark"})
+			if (auto m = find_ic(stem + s); !m.empty()) return m;
+	} else {
+		for (const char* s : {"-Light", "-light", ""})
+			if (auto m = find_ic(stem + s); !m.empty()) return m;
+	}
+	return base_ico;
+}
+
+inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std::string& ico_thm, const std::string& cur_thm, bool dark_pref) {
+	if (GtkSettings* gs = gtk_settings_get_default()) {
+		if (!gtk_thm.empty()) g_object_set(gs, "gtk-theme-name", gtk_thm.c_str(), nullptr);
+		if (!ico_thm.empty()) g_object_set(gs, "gtk-icon-theme-name", ico_thm.c_str(), nullptr);
+		if (!cur_thm.empty()) {
+			g_object_set(gs, "gtk-cursor-theme-name", (cur_thm == "Default" ? "" : cur_thm.c_str()), nullptr);
+			if (GdkWindow* rw = gdk_get_default_root_window()) {
+				if (GdkCursor* cur = gdk_cursor_new_from_name(gdk_display_get_default(), "left_ptr")) {
+					gdk_window_set_cursor(rw, cur);
+					g_object_unref(cur);
+				}
+			}
+		}
+		g_object_set(gs, "gtk-application-prefer-dark-theme", dark_pref ? TRUE : FALSE, nullptr);
+	}
+	std::string eff_cur = (cur_thm == "Default") ? "Adwaita" : cur_thm;
+	if (!cur_thm.empty()) {
+		if (const char* hm = std::getenv("HOME")) {
+			std::error_code cec;
+			fs::path def_dir = fs::path(hm) / ".icons/default";
+			fs::path def_idx = def_dir / "index.theme";
+			fs::path loc_dir = fs::path(hm) / ".local/share/icons/default";
+			if (cur_thm == "Default") {
+				fs::remove(def_idx, cec);
+				fs::remove(loc_dir / "index.theme", cec);
+			} else {
+				std::string idx_body = "[Icon Theme]\nName=Default\nComment=Default Cursor Theme\nInherits=" + cur_thm + "\n";
+				for (const auto& d : {def_dir, loc_dir}) {
+					atomic_write_file(d / "index.theme", idx_body);
+				}
+			}
+		}
+	}
+	fs::path ini = fs::path(g_get_user_config_dir()) / "gtk-3.0/settings.ini";
+	std::error_code ec; fs::create_directories(ini.parent_path(), ec);
+	std::vector<std::string> lines;
+	{ std::ifstream in(ini); std::string ln;
+	  while (std::getline(in, ln)) {
+		while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+		if (ln.rfind("gtk-theme-name=", 0) == 0 || ln.rfind("gtk-icon-theme-name=", 0) == 0 ||
+		    ln.rfind("gtk-cursor-theme-name=", 0) == 0 || ln.rfind("gtk-application-prefer-dark-theme=", 0) == 0 || ln == "[Settings]") continue;
+		if (!ln.empty()) lines.push_back(ln);
+	  }
+	}
+	std::ostringstream out;
+	out << "[Settings]\n";
+	if (!gtk_thm.empty()) out << "gtk-theme-name=" << gtk_thm << "\n";
+	if (!ico_thm.empty()) out << "gtk-icon-theme-name=" << ico_thm << "\n";
+	if (!cur_thm.empty()) out << "gtk-cursor-theme-name=" << cur_thm << "\n";
+	out << "gtk-application-prefer-dark-theme=" << (dark_pref ? "1" : "0") << "\n";
+	for (const auto& l : lines) out << l << "\n";
+	atomic_write_file(ini, out.str());
+	gchar *qg = g_shell_quote(gtk_thm.c_str()), *qi = g_shell_quote(ico_thm.c_str()), *qc = g_shell_quote(eff_cur.c_str());
+	const char* cscheme = dark_pref ? "'prefer-dark'" : "'default'";
+	std::string xcmd = std::string("xfconf-query -c xsettings -p /Net/ThemeName -s ") + qg + " 2>/dev/null; "
+	                 + "xfconf-query -c xsettings -p /Net/IconThemeName -s " + qi + " 2>/dev/null; "
+	                 + "xfconf-query -c xsettings -p /Gtk/CursorThemeName -s " + qc + " 2>/dev/null; "
+	                 + "gsettings set org.gnome.desktop.interface gtk-theme " + qg + " 2>/dev/null; "
+	                 + "gsettings set org.gnome.desktop.interface icon-theme " + qi + " 2>/dev/null; "
+	                 + "gsettings set org.gnome.desktop.interface color-scheme " + cscheme + " 2>/dev/null; "
+	                 + "gsettings set org.gnome.desktop.interface cursor-theme " + qc + " 2>/dev/null; "
+	                 + "printf 'Xcursor.theme: %s\\n' " + qc + " | xrdb -merge 2>/dev/null; "
+	                 + "if [ -f \"$HOME/.Xresources\" ]; then sed -i '/^Xcursor\\.theme:/d' \"$HOME/.Xresources\"; fi; "
+	                 + "printf 'Xcursor.theme: %s\\n' " + qc + " >> \"$HOME/.Xresources\"; "
+	                 + "XCURSOR_THEME=" + std::string(qc) + " xsetroot -cursor_name left_ptr 2>/dev/null; "
+	                 + "if pgrep -x icewm >/dev/null 2>&1; then XCURSOR_THEME=" + std::string(qc) + " icewm --restart >/dev/null 2>&1 & fi; "
+	                 + "pgrep -x openbox >/dev/null 2>&1 && openbox --reconfigure 2>/dev/null || true";
+	g_free(qg); g_free(qi); g_free(qc);
+	gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(xcmd.c_str()), nullptr };
+	g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+}
+
+inline void show_desktop_properties_dialog(AppState* app) {
+	if (!app) return;
+	load_desktop_prefs(app);
+
+	static GtkWidget* active_win = nullptr;
+	static double saved_bg_scroll = 0.0;
+	static double saved_svc_scroll = 0.0;
+	if (active_win && GTK_IS_WINDOW(active_win)) {
+		gtk_window_present(GTK_WINDOW(active_win));
+		return;
+	}
+
+	GtkWidget* win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	active_win = win;
+	gtk_window_set_title(GTK_WINDOW(win), tr("Desktop Properties"));
+	gtk_window_set_icon_name(GTK_WINDOW(win), "preferences-desktop-wallpaper");
+	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
+	gtk_window_set_default_size(GTK_WINDOW(win), 580, 460);
+
+	GtkWidget* outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(outer), 10);
+	gtk_container_add(GTK_CONTAINER(win), outer);
+
+	GtkWidget* notebook = gtk_notebook_new();
+	gtk_box_pack_start(GTK_BOX(outer), notebook, TRUE, TRUE, 0);
+
+	// Tab 1: General Settings (Show/Hide Desktop Icons)
+	GtkWidget* gen_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+	gtk_container_set_border_width(GTK_CONTAINER(gen_vbox), 16);
+
+	GtkWidget* gen_hdr = gtk_label_new(nullptr);
+	gtk_label_set_markup(GTK_LABEL(gen_hdr), "<b>Show or Hide Desktop Icons</b>");
+	gtk_widget_set_halign(gen_hdr, GTK_ALIGN_START);
+	gtk_box_pack_start(GTK_BOX(gen_vbox), gen_hdr, FALSE, FALSE, 4);
+
+	auto add_icon_toggle = [&](const char* label, bool* flag_ptr) {
+		GtkWidget* chk = gtk_check_button_new_with_label(label);
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk), *flag_ptr);
+		auto* pair = new std::pair<AppState*, bool*>(app, flag_ptr);
+		g_signal_connect_data(chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+			auto* p = static_cast<std::pair<AppState*, bool*>*>(d);
+			*(p->second) = gtk_toggle_button_get_active(b);
+			persist_desktop_prefs_and_refresh(p->first);
+		})), pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<AppState*, bool*>*>(d); }, static_cast<GConnectFlags>(0));
+		gtk_box_pack_start(GTK_BOX(gen_vbox), chk, FALSE, FALSE, 0);
+	};
+
+	add_icon_toggle(tr("Computer"), &app->desktop_show_computer);
+	add_icon_toggle("User Directory (Home)", &app->desktop_show_user);
+	add_icon_toggle(tr("Trash"), &app->desktop_show_trash);
+	add_icon_toggle(tr("Mounted Volumes"), &app->desktop_show_mounted);
+	add_icon_toggle(tr("Unmounted Volumes"), &app->desktop_show_unmounted);
+
+	gtk_box_pack_start(GTK_BOX(gen_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+	GtkWidget* ico_sz_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	gtk_box_pack_start(GTK_BOX(ico_sz_row), gtk_label_new("Desktop Icon Size:"), FALSE, FALSE, 0);
+	GtkWidget* isz_cb = gtk_combo_box_text_new();
+	const int isz_vals[] = {36, 48, 64, 80, 96};
+	const char* isz_lbls[] = {"Small (36px)", "Medium (48px - Default)", "Large (64px)", "Extra Large (80px)", "Huge (96px)", "Custom"};
+	for (const char* l : isz_lbls) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(isz_cb), l);
+	int active_isz = 5;
+	for (int i = 0; i < 5; ++i) if (app->config.icon_size == isz_vals[i]) { active_isz = i; break; }
+	gtk_combo_box_set_active(GTK_COMBO_BOX(isz_cb), active_isz);
+	g_signal_connect(isz_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		const int vals[] = {36, 48, 64, 80, 96};
+		int i = gtk_combo_box_get_active(cb);
+		if (i >= 0 && i < 5 && a->config.icon_size != vals[i]) {
+			a->config.icon_size = vals[i];
+			persist_desktop_prefs_and_refresh(a);
+		}
+	})), app);
+	gtk_box_pack_start(GTK_BOX(ico_sz_row), isz_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(gen_vbox), ico_sz_row, FALSE, FALSE, 0);
+
+
+
+
+	// Tab 2: Backgrounds (/usr/share/backgrounds + Center / Stretch / Fit) — Viewport-Lazy Thumbnails
+	GtkWidget* bg_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(bg_vbox), 12);
+
+	GtkListStore* bg_store = gtk_list_store_new(4, GDK_TYPE_PIXBUF, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_BOOLEAN);
+	GtkWidget* bg_icon_view = gtk_icon_view_new_with_model(GTK_TREE_MODEL(bg_store));
+	gtk_icon_view_set_pixbuf_column(GTK_ICON_VIEW(bg_icon_view), 0);
+	gtk_icon_view_set_text_column(GTK_ICON_VIEW(bg_icon_view), 1);
+	gtk_icon_view_set_item_width(GTK_ICON_VIEW(bg_icon_view), 130);
+	gtk_icon_view_set_selection_mode(GTK_ICON_VIEW(bg_icon_view), GTK_SELECTION_SINGLE);
+
+	GdkPixbuf* placeholder_pb = gtk_icon_theme_load_icon(
+		gtk_icon_theme_get_default(), "image-x-generic", 48, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
+
+	struct BgLoaderCtx {
+		GtkListStore* store = nullptr;
+		GtkIconView* iv = nullptr;
+		GdkPixbuf* placeholder = nullptr;
+		std::string current_wp;
+		std::vector<fs::path> scan_dirs{"/usr/share/backgrounds", "/usr/share/xfce4/backdrops"};
+		size_t dir_idx = 0;
+		fs::recursive_directory_iterator dir_it;
+		bool scanning_dir = false;
+		size_t listed_count = 0;
+		std::atomic<bool> alive{true};
+		guint idle_id = 0;
+		guint scroll_timer_id = 0;
+		std::mutex mtx;
+		std::condition_variable cv;
+		std::vector<std::pair<int, std::string>> pending_jobs;
+		uint64_t batch_gen = 0;
+		std::thread worker;
+	};
+	auto bg_ctx = std::make_shared<BgLoaderCtx>();
+	bg_ctx->store = bg_store;
+	bg_ctx->iv = GTK_ICON_VIEW(bg_icon_view);
+	bg_ctx->placeholder = placeholder_pb;
+	bg_ctx->current_wp = app->desktop_wallpaper;
+
+	bg_ctx->worker = std::thread([bg_ctx]() {
+		while (bg_ctx->alive.load()) {
+			std::vector<std::pair<int, std::string>> batch;
+			uint64_t gen = 0;
+			{
+				std::unique_lock<std::mutex> lk(bg_ctx->mtx);
+				bg_ctx->cv.wait(lk, [&]() { return !bg_ctx->alive.load() || !bg_ctx->pending_jobs.empty(); });
+				if (!bg_ctx->alive.load()) break;
+				batch.swap(bg_ctx->pending_jobs);
+				gen = bg_ctx->batch_gen;
+			}
+			for (auto& job : batch) {
+				if (!bg_ctx->alive.load()) break;
+				{ std::lock_guard<std::mutex> lk(bg_ctx->mtx); if (bg_ctx->batch_gen != gen) break; }
+				std::string tp = get_freedesktop_thumb_path(job.second, false);
+				std::error_code tec;
+				bool fresh = !tp.empty() && fs::exists(tp, tec) && (fs::last_write_time(tp, tec) >= fs::last_write_time(job.second, tec));
+				GdkPixbuf* thumb = fresh ? gdk_pixbuf_new_from_file_at_scale(tp.c_str(), 112, 68, TRUE, nullptr) : nullptr;
+				if (!thumb) {
+					thumb = gdk_pixbuf_new_from_file_at_scale(job.second.c_str(), 112, 68, TRUE, nullptr);
+					if (thumb && !tp.empty()) {
+						fs::create_directories(fs::path(tp).parent_path(), tec);
+						std::string tmp_tp = tp + ".tmp." + std::to_string(getpid()) + "." + std::to_string(g_get_monotonic_time());
+						if (gdk_pixbuf_save(thumb, tmp_tp.c_str(), "png", nullptr, nullptr)) {
+							fs::rename(tmp_tp, tp, tec);
+							if (tec) fs::remove(tmp_tp, tec);
+						}
+					}
+				}
+				struct DecWp { std::shared_ptr<BgLoaderCtx> ctx; int row; std::string fpath; GdkPixbuf* pb; };
+				auto* res = new DecWp{bg_ctx, job.first, job.second, thumb};
+				g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
+					std::unique_ptr<DecWp> h(static_cast<DecWp*>(d));
+					if (h->ctx->alive.load() && h->ctx->store) {
+						GtkTreeIter it;
+						if (gtk_tree_model_iter_nth_child(GTK_TREE_MODEL(h->ctx->store), &it, nullptr, h->row)) {
+							gchar* rp = nullptr;
+							gtk_tree_model_get(GTK_TREE_MODEL(h->ctx->store), &it, 2, &rp, -1);
+							bool same = (rp && h->fpath == rp);
+							g_free(rp);
+							if (same) {
+								if (h->pb) gtk_list_store_set(h->ctx->store, &it, 0, h->pb, 3, TRUE, -1);
+								else gtk_list_store_set(h->ctx->store, &it, 3, TRUE, -1);
+							}
+						}
+					}
+					if (h->pb) g_object_unref(h->pb);
+					return G_SOURCE_REMOVE;
+				}, res);
+			}
+		}
+	});
+
+	auto queue_visible_wallpapers = [](const std::shared_ptr<BgLoaderCtx>& c) {
+		if (!c || !c->alive.load() || !c->store || !c->iv) return;
+		GtkTreeModel* mdl = GTK_TREE_MODEL(c->store);
+		int total = gtk_tree_model_iter_n_children(mdl, nullptr);
+		if (total <= 0) return;
+		int start_idx = 0, end_idx = std::min(total - 1, 20);
+		GtkTreePath *p_start = nullptr, *p_end = nullptr;
+		if (gtk_icon_view_get_visible_range(c->iv, &p_start, &p_end)) {
+			start_idx = std::max(0, gtk_tree_path_get_indices(p_start)[0] - 4);
+			end_idx = std::min(total - 1, gtk_tree_path_get_indices(p_end)[0] + 12);
+			gtk_tree_path_free(p_start); gtk_tree_path_free(p_end);
+		}
+		std::vector<std::pair<int, std::string>> jobs;
+		GtkTreeIter iter;
+		if (!gtk_tree_model_iter_nth_child(mdl, &iter, nullptr, start_idx)) return;
+		for (int idx = start_idx; idx <= end_idx; ++idx) {
+			gchar* fpath = nullptr; gboolean has_thumb = FALSE;
+			gtk_tree_model_get(mdl, &iter, 2, &fpath, 3, &has_thumb, -1);
+			if (fpath && !has_thumb) jobs.emplace_back(idx, fpath);
+			g_free(fpath);
+			if (!gtk_tree_model_iter_next(mdl, &iter)) break;
+		}
+		if (!jobs.empty()) {
+			std::lock_guard<std::mutex> lk(c->mtx);
+			c->batch_gen++; c->pending_jobs = std::move(jobs); c->cv.notify_one();
+		}
+	};
+
+	auto schedule_wp_decode = [queue_visible_wallpapers](const std::shared_ptr<BgLoaderCtx>& c) {
+		if (!c || !c->alive.load() || c->scroll_timer_id != 0) return;
+		struct TimerWrap { std::shared_ptr<BgLoaderCtx> ctx; decltype(queue_visible_wallpapers) fn; };
+		auto* tw = new TimerWrap{c, queue_visible_wallpapers};
+		c->scroll_timer_id = g_timeout_add_full(G_PRIORITY_DEFAULT_IDLE, 40, +[](gpointer d) -> gboolean {
+			auto* w = static_cast<TimerWrap*>(d); w->ctx->scroll_timer_id = 0; w->fn(w->ctx); return G_SOURCE_REMOVE;
+		}, tw, [](gpointer d) { delete static_cast<TimerWrap*>(d); });
+	};
+
+	struct IdleWrap {
+		std::shared_ptr<BgLoaderCtx> ctx;
+		decltype(schedule_wp_decode) sched;
+	};
+	auto* bg_idle_holder = new IdleWrap{bg_ctx, schedule_wp_decode};
+	bg_ctx->idle_id = g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, +[](gpointer d) -> gboolean {
+		auto* w = static_cast<IdleWrap*>(d);
+		auto& c = w->ctx;
+		if (!c->alive.load() || c->listed_count >= 1000) {
+			c->idle_id = 0;
+			if (c->alive.load() && c->iv && saved_bg_scroll > 0.0) {
+				if (GtkWidget* sc = gtk_widget_get_parent(GTK_WIDGET(c->iv)); GTK_IS_SCROLLED_WINDOW(sc))
+					if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sc)))
+						gtk_adjustment_set_value(va, saved_bg_scroll);
+			}
+			w->sched(c);
+			return G_SOURCE_REMOVE;
+		}
+
+		std::error_code ec;
+		int steps = 0;
+		bool added_any = false;
+		while (steps++ < 48 && c->listed_count < 1000) {
+			if (!c->scanning_dir) {
+				if (c->dir_idx >= c->scan_dirs.size()) {
+					c->idle_id = 0;
+					if (c->alive.load() && c->iv && saved_bg_scroll > 0.0) {
+						if (GtkWidget* sc = gtk_widget_get_parent(GTK_WIDGET(c->iv)); GTK_IS_SCROLLED_WINDOW(sc))
+							if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sc)))
+								gtk_adjustment_set_value(va, saved_bg_scroll);
+					}
+					w->sched(c);
+					return G_SOURCE_REMOVE;
+				}
+				const fs::path& dir = c->scan_dirs[c->dir_idx++];
+				if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) { ec.clear(); continue; }
+				c->dir_it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
+				if (ec) { ec.clear(); continue; }
+				c->scanning_dir = true;
+			}
+
+			if (c->dir_it == fs::recursive_directory_iterator()) {
+				c->scanning_dir = false;
+				continue;
+			}
+
+			fs::path fp = c->dir_it->path();
+			bool is_reg = c->dir_it->is_regular_file(ec);
+			ec.clear();
+			c->dir_it.increment(ec);
+			if (ec) { ec.clear(); c->scanning_dir = false; }
+
+			if (!is_reg) continue;
+			std::string ext = fp.extension().string();
+			std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+			if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".bmp" && ext != ".svg") continue;
+
+			std::string fpath = fp.string();
+			GtkTreeIter iter;
+			gtk_list_store_append(c->store, &iter);
+			gtk_list_store_set(c->store, &iter, 0, c->placeholder, 1, fp.filename().c_str(), 2, fpath.c_str(), 3, FALSE, -1);
+			c->listed_count++;
+			added_any = true;
+			if (fpath == c->current_wp) {
+				GtkTreePath* tp = gtk_tree_model_get_path(GTK_TREE_MODEL(c->store), &iter);
+				gtk_icon_view_select_path(c->iv, tp);
+				if (saved_bg_scroll <= 0.0) gtk_icon_view_scroll_to_path(c->iv, tp, FALSE, 0.0f, 0.0f);
+				gtk_tree_path_free(tp);
+			}
+		}
+		if (added_any && c->listed_count <= 24) w->sched(c);
+		return G_SOURCE_CONTINUE;
+	}, bg_idle_holder, [](gpointer d) { delete static_cast<IdleWrap*>(d); });
+
+	g_signal_connect(bg_icon_view, "selection-changed", G_CALLBACK(+[](GtkIconView* iv, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		GList* sel = gtk_icon_view_get_selected_items(iv);
+		if (sel) {
+			GtkTreeModel* mdl = gtk_icon_view_get_model(iv);
+			GtkTreeIter iter;
+			if (gtk_tree_model_get_iter(mdl, &iter, static_cast<GtkTreePath*>(sel->data))) {
+				gchar* wp_path = nullptr;
+				gtk_tree_model_get(mdl, &iter, 2, &wp_path, -1);
+				if (wp_path) {
+					set_desktop_wallpaper_live(a, wp_path);
+					g_free(wp_path);
+				}
+			}
+			g_list_free_full(sel, (GDestroyNotify)gtk_tree_path_free);
+		}
+	}), app);
+
+	GtkWidget* bg_scroll = gtk_scrolled_window_new(nullptr, nullptr);
+	gtk_container_add(GTK_CONTAINER(bg_scroll), bg_icon_view);
+
+	struct ScrollWrap {
+		std::shared_ptr<BgLoaderCtx> ctx;
+		decltype(schedule_wp_decode) sched;
+	};
+	auto* swrap = new ScrollWrap{bg_ctx, schedule_wp_decode};
+	g_object_set_data_full(G_OBJECT(bg_scroll), "wp_scroll_wrap", swrap, [](gpointer d) { delete static_cast<ScrollWrap*>(d); });
+	if (GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(bg_scroll))) {
+		g_signal_connect(vadj, "value-changed", G_CALLBACK(+[](GtkAdjustment* adj, gpointer d) {
+			auto* w = static_cast<ScrollWrap*>(d);
+			if (!w->ctx->idle_id) saved_bg_scroll = gtk_adjustment_get_value(adj);
+			w->sched(w->ctx);
+		}), swrap);
+	}
+	g_signal_connect(bg_scroll, "size-allocate", G_CALLBACK(+[](GtkWidget*, GdkRectangle*, gpointer d) {
+		auto* w = static_cast<ScrollWrap*>(d);
+		w->sched(w->ctx);
+	}), swrap);
+	gtk_box_pack_start(GTK_BOX(bg_vbox), bg_scroll, TRUE, TRUE, 0);
+
+	GtkWidget* bg_ctrl_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_box_pack_start(GTK_BOX(bg_ctrl_hbox), gtk_label_new("Style:"), FALSE, FALSE, 0);
+
+	GtkWidget* mode_combo = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_combo), "Center");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_combo), "Stretch");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_combo), "Fit");
+	int m_idx = (app->desktop_wp_mode == "center") ? 0 : ((app->desktop_wp_mode == "stretch") ? 1 : 2);
+	gtk_combo_box_set_active(GTK_COMBO_BOX(mode_combo), m_idx);
+	g_signal_connect(mode_combo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		int idx = gtk_combo_box_get_active(cb);
+		const char* m = (idx == 0) ? "center" : ((idx == 1) ? "stretch" : "fit");
+		set_desktop_wallpaper_mode_live(a, m);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(bg_ctrl_hbox), mode_combo, FALSE, FALSE, 0);
+
+	GtkWidget* browse_wp_btn = gtk_button_new_with_label("Browse Other Image...");
+	g_signal_connect(browse_wp_btn, "clicked", G_CALLBACK(+[](GtkButton* btn, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(btn));
+		GtkWidget* fc = gtk_file_chooser_dialog_new("Select Wallpaper Image",
+			GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr,
+			GTK_FILE_CHOOSER_ACTION_OPEN, "_Cancel", GTK_RESPONSE_CANCEL, "_Apply", GTK_RESPONSE_ACCEPT, nullptr);
+		GtkFileFilter* flt = gtk_file_filter_new();
+		gtk_file_filter_set_name(flt, "Images (PNG, JPG, BMP, SVG)");
+		gtk_file_filter_add_pixbuf_formats(flt);
+		gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(fc), flt);
+		if (gtk_dialog_run(GTK_DIALOG(fc)) == GTK_RESPONSE_ACCEPT) {
+			gchar* fn = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));
+			if (fn) { set_desktop_wallpaper_live(a, fn); g_free(fn); }
+		}
+		gtk_widget_destroy(fc);
+	}), app);
+	gtk_box_pack_end(GTK_BOX(bg_ctrl_hbox), browse_wp_btn, FALSE, FALSE, 0);
+
+	gtk_box_pack_start(GTK_BOX(bg_vbox), bg_ctrl_hbox, FALSE, FALSE, 4);
+
+	// Tab 3: Display (Resolution & DPI)
+	GtkWidget* disp_grid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(disp_grid), 12);
+	gtk_grid_set_column_spacing(GTK_GRID(disp_grid), 12);
+	gtk_container_set_border_width(GTK_CONTAINER(disp_grid), 16);
+
+	auto outputs = query_xrandr_outputs();
+	GtkWidget* out_combo = gtk_combo_box_text_new();
+	GtkWidget* res_combo = gtk_combo_box_text_new();
+
+	int sel_out = 0;
+	for (size_t i = 0; i < outputs.size(); ++i) {
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(out_combo), outputs[i].name.c_str());
+		if (!app->desktop_output.empty() && outputs[i].name == app->desktop_output) sel_out = static_cast<int>(i);
+	}
+	if (!outputs.empty()) {
+		gtk_combo_box_set_active(GTK_COMBO_BOX(out_combo), sel_out);
+		int active_res = 0;
+		for (size_t i = 0; i < outputs[sel_out].modes.size(); ++i) {
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(res_combo), outputs[sel_out].modes[i].c_str());
+			if (outputs[sel_out].modes[i] == outputs[sel_out].current_mode) active_res = static_cast<int>(i);
+		}
+		if (!outputs[sel_out].modes.empty()) gtk_combo_box_set_active(GTK_COMBO_BOX(res_combo), active_res);
+	}
+
+	struct DispCtx {
+		AppState* app;
+		std::vector<XrandrOutputInfo> outputs;
+		GtkWidget* out_cb;
+		GtkWidget* res_cb;
+		GtkWidget* scale_cb;
+		GtkWidget* dpi_spin;
+		bool syncing = false;
+		bool alive = true;
+	};
+	auto dctx = std::make_shared<DispCtx>(DispCtx{app, std::move(outputs), out_combo, res_combo, nullptr, nullptr, false, true});
+
+	g_signal_connect(out_combo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+		auto* c = static_cast<DispCtx*>(d);
+		if (!c->alive) return;
+		int idx = gtk_combo_box_get_active(cb);
+		gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(c->res_cb));
+		if (idx >= 0 && idx < static_cast<int>(c->outputs.size())) {
+			const auto& o = c->outputs[idx];
+			int sel = 0;
+			for (size_t i = 0; i < o.modes.size(); ++i) {
+				gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(c->res_cb), o.modes[i].c_str());
+				if (o.modes[i] == o.current_mode) sel = static_cast<int>(i);
+			}
+			if (!o.modes.empty()) gtk_combo_box_set_active(GTK_COMBO_BOX(c->res_cb), sel);
+		}
+	}), dctx.get());
+
+	GtkWidget* dpi_spin = gtk_spin_button_new_with_range(48.0, 384.0, 0.5);
+	gtk_spin_button_set_digits(GTK_SPIN_BUTTON(dpi_spin), 2);
+	gtk_spin_button_set_value(GTK_SPIN_BUTTON(dpi_spin), (app->desktop_dpi >= 48.0) ? app->desktop_dpi : query_current_dpi());
+	dctx->dpi_spin = dpi_spin;
+
+	GtkWidget* apply_disp_btn = gtk_button_new_with_label("Apply Resolution & DPI");
+	auto* dctx_apply = new std::shared_ptr<DispCtx>(dctx);
+	g_signal_connect_data(apply_disp_btn, "clicked", G_CALLBACK(+[](GtkButton* btn, gpointer d) {
+		auto c = *static_cast<std::shared_ptr<DispCtx>*>(d);
+		if (!c || !c->alive) return;
+		int out_idx = gtk_combo_box_get_active(GTK_COMBO_BOX(c->out_cb));
+		gchar* out_raw = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(c->out_cb));
+		gchar* res_raw = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(c->res_cb));
+		std::string out_name = out_raw ? out_raw : "";
+		std::string new_mode = res_raw ? res_raw : "";
+		g_free(out_raw);
+		g_free(res_raw);
+
+		double dpi_val = gtk_spin_button_get_value(GTK_SPIN_BUTTON(c->dpi_spin));
+		std::string prev_mode;
+		if (out_idx >= 0 && out_idx < static_cast<int>(c->outputs.size())) {
+			prev_mode = c->outputs[out_idx].current_mode;
+		}
+
+		bool res_changed = (!out_name.empty() && !new_mode.empty() && !prev_mode.empty() && new_mode != prev_mode);
+		bool dpi_changed = (std::abs(dpi_val - query_current_dpi()) > 0.05);
+		apply_display_res_and_dpi(res_changed ? out_name : "", res_changed ? new_mode : "", dpi_changed ? dpi_val : 0.0);
+		if (c->app) {
+			c->app->desktop_dpi = dpi_val;
+			persist_desktop_prefs_and_refresh(c->app);
+		}
+
+		if (res_changed) {
+			GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(btn));
+			GtkWindow* pwin = GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr;
+			confirm_resolution_change(pwin, out_name, prev_mode, new_mode, [c, out_idx, out_name, prev_mode, new_mode](bool kept) {
+				if (kept && c && c->app) {
+					c->app->desktop_output = out_name;
+					c->app->desktop_res_mode = new_mode;
+					persist_desktop_prefs_and_refresh(c->app);
+				}
+				if (!c || !c->alive || !GTK_IS_COMBO_BOX_TEXT(c->res_cb)) return;
+				if (out_idx >= 0 && out_idx < static_cast<int>(c->outputs.size())) {
+					if (kept) {
+						c->outputs[out_idx].current_mode = new_mode;
+					} else {
+						const auto& modes = c->outputs[out_idx].modes;
+						for (size_t i = 0; i < modes.size(); ++i) {
+							if (modes[i] == prev_mode) {
+								gtk_combo_box_set_active(GTK_COMBO_BOX(c->res_cb), static_cast<int>(i));
+								break;
+							}
+						}
+					}
+				}
+			});
+		}
+	}), dctx_apply, [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<DispCtx>*>(d); }, static_cast<GConnectFlags>(0));
+
+	gtk_grid_attach(GTK_GRID(disp_grid), gtk_label_new("Display Output:"), 0, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(disp_grid), out_combo, 1, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(disp_grid), gtk_label_new("Screen Resolution:"), 0, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(disp_grid), res_combo, 1, 1, 1, 1);
+	GtkWidget* dpi_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	GtkWidget* dpi_def_btn = gtk_button_new_with_label("Default (96)");
+	auto* dctx_def = new std::shared_ptr<DispCtx>(dctx);
+	g_signal_connect_data(dpi_def_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+		auto c = *static_cast<std::shared_ptr<DispCtx>*>(d);
+		if (!c || !c->alive) return;
+		gtk_spin_button_set_value(GTK_SPIN_BUTTON(c->dpi_spin), 96.0);
+		apply_display_res_and_dpi("", "", 96.0);
+		if (c->app) {
+			c->app->desktop_dpi = 96.0;
+			persist_desktop_prefs_and_refresh(c->app);
+		}
+	}), dctx_def, [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<DispCtx>*>(d); }, static_cast<GConnectFlags>(0));
+	gtk_box_pack_start(GTK_BOX(dpi_box), dpi_spin, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(dpi_box), dpi_def_btn, FALSE, FALSE, 0);
+	GtkWidget* scale_cb = gtk_combo_box_text_new();
+	const char* preset_lbls[] = {"100% (96 DPI)", "125% (120 DPI)", "150% (144 DPI)", "175% (168 DPI)", "200% (192 DPI)", "Custom"};
+	for (const char* pl : preset_lbls) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(scale_cb), pl);
+	dctx->scale_cb = scale_cb;
+	auto sync_scale_from_dpi = [](DispCtx* c, double v) {
+		if (!c || c->syncing || !GTK_IS_COMBO_BOX(c->scale_cb)) return;
+		c->syncing = true;
+		const double vals[] = {96.0, 120.0, 144.0, 168.0, 192.0};
+		int idx = 5;
+		for (int i = 0; i < 5; ++i) if (std::abs(v - vals[i]) < 0.1) { idx = i; break; }
+		gtk_combo_box_set_active(GTK_COMBO_BOX(c->scale_cb), idx);
+		c->syncing = false;
+	};
+	sync_scale_from_dpi(dctx.get(), gtk_spin_button_get_value(GTK_SPIN_BUTTON(dpi_spin)));
+	g_signal_connect(scale_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* c = static_cast<DispCtx*>(d);
+		if (!c || !c->alive || c->syncing) return;
+		const double vals[] = {96.0, 120.0, 144.0, 168.0, 192.0};
+		int i = gtk_combo_box_get_active(cb);
+		if (i >= 0 && i < 5) {
+			c->syncing = true;
+			gtk_spin_button_set_value(GTK_SPIN_BUTTON(c->dpi_spin), vals[i]);
+			c->syncing = false;
+		}
+	})), dctx.get());
+	g_signal_connect(dpi_spin, "value-changed", G_CALLBACK((+[](GtkSpinButton* sb, gpointer d) {
+		auto* c = static_cast<DispCtx*>(d);
+		if (!c || !c->alive || c->syncing || !GTK_IS_COMBO_BOX(c->scale_cb)) return;
+		c->syncing = true;
+		double v = gtk_spin_button_get_value(sb);
+		const double vals[] = {96.0, 120.0, 144.0, 168.0, 192.0};
+		int idx = 5;
+		for (int i = 0; i < 5; ++i) if (std::abs(v - vals[i]) < 0.1) { idx = i; break; }
+		gtk_combo_box_set_active(GTK_COMBO_BOX(c->scale_cb), idx);
+		c->syncing = false;
+	})), dctx.get());
+	gtk_grid_attach(GTK_GRID(disp_grid), gtk_label_new("Scale Preset:"), 0, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(disp_grid), scale_cb, 1, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(disp_grid), gtk_label_new("Font / UI DPI (Default 96):"), 0, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(disp_grid), dpi_box, 1, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(disp_grid), apply_disp_btn, 1, 4, 1, 1);
+
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), bg_vbox, gtk_label_new("Backgrounds"));
+
+	// Tab 4: Appearance (LXAppearance-style GTK3 Theme, Icon Theme & Cursor)
+	GtkWidget* app_grid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(app_grid), 12);
+	gtk_grid_set_column_spacing(GTK_GRID(app_grid), 12);
+	gtk_container_set_border_width(GTK_CONTAINER(app_grid), 16);
+
+	auto alist = scan_system_appearance();
+	gchar *cur_gt = nullptr, *cur_it = nullptr, *cur_ct = nullptr; gboolean cur_dk = FALSE;
+	if (GtkSettings* gs = gtk_settings_get_default()) {
+		g_object_get(gs, "gtk-theme-name", &cur_gt, "gtk-icon-theme-name", &cur_it, "gtk-cursor-theme-name", &cur_ct, "gtk-application-prefer-dark-theme", &cur_dk, nullptr);
+	}
+	auto fill_combo = [](GtkWidget* cb, const std::vector<std::string>& items, const gchar* active) {
+		int sel = -1;
+		for (size_t i = 0; i < items.size(); ++i) {
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(cb), items[i].c_str());
+			if (active && items[i] == active) sel = static_cast<int>(i);
+		}
+		if (sel >= 0) gtk_combo_box_set_active(GTK_COMBO_BOX(cb), sel);
+		else if (!items.empty()) gtk_combo_box_set_active(GTK_COMBO_BOX(cb), 0);
+	};
+	GtkWidget* gtk_cb = gtk_combo_box_text_new(); fill_combo(gtk_cb, alist.gtk_themes, cur_gt);
+	GtkWidget* ico_cb = gtk_combo_box_text_new(); fill_combo(ico_cb, alist.icon_themes, cur_it);
+	GtkWidget* cur_cb = gtk_combo_box_text_new(); fill_combo(cur_cb, alist.cursor_themes, cur_ct);
+	GtkWidget* dark_chk = gtk_check_button_new_with_label("Prefer Dark Theme Variant");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dark_chk), cur_dk);
+	g_free(cur_gt); g_free(cur_it); g_free(cur_ct);
+
+	GtkWidget* prev_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
+	const char* pnames[4] = {"folder", "user-home", "utilities-terminal", "text-x-generic"};
+	GtkWidget* pimgs[4];
+	for (int i = 0; i < 4; ++i) {
+		pimgs[i] = gtk_image_new_from_icon_name(pnames[i], GTK_ICON_SIZE_DIALOG);
+		gtk_image_set_pixel_size(GTK_IMAGE(pimgs[i]), 36);
+		gtk_box_pack_start(GTK_BOX(prev_box), pimgs[i], FALSE, FALSE, 0);
+	}
+
+	struct AppTabCtx { AppState* app; GtkWidget *gcb, *icb, *ccb, *dk, *thm_cb; GtkWidget* imgs[4]; };
+	auto* actx = new AppTabCtx{app, gtk_cb, ico_cb, cur_cb, dark_chk, nullptr, {pimgs[0], pimgs[1], pimgs[2], pimgs[3]}};
+	g_object_set_data_full(G_OBJECT(app_grid), "actx", actx, [](gpointer d) { delete static_cast<AppTabCtx*>(d); });
+	auto on_app_changed = +[](gpointer d) {
+		auto* c = static_cast<AppTabCtx*>(d);
+		gchar* gt = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(c->gcb));
+		gchar* it = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(c->icb));
+		gchar* ct = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(c->ccb));
+		bool dk = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->dk));
+		auto al = scan_system_appearance();
+		std::string paired_ico = resolve_paired_icon_theme(it ? it : "", dk, al.icon_themes);
+		if (!paired_ico.empty() && it && paired_ico != it) {
+			for (size_t k = 0; k < al.icon_themes.size(); ++k) {
+				if (al.icon_themes[k] == paired_ico) {
+					g_signal_handlers_block_matched(c->icb, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, c);
+					gtk_combo_box_set_active(GTK_COMBO_BOX(c->icb), static_cast<int>(k));
+					g_signal_handlers_unblock_matched(c->icb, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, c);
+					break;
+				}
+			}
+		}
+		save_and_apply_gtk_appearance(gt ? gt : "", paired_ico, ct ? ct : "", dk);
+		if (c->app && ct) c->app->desktop_cursor_theme = ct;
+		if (c->app && !c->app->desktop_ob_theme.empty()) apply_wm_decoration_theme(c->app->desktop_ob_theme, dk);
+		else if (!theme_has_wm_decor(read_openbox_rc_theme(), "openbox-3")) apply_wm_decoration_theme(gt ? gt : "", dk);
+		if (c->app) {
+			if (gt && *gt) c->app->desktop_gtk_theme = gt;
+			if (!paired_ico.empty()) c->app->desktop_icon_theme = paired_ico;
+			if (ct && *ct) c->app->desktop_cursor_theme = ct;
+			c->app->desktop_prefer_dark = dk;
+			apply_win7_or_system_theme(c->app->desktop_theme, c->app->desktop_mode);
+		}
+		const char* names[4] = {"folder", "user-home", "utilities-terminal", "text-x-generic"};
+		for (int i = 0; i < 4; ++i) gtk_image_set_from_icon_name(GTK_IMAGE(c->imgs[i]), names[i], GTK_ICON_SIZE_DIALOG);
+		if (c->app) { persist_desktop_prefs_and_refresh(c->app); DebouncedDiskFile::flush_all(); }
+		g_free(gt); g_free(it); g_free(ct);
+	};
+	g_signal_connect_swapped(gtk_cb, "changed", G_CALLBACK(on_app_changed), actx);
+	g_signal_connect_swapped(ico_cb, "changed", G_CALLBACK(on_app_changed), actx);
+	g_signal_connect_swapped(cur_cb, "changed", G_CALLBACK(on_app_changed), actx);
+	g_signal_connect_swapped(dark_chk, "toggled", G_CALLBACK(on_app_changed), actx);
+
+	GtkWidget* thm_combo = gtk_combo_box_text_new();
+	const auto& themes = get_classic_themes();
+	int active_idx = static_cast<int>(themes.size()) - 1;
+	for (size_t i = 0; i < themes.size(); ++i) {
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(thm_combo), themes[i].label);
+		if (app->desktop_theme == themes[i].id) active_idx = static_cast<int>(i);
+	}
+	gtk_combo_box_set_active(GTK_COMBO_BOX(thm_combo), active_idx);
+	g_signal_connect(thm_combo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		int idx = gtk_combo_box_get_active(cb);
+		const auto& list = get_classic_themes();
+		if (idx >= 0 && idx < static_cast<int>(list.size())) {
+			a->desktop_theme = list[idx].id;
+			apply_win7_or_system_theme(a->desktop_theme, a->desktop_mode);
+			bool is_dk = (a->desktop_theme == "win7_dark") || (a->desktop_theme == "system" && a->desktop_prefer_dark);
+			if (!a->desktop_ob_theme.empty()) apply_wm_decoration_theme(a->desktop_ob_theme, is_dk);
+			else apply_wm_decoration_theme(a->desktop_gtk_theme, is_dk); 
+			persist_desktop_prefs_and_refresh(a);
+		}
+	}), app);
+	actx->thm_cb = thm_combo;
+
+	gtk_grid_attach(GTK_GRID(app_grid), gtk_label_new("Window / Panel Theme:"), 0, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), thm_combo, 1, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), gtk_label_new("GTK3 Widget Theme:"), 0, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), gtk_cb, 1, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), gtk_label_new("Icon Theme:"), 0, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), ico_cb, 1, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), gtk_label_new("Icon Preview:"), 0, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), prev_box, 1, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), gtk_label_new("Mouse Cursor Theme:"), 0, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), cur_cb, 1, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(app_grid), dark_chk, 1, 5, 1, 1);
+	auto procs = scan_running_proc_comms();
+	bool is_xfce = procs.count("xfce4-session") || procs.count("xfwm4");
+	int wm_row = 6;
+	if (is_xfce) {
+		if (gchar* xf_bin = g_find_program_in_path("xfwm4-settings")) {
+			g_free(xf_bin);
+			GtkWidget* xf_btn = gtk_button_new_with_label("XFCE Window Manager (xfwm4-settings)...");
+			g_signal_connect(xf_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
+				gchar* av[] = { const_cast<gchar*>("xfwm4-settings"), nullptr };
+				g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+			})), nullptr);
+			gtk_grid_attach(GTK_GRID(app_grid), xf_btn, 1, wm_row++, 1, 1);
+		}
+	}
+	GtkWidget *ob_btn = nullptr, *ic_btn = nullptr, *fb_btn = nullptr;
+	int wm_slot_row = wm_row;
+	if (has_program_in_path("openbox")) {
+		ob_btn = gtk_button_new_with_label("Openbox Window Borders...");
+		g_signal_connect(ob_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
+			auto* a = static_cast<AppState*>(d);
+			GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
+			const char* hm = std::getenv("HOME");
+			std::vector<fs::path> tdirs = { "/usr/share/themes", "/usr/local/share/themes" };
+			if (hm) { tdirs.insert(tdirs.begin(), fs::path(hm) / ".local/share/themes"); tdirs.insert(tdirs.begin(), fs::path(hm) / ".themes"); }
+			std::vector<WmThemeEntry> entries;
+			std::unordered_set<std::string> seen;
+			std::error_code ec;
+			for (const auto& dir : tdirs) {
+				if (!fs::is_directory(dir, ec)) continue;
+				for (const auto& de : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
+					std::string nm = de.path().filename().string();
+					fs::path trc = de.path() / "openbox-3/themerc";
+					if (!nm.empty() && nm[0] != '.' && fs::is_regular_file(trc, ec) && seen.insert(nm).second)
+						entries.push_back({nm, nm, trc});
+				}
+			}
+			std::sort(entries.begin(), entries.end(), [](const WmThemeEntry& x, const WmThemeEntry& y) { return g_ascii_strcasecmp(x.label.c_str(), y.label.c_str()) < 0; });
+			show_wm_theme_gallery_dialog(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr, "Openbox Window Borders", std::move(entries), read_openbox_rc_theme(), [a](const WmThemeEntry& chosen) {
+				std::string xml = read_openbox_rc();
+				size_t tp = xml.find("<theme>"), n1 = (tp != std::string::npos) ? xml.find("<name>", tp) : std::string::npos, n2 = (n1 != std::string::npos) ? xml.find("</name>", n1) : std::string::npos;
+				if (n2 != std::string::npos) { xml.replace(n1 + 6, n2 - (n1 + 6), chosen.value); write_openbox_rc(xml, true); }
+				if (a) { a->desktop_ob_theme = chosen.value; persist_desktop_prefs_and_refresh(a); }
+			});
+		})), app);
+		gtk_grid_attach(GTK_GRID(app_grid), ob_btn, 1, wm_slot_row, 1, 1);
+	}
+	if (has_program_in_path("icewm")) {
+		ic_btn = gtk_button_new_with_label("IceWM Window Theme...");
+		g_signal_connect(ic_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer) {
+			GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
+			const char* hm = std::getenv("HOME");
+			std::vector<fs::path> tdirs = { "/usr/share/icewm/themes", "/usr/local/share/icewm/themes" };
+			if (hm) tdirs.insert(tdirs.begin(), fs::path(hm) / ".icewm/themes");
+			std::vector<WmThemeEntry> entries;
+			std::error_code ec;
+			for (const auto& d : tdirs) {
+				if (!fs::is_directory(d, ec)) continue;
+				for (const auto& de : fs::directory_iterator(d, fs::directory_options::skip_permission_denied, ec)) {
+					if (!de.is_directory(ec)) continue;
+					std::string nm = de.path().filename().string();
+					if (nm.empty() || nm[0] == '.') continue;
+					if (fs::is_regular_file(de.path() / "default.theme", ec)) entries.push_back({nm, nm + "/default.theme", de.path() / "default.theme"});
+					for (const auto& sub : fs::directory_iterator(de.path(), fs::directory_options::skip_permission_denied, ec))
+						if (sub.path().extension() == ".theme" && sub.path().filename() != "default.theme")
+							entries.push_back({nm + " (" + sub.path().stem().string() + ")", nm + "/" + sub.path().filename().string(), sub.path()});
+				}
+			}
+			std::sort(entries.begin(), entries.end(), [](const WmThemeEntry& x, const WmThemeEntry& y) { return g_ascii_strcasecmp(x.label.c_str(), y.label.c_str()) < 0; });
+			std::string cur_ic;
+			if (hm) { std::ifstream tin(fs::path(hm) / ".icewm/theme"); std::string ln; while (std::getline(tin, ln)) if (ln.rfind("Theme=\"", 0) == 0 && ln.size() > 8) cur_ic = ln.substr(7, ln.rfind('"') - 7); }
+			show_wm_theme_gallery_dialog(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr, "IceWM Window Theme", std::move(entries), cur_ic, [hm](const WmThemeEntry& chosen) {
+				if (!hm) return;
+				atomic_write_file(fs::path(hm) / ".icewm/theme", "Theme=\"" + chosen.value + "\"\n");
+				g_spawn_command_line_async("icewm --restart", nullptr);
+			});
+		})), nullptr);
+		gtk_grid_attach(GTK_GRID(app_grid), ic_btn, 1, wm_slot_row, 1, 1);
+	}
+	if (has_program_in_path("fluxbox")) {
+		fb_btn = gtk_button_new_with_label("Fluxbox Window Style...");
+		g_signal_connect(fb_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer) {
+			GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
+			const char* hm = std::getenv("HOME");
+			std::vector<fs::path> sdirs = { "/usr/share/fluxbox/styles", "/usr/local/share/fluxbox/styles" };
+			if (hm) sdirs.insert(sdirs.begin(), fs::path(hm) / ".fluxbox/styles");
+			std::vector<WmThemeEntry> entries;
+			std::error_code ec;
+			for (const auto& d : sdirs) {
+				if (!fs::is_directory(d, ec)) continue;
+				for (const auto& de : fs::directory_iterator(d, fs::directory_options::skip_permission_denied, ec)) {
+					std::string nm = de.path().filename().string();
+					if (nm.empty() || nm[0] == '.') continue;
+					fs::path tf = fs::is_directory(de.path(), ec) ? (de.path() / "theme.cfg") : de.path();
+					entries.push_back({nm, de.path().string(), tf});
+				}
+			}
+			std::sort(entries.begin(), entries.end(), [](const WmThemeEntry& x, const WmThemeEntry& y) { return g_ascii_strcasecmp(x.label.c_str(), y.label.c_str()) < 0; });
+			std::string cur_fb;
+			if (hm) { std::ifstream fin(fs::path(hm) / ".fluxbox/init"); std::string ln; while (std::getline(fin, ln)) if (ln.rfind("session.styleFile:", 0) == 0) { cur_fb = ln.substr(18); while (!cur_fb.empty() && (cur_fb.front() == ' ' || cur_fb.front() == '\t')) cur_fb.erase(0, 1); } }
+			show_wm_theme_gallery_dialog(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr, "Fluxbox Window Style", std::move(entries), cur_fb, [hm](const WmThemeEntry& chosen) {
+				if (!hm) return;
+				fs::path ini = fs::path(hm) / ".fluxbox/init"; std::error_code fec;
+				std::ifstream in(ini); std::vector<std::string> lns; std::string ln; bool fnd = false;
+				while (std::getline(in, ln)) { if (ln.rfind("session.styleFile:", 0) == 0) { lns.push_back("session.styleFile:\t" + chosen.value); fnd = true; } else lns.push_back(ln); }
+				if (!fnd) lns.push_back("session.styleFile:\t" + chosen.value);
+				std::ostringstream out; for (const auto& l : lns) out << l << "\n";
+				atomic_write_file(ini, out.str());
+				g_spawn_command_line_async("pkill -HUP -x fluxbox", nullptr);
+			});
+		})), nullptr);
+		gtk_grid_attach(GTK_GRID(app_grid), fb_btn, 1, wm_slot_row, 1, 1);
+	}
+	struct WmBtnSet { GtkWidget *ob, *ic, *fb; };
+	auto* wbs = new WmBtnSet{ob_btn, ic_btn, fb_btn};
+	g_object_set_data_full(G_OBJECT(app_grid), "wm_btns", wbs, [](gpointer d) { delete static_cast<WmBtnSet*>(d); });
+	auto sync_wm_btns = +[](gpointer d) {
+		auto* b = static_cast<WmBtnSet*>(d);
+		auto pr = scan_running_proc_comms();
+		std::string sel = wm_switcher_service::selected_wm_ref();
+		bool show_ob = (sel == "openbox") || (sel == "auto" && pr.count("openbox"));
+		bool show_ic = (sel == "icewm")   || (sel == "auto" && pr.count("icewm"));
+		bool show_fb = (sel == "fluxbox") || (sel == "auto" && pr.count("fluxbox"));
+		if (b->ob) { gtk_widget_set_no_show_all(b->ob, !show_ob); gtk_widget_set_visible(b->ob, show_ob); }
+		if (b->ic) { gtk_widget_set_no_show_all(b->ic, !show_ic); gtk_widget_set_visible(b->ic, show_ic); }
+		if (b->fb) { gtk_widget_set_no_show_all(b->fb, !show_fb); gtk_widget_set_visible(b->fb, show_fb); }
+	};
+	g_signal_connect_swapped(notebook, "switch-page", G_CALLBACK(sync_wm_btns), wbs);
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), app_grid, gtk_label_new("Appearance"));
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), gen_vbox, gtk_label_new("General Settings"));
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), disp_grid, gtk_label_new("Display"));
+
+	// Tab 5: Services (Optional Background Integrations)
+	GtkWidget* svc_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+	gtk_container_set_border_width(GTK_CONTAINER(svc_vbox), 16);
+
+	{
+		GtkWidget* sh = gtk_label_new(nullptr);
+		gtk_label_set_markup(GTK_LABEL(sh), "<span size='large' weight='bold'>Desktop &amp; UI Services</span>");
+		gtk_widget_set_halign(sh, GTK_ALIGN_START);
+		gtk_widget_set_margin_top(sh, 6);
+		gtk_box_pack_start(GTK_BOX(svc_vbox), sh, FALSE, FALSE, 2);
+	}
+	GtkWidget* comp_chk = gtk_check_button_new_with_label("Enable Window Compositor Service (Shadows, Fading & RGBA Transparency)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(comp_chk), app->service_compositor);
+	GtkWidget* comp_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_widget_set_margin_start(comp_row, 22);
+	GtkWidget* comp_cb = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(comp_cb), "Auto-detect (picom -> xcompmgr)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(comp_cb), "picom");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(comp_cb), "xcompmgr");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(comp_cb), "Custom Command...");
+	int c_idx = (app->service_compositor_backend == "picom") ? 1 : (app->service_compositor_backend == "xcompmgr" ? 2 : (app->service_compositor_backend == "custom" ? 3 : 0));
+	gtk_combo_box_set_active(GTK_COMBO_BOX(comp_cb), c_idx);
+
+	GtkWidget* comp_pre = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(comp_pre), "Balanced (Shadows + Fade)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(comp_pre), "Minimal (Fade Only)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(comp_pre), "Performance (Transparency Only)");
+	int p_pre = (app->service_compositor_preset == "fade") ? 1 : (app->service_compositor_preset == "minimal" ? 2 : 0);
+	gtk_combo_box_set_active(GTK_COMBO_BOX(comp_pre), p_pre);
+	gtk_widget_set_sensitive(comp_cb, app->service_compositor);
+	gtk_widget_set_sensitive(comp_pre, app->service_compositor && c_idx != 3);
+	gtk_box_pack_start(GTK_BOX(comp_row), gtk_label_new("Compositor:"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(comp_row), comp_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(comp_row), comp_pre, FALSE, FALSE, 0);
+
+	GtkWidget* comp_ent = gtk_entry_new();
+	gtk_widget_set_margin_start(comp_ent, 22);
+	gtk_entry_set_placeholder_text(GTK_ENTRY(comp_ent), "Custom command (e.g. picom --backend glx --vsync)...");
+	gtk_entry_set_text(GTK_ENTRY(comp_ent), app->service_compositor_cmd.c_str());
+	gtk_widget_set_sensitive(comp_ent, app->service_compositor && c_idx == 3);
+
+	GtkWidget* comp_stat = gtk_label_new("");
+	gtk_label_set_line_wrap(GTK_LABEL(comp_stat), TRUE);
+	gtk_widget_set_halign(comp_stat, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(comp_stat, 22);
+	auto upd_comp_stat = [](GtkWidget* lbl) {
+		gchar* esc = g_markup_escape_text(compositor_service::last_status_ref().c_str(), -1);
+		gchar* mk = compositor_service::last_warn_flag_ref()
+			? g_strdup_printf("<span foreground='#f59e0b' weight='bold'>⚠ %s</span>", esc)
+			: g_strdup_printf("<span alpha='78%%'>Status: %s</span>", esc);
+		gtk_label_set_markup(GTK_LABEL(lbl), mk);
+		g_free(esc); g_free(mk);
+	};
+	upd_comp_stat(comp_stat);
+
+	struct CompCtx { AppState* app; GtkWidget *cb, *pre, *ent, *stat; void (*upd)(GtkWidget*); };
+	auto* cctx = new CompCtx{app, comp_cb, comp_pre, comp_ent, comp_stat, upd_comp_stat};
+	g_object_set_data_full(G_OBJECT(svc_vbox), "cctx", cctx, [](gpointer d) { delete static_cast<CompCtx*>(d); });
+
+	g_signal_connect(comp_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* c = static_cast<CompCtx*>(d);
+		bool en = gtk_toggle_button_get_active(b);
+		c->app->service_compositor = en;
+		compositor_service::enabled_ref() = en;
+		bool is_cust = (gtk_combo_box_get_active(GTK_COMBO_BOX(c->cb)) == 3);
+		gtk_widget_set_sensitive(c->cb, en);
+		gtk_widget_set_sensitive(c->pre, en && !is_cust);
+		gtk_widget_set_sensitive(c->ent, en && is_cust);
+		compositor_service::apply();
+		c->upd(c->stat);
+		persist_desktop_prefs_and_refresh(c->app);
+	}), cctx);
+	g_signal_connect(comp_cb, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+		auto* c = static_cast<CompCtx*>(d);
+		int i = gtk_combo_box_get_active(cb);
+		c->app->service_compositor_backend = (i == 1) ? "picom" : (i == 2 ? "xcompmgr" : (i == 3 ? "custom" : "auto"));
+		compositor_service::backend_ref() = c->app->service_compositor_backend;
+		gtk_widget_set_sensitive(c->pre, c->app->service_compositor && i != 3);
+		gtk_widget_set_sensitive(c->ent, c->app->service_compositor && i == 3);
+		compositor_service::apply();
+		c->upd(c->stat);
+		persist_desktop_prefs_and_refresh(c->app);
+	}), cctx);
+	g_signal_connect(comp_pre, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+		auto* c = static_cast<CompCtx*>(d);
+		int i = gtk_combo_box_get_active(cb);
+		c->app->service_compositor_preset = (i == 1) ? "fade" : (i == 2 ? "minimal" : "balanced");
+		compositor_service::preset_ref() = c->app->service_compositor_preset;
+		compositor_service::apply();
+		c->upd(c->stat);
+		persist_desktop_prefs_and_refresh(c->app);
+	}), cctx);
+	g_signal_connect(comp_ent, "changed", G_CALLBACK(+[](GtkEditable* ed, gpointer d) {
+		auto* c = static_cast<CompCtx*>(d);
+		c->app->service_compositor_cmd = gtk_entry_get_text(GTK_ENTRY(ed));
+		compositor_service::custom_cmd_ref() = c->app->service_compositor_cmd;
+		if (c->app->service_compositor && c->app->service_compositor_backend == "custom") {
+			compositor_service::apply();
+			c->upd(c->stat);
+		}
+		persist_desktop_prefs_and_refresh(c->app);
+	}), cctx);
+
+	gtk_box_pack_start(GTK_BOX(svc_vbox), comp_chk, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), comp_row, FALSE, FALSE, 2);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), comp_ent, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), comp_stat, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* snap_chk = gtk_check_button_new_with_label("Enable Aero Window Snapping (Mouse Drag-to-Edge Half / Quarter Tiling)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(snap_chk), window_snap_service::is_active_on_disk());
+	g_signal_connect(snap_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		window_snap_service::set_enabled(gtk_toggle_button_get_active(b));
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), snap_chk, FALSE, FALSE, 0);
+
+	GtkWidget* snap_desc = gtk_label_new("Drag any window to the left or right screen edge for half-screen tiling, top/bottom corners for quarter tiling, or top edge to maximize (disables Openbox edge workspace switching).");
+	gtk_label_set_line_wrap(GTK_LABEL(snap_desc), TRUE);
+	gtk_widget_set_halign(snap_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(snap_desc, 22);
+	gtk_widget_set_opacity(snap_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), snap_desc, FALSE, FALSE, 0);
+
+	GtkWidget* snap_key_chk = gtk_check_button_new_with_label("Enable Super + Arrow Keys Snapping (Left / Right / Up / Down)");
+	gtk_widget_set_margin_start(snap_key_chk, 22);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(snap_key_chk), app->service_window_snap_keys);
+	g_signal_connect(snap_key_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_window_snap_keys = gtk_toggle_button_get_active(b);
+		window_snap_service::key_enabled_ref() = a->service_window_snap_keys;
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), snap_key_chk, FALSE, FALSE, 0);
+
+	auto wm_restore_label = []() -> const char* {
+		std::string wm = wm_switcher_service::active_wm_name();
+		if (wm == "icewm") return "Restore Default IceWM Config (~/.icewm)";
+		if (wm == "fluxbox") return "Restore Default Fluxbox Config (~/.fluxbox)";
+		return "Restore Default Openbox Config (/etc/xdg/openbox/rc.xml)";
+	};
+	GtkWidget* rst_ob_btn = gtk_button_new_with_label(wm_restore_label());
+	gtk_widget_set_halign(rst_ob_btn, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(rst_ob_btn, 22);
+	auto* rst_pair = new std::pair<AppState*, GtkWidget*>(app, snap_chk);
+	g_signal_connect_data(rst_ob_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+		auto* pr = static_cast<std::pair<AppState*, GtkWidget*>*>(d);
+		std::string wm = wm_switcher_service::active_wm_name();
+		if (wm == "icewm" || wm == "fluxbox") {
+			wm_switcher_service::restore_default_wm_config(wm);
+		} else if (window_snap_service::restore_default_openbox_rc()) {
+			if (GTK_IS_TOGGLE_BUTTON(pr->second))
+				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(pr->second), FALSE);
+		}
+	})), rst_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<AppState*, GtkWidget*>*>(d); }, static_cast<GConnectFlags>(0));
+	gtk_box_pack_start(GTK_BOX(svc_vbox), rst_ob_btn, FALSE, FALSE, 4);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* wms_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget* wm_lbl = gtk_label_new(nullptr);
+	gtk_label_set_markup(GTK_LABEL(wm_lbl), "<b>Window Manager Service (Live X11 WM Switcher):</b>");
+	GtkWidget* wm_cb = gtk_combo_box_text_new();
+	std::vector<std::string> wm_ids = {"auto"};
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(wm_cb), "Session Default (Keep Current)");
+	for (const auto& opt : std::vector<std::pair<const char*, const char*>>{{"openbox", "Openbox"}, {"icewm", "IceWM (Auto-Hides IceWM Taskbar)"}, {"fluxbox", "Fluxbox (Auto-Hides Fluxbox Toolbar)"}}) {
+		if (has_program_in_path(opt.first)) {
+			wm_ids.emplace_back(opt.first);
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(wm_cb), opt.second);
+		}
+	}
+	int sel_wm = 0;
+	for (size_t i = 0; i < wm_ids.size(); ++i) if (app->service_window_manager == wm_ids[i]) { sel_wm = static_cast<int>(i); break; }
+	gtk_combo_box_set_active(GTK_COMBO_BOX(wm_cb), sel_wm);
+	struct WmSwitchCtx { AppState* app; std::vector<std::string> ids; GtkWidget* rst_btn; };
+	auto* wm_ctx = new WmSwitchCtx{app, std::move(wm_ids), rst_ob_btn};
+	g_signal_connect_data(wm_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* p = static_cast<WmSwitchCtx*>(d);
+		int idx = gtk_combo_box_get_active(cb);
+		if (idx >= 0 && idx < static_cast<int>(p->ids.size())) {
+			p->app->service_window_manager = p->ids[idx];
+			if (p->app->service_window_manager == "auto") {
+				wm_switcher_service::selected_wm_ref() = "auto";
+				wm_switcher_service::restore_all_wm_backups();
+			} else {
+				wm_switcher_service::switch_to_wm(p->app->service_window_manager, true);
+			}
+			if (GTK_IS_BUTTON(p->rst_btn)) {
+				std::string wm = wm_switcher_service::active_wm_name();
+				gtk_button_set_label(GTK_BUTTON(p->rst_btn),
+					wm == "icewm" ? "Restore Default IceWM Config (~/.icewm)"
+					: (wm == "fluxbox" ? "Restore Default Fluxbox Config (~/.fluxbox)"
+					                   : "Restore Default Openbox Config (/etc/xdg/openbox/rc.xml)"));
+			}
+			persist_desktop_prefs_and_refresh(p->app);
+		}
+	})), wm_ctx, [](gpointer d, GClosure*) { delete static_cast<WmSwitchCtx*>(d); }, static_cast<GConnectFlags>(0));
+	gtk_box_pack_start(GTK_BOX(wms_row), wm_lbl, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(wms_row), wm_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), wms_row, FALSE, FALSE, 0);
+
+	GtkWidget* wm_desc = gtk_label_new("Switch between Openbox, IceWM, and Fluxbox live without logging out. Automatically backs up and disables conflicting WM toolbars, edge-snapping, and Super keybindings, and restores original configs when switched back.");
+	gtk_label_set_line_wrap(GTK_LABEL(wm_desc), TRUE);
+	gtk_widget_set_halign(wm_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(wm_desc, 22);
+	gtk_widget_set_opacity(wm_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), wm_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* tm_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget* tm_lbl = gtk_label_new(nullptr);
+	gtk_label_set_markup(GTK_LABEL(tm_lbl), "<b>Task Manager Service (Panel Right-Click):</b>");
+	GtkWidget* tm_cb = gtk_combo_box_text_new();
+	const std::vector<std::pair<const char*, const char*>> all_tm_opts = {
+		{"auto", "Auto-detect Installed"},
+		{"lxtask", "lxtask"},
+		{"xfce4-taskmanager", "xfce4-taskmanager"},
+		{"mate-system-monitor", "mate-system-monitor"},
+		{"gnome-system-monitor", "gnome-system-monitor"},
+		{"ksysmonitor", "ksysmonitor (plasma-systemmonitor / ksysguard)"},
+		{"htop", "htop / top (Terminal)"},
+		{"custom", "Custom Command..."}
+	};
+	std::vector<std::string> tm_ids;
+	int sel_tm = 0;
+	for (const auto& opt : all_tm_opts) {
+		if (!task_manager_service::is_mode_installed(opt.first) && app->service_task_manager != opt.first) continue;
+		if (app->service_task_manager == opt.first) sel_tm = static_cast<int>(tm_ids.size());
+		tm_ids.emplace_back(opt.first);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(tm_cb), opt.second);
+	}
+	gtk_combo_box_set_active(GTK_COMBO_BOX(tm_cb), sel_tm);
+	GtkWidget* tm_ent = gtk_entry_new();
+	gtk_widget_set_margin_start(tm_ent, 22);
+	gtk_entry_set_placeholder_text(GTK_ENTRY(tm_ent), "Custom command (e.g. btop, mate-system-monitor)...");
+	gtk_entry_set_text(GTK_ENTRY(tm_ent), app->service_task_manager_cmd.c_str());
+	gtk_widget_set_sensitive(tm_ent, app->service_task_manager == "custom");
+
+	struct TmCtx { AppState* app; GtkWidget* ent; std::vector<std::string> ids; };
+	auto* tm_ctx = new TmCtx{app, tm_ent, std::move(tm_ids)};
+	g_signal_connect_data(tm_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* pr = static_cast<TmCtx*>(d);
+		int i = gtk_combo_box_get_active(cb);
+		if (i >= 0 && i < static_cast<int>(pr->ids.size())) {
+			pr->app->service_task_manager = pr->ids[i];
+			task_manager_service::mode_ref() = pr->ids[i];
+			gtk_widget_set_sensitive(pr->ent, pr->ids[i] == "custom");
+			persist_desktop_prefs_and_refresh(pr->app);
+		}
+	})), tm_ctx, [](gpointer d, GClosure*) { delete static_cast<TmCtx*>(d); }, static_cast<GConnectFlags>(0));
+	g_signal_connect(tm_ent, "changed", G_CALLBACK(+[](GtkEditable* ed, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_task_manager_cmd = gtk_entry_get_text(GTK_ENTRY(ed));
+		task_manager_service::custom_cmd_ref() = a->service_task_manager_cmd;
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(tm_row), tm_lbl, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(tm_row), tm_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), tm_row, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), tm_ent, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	{
+		GtkWidget* sh = gtk_label_new(nullptr);
+		gtk_label_set_markup(GTK_LABEL(sh), "<span size='large' weight='bold'>File Manager Services</span>");
+		gtk_widget_set_halign(sh, GTK_ALIGN_START);
+		gtk_widget_set_margin_top(sh, 6);
+		gtk_box_pack_start(GTK_BOX(svc_vbox), sh, FALSE, FALSE, 2);
+	}
+	GtkWidget* fcol_chk = gtk_check_button_new_with_label("Enable Folder Color Tags Service (Right-Click Folder Tinting)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fcol_chk), app->service_folder_colors);
+	g_signal_connect(fcol_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_folder_colors = gtk_toggle_button_get_active(b);
+		folder_color_service::set_enabled(a->service_folder_colors);
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), fcol_chk, FALSE, FALSE, 0);
+
+	GtkWidget* fcol_desc = gtk_label_new("Adds a Folder Color submenu (Blue, Green, Orange, Purple, Red) when right-clicking folders in the file manager or desktop grid.");
+	gtk_label_set_line_wrap(GTK_LABEL(fcol_desc), TRUE);
+	gtk_widget_set_halign(fcol_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(fcol_desc, 22);
+	gtk_widget_set_opacity(fcol_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), fcol_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* mprev_chk = gtk_check_button_new_with_label("Enable Media Preview Player Service (Inline Audio & Video Preview)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mprev_chk), app->service_media_preview);
+	GtkWidget* mprev_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_widget_set_margin_start(mprev_row, 22);
+	GtkWidget* mprev_cb = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mprev_cb), "mpv");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mprev_cb), "vlc");
+	gtk_combo_box_set_active(GTK_COMBO_BOX(mprev_cb), app->service_media_backend == "vlc" ? 1 : 0);
+	gtk_widget_set_sensitive(mprev_cb, app->service_media_preview);
+	gtk_box_pack_start(GTK_BOX(mprev_row), gtk_label_new("Player Backend:"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(mprev_row), mprev_cb, FALSE, FALSE, 0);
+
+	auto* mp_pair = new std::pair<AppState*, GtkWidget*>(app, mprev_cb);
+	g_signal_connect_data(mprev_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* pr = static_cast<std::pair<AppState*, GtkWidget*>*>(d);
+		bool en = gtk_toggle_button_get_active(b);
+		pr->first->service_media_preview = en;
+		media_preview_service::enabled_ref() = en;
+		gtk_widget_set_sensitive(pr->second, en);
+		if (!en) {
+			if (MpvPreviewPlayer::active_player()) MpvPreviewPlayer::active_player()->stop();
+			MpvPreviewPlayer::tray_singleton().stop();
+		}
+		persist_desktop_prefs_and_refresh(pr->first);
+	})), mp_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<AppState*, GtkWidget*>*>(d); }, static_cast<GConnectFlags>(0));
+
+	g_signal_connect(mprev_cb, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		std::string be = (gtk_combo_box_get_active(cb) == 1) ? "vlc" : "mpv";
+		a->service_media_backend = be;
+		media_preview_service::backend_ref() = be;
+		if (MpvPreviewPlayer::active_player()) MpvPreviewPlayer::active_player()->stop();
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+
+	GtkWidget* mprev_desc = gtk_label_new("Embeds an inline media player with seekbar and folder playlist inside the File Preview Pane using either mpv or vlc.");
+	gtk_label_set_line_wrap(GTK_LABEL(mprev_desc), TRUE);
+	gtk_widget_set_halign(mprev_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(mprev_desc, 22);
+	gtk_widget_set_opacity(mprev_desc, 0.78);
+
+	GtkWidget* mkeys_chk = gtk_check_button_new_with_label("Enable Multimedia Keyboard Support (Play/Pause, Next/Prev, Volume Keys)");
+	gtk_widget_set_margin_start(mkeys_chk, 22);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mkeys_chk), app->service_media_keys);
+	g_signal_connect(mkeys_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_media_keys = gtk_toggle_button_get_active(b);
+		media_preview_service::keys_enabled_ref() = a->service_media_keys;
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), mprev_chk, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), mprev_row, FALSE, FALSE, 2);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), mkeys_chk, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), mprev_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* fm1_chk = gtk_check_button_new_with_label("Enable Browser \"Show in Folder\" Service (org.freedesktop.FileManager1)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fm1_chk), app->service_filemanager1);
+	g_signal_connect(fm1_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_filemanager1 = gtk_toggle_button_get_active(b);
+		filemanager1_service::set_enabled(a->service_filemanager1);
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), fm1_chk, FALSE, FALSE, 0);
+
+	GtkWidget* fm1_desc = gtk_label_new("Claims org.freedesktop.FileManager1 on D-Bus so browser downloads (\"Show in folder\") open in Thunar++ and highlight the downloaded file instead of stock Thunar.");
+	gtk_label_set_line_wrap(GTK_LABEL(fm1_desc), TRUE);
+	gtk_widget_set_halign(fm1_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(fm1_desc, 22);
+	gtk_widget_set_opacity(fm1_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), fm1_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* net_chk = gtk_check_button_new_with_label("Enable Network Browsing & Connect to Server Service (SMB / SFTP / DNS-SD)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(net_chk), app->service_network);
+	g_signal_connect(net_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_network = gtk_toggle_button_get_active(b);
+		network_service::enabled_ref() = a->service_network;
+		if (a->sidebar_list) refresh_sidebar(a);
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), net_chk, FALSE, FALSE, 0);
+
+	GtkWidget* net_desc = gtk_label_new("Adds Network (network:///) and Connect to Server... to the File Manager sidebar and Start Menu for browsing SMB/Windows shares, SFTP/SSH, FTP, and WebDAV via GIO/GVFS.");
+	gtk_label_set_line_wrap(GTK_LABEL(net_desc), TRUE);
+	gtk_widget_set_halign(net_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(net_desc, 22);
+	gtk_widget_set_opacity(net_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), net_desc, FALSE, FALSE, 0);
+
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+	{
+		GtkWidget* sh = gtk_label_new(nullptr);
+		gtk_label_set_markup(GTK_LABEL(sh), "<span size='large' weight='bold'>System &amp; Utilities</span>");
+		gtk_widget_set_halign(sh, GTK_ALIGN_START);
+		gtk_widget_set_margin_top(sh, 6);
+		gtk_box_pack_start(GTK_BOX(svc_vbox), sh, FALSE, FALSE, 2);
+	}
+	GtkWidget* unity_chk = gtk_check_button_new_with_label("Enable libunity LauncherEntry Service (Browser Download Progress Bars)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(unity_chk), app->service_libunity);
+	g_signal_connect(unity_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_libunity = gtk_toggle_button_get_active(b);
+		unity_service::set_enabled(a->service_libunity);
+		resync_desktop_panel_wm();
+		const char* want_xdg = a->service_libunity ? "Unity" : "XFCE";
+		setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
+		g_spawn_command_line_async("dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH 2>/dev/null; [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP", nullptr);
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), unity_chk, FALSE, FALSE, 0);
+
+	GtkWidget* unity_desc = gtk_label_new("Simulates libunity.so.9 (no libunity9 package required) and listens for com.canonical.Unity.LauncherEntry D-Bus signals to render live download progress bars on browser taskbar buttons. Launch a new browser window after enabling.");
+	gtk_label_set_line_wrap(GTK_LABEL(unity_desc), TRUE);
+	gtk_widget_set_halign(unity_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(unity_desc, 22);
+	gtk_widget_set_opacity(unity_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), unity_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* clip_chk = gtk_check_button_new_with_label("Enable Clipboard History Service (Last 20 Copied Text Items in Panel)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(clip_chk), app->service_clipboard);
+	g_signal_connect(clip_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_clipboard = gtk_toggle_button_get_active(b);
+		clipboard_service::set_enabled(a->service_clipboard);
+		persist_desktop_prefs_and_refresh(a);
+	})), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), clip_chk, FALSE, FALSE, 0);
+
+	GtkWidget* clip_desc = gtk_label_new("Keeps your last 20 copied text snippets in memory (never written to disk) and adds a quick-paste Clipboard icon to the taskbar panel.");
+	gtk_label_set_line_wrap(GTK_LABEL(clip_desc), TRUE);
+	gtk_widget_set_halign(clip_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(clip_desc, 22);
+	gtk_widget_set_opacity(clip_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), clip_desc, FALSE, FALSE, 0);
+
+	GtkWidget* svc_scroll = gtk_scrolled_window_new(nullptr, nullptr);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(svc_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(svc_scroll), FALSE);
+	gtk_container_add(GTK_CONTAINER(svc_scroll), svc_vbox);
+	if (GtkAdjustment* sva = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(svc_scroll))) {
+		g_signal_connect(sva, "value-changed", G_CALLBACK(+[](GtkAdjustment* adj, gpointer d) {
+			*static_cast<double*>(d) = gtk_adjustment_get_value(adj);
+		}), &saved_svc_scroll);
+	}
+	g_signal_connect(svc_scroll, "map", G_CALLBACK(+[](GtkWidget* sw, gpointer d) {
+		double target = *static_cast<double*>(d);
+		if (target > 0.0) {
+			if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw)))
+				gtk_adjustment_set_value(va, target);
+		}
+	}), &saved_svc_scroll);
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), svc_scroll, gtk_label_new(tr("Services")));
+
+	// Bottom Close button
+	GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	if (app->window && g_object_get_data(G_OBJECT(app->window), "tpp_safe_mode")) {
+		GtkWidget* safe_lbl = gtk_label_new(nullptr);
+		gtk_label_set_markup(GTK_LABEL(safe_lbl), "<span foreground='#f59e0b' weight='bold'>⚠ Safe Mode Active</span>");
+		gtk_widget_set_tooltip_text(safe_lbl, "Running with clean default settings (user configs, services, and plugins are skipped)");
+		gtk_box_pack_start(GTK_BOX(btn_box), safe_lbl, FALSE, FALSE, 4);
+	}
+	GtkWidget* close_btn = gtk_button_new_with_label(tr("Close"));
+	g_signal_connect_swapped(close_btn, "clicked", G_CALLBACK(gtk_widget_destroy), win);
+	gtk_box_pack_end(GTK_BOX(btn_box), close_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(outer), btn_box, FALSE, FALSE, 0);
+
+	struct WinCleanupCtx {
+		std::shared_ptr<BgLoaderCtx> bg;
+		std::shared_ptr<DispCtx> disp;
+	};
+	auto* wclean = new WinCleanupCtx{bg_ctx, dctx};
+	g_signal_connect_data(win, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+		auto* wc = static_cast<WinCleanupCtx*>(d);
+		if (wc->disp) wc->disp->alive = false;
+		active_win = nullptr;
+		wc->bg->alive.store(false);
+		wc->bg->cv.notify_all();
+		if (wc->bg->idle_id != 0) { g_source_remove(wc->bg->idle_id); wc->bg->idle_id = 0; }
+		if (wc->bg->scroll_timer_id != 0) { g_source_remove(wc->bg->scroll_timer_id); wc->bg->scroll_timer_id = 0; }
+		if (wc->bg->placeholder) { g_object_unref(wc->bg->placeholder); wc->bg->placeholder = nullptr; }
+		g_object_unref(wc->bg->store);
+		wc->bg->store = nullptr;
+		if (wc->bg->worker.joinable()) wc->bg->worker.detach();
+		malloc_trim(0);
+	}), wclean, [](gpointer d, GClosure*) { delete static_cast<WinCleanupCtx*>(d); }, static_cast<GConnectFlags>(0));
+
+	gtk_widget_show_all(win);
+	sync_wm_btns(wbs);
+	gtk_window_present(GTK_WINDOW(win));
+}
