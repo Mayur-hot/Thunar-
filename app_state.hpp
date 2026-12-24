@@ -103,6 +103,7 @@ struct AppState {
 	bool service_sysmon_monitors = true;
 	bool service_compositor = false;
 	bool service_network = false;
+	bool bluetooth_enabled = true;
 	std::string service_compositor_backend = "auto";
 	std::string service_compositor_preset = "balanced";
 	std::string service_compositor_cmd;

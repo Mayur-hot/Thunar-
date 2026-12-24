@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <memory>
 #include "xfce_integration.hpp"
+#include "i18n.hpp"
 
 struct NetConnRow {
 	std::string proc;
@@ -205,7 +206,7 @@ inline void show_network_monitor_dialog(GtkWindow* parent) {
 	GtkWidget*& active_nm = net_monitor_win_ref();
 	if (active_nm && GTK_IS_WINDOW(active_nm)) { gtk_window_present(GTK_WINDOW(active_nm)); return; }
 
-	GtkWidget* dlg = gtk_dialog_new_with_buttons("Live Network Activity Monitor (NetMon)", parent,
+	GtkWidget* dlg = gtk_dialog_new_with_buttons(tr("Live Network Activity Monitor (NetMon)"), parent,
 		static_cast<GtkDialogFlags>(0), "_Close", GTK_RESPONSE_CLOSE, nullptr);
 	active_nm = dlg;
 	gtk_window_set_default_size(GTK_WINDOW(dlg), 860, 480);

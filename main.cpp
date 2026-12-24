@@ -5094,7 +5094,8 @@ static void save_desktop_prefs(AppState* app) {
 	    << "service_compositor_backend=" << app->service_compositor_backend << "\n"
 	    << "service_compositor_preset=" << app->service_compositor_preset << "\n"
 	    << "service_compositor_cmd=" << app->service_compositor_cmd << "\n"
-	    << "service_network=" << (app->service_network ? "true" : "false") << "\n";
+	    << "service_network=" << (app->service_network ? "true" : "false") << "\n"
+	    << "bluetooth_enabled=" << (app->bluetooth_enabled ? "true" : "false") << "\n";
 	if (!app->desktop_output.empty()) out << "display_output=" << app->desktop_output << "\n";
 	if (!app->desktop_res_mode.empty()) out << "display_mode=" << app->desktop_res_mode << "\n";
 	if (app->desktop_dpi >= 48.0 && app->desktop_dpi <= 480.0) out << "display_dpi=" << app->desktop_dpi << "\n";
@@ -5176,6 +5177,8 @@ void load_desktop_prefs(AppState* app) {
 			app->service_compositor_cmd = line.substr(23);
 		} else if (line.rfind("service_network=", 0) == 0) {
 			app->service_network = (line.substr(16) == "true");
+		} else if (line.rfind("bluetooth_enabled=", 0) == 0) {
+			app->bluetooth_enabled = (line.substr(18) == "true");
 		} else if (line.rfind("display_output=", 0) == 0) {
 			app->desktop_output = line.substr(15);
 		} else if (line.rfind("display_mode=", 0) == 0) {
@@ -7803,6 +7806,7 @@ void sync_desktop_props_ui(AppState* app) {
 	if (!pw || !GTK_IS_WINDOW(pw)) return;
 	if (auto* fn = static_cast<std::function<void()>*>(g_object_get_data(G_OBJECT(pw), "sync_gen_fn"))) (*fn)();
 }
+void save_desktop_prefs_only(AppState* app) { save_desktop_prefs(app); }
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
 	sync_desktop_props_ui(app);
@@ -9224,6 +9228,9 @@ int main(int argc, char* argv[]) {
 	task_manager_service::monitors_enabled_ref() = app.service_sysmon_monitors;
 	compositor_service::enabled_ref() = app.service_compositor;
 	network_service::enabled_ref() = app.service_network;
+	if (!app.bluetooth_enabled) {
+		g_spawn_command_line_async("sh -c 'command -v bluetoothctl >/dev/null 2>&1 && bluetoothctl power off >/dev/null 2>&1; command -v rfkill >/dev/null 2>&1 && rfkill block bluetooth >/dev/null 2>&1'", nullptr);
+	}
 	compositor_service::backend_ref() = app.service_compositor_backend;
 	compositor_service::preset_ref() = app.service_compositor_preset;
 	compositor_service::custom_cmd_ref() = app.service_compositor_cmd;

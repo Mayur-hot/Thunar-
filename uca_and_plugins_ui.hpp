@@ -307,9 +307,14 @@ public:
 					cmd.replace(wp, std::string::npos, "--working-directory=" + shell_quote_arg(work_dir));
 				}
 			} else {
-				std::string sh_exec = "exec ${SHELL:-/bin/sh}";
-				std::string cd_cmd = work_dir.empty() ? sh_exec : ("cd " + shell_quote_arg(work_dir) + " && " + sh_exec);
-				cmd = build_terminal_exec_cmd(cd_cmd, false);
+				bool hold = (cmd.find(" -H") != std::string::npos || cmd.find("--hold") != std::string::npos);
+				std::string inner_cmd = "exec ${SHELL:-/bin/sh}";
+				size_t ep = cmd.find(" -e ");
+				size_t xp = cmd.find(" -x ");
+				if (ep != std::string::npos) inner_cmd = cmd.substr(ep + 4);
+				else if (xp != std::string::npos) inner_cmd = cmd.substr(xp + 4);
+				std::string cd_cmd = work_dir.empty() ? inner_cmd : ("cd " + shell_quote_arg(work_dir) + " && " + inner_cmd);
+				cmd = build_terminal_exec_cmd(cd_cmd, hold);
 			}
 		}
 		gchar** argv = nullptr;

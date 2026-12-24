@@ -425,9 +425,9 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 		}
 	}
 	if (has_program_in_path("xfce4-terminal")) {
-		const char* dbus_env = std::getenv("DBUS_SESSION_BUS_ADDRESS");
-		bool has_dbus = (dbus_env && *dbus_env);
-		std::string srv_flag = (!has_dbus && xfce4_terminal_supports_disable_server()) ? " --disable-server" : "";
+		const char* xdg_desk = std::getenv("XDG_CURRENT_DESKTOP");
+		bool is_xfce = (xdg_desk && std::strstr(xdg_desk, "XFCE") != nullptr);
+		std::string srv_flag = (!is_xfce && xfce4_terminal_supports_disable_server()) ? " --disable-server" : "";
 		std::string inner = shell_quote_arg(std::string("/bin/sh -c ") + (hold ? q_raw : q_sh));
 		return std::string("xfce4-terminal") + srv_flag + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -e " + inner;
 	}
@@ -490,9 +490,9 @@ inline std::string detect_default_terminal_cmd() {
 		if (has_program_in_path("x-terminal-emulator")) return "x-terminal-emulator";
 	}
 	if (has_program_in_path("xfce4-terminal")) {
-		const char* dbus_env = std::getenv("DBUS_SESSION_BUS_ADDRESS");
-		bool has_dbus = (dbus_env && *dbus_env);
-		return (!has_dbus && xfce4_terminal_supports_disable_server()) ? "xfce4-terminal --disable-server" : "xfce4-terminal";
+		const char* xdg_desk = std::getenv("XDG_CURRENT_DESKTOP");
+		bool is_xfce = (xdg_desk && std::strstr(xdg_desk, "XFCE") != nullptr);
+		return (!is_xfce && xfce4_terminal_supports_disable_server()) ? "xfce4-terminal --disable-server" : "xfce4-terminal";
 	}
 	for (const char* term : {"ptyxis", "konsole", "gnome-terminal", "kgx", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "foot", "kitty", "alacritty", "wezterm", "urxvt", "xterm", "x-terminal-emulator"}) {
 		if (has_program_in_path(term)) return term;

@@ -2167,8 +2167,12 @@ static bool query_bluetooth_radio_enabled() {
 }
 
 static void set_bluetooth_radio_enabled_async(bool enable, std::function<void()> on_done = nullptr) {
-	if (g_panel && g_panel->app)
-		show_desktop_osd(g_panel->app, enable ? "Enabling Bluetooth..." : "Disabling Bluetooth...");
+	if (g_panel && g_panel->app) {
+		g_panel->app->bluetooth_enabled = enable;
+		void save_desktop_prefs_only(AppState*);
+		save_desktop_prefs_only(g_panel->app);
+		show_desktop_osd(g_panel->app, enable ? tr("Enabling Bluetooth...") : tr("Disabling Bluetooth..."));
+	}
 	std::string uid_s = std::to_string(getuid());
 	std::string cmd = enable
 		? ("command -v rfkill >/dev/null 2>&1 && rfkill unblock bluetooth >/dev/null 2>&1 || true; "
@@ -2265,7 +2269,7 @@ static void toggle_mic_mute() {
 static void show_audio_mixer_dialog() {
 	static GtkWidget* active_mix = nullptr;
 	if (active_mix && GTK_IS_WINDOW(active_mix)) { gtk_window_present(GTK_WINDOW(active_mix)); return; }
-	GtkWidget* dlg = gtk_dialog_new_with_buttons("Audio Mixer (PulseAudio / PipeWire)", nullptr,
+	GtkWidget* dlg = gtk_dialog_new_with_buttons(tr("Audio Mixer (PulseAudio / PipeWire)"), nullptr,
 		static_cast<GtkDialogFlags>(0), "_Refresh", GTK_RESPONSE_APPLY, "_Close", GTK_RESPONSE_CLOSE, nullptr);
 	active_mix = dlg;
 	g_signal_connect(dlg, "destroy", G_CALLBACK(+[](GtkWidget* w, gpointer) { if (active_mix == w) active_mix = nullptr; }), nullptr);
@@ -2329,11 +2333,34 @@ static void show_audio_mixer_dialog() {
 	auto* mctx = new MixCtx{pb_box, out_box, in_box};
 	g_object_set_data_full(G_OBJECT(dlg), "mctx", mctx, [](gpointer d){ delete static_cast<MixCtx*>(d); });
 	auto populate_mixer = +[](MixCtx* c) {
-		for (GtkWidget* bx : {c->pb, c->out, c->in}) {
-			GList* ch = gtk_container_get_children(GTK_CONTAINER(bx));
+		double saved_scroll[3] = {0.0, 0.0, 0.0};
+		GtkWidget* boxes[3] = {c->pb, c->out, c->in};
+		for (int bi = 0; bi < 3; ++bi) {
+			GtkWidget* vp = gtk_widget_get_parent(boxes[bi]);
+			GtkWidget* sw = vp ? gtk_widget_get_parent(vp) : nullptr;
+			if (sw && GTK_IS_SCROLLED_WINDOW(sw))
+				if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw)))
+					saved_scroll[bi] = gtk_adjustment_get_value(va);
+			GList* ch = gtk_container_get_children(GTK_CONTAINER(boxes[bi]));
 			for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
 			g_list_free(ch);
 		}
+		auto* sc_restore = new std::tuple<GtkWidget*, GtkWidget*, GtkWidget*, double, double, double>(c->pb, c->out, c->in, saved_scroll[0], saved_scroll[1], saved_scroll[2]);
+		g_idle_add(+[](gpointer p) -> gboolean {
+			std::unique_ptr<std::tuple<GtkWidget*, GtkWidget*, GtkWidget*, double, double, double>> t(
+				static_cast<std::tuple<GtkWidget*, GtkWidget*, GtkWidget*, double, double, double>*>(p));
+			GtkWidget* bxs[3] = {std::get<0>(*t), std::get<1>(*t), std::get<2>(*t)};
+			double vals[3] = {std::get<3>(*t), std::get<4>(*t), std::get<5>(*t)};
+			for (int bi = 0; bi < 3; ++bi) {
+				if (!GTK_IS_WIDGET(bxs[bi])) continue;
+				GtkWidget* vp = gtk_widget_get_parent(bxs[bi]);
+				GtkWidget* sw = vp ? gtk_widget_get_parent(vp) : nullptr;
+				if (sw && GTK_IS_SCROLLED_WINDOW(sw))
+					if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw)))
+						gtk_adjustment_set_value(va, std::min(vals[bi], std::max(0.0, gtk_adjustment_get_upper(va) - gtk_adjustment_get_page_size(va))));
+			}
+			return G_SOURCE_REMOVE;
+		}, sc_restore);
 		if (!has_program_in_path("pactl")) {
 			gtk_box_pack_start(GTK_BOX(c->out), gtk_label_new("pactl not found (install pulseaudio-utils or pipewire-pulse)"), FALSE, FALSE, 8);
 			gtk_widget_show_all(c->out); return;
@@ -2596,6 +2623,18 @@ END{flush_a()}'
 			return;
 		}
 		gtk_widget_destroy(GTK_WIDGET(d));
+	}), nullptr);
+	g_signal_connect(dlg, "key-press-event", G_CALLBACK(+[](GtkWidget* w, GdkEventKey* ev, gpointer) -> gboolean {
+		bool ctrl = (ev->state & GDK_CONTROL_MASK) != 0;
+		if (ev->keyval == GDK_KEY_F5 || (ctrl && (ev->keyval == GDK_KEY_r || ev->keyval == GDK_KEY_R))) {
+			gtk_dialog_response(GTK_DIALOG(w), GTK_RESPONSE_APPLY);
+			return TRUE;
+		}
+		if (ev->keyval == GDK_KEY_Escape) {
+			gtk_widget_destroy(w);
+			return TRUE;
+		}
+		return FALSE;
 	}), nullptr);
 	struct MeterCtx {
 		std::atomic<bool> alive{true};

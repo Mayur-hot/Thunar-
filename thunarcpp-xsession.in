@@ -1,52 +1,65 @@
 #!/bin/sh
-if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && command -v dbus-run-session >/dev/null 2>&1; then
-    exec dbus-run-session -- "$0" "$@"
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
+    if command -v dbus-run-session >/dev/null 2>&1; then
+        exec dbus-run-session -- "$0" "$@"
+    elif command -v dbus-launch >/dev/null 2>&1; then
+        eval "$(dbus-launch --sh-syntax --exit-with-session)"
+    fi
 fi
 
 export TPP_XSESSION=1
 export XDG_SESSION_TYPE=x11
 export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-XFCE}"
-export XDG_CONFIG_DIRS="/etc/xdg/xdg-xfce:/etc/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}"
-[ -f /etc/xdg/menus/xfce-applications.menu ] && export XDG_MENU_PREFIX="xfce-"
 
-[ -f /etc/profile ] && . /etc/profile >/dev/null 2>&1 || true
-[ -f "$HOME/.profile" ] && . "$HOME/.profile" >/dev/null 2>&1 || true
-[ -f "$HOME/.Xresources" ] && command -v xrdb >/dev/null 2>&1 && xrdb -merge "$HOME/.Xresources" >/dev/null 2>&1 || true
+extra_cfg=""
+for d in /etc/xdg/xdg-xfce /etc/xdg/xdg-ubuntu /etc/xdg; do
+    [ -d "$d" ] && extra_cfg="${extra_cfg:+$extra_cfg:}$d"
+done
+export XDG_CONFIG_DIRS="${extra_cfg:-/etc/xdg}"
 
-if [ -d /etc/X11/xinit/xinitrc.d ]; then
-    for f in /etc/X11/xinit/xinitrc.d/?*.sh; do
-        [ -x "$f" ] && . "$f" >/dev/null 2>&1 || true
+if [ -z "$XDG_MENU_PREFIX" ]; then
+    for m in xfce- lxde- mate- gnome-; do
+        if [ -f "/etc/xdg/menus/${m}applications.menu" ]; then
+            export XDG_MENU_PREFIX="$m"
+            break
+        fi
     done
 fi
 
+[ -f /etc/profile ] && . /etc/profile >/dev/null 2>&1 || true
+[ -f "$HOME/.profile" ] && . "$HOME/.profile" >/dev/null 2>&1 || true
+[ -f "$HOME/.xprofile" ] && . "$HOME/.xprofile" >/dev/null 2>&1 || true
+[ -f "$HOME/.Xresources" ] && command -v xrdb >/dev/null 2>&1 && xrdb -merge "$HOME/.Xresources" >/dev/null 2>&1 || true
+
+for xdir in /etc/X11/xinit/xinitrc.d /etc/X11/Xsession.d; do
+    if [ -d "$xdir" ]; then
+        for f in "$xdir"/*; do
+            case "$f" in *.bak|*~|*.dpkg-*|*.rpm*) continue ;; esac
+            [ -f "$f" ] && [ -r "$f" ] && . "$f" >/dev/null 2>&1 || true
+        done
+    fi
+done
+
 if command -v gnome-keyring-daemon >/dev/null 2>&1; then
-    eval "$(gnome-keyring-daemon --start --components=pkcs11,secrets,ssh 2>/dev/null)" >/dev/null 2>&1 || true
-    export SSH_AUTH_SOCK GNOME_KEYRING_CONTROL
+    if [ -n "$SSH_AUTH_SOCK" ]; then
+        eval "$(gnome-keyring-daemon --start --components=pkcs11,secrets 2>/dev/null)" >/dev/null 2>&1 || true
+    else
+        eval "$(gnome-keyring-daemon --start --components=pkcs11,secrets,ssh 2>/dev/null)" >/dev/null 2>&1 || true
+        export SSH_AUTH_SOCK
+    fi
+    export GNOME_KEYRING_CONTROL
 fi
 
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment --all >/dev/null 2>&1 || \
-        dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_CONFIG_DIRS TPP_XSESSION SSH_AUTH_SOCK PATH >/dev/null 2>&1 || true
-    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_CONFIG_DIRS TPP_XSESSION SSH_AUTH_SOCK PATH >/dev/null 2>&1 || true
+    dbus-update-activation-environment --all >/dev/null 2>&1 ||         dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_CONFIG_DIRS XDG_MENU_PREFIX TPP_XSESSION SSH_AUTH_SOCK PATH >/dev/null 2>&1 || true
+    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_CONFIG_DIRS XDG_MENU_PREFIX TPP_XSESSION SSH_AUTH_SOCK PATH >/dev/null 2>&1 || true
 fi
 
 command -v xdg-user-dirs-update >/dev/null 2>&1 && xdg-user-dirs-update >/dev/null 2>&1 || true
 
 POLKIT_PID=""
 start_polkit_agent() {
-    for agent in \
-        /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 \
-        /usr/libexec/polkit-gnome-authentication-agent-1 \
-        /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
-        /usr/lib/xfce-polkit/xfce-polkit \
-        /usr/libexec/xfce-polkit \
-        /usr/lib/mate-polkit/polkit-mate-authentication-agent-1 \
-        /usr/libexec/polkit-mate-authentication-agent-1 \
-        /usr/lib/polkit-kde-authentication-agent-1 \
-        /usr/libexec/kf5/polkit-kde-authentication-agent-1 \
-        /usr/libexec/kf6/polkit-kde-authentication-agent-1 \
-        /usr/libexec/lxqt-policykit-agent \
-        /usr/bin/lxpolkit; do
+    for agent in         /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1         /usr/libexec/polkit-gnome-authentication-agent-1         /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1         /usr/lib/x86_64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1         /usr/lib/mate-polkit/polkit-mate-authentication-agent-1         /usr/libexec/polkit-mate-authentication-agent-1         /usr/lib/xfce-polkit/xfce-polkit         /usr/libexec/xfce-polkit         /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1         /usr/lib/polkit-kde-authentication-agent-1         /usr/libexec/kf5/polkit-kde-authentication-agent-1         /usr/libexec/kf6/polkit-kde-authentication-agent-1         /usr/libexec/lxqt-policykit-agent         /usr/bin/lxpolkit; do
         if [ -x "$agent" ]; then
             "$agent" >/dev/null 2>&1 &
             POLKIT_PID=$!
@@ -67,13 +80,12 @@ start_polkit_agent() {
 }
 start_polkit_agent
 
-ME=$(id -un)
+UID_NUM=$(id -u)
 is_my_proc() {
-    ps -eo user,comm 2>/dev/null | awk -v u="$ME" -v c="$1" '$1==u && $2==c {f=1; exit} END{exit !f}'
+    pgrep -u "$UID_NUM" -x "$1" >/dev/null 2>&1
 }
 kill_my_proc() {
-    pids=$(ps -eo pid,user,comm 2>/dev/null | awk -v u="$ME" -v c="$1" '$2==u && $3==c {print $1}')
-    [ -n "$pids" ] && kill -TERM $pids >/dev/null 2>&1 || true
+    pkill -u "$UID_NUM" -TERM -x "$1" >/dev/null 2>&1 || true
 }
 
 CFG_WM=""
@@ -98,7 +110,7 @@ fi
 
 STATE_BASE="${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}"
 mkdir -p "$STATE_BASE" >/dev/null 2>&1 || true
-STATE_FILE="$STATE_BASE/thunarcpp-active-wm-$(id -u)"
+STATE_FILE="$STATE_BASE/thunarcpp-active-wm-$UID_NUM"
 LOCK_FILE="$STATE_FILE.switching"
 rm -f "$LOCK_FILE" >/dev/null 2>&1 || true
 [ -n "$WM_BIN" ] && printf '%s' "$WM_BIN" > "$STATE_FILE"
