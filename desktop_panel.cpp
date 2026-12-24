@@ -1911,6 +1911,30 @@ static void close_active_panel_popup() {
 	if (g_panel && g_panel->cfg.autohide) schedule_panel_autohide_check(g_panel);
 }
 
+static void reposition_panel_popup_window(GtkWidget* popup_win) {
+	if (!popup_win || !GTK_IS_WINDOW(popup_win) || !gtk_widget_get_visible(popup_win)) return;
+	gtk_window_resize(GTK_WINDOW(popup_win), 1, 1);
+	int pw_w = 0, pw_h = 0, nat_w = 0, nat_h = 0;
+	gtk_widget_get_preferred_width(popup_win, &pw_w, &nat_w);
+	gtk_widget_get_preferred_height(popup_win, &pw_h, &nat_h);
+	pw_w = std::max({160, pw_w, nat_w});
+	pw_h = std::max({80, pw_h, nat_h});
+	GdkRectangle mon_g = get_primary_monitor_rect(false);
+	std::string pos = g_panel ? g_panel->cfg.position : "bottom";
+	int psz = g_panel ? g_panel->cfg.size : 34;
+	int px = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(popup_win), "target_px"));
+	int py = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(popup_win), "target_py"));
+	px = std::clamp(px, mon_g.x, std::max(mon_g.x, mon_g.x + mon_g.width - pw_w));
+	if (pos == "top") py = mon_g.y + psz + 1;
+	else if (pos == "left") { px = mon_g.x + psz + 1; py = std::clamp(py, mon_g.y, std::max(mon_g.y, mon_g.y + mon_g.height - pw_h)); }
+	else if (pos == "right") { px = mon_g.x + mon_g.width - psz - pw_w - 1; py = std::clamp(py, mon_g.y, std::max(mon_g.y, mon_g.y + mon_g.height - pw_h)); }
+	else py = std::max(mon_g.y, mon_g.y + mon_g.height - psz - pw_h - 1);
+	g_object_set_data(G_OBJECT(popup_win), "target_px", GINT_TO_POINTER(px));
+	g_object_set_data(G_OBJECT(popup_win), "target_py", GINT_TO_POINTER(py));
+	gtk_window_move(GTK_WINDOW(popup_win), px, py);
+	if (GdkWindow* gw = gtk_widget_get_window(popup_win)) gdk_window_move(gw, px, py);
+}
+
 static void toggle_panel_popup_window(GtkWidget* btn, GtkWidget* popup_win) {
 	if (!btn || !popup_win || !GTK_IS_WIDGET(popup_win)) return;
 	if (g_active_panel_popup && g_active_panel_popup != popup_win) {
@@ -2020,8 +2044,11 @@ struct BtAudioDevice {
 	bool connected = false;
 };
 
+static bool query_bluetooth_radio_enabled();
+
 static std::vector<BtAudioDevice> query_paired_bt_audio_devices() {
 	std::vector<BtAudioDevice> out;
+	if (!query_bluetooth_radio_enabled()) return out;
 	const gchar* cmd = R"SH(export LC_ALL=C
 pactl list cards 2>/dev/null | awk '
 function flush_c(){ if(is_bt && mac!=""){ printf "%s\t1\t%s\n",mac,(desc!=""?desc:mac) } is_bt=0; mac=""; desc="" }
@@ -2106,6 +2133,69 @@ if [ -n "$bsink" ]; then
 fi)SH";
 	g_free(qp); g_free(qm);
 	spawn_detached_cmd(cmd);
+}
+
+static bool query_bluetooth_radio_enabled() {
+	bool saw_bt = false, unblocked = false;
+	if (DIR* dp = opendir("/sys/class/rfkill")) {
+		struct dirent* de = nullptr;
+		while ((de = readdir(dp)) != nullptr) {
+			if (de->d_name[0] == '.') continue;
+			std::string bp = std::string("/sys/class/rfkill/") + de->d_name;
+			std::string tp, sb, hb;
+			std::getline(std::ifstream(bp + "/type"), tp);
+			if (tp != "bluetooth") continue;
+			saw_bt = true;
+			std::getline(std::ifstream(bp + "/soft"), sb);
+			std::getline(std::ifstream(bp + "/hard"), hb);
+			if (sb == "0" && hb != "1") unblocked = true;
+		}
+		closedir(dp);
+	}
+	if (saw_bt) return unblocked;
+	if (has_program_in_path("bluetoothctl")) {
+		gchar* out = nullptr;
+		const char* cmd = "if command -v timeout >/dev/null 2>&1; then timeout 0.8 bluetoothctl show; else bluetoothctl show; fi 2>/dev/null";
+		if (g_spawn_command_line_sync(cmd, &out, nullptr, nullptr, nullptr) && out) {
+			bool pwr = (std::strstr(out, "Powered: yes") != nullptr);
+			g_free(out);
+			return pwr;
+		}
+		g_free(out);
+	}
+	return false;
+}
+
+static void set_bluetooth_radio_enabled_async(bool enable, std::function<void()> on_done = nullptr) {
+	if (g_panel && g_panel->app)
+		show_desktop_osd(g_panel->app, enable ? "Enabling Bluetooth..." : "Disabling Bluetooth...");
+	std::string uid_s = std::to_string(getuid());
+	std::string cmd = enable
+		? ("command -v rfkill >/dev/null 2>&1 && rfkill unblock bluetooth >/dev/null 2>&1 || true; "
+		   "if command -v pactl >/dev/null 2>&1 && ! pactl list modules short 2>/dev/null | grep -q bluetooth; then "
+		   "pactl load-module module-bluetooth-policy >/dev/null 2>&1 || true; "
+		   "pactl load-module module-bluetooth-discover >/dev/null 2>&1 || true; fi; "
+		   "command -v bluetoothctl >/dev/null 2>&1 && bluetoothctl power on >/dev/null 2>&1 || true; "
+		   "if command -v blueman-applet >/dev/null 2>&1 && ! pgrep -u " + uid_s + " -x blueman-applet >/dev/null 2>&1; then "
+		   "nohup blueman-applet >/dev/null 2>&1 & fi")
+		: ("pkill -u " + uid_s + " -TERM -x blueman-applet >/dev/null 2>&1 || true; "
+		   "command -v bluetoothctl >/dev/null 2>&1 && bluetoothctl power off >/dev/null 2>&1 || true; "
+		   "command -v rfkill >/dev/null 2>&1 && rfkill block bluetooth >/dev/null 2>&1 || true");
+	struct BtRadioOp { bool en; std::function<void()> cb; };
+	auto* op = new BtRadioOp{enable, std::move(on_done)};
+	std::thread([cmd, op]() {
+		gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
+		g_spawn_sync(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+		g_idle_add(+[](gpointer d) -> gboolean {
+			std::unique_ptr<BtRadioOp> h(static_cast<BtRadioOp*>(d));
+			g_vol_cache_ts.store(0);
+			if (g_panel && g_panel->app)
+				show_desktop_osd(g_panel->app, h->en ? "Bluetooth Enabled" : "Bluetooth Disabled");
+			if (g_panel && g_panel->vol_btn) update_volume_button(g_panel, false);
+			if (h->cb) h->cb();
+			return G_SOURCE_REMOVE;
+		}, op);
+	}).detach();
 }
 
 static std::string bt_codec_osd_label(const std::string& id) {
@@ -2398,10 +2488,11 @@ END{flush_a()}'
 				gtk_box_pack_start(GTK_BOX(target_box), card, FALSE, FALSE, 4);
 				gtk_box_pack_start(GTK_BOX(target_box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 			}
-			auto bt_list = query_paired_bt_audio_devices();
+			bool bt_radio_on = query_bluetooth_radio_enabled();
+			auto bt_list = bt_radio_on ? query_paired_bt_audio_devices() : std::vector<BtAudioDevice>{};
 			bool has_bt_card = false;
-			{ gchar* bc_out = nullptr; if (g_spawn_command_line_sync("pactl list cards short", &bc_out, nullptr, nullptr, nullptr) && bc_out && std::strstr(bc_out, "bluez_card.")) has_bt_card = true; g_free(bc_out); }
-			if (!bt_list.empty() || has_bt_card) {
+			if (bt_radio_on) { gchar* bc_out = nullptr; if (g_spawn_command_line_sync("pactl list cards short", &bc_out, nullptr, nullptr, nullptr) && bc_out && std::strstr(bc_out, "bluez_card.")) has_bt_card = true; g_free(bc_out); }
+			if (bt_radio_on && (!bt_list.empty() || has_bt_card)) {
 				GtkWidget* c_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 				gtk_box_pack_start(GTK_BOX(c_row), gtk_label_new("Preferred Bluetooth Codec:"), FALSE, FALSE, 0);
 				GtkWidget* c_cb = gtk_combo_box_text_new();
@@ -2460,6 +2551,31 @@ END{flush_a()}'
 				gtk_box_pack_start(GTK_BOX(c->out), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 			}
 			if (app_cnt == 0) gtk_box_pack_start(GTK_BOX(c->pb), gtk_label_new("No application is currently playing audio."), FALSE, FALSE, 12);
+			bool has_bt_ctl = has_program_in_path("bluetoothctl") || has_program_in_path("rfkill") || fs::exists("/sys/class/rfkill");
+			if (has_bt_ctl) {
+				GtkWidget* bt_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+				GtkWidget* bt_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+				gtk_box_pack_start(GTK_BOX(bt_row), gtk_image_new_from_icon_name("bluetooth-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
+				GtkWidget* bt_chk = gtk_check_button_new_with_label("Enable Bluetooth");
+				gtk_widget_set_tooltip_text(bt_chk, "Toggle Bluetooth radio & panel tray icon (passwordless)");
+				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bt_chk), query_bluetooth_radio_enabled());
+				g_signal_connect(bt_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
+					if (g_object_get_data(G_OBJECT(b), "syncing")) return;
+					bool en = gtk_toggle_button_get_active(b);
+					gtk_widget_set_sensitive(GTK_WIDGET(b), FALSE);
+					GtkWidget* dlg_w = gtk_widget_get_toplevel(GTK_WIDGET(b));
+					if (GTK_IS_WINDOW(dlg_w)) g_object_ref(dlg_w);
+					set_bluetooth_radio_enabled_async(en, [dlg_w]() {
+						if (GTK_IS_DIALOG(dlg_w)) {
+							gtk_dialog_response(GTK_DIALOG(dlg_w), GTK_RESPONSE_APPLY);
+							g_object_unref(dlg_w);
+						}
+					});
+				}), nullptr);
+				gtk_box_pack_start(GTK_BOX(bt_row), bt_chk, TRUE, TRUE, 0);
+				gtk_box_pack_end(GTK_BOX(c->pb), bt_row, FALSE, FALSE, 4);
+				gtk_box_pack_end(GTK_BOX(c->pb), bt_sep, FALSE, FALSE, 4);
+			}
 			if (src_cnt == 0) {
 				GtkWidget* no_mic = gtk_label_new(nullptr);
 				gtk_label_set_markup(GTK_LABEL(no_mic), "<span foreground='#f59e0b' weight='bold'>⚠ No microphone detected (Disabled in BIOS / Firmware or unplugged)</span>");
@@ -6377,6 +6493,18 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_box_pack_start(GTK_BOX(vb), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 			gtk_box_pack_start(GTK_BOX(vb), mix_btn, FALSE, FALSE, 0);
 			GtkWidget* vpop = make_panel_popup_window(vb);
+			g_signal_connect(vpop, "size-allocate", G_CALLBACK(+[](GtkWidget* w, GdkRectangle* al, gpointer) {
+				if (!al || al->width <= 0 || al->height <= 0 || !gtk_widget_get_visible(w)) return;
+				GdkRectangle mon_g = get_primary_monitor_rect(false);
+				std::string pos = g_panel ? g_panel->cfg.position : "bottom";
+				int psz = g_panel ? g_panel->cfg.size : 34;
+				int px = std::clamp(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "target_px")), mon_g.x, std::max(mon_g.x, mon_g.x + mon_g.width - al->width));
+				int py = (pos == "top") ? (mon_g.y + psz + 1) : std::max(mon_g.y, mon_g.y + mon_g.height - psz - al->height - 1);
+				if (pos == "left") { px = mon_g.x + psz + 1; py = std::clamp(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "target_py")), mon_g.y, std::max(mon_g.y, mon_g.y + mon_g.height - al->height)); }
+				else if (pos == "right") { px = mon_g.x + mon_g.width - psz - al->width - 1; py = std::clamp(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "target_py")), mon_g.y, std::max(mon_g.y, mon_g.y + mon_g.height - al->height)); }
+				gtk_window_move(GTK_WINDOW(w), px, py);
+				if (GdkWindow* gw = gtk_widget_get_window(w)) gdk_window_move(gw, px, py);
+			}), nullptr);
 			g_object_set_data_full(G_OBJECT(pr->vol_btn), "vpop", vpop, reinterpret_cast<GDestroyNotify>(gtk_widget_destroy));
 			g_object_set_data(G_OBJECT(vpop), "vol_scale", sc);
 			g_object_set_data(G_OBJECT(vpop), "vol_mbtn", mbtn);
@@ -6418,6 +6546,15 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				if (GtkWidget* mmb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "mic_mbtn")))
 					gtk_button_set_image(GTK_BUTTON(mmb), gtk_image_new_from_icon_name(mm ? "microphone-sensitivity-muted-symbolic" : "audio-input-microphone-symbolic", GTK_ICON_SIZE_MENU));
 				if (GtkWidget* btb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "bt_box"))) {
+					if (!query_bluetooth_radio_enabled()) {
+						GList* ch = gtk_container_get_children(GTK_CONTAINER(btb));
+						for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
+						g_list_free(ch);
+						gtk_widget_set_no_show_all(btb, TRUE);
+						gtk_widget_hide(btb);
+						GtkWidget* top_w = gtk_widget_get_toplevel(btb);
+						reposition_panel_popup_window(top_w);
+					} else {
 					struct BtAsyncFill { GtkWidget* box; std::vector<BtAudioDevice> devs; };
 					auto* req = new BtAsyncFill{btb, {}};
 					g_object_add_weak_pointer(G_OBJECT(btb), reinterpret_cast<gpointer*>(&req->box));
@@ -6430,7 +6567,13 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 							GList* ch = gtk_container_get_children(GTK_CONTAINER(h->box));
 							for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
 							g_list_free(ch);
-							if (h->devs.empty()) { gtk_widget_set_no_show_all(h->box, TRUE); gtk_widget_hide(h->box); return G_SOURCE_REMOVE; }
+							if (h->devs.empty()) {
+								gtk_widget_set_no_show_all(h->box, TRUE);
+								gtk_widget_hide(h->box);
+								GtkWidget* tw = gtk_widget_get_toplevel(h->box);
+								reposition_panel_popup_window(tw);
+								return G_SOURCE_REMOVE;
+							}
 							gtk_widget_set_no_show_all(h->box, FALSE);
 							gtk_box_pack_start(GTK_BOX(h->box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 							for (const auto& bd : h->devs) {
@@ -6468,6 +6611,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 							return G_SOURCE_REMOVE;
 						}, req);
 					}).detach();
+					}
 				}
 				toggle_panel_popup_window(GTK_WIDGET(b), GTK_WIDGET(d));
 			})), vpop);

@@ -426,9 +426,10 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 	}
 	if (has_program_in_path("xfce4-terminal")) {
 		const char* dbus_env = std::getenv("DBUS_SESSION_BUS_ADDRESS");
-		bool in_xfce_sess = (dbus_env && *dbus_env && !std::getenv("TPP_XSESSION") && scan_running_proc_comms().count("xfce4-session") > 0);
-		std::string srv_flag = (!in_xfce_sess && xfce4_terminal_supports_disable_server()) ? " --disable-server" : "";
-		return std::string("xfce4-terminal") + srv_flag + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + (hold ? q_raw : q_sh);
+		bool has_dbus = (dbus_env && *dbus_env);
+		std::string srv_flag = (!has_dbus && xfce4_terminal_supports_disable_server()) ? " --disable-server" : "";
+		std::string inner = shell_quote_arg(std::string("/bin/sh -c ") + (hold ? q_raw : q_sh));
+		return std::string("xfce4-terminal") + srv_flag + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -e " + inner;
 	}
 	if (has_program_in_path("konsole")) {
 		return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;
@@ -490,8 +491,8 @@ inline std::string detect_default_terminal_cmd() {
 	}
 	if (has_program_in_path("xfce4-terminal")) {
 		const char* dbus_env = std::getenv("DBUS_SESSION_BUS_ADDRESS");
-		bool in_xfce_sess = (dbus_env && *dbus_env && !std::getenv("TPP_XSESSION") && scan_running_proc_comms().count("xfce4-session") > 0);
-		return (!in_xfce_sess && xfce4_terminal_supports_disable_server()) ? "xfce4-terminal --disable-server" : "xfce4-terminal";
+		bool has_dbus = (dbus_env && *dbus_env);
+		return (!has_dbus && xfce4_terminal_supports_disable_server()) ? "xfce4-terminal --disable-server" : "xfce4-terminal";
 	}
 	for (const char* term : {"ptyxis", "konsole", "gnome-terminal", "kgx", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "foot", "kitty", "alacritty", "wezterm", "urxvt", "xterm", "x-terminal-emulator"}) {
 		if (has_program_in_path(term)) return term;

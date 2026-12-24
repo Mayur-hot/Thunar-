@@ -6,6 +6,8 @@ fi
 export TPP_XSESSION=1
 export XDG_SESSION_TYPE=x11
 export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-XFCE}"
+export XDG_CONFIG_DIRS="/etc/xdg/xdg-xfce:/etc/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}"
+[ -f /etc/xdg/menus/xfce-applications.menu ] && export XDG_MENU_PREFIX="xfce-"
 
 [ -f /etc/profile ] && . /etc/profile >/dev/null 2>&1 || true
 [ -f "$HOME/.profile" ] && . "$HOME/.profile" >/dev/null 2>&1 || true
@@ -17,27 +19,66 @@ if [ -d /etc/X11/xinit/xinitrc.d ]; then
     done
 fi
 
+if command -v gnome-keyring-daemon >/dev/null 2>&1; then
+    eval "$(gnome-keyring-daemon --start --components=pkcs11,secrets,ssh 2>/dev/null)" >/dev/null 2>&1 || true
+    export SSH_AUTH_SOCK GNOME_KEYRING_CONTROL
+fi
+
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment --all >/dev/null 2>&1 ||         dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE TPP_XSESSION PATH >/dev/null 2>&1 || true
-    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE TPP_XSESSION PATH >/dev/null 2>&1 || true
+    dbus-update-activation-environment --all >/dev/null 2>&1 || \
+        dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_CONFIG_DIRS TPP_XSESSION SSH_AUTH_SOCK PATH >/dev/null 2>&1 || true
+    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_CONFIG_DIRS TPP_XSESSION SSH_AUTH_SOCK PATH >/dev/null 2>&1 || true
 fi
 
 command -v xdg-user-dirs-update >/dev/null 2>&1 && xdg-user-dirs-update >/dev/null 2>&1 || true
 
 POLKIT_PID=""
-for agent in     /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1     /usr/libexec/polkit-gnome-authentication-agent-1     /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1     /usr/lib/mate-polkit/polkit-mate-authentication-agent-1     /usr/libexec/polkit-mate-authentication-agent-1     /usr/lib/polkit-kde-authentication-agent-1     /usr/libexec/kf5/polkit-kde-authentication-agent-1     /usr/libexec/kf6/polkit-kde-authentication-agent-1     /usr/libexec/lxqt-policykit-agent     /usr/bin/lxpolkit; do
-    if [ -x "$agent" ]; then
-        "$agent" >/dev/null 2>&1 &
-        POLKIT_PID=$!
-        break
-    fi
-done
+start_polkit_agent() {
+    for agent in \
+        /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 \
+        /usr/libexec/polkit-gnome-authentication-agent-1 \
+        /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
+        /usr/lib/xfce-polkit/xfce-polkit \
+        /usr/libexec/xfce-polkit \
+        /usr/lib/mate-polkit/polkit-mate-authentication-agent-1 \
+        /usr/libexec/polkit-mate-authentication-agent-1 \
+        /usr/lib/polkit-kde-authentication-agent-1 \
+        /usr/libexec/kf5/polkit-kde-authentication-agent-1 \
+        /usr/libexec/kf6/polkit-kde-authentication-agent-1 \
+        /usr/libexec/lxqt-policykit-agent \
+        /usr/bin/lxpolkit; do
+        if [ -x "$agent" ]; then
+            "$agent" >/dev/null 2>&1 &
+            POLKIT_PID=$!
+            return 0
+        fi
+    done
+    for df in /etc/xdg/autostart/*polkit*.desktop; do
+        [ -f "$df" ] || continue
+        ex=$(awk -F= '/^Exec=/{sub(/^Exec=/,""); sub(/ %[a-zA-Z].*/,""); print; exit}' "$df")
+        bin=$(printf '%s' "$ex" | awk '{print $1}')
+        if [ -n "$bin" ] && [ -x "$bin" ]; then
+            $ex >/dev/null 2>&1 &
+            POLKIT_PID=$!
+            return 0
+        fi
+    done
+    return 1
+}
+start_polkit_agent
+
+ME=$(id -un)
+is_my_proc() {
+    ps -eo user,comm 2>/dev/null | awk -v u="$ME" -v c="$1" '$1==u && $2==c {f=1; exit} END{exit !f}'
+}
+kill_my_proc() {
+    pids=$(ps -eo pid,user,comm 2>/dev/null | awk -v u="$ME" -v c="$1" '$2==u && $3==c {print $1}')
+    [ -n "$pids" ] && kill -TERM $pids >/dev/null 2>&1 || true
+}
 
 CFG_WM=""
 CFG_INI="${XDG_CONFIG_HOME:-$HOME/.config}/thunar-cpp/desktop.ini"
-if [ -f "$CFG_INI" ]; then
-    CFG_WM=$(awk -F= '/^service_window_manager=/{print $2; exit}' "$CFG_INI")
-fi
+[ -f "$CFG_INI" ] && CFG_WM=$(awk -F= '/^service_window_manager=/{print $2; exit}' "$CFG_INI")
 
 pick_wm() {
     for cand in "$1" openbox icewm fluxbox; do
@@ -49,35 +90,24 @@ pick_wm() {
 WM_BIN=$(pick_wm "$CFG_WM")
 if [ "$WM_BIN" = "icewm" ]; then
     mkdir -p "$HOME/.icewm" >/dev/null 2>&1 || true
-    grep -q '^ShowTaskBar=0' "$HOME/.icewm/preferences" 2>/dev/null || printf '
-ShowTaskBar=0
-TaskBarShowWindows=0
-' >> "$HOME/.icewm/preferences"
+    grep -q '^ShowTaskBar=0' "$HOME/.icewm/preferences" 2>/dev/null || printf '\nShowTaskBar=0\nTaskBarShowWindows=0\n' >> "$HOME/.icewm/preferences"
 elif [ "$WM_BIN" = "fluxbox" ]; then
     mkdir -p "$HOME/.fluxbox" >/dev/null 2>&1 || true
-    grep -q '^session.screen0.toolbar.visible:.*false' "$HOME/.fluxbox/init" 2>/dev/null || printf '
-session.screen0.toolbar.visible:	false
-' >> "$HOME/.fluxbox/init"
+    grep -q '^session.screen0.toolbar.visible:.*false' "$HOME/.fluxbox/init" 2>/dev/null || printf '\nsession.screen0.toolbar.visible:\tfalse\n' >> "$HOME/.fluxbox/init"
 fi
 
-if [ -n "$XDG_RUNTIME_DIR" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
-    STATE_BASE="$XDG_RUNTIME_DIR"
-else
-    STATE_BASE="${XDG_CACHE_HOME:-$HOME/.cache}"
-    mkdir -p "$STATE_BASE" >/dev/null 2>&1 || true
-fi
+STATE_BASE="${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}"
+mkdir -p "$STATE_BASE" >/dev/null 2>&1 || true
 STATE_FILE="$STATE_BASE/thunarcpp-active-wm-$(id -u)"
 LOCK_FILE="$STATE_FILE.switching"
 rm -f "$LOCK_FILE" >/dev/null 2>&1 || true
 [ -n "$WM_BIN" ] && printf '%s' "$WM_BIN" > "$STATE_FILE"
 
-if [ -n "$WM_BIN" ] && ! pgrep -u "$(id -u)" -x "$WM_BIN" >/dev/null 2>&1; then
+if [ -n "$WM_BIN" ] && ! is_my_proc "$WM_BIN"; then
     "$WM_BIN" >/dev/null 2>&1 &
     i=0
     while [ $i -lt 40 ]; do
-        if command -v xprop >/dev/null 2>&1 && xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id # 0x'; then
-            break
-        fi
+        command -v xprop >/dev/null 2>&1 && xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id # 0x' && break
         sleep 0.05
         i=$((i + 1))
     done
@@ -85,14 +115,11 @@ fi
 
 (
     while true; do
-        if [ -f "$LOCK_FILE" ]; then
-            sleep 0.25
-            continue
-        fi
+        [ -f "$LOCK_FILE" ] && { sleep 0.25; continue; }
         WANT_WM=$(cat "$STATE_FILE" 2>/dev/null)
         [ -z "$WANT_WM" ] && WANT_WM="$WM_BIN"
         [ -z "$WANT_WM" ] && break
-        if [ ! -f "$LOCK_FILE" ] && ! pgrep -u "$(id -u)" -x "$WANT_WM" >/dev/null 2>&1; then
+        if [ ! -f "$LOCK_FILE" ] && ! is_my_proc "$WANT_WM"; then
             "$WANT_WM" >/dev/null 2>&1 &
             sleep 0.4
         fi
@@ -106,7 +133,7 @@ cleanup_session() {
     [ -n "$POLKIT_PID" ] && kill "$POLKIT_PID" >/dev/null 2>&1 || true
     rm -f "$STATE_FILE" "$LOCK_FILE" >/dev/null 2>&1 || true
     for w in openbox icewm fluxbox; do
-        pkill -u "$(id -u)" -TERM -x "$w" >/dev/null 2>&1 || true
+        kill_my_proc "$w"
     done
 }
 trap cleanup_session EXIT INT TERM

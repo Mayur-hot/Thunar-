@@ -301,22 +301,28 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 		}
 	}
 
-	std::string cur_thm; gint cur_sz = 24;
+	std::string cur_thm; gint cur_sz = 24; double cur_dpi = 0.0;
 	if (GtkSettings* gs = gtk_settings_get_default()) {
-		gchar* gt = nullptr;
-		g_object_get(gs, "gtk-cursor-theme-name", &gt, "gtk-cursor-theme-size", &cur_sz, nullptr);
+		gchar* gt = nullptr; gint xft_d = 0;
+		g_object_get(gs, "gtk-cursor-theme-name", &gt, "gtk-cursor-theme-size", &cur_sz, "gtk-xft-dpi", &xft_d, nullptr);
 		if (gt && *gt) cur_thm = gt;
+		if (xft_d > 0) cur_dpi = static_cast<double>(xft_d) / 1024.0;
 		g_free(gt);
 	}
-	if (cur_thm.empty() || cur_thm == "Default") {
-		if (std::ifstream din{ThunarConfig::get_ini_path().parent_path() / "desktop.ini"}) {
-			std::string ln;
-			while (std::getline(din, ln)) {
-				while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
-				if (ln.rfind("cursor_theme=", 0) == 0) cur_thm = ln.substr(13);
+	if (std::ifstream din{ThunarConfig::get_ini_path().parent_path() / "desktop.ini"}) {
+		std::string ln;
+		while (std::getline(din, ln)) {
+			while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+			if ((cur_thm.empty() || cur_thm == "Default") && ln.rfind("cursor_theme=", 0) == 0) cur_thm = ln.substr(13);
+			else if (ln.rfind("display_dpi=", 0) == 0) {
+				double dv = std::atof(ln.substr(12).c_str());
+				if (dv >= 48.0 && dv <= 480.0) cur_dpi = dv;
 			}
 		}
 	}
+	char dpi_xrdb[64] = "";
+	if (cur_dpi >= 48.0 && cur_dpi <= 480.0)
+		std::snprintf(dpi_xrdb, sizeof(dpi_xrdb), "Xft.dpi: %.2f\\n", cur_dpi);
 	if (cur_thm.empty() || cur_thm == "Default") {
 		std::error_code cec;
 		for (const char* cand : {"Adwaita", "DMZ-White", "breeze_cursors", "Bibata-Modern-Classic", "Oxygen_White"}) {
@@ -343,6 +349,7 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 		"export XCURSOR_THEME=" + qth + "; "
 		"mkdir -p \"$HOME/.icons/default\" && printf '[Icon Theme]\nInherits=%s\n' " + qth + " > \"$HOME/.icons/default/index.theme\"; "
 		"(command -v xrdb >/dev/null 2>&1 && printf 'Xcursor.theme: %s\nXcursor.size: " + sz_s + "\n' " + qth + " | xrdb -merge >/dev/null 2>&1 || true); "
+		+ (dpi_xrdb[0] ? (std::string("(command -v xrdb >/dev/null 2>&1 && printf '") + dpi_xrdb + "' | xrdb -merge >/dev/null 2>&1 || true); ") : std::string()) +
 		"else unset XCURSOR_THEME; rm -f \"$HOME/.icons/default/index.theme\" 2>/dev/null || true; fi; "
 		"if command -v dbus-update-activation-environment >/dev/null 2>&1; then "
 		"dbus-update-activation-environment XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true; "
