@@ -158,7 +158,7 @@ inline void show_deb_install_dialog(GtkWindow* parent, const std::string& deb_pa
 		GError* err = nullptr;
 		GSubprocess* sp = g_subprocess_newv(argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE), &err);
 		if (!sp) {
-			explicit_bzero(pass.data(), pass.size());
+			secure_wipe_string(pass);
 			if (c->pulse_id) { g_source_remove(c->pulse_id); c->pulse_id = 0; }
 			gtk_label_set_text(GTK_LABEL(c->status), err ? err->message : "Failed to start sudo");
 			if (err) g_error_free(err);
@@ -170,9 +170,9 @@ inline void show_deb_install_dialog(GtkWindow* parent, const std::string& deb_pa
 			std::string pw_line = pass + "\n";
 			g_output_stream_write_all(sin, pw_line.data(), pw_line.size(), nullptr, nullptr, nullptr);
 			g_output_stream_close(sin, nullptr, nullptr);
-			explicit_bzero(pw_line.data(), pw_line.size());
+			secure_wipe_string(pw_line);
 		}
-		explicit_bzero(pass.data(), pass.size());
+		secure_wipe_string(pass);
 		GDataInputStream* dis = g_data_input_stream_new(g_subprocess_get_stdout_pipe(sp));
 		g_object_set_data_full(G_OBJECT(dis), "ctx", new std::shared_ptr<DebInstallCtx>(c),
 		                       [](gpointer p) { delete static_cast<std::shared_ptr<DebInstallCtx>*>(p); });

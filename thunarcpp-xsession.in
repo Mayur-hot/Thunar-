@@ -7,26 +7,25 @@ export TPP_XSESSION=1
 export XDG_SESSION_TYPE=x11
 export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-XFCE}"
 
+[ -f /etc/profile ] && . /etc/profile >/dev/null 2>&1 || true
 [ -f "$HOME/.profile" ] && . "$HOME/.profile" >/dev/null 2>&1 || true
 [ -f "$HOME/.Xresources" ] && command -v xrdb >/dev/null 2>&1 && xrdb -merge "$HOME/.Xresources" >/dev/null 2>&1 || true
 
-if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE TPP_XSESSION >/dev/null 2>&1 || true
-    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE TPP_XSESSION >/dev/null 2>&1 || true
+if [ -d /etc/X11/xinit/xinitrc.d ]; then
+    for f in /etc/X11/xinit/xinitrc.d/?*.sh; do
+        [ -x "$f" ] && . "$f" >/dev/null 2>&1 || true
+    done
 fi
 
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment --all >/dev/null 2>&1 ||         dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE TPP_XSESSION PATH >/dev/null 2>&1 || true
+    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE TPP_XSESSION PATH >/dev/null 2>&1 || true
+fi
+
+command -v xdg-user-dirs-update >/dev/null 2>&1 && xdg-user-dirs-update >/dev/null 2>&1 || true
+
 POLKIT_PID=""
-for agent in \
-    /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 \
-    /usr/libexec/polkit-gnome-authentication-agent-1 \
-    /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
-    /usr/lib/mate-polkit/polkit-mate-authentication-agent-1 \
-    /usr/libexec/polkit-mate-authentication-agent-1 \
-    /usr/lib/polkit-kde-authentication-agent-1 \
-    /usr/libexec/kf5/polkit-kde-authentication-agent-1 \
-    /usr/libexec/kf6/polkit-kde-authentication-agent-1 \
-    /usr/libexec/lxqt-policykit-agent \
-    /usr/bin/lxpolkit; do
+for agent in     /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1     /usr/libexec/polkit-gnome-authentication-agent-1     /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1     /usr/lib/mate-polkit/polkit-mate-authentication-agent-1     /usr/libexec/polkit-mate-authentication-agent-1     /usr/lib/polkit-kde-authentication-agent-1     /usr/libexec/kf5/polkit-kde-authentication-agent-1     /usr/libexec/kf6/polkit-kde-authentication-agent-1     /usr/libexec/lxqt-policykit-agent     /usr/bin/lxpolkit; do
     if [ -x "$agent" ]; then
         "$agent" >/dev/null 2>&1 &
         POLKIT_PID=$!
@@ -48,6 +47,19 @@ pick_wm() {
 }
 
 WM_BIN=$(pick_wm "$CFG_WM")
+if [ "$WM_BIN" = "icewm" ]; then
+    mkdir -p "$HOME/.icewm" >/dev/null 2>&1 || true
+    grep -q '^ShowTaskBar=0' "$HOME/.icewm/preferences" 2>/dev/null || printf '
+ShowTaskBar=0
+TaskBarShowWindows=0
+' >> "$HOME/.icewm/preferences"
+elif [ "$WM_BIN" = "fluxbox" ]; then
+    mkdir -p "$HOME/.fluxbox" >/dev/null 2>&1 || true
+    grep -q '^session.screen0.toolbar.visible:.*false' "$HOME/.fluxbox/init" 2>/dev/null || printf '
+session.screen0.toolbar.visible:	false
+' >> "$HOME/.fluxbox/init"
+fi
+
 if [ -n "$XDG_RUNTIME_DIR" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
     STATE_BASE="$XDG_RUNTIME_DIR"
 else
@@ -62,7 +74,7 @@ rm -f "$LOCK_FILE" >/dev/null 2>&1 || true
 if [ -n "$WM_BIN" ] && ! pgrep -u "$(id -u)" -x "$WM_BIN" >/dev/null 2>&1; then
     "$WM_BIN" >/dev/null 2>&1 &
     i=0
-    while [ $i -lt 30 ]; do
+    while [ $i -lt 40 ]; do
         if command -v xprop >/dev/null 2>&1 && xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id # 0x'; then
             break
         fi
@@ -74,15 +86,15 @@ fi
 (
     while true; do
         if [ -f "$LOCK_FILE" ]; then
-            sleep 0.2
+            sleep 0.25
             continue
         fi
         WANT_WM=$(cat "$STATE_FILE" 2>/dev/null)
         [ -z "$WANT_WM" ] && WANT_WM="$WM_BIN"
         [ -z "$WANT_WM" ] && break
-        if ! pgrep -u "$(id -u)" -x "$WANT_WM" >/dev/null 2>&1; then
+        if [ ! -f "$LOCK_FILE" ] && ! pgrep -u "$(id -u)" -x "$WANT_WM" >/dev/null 2>&1; then
             "$WANT_WM" >/dev/null 2>&1 &
-            sleep 0.3
+            sleep 0.4
         fi
         sleep 1
     done

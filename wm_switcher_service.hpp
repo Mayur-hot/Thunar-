@@ -225,8 +225,53 @@ inline void restore_all_wm_backups() {
 	}
 }
 
+inline void update_session_wm_icon(const std::string& target) {
+	const char* hm = std::getenv("HOME");
+	if (!hm) return;
+	std::error_code ec;
+	fs::path h(hm);
+	std::vector<fs::path> dst_dirs = {
+		h / ".local/share/icons/hicolor/48x48/apps",
+		h / ".local/share/icons/hicolor/scalable/apps",
+		h / ".icons/hicolor/48x48/apps",
+		h / ".icons"
+	};
+	for (const auto& d : dst_dirs) {
+		fs::create_directories(d, ec);
+		for (const char* ext : {".png", ".svg", ".xpm"}) fs::remove(d / (std::string("thunarcpp-xsession") + ext), ec);
+	}
+	std::vector<std::string> names = (target == "openbox") ? std::vector<std::string>{"openbox"}
+	                               : (target == "icewm")   ? std::vector<std::string>{"icewm"}
+	                               : (target == "fluxbox") ? std::vector<std::string>{"fluxbox"}
+	                               : std::vector<std::string>{"system-file-manager", "thunar"};
+	std::vector<fs::path> search_dirs = {
+		"/usr/share/icons/hicolor/48x48/apps", "/usr/share/icons/hicolor/scalable/apps",
+		"/usr/share/icons/Adwaita/48x48/apps", "/usr/share/icons/Papirus/48x48/apps",
+		"/usr/share/pixmaps", "/usr/local/share/pixmaps"
+	};
+	fs::path found;
+	for (const auto& nm : names) {
+		for (const auto& sd : search_dirs) {
+			for (const char* ext : {".png", ".svg", ".xpm"}) {
+				if (fs::is_regular_file(sd / (nm + ext), ec)) { found = sd / (nm + ext); break; }
+			}
+			if (!found.empty()) break;
+		}
+		if (!found.empty()) break;
+	}
+	if (!found.empty()) {
+		std::string ext = found.extension().string();
+		for (const auto& d : dst_dirs) fs::copy_file(found, d / ("thunarcpp-xsession" + ext), fs::copy_options::overwrite_existing, ec);
+	}
+	if (has_program_in_path("gtk-update-icon-cache")) {
+		std::string cdir = shell_quote_arg((h / ".local/share/icons/hicolor").string());
+		g_spawn_command_line_async(("gtk-update-icon-cache -f -t " + cdir).c_str(), nullptr);
+	}
+}
+
 inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	selected_wm_ref() = target;
+	update_session_wm_icon(target);
 	std::error_code r_ec0;
 	const char* rdir0 = std::getenv("XDG_RUNTIME_DIR");
 	std::string rbase0 = (rdir0 && *rdir0 && fs::is_directory(rdir0, r_ec0)) ? rdir0 : g_get_user_cache_dir();
@@ -308,8 +353,10 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	const char* rdir = std::getenv("XDG_RUNTIME_DIR");
 	std::string rbase = (rdir && *rdir && fs::is_directory(rdir, r_ec)) ? rdir : g_get_user_cache_dir();
 	std::string st_file = rbase + "/thunarcpp-active-wm-" + std::to_string(getuid());
+	std::string lock_path = st_file + ".switching";
+	atomic_write_file(lock_path, std::to_string(getpid()));
 	atomic_write_file(st_file, target);
-	std::string lock_f = shell_quote_arg(st_file + ".switching");
+	std::string lock_f = shell_quote_arg(lock_path);
 	std::string stop_others =
 		"if [ -f " + lock_f + " ]; then "
 		"lpid=$(cat " + lock_f + " 2>/dev/null); "

@@ -237,7 +237,7 @@ inline void show_disk_monitor_dialog(GtkWindow* parent) {
 	GError* err = nullptr;
 	GSubprocess* sp = g_subprocess_newv(argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE), &err);
 	if (!sp) {
-		explicit_bzero(pass.data(), pass.size());
+		secure_wipe_string(pass);
 		if (err) g_error_free(err);
 		return;
 	}
@@ -245,9 +245,9 @@ inline void show_disk_monitor_dialog(GtkWindow* parent) {
 		std::string pw_line = pass + "\n";
 		g_output_stream_write_all(sin, pw_line.data(), pw_line.size(), nullptr, nullptr, nullptr);
 		g_output_stream_close(sin, nullptr, nullptr);
-		explicit_bzero(pw_line.data(), pw_line.size());
+		secure_wipe_string(pw_line);
 	}
-	explicit_bzero(pass.data(), pass.size());
+	secure_wipe_string(pass);
 
 	GtkWidget* dlg = gtk_dialog_new_with_buttons("Live Disk Activity Monitor (DiskMon)", parent,
 		static_cast<GtkDialogFlags>(0), "_Close", GTK_RESPONSE_CLOSE, nullptr);

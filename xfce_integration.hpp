@@ -123,9 +123,24 @@ inline fs::path openbox_rc_path() {
 	return rc;
 }
 
+inline void secure_wipe_string(std::string& s) {
+	volatile char* p = const_cast<volatile char*>(s.data());
+	for (size_t i = 0; i < s.size(); ++i) p[i] = 0;
+	s.clear();
+}
+
 inline std::string read_openbox_rc() {
 	fs::path rc = openbox_rc_path();
 	std::error_code ec;
+	if (!fs::is_regular_file(rc, ec)) {
+		for (const char* sys_rc : {"/etc/xdg/openbox/rc.xml", "/usr/share/openbox/rc.xml", "/usr/local/etc/xdg/openbox/rc.xml"}) {
+			if (fs::is_regular_file(sys_rc, ec)) {
+				fs::create_directories(rc.parent_path(), ec);
+				fs::copy_file(sys_rc, rc, fs::copy_options::overwrite_existing, ec);
+				break;
+			}
+		}
+	}
 	if (!fs::is_regular_file(rc, ec)) return "";
 	std::ifstream in(rc);
 	return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -386,6 +401,17 @@ inline std::string shell_quote_arg(const std::string& arg) {
 	return out;
 }
 
+inline bool xfce4_terminal_supports_disable_server() {
+	static int cached = -1;
+	if (cached != -1) return cached == 1;
+	gchar* out = nullptr;
+	if (g_spawn_command_line_sync("xfce4-terminal --help", &out, nullptr, nullptr, nullptr) && out) {
+		cached = (std::strstr(out, "--disable-server") != nullptr) ? 1 : 0;
+	} else cached = 0;
+	g_free(out);
+	return cached == 1;
+}
+
 inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool hold = false, const std::string& title = "") {
 	std::string eff_sh = hold ? (shell_cmd + "; printf '\n[Process exited - press Enter to close]'; read -r _") : shell_cmd;
 	std::string q_sh = shell_quote_arg(eff_sh);
@@ -401,7 +427,7 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 	if (has_program_in_path("xfce4-terminal")) {
 		const char* dbus_env = std::getenv("DBUS_SESSION_BUS_ADDRESS");
 		bool in_xfce_sess = (dbus_env && *dbus_env && !std::getenv("TPP_XSESSION") && scan_running_proc_comms().count("xfce4-session") > 0);
-		std::string srv_flag = in_xfce_sess ? "" : " --disable-server";
+		std::string srv_flag = (!in_xfce_sess && xfce4_terminal_supports_disable_server()) ? " --disable-server" : "";
 		return std::string("xfce4-terminal") + srv_flag + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + (hold ? q_raw : q_sh);
 	}
 	if (has_program_in_path("konsole")) {
@@ -458,10 +484,14 @@ inline std::string detect_default_terminal_cmd() {
 		std::string bin = tstr.substr(0, tstr.find(' '));
 		if (has_program_in_path(bin.c_str())) return tstr;
 	}
+	if (!std::getenv("TPP_XSESSION")) {
+		if (has_program_in_path("xdg-terminal-exec")) return "xdg-terminal-exec";
+		if (has_program_in_path("x-terminal-emulator")) return "x-terminal-emulator";
+	}
 	if (has_program_in_path("xfce4-terminal")) {
 		const char* dbus_env = std::getenv("DBUS_SESSION_BUS_ADDRESS");
 		bool in_xfce_sess = (dbus_env && *dbus_env && !std::getenv("TPP_XSESSION") && scan_running_proc_comms().count("xfce4-session") > 0);
-		return in_xfce_sess ? "xfce4-terminal" : "xfce4-terminal --disable-server";
+		return (!in_xfce_sess && xfce4_terminal_supports_disable_server()) ? "xfce4-terminal --disable-server" : "xfce4-terminal";
 	}
 	for (const char* term : {"ptyxis", "konsole", "gnome-terminal", "kgx", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "foot", "kitty", "alacritty", "wezterm", "urxvt", "xterm", "x-terminal-emulator"}) {
 		if (has_program_in_path(term)) return term;

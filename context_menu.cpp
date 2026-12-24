@@ -1026,10 +1026,6 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
 	if (is_background && app->desktop_mode) {
-		add_menu_item(menu, "Panel Preferences...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
-			auto* m = static_cast<MenuActionData*>(d);
-			show_panel_preferences_dialog(m->app);
-		})), act, "preferences-system-windows-symbolic");
 		add_menu_item(menu, tr("Desktop Properties..."), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			auto* wp = new std::pair<AppState*, GtkWidget*>(m->app, m->app ? m->app->window : nullptr);
