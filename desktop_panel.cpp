@@ -2372,9 +2372,10 @@ static void apply_winamp_eq_pipewire(bool enabled, double preamp, const double b
 	stop_winamp_eq_pipewire(false);
 	std::string plugin_path;
 	for (const char* cand : {
-		"/usr/local/lib/x86_64-linux-gnu/ladspa/libtpp_eq.so",
+#ifdef THUNARCPP_LADSPA_DIR
+		THUNARCPP_LADSPA_DIR "/libtpp_eq.so",
+#endif
 		"/usr/local/lib/ladspa/libtpp_eq.so",
-		"/usr/lib/x86_64-linux-gnu/ladspa/libtpp_eq.so",
 		"/usr/lib/ladspa/libtpp_eq.so"
 	}) {
 		if (g_file_test(cand, G_FILE_TEST_EXISTS)) { plugin_path = cand; break; }

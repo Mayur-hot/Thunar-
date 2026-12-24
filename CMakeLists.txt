@@ -72,6 +72,7 @@ endif()
 
 include(GNUInstallDirs)
 target_compile_definitions(${TARGET_NAME} PRIVATE THUNARCPP_UNITY_SHIM_DIR="${CMAKE_INSTALL_FULL_LIBDIR}/thunarcpp-unity")
+target_compile_definitions(${TARGET_NAME} PRIVATE THUNARCPP_LADSPA_DIR="${CMAKE_INSTALL_FULL_LIBDIR}/ladspa")
 add_library(tpp_eq SHARED tpp_eq_ladspa.cpp)
 set_target_properties(tpp_eq PROPERTIES OUTPUT_NAME "tpp_eq" PREFIX "lib")
 target_compile_options(tpp_eq PRIVATE -Wall -Wextra -O2 -ffunction-sections -fdata-sections)
