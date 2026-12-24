@@ -40,8 +40,17 @@ std::string get_archive_password(const std::string& arc) {
 }
 void set_archive_password(const std::string& arc, const std::string& pw) {
 	std::lock_guard<std::mutex> lk(archive_pw_mutex());
-	if (pw.empty()) archive_passwords().erase(arc);
-	else archive_passwords()[arc] = pw;
+	if (pw.empty()) {
+		if (auto it = archive_passwords().find(arc); it != archive_passwords().end()) {
+			secure_wipe_string(it->second);
+			archive_passwords().erase(it);
+		}
+	} else archive_passwords()[arc] = pw;
+}
+void clear_all_archive_passwords() {
+	std::lock_guard<std::mutex> lk(archive_pw_mutex());
+	for (auto& kv : archive_passwords()) secure_wipe_string(kv.second);
+	archive_passwords().clear();
 }
 
 bool is_archive_uri(const std::string& p) { return p.rfind("archive://", 0) == 0; }

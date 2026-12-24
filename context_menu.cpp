@@ -995,8 +995,24 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 	bool added_uca_sep = false;
 	bool uca_analyzed = false;
 	std::vector<UcaManager::SelectionEntry> uca_sel;
+	std::string term_dir;
+	std::error_code term_ec;
+	if (is_background && !filepaths[0].empty() && filepaths[0][0] == '/' && fs::is_directory(filepaths[0], term_ec))
+		term_dir = filepaths[0];
+	else if (!is_background && !multi && !filepaths[0].empty() && filepaths[0][0] == '/' && fs::is_directory(filepaths[0], term_ec))
+		term_dir = filepaths[0];
+	if (!term_dir.empty()) {
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+		auto* tdata = new std::string(term_dir);
+		GtkWidget* titem = add_menu_item(menu, tr("Open Terminal Here"), nullptr, nullptr, "utilities-terminal-symbolic");
+		g_signal_connect_data(titem, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
+			open_terminal_in_dir(*static_cast<std::string*>(d));
+		}), tdata, [](gpointer d, GClosure*) { delete static_cast<std::string*>(d); }, static_cast<GConnectFlags>(0));
+	}
+
 	for (size_t i = 0; i < app->uca_mgr.actions.size(); ++i) {
 		const auto& uact = app->uca_mgr.actions[i];
+		if (!term_dir.empty() && to_lower(uact.name).find("terminal") != std::string::npos) continue;
 		if (is_background) {
 			if (!uact.directories) continue;
 		} else {

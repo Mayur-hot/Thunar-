@@ -43,6 +43,7 @@ void set_desktop_wallpaper_mode_live(AppState* app, const std::string& mode);
 void load_desktop_prefs(AppState* app);
 void persist_desktop_prefs_and_refresh(AppState* app);
 void refresh_sidebar(AppState* app);
+void show_desktop_osd(AppState* app, const std::string& msg);
 inline void sync_desktop_props_ui(AppState* app);
 
 struct XrandrOutputInfo {
@@ -577,6 +578,76 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	if (app->window) g_object_set_data(G_OBJECT(app->window), "tpp_props_win", win);
 	gtk_box_pack_start(GTK_BOX(ico_sz_row), isz_cb, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(gen_vbox), ico_sz_row, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(gen_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+	GtkWidget* def_hdr = gtk_label_new(nullptr);
+	gtk_label_set_markup(GTK_LABEL(def_hdr), "<b>Default Applications</b>");
+	gtk_widget_set_halign(def_hdr, GTK_ALIGN_START);
+	gtk_box_pack_start(GTK_BOX(gen_vbox), def_hdr, FALSE, FALSE, 2);
+
+	GtkWidget* term_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	gtk_box_pack_start(GTK_BOX(term_row), gtk_label_new("Default Terminal:"), FALSE, FALSE, 0);
+	GtkWidget* term_cb = gtk_combo_box_text_new();
+	auto terms = installed_terminals();
+	gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(term_cb), "auto", ("Auto-detect (" + resolve_terminal_bin() + ")").c_str());
+	for (const auto& t : terms) gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(term_cb), t.c_str(), t.c_str());
+	gtk_combo_box_set_active_id(GTK_COMBO_BOX(term_cb), preferred_terminal_ref().c_str());
+	if (gtk_combo_box_get_active(GTK_COMBO_BOX(term_cb)) < 0) gtk_combo_box_set_active(GTK_COMBO_BOX(term_cb), 0);
+	g_signal_connect(term_cb, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+		const char* id = gtk_combo_box_get_active_id(cb);
+		if (!id) return;
+		preferred_terminal_ref() = id;
+		ThunarConfig::set_ini_string("/misc-default-terminal", id);
+		ThunarConfig::flush_ini_now();
+		if (auto* a = static_cast<AppState*>(d)) persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(term_row), term_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(gen_vbox), term_row, FALSE, FALSE, 0);
+
+	GtkWidget* fm_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	gtk_box_pack_start(GTK_BOX(fm_row), gtk_label_new("Default File Manager:"), FALSE, FALSE, 0);
+	GtkWidget* fm_cb = gtk_combo_box_text_new();
+	for (const auto& fm : installed_file_managers())
+		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(fm_cb), fm.second.c_str(), fm.first.c_str());
+	gchar* cur_fm = nullptr;
+	g_spawn_command_line_sync("xdg-mime query default inode/directory", &cur_fm, nullptr, nullptr, nullptr);
+	std::string cur_fm_s = cur_fm ? cur_fm : ""; g_free(cur_fm);
+	while (!cur_fm_s.empty() && (cur_fm_s.back() == '\n' || cur_fm_s.back() == '\r')) cur_fm_s.pop_back();
+	gtk_combo_box_set_active_id(GTK_COMBO_BOX(fm_cb), cur_fm_s.empty() ? "thunar-cpp.desktop" : cur_fm_s.c_str());
+	if (gtk_combo_box_get_active(GTK_COMBO_BOX(fm_cb)) < 0) gtk_combo_box_set_active(GTK_COMBO_BOX(fm_cb), 0);
+	g_signal_connect(fm_cb, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
+		const char* desk = gtk_combo_box_get_active_id(cb);
+		if (!desk) return;
+		std::string dstr(desk);
+		if (dstr == "thunar-cpp.desktop") {
+			fs::path uapp = fs::path(g_get_user_data_dir()) / "applications/thunar-cpp.desktop";
+			std::error_code ec;
+			if (!fs::exists("/usr/share/applications/thunar-cpp.desktop", ec) && !fs::exists(uapp, ec)) {
+				atomic_write_file(uapp, "[Desktop Entry]\nName=Thunar++\nExec=" + get_self_exe_path() + " %F\nIcon=system-file-manager\nTerminal=false\nType=Application\nCategories=System;FileTools;FileManager;\nMimeType=inode/directory;\n");
+			}
+		}
+		std::string xfce_fm = (dstr == "thunar-cpp.desktop") ? "Thunar++" : (dstr == "thunar.desktop" ? "Thunar" : "");
+		if (!xfce_fm.empty()) {
+			fs::path hrc = fs::path(g_get_user_config_dir()) / "xfce4/helpers.rc";
+			std::vector<std::string> lns; bool found = false;
+			if (std::ifstream in{hrc}) {
+				std::string ln;
+				while (std::getline(in, ln)) {
+					while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+					if (ln.rfind("FileManager=", 0) == 0) { lns.push_back("FileManager=" + xfce_fm); found = true; }
+					else if (!ln.empty()) lns.push_back(ln);
+				}
+			}
+			if (!found) lns.push_back("FileManager=" + xfce_fm);
+			std::ostringstream out; for (const auto& l : lns) out << l << "\n";
+			atomic_write_file(hrc, out.str());
+		}
+		gchar* qd = g_shell_quote(desk);
+		std::string cmd = std::string("xdg-mime default ") + qd + " inode/directory 2>/dev/null; gio mime inode/directory " + qd + " 2>/dev/null || true";
+		g_free(qd);
+		g_spawn_command_line_async(cmd.c_str(), nullptr);
+	}), nullptr);
+	gtk_box_pack_start(GTK_BOX(fm_row), fm_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(gen_vbox), fm_row, FALSE, FALSE, 0);
 
 
 
@@ -1746,7 +1817,14 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(eq_chk), app->service_equalizer);
 	g_signal_connect(eq_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
-		a->service_equalizer = gtk_toggle_button_get_active(b);
+		bool want = gtk_toggle_button_get_active(b);
+		std::string err;
+		if (want && !eq_dsp_service::check_runtime_deps(&err)) {
+			gtk_toggle_button_set_active(b, FALSE);
+			show_desktop_osd(a, "⚠ " + err);
+			return;
+		}
+		a->service_equalizer = want;
 		eq_dsp_service::set_enabled(a->service_equalizer);
 		persist_desktop_prefs_and_refresh(a);
 	})), app);

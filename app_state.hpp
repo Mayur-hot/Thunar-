@@ -1,5 +1,7 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <list>
 #include <string>
 #include <unordered_map>
@@ -43,6 +45,8 @@ enum class SortField {
 
 struct TabContext;
 struct AppState {
+	std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
+	~AppState() { if (alive) alive->store(false); }
 	uint64_t next_tab_id = 1;
 	std::unordered_map<uint64_t, TabContext*> tabs_by_id;
 	SortField sort_field = SortField::NAME;

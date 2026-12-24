@@ -412,6 +412,73 @@ inline bool xfce4_terminal_supports_disable_server() {
 	return cached == 1;
 }
 
+inline std::string& preferred_terminal_ref() {
+	static std::string term = "auto";
+	static bool init = false;
+	if (!init) {
+		init = true;
+		std::ifstream in(fs::path(g_get_user_config_dir()) / "thunar-cpp/settings.ini");
+		std::string ln;
+		while (std::getline(in, ln)) {
+			while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+			if (ln.rfind("/misc-default-terminal=", 0) == 0 && ln.size() > 23) term = ln.substr(23);
+		}
+	}
+	return term;
+}
+
+inline std::vector<std::string> installed_terminals() {
+	std::vector<std::string> out;
+	for (const char* t : {"xfce4-terminal", "gnome-terminal", "konsole", "ptyxis", "kgx", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "kitty", "alacritty", "wezterm", "foot", "urxvt", "xterm"}) {
+		if (has_program_in_path(t)) out.emplace_back(t);
+	}
+	return out;
+}
+
+inline std::string resolve_terminal_bin() {
+	const std::string& pref = preferred_terminal_ref();
+	if (!pref.empty() && pref != "auto" && has_program_in_path(pref.c_str())) return pref;
+	if (const char* env_t = std::getenv("TERMINAL"); env_t && *env_t) {
+		std::string tstr(env_t);
+		std::string tbin = tstr.substr(0, tstr.find(' '));
+		if (has_program_in_path(tbin.c_str())) return tbin;
+	}
+	for (const char* t : {"xfce4-terminal", "gnome-terminal", "konsole", "ptyxis", "kgx", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "foot", "kitty", "alacritty", "wezterm", "urxvt", "xterm", "x-terminal-emulator"}) {
+		if (has_program_in_path(t)) return t;
+	}
+	return "xterm";
+}
+
+inline void open_terminal_in_dir(const std::string& dir) {
+	std::string wd = dir.empty() ? g_get_home_dir() : dir;
+	std::string tbin = resolve_terminal_bin();
+	std::string cmd = tbin;
+	if (tbin == "xfce4-terminal") {
+		const char* xdg = std::getenv("XDG_CURRENT_DESKTOP");
+		bool is_xfce = (!std::getenv("TPP_XSESSION") && xdg && std::strstr(xdg, "XFCE") != nullptr);
+		if (!is_xfce && xfce4_terminal_supports_disable_server()) cmd += " --disable-server";
+	}
+	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
+	g_spawn_async(wd.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
+}
+
+inline std::vector<std::pair<std::string, std::string>> installed_file_managers() {
+	std::vector<std::pair<std::string, std::string>> out = {{"Thunar++", "thunar-cpp.desktop"}};
+	const std::pair<const char*, std::pair<const char*, const char*>> cands[] = {
+		{"thunar", {"Thunar (XFCE)", "thunar.desktop"}},
+		{"nautilus", {"Files / Nautilus (GNOME)", "org.gnome.Nautilus.desktop"}},
+		{"dolphin", {"Dolphin (KDE)", "org.kde.dolphin.desktop"}},
+		{"nemo", {"Nemo (Cinnamon)", "nemo.desktop"}},
+		{"caja", {"Caja (MATE)", "caja-folder-handler.desktop"}},
+		{"pcmanfm", {"PCManFM (LXDE)", "pcmanfm.desktop"}},
+		{"pcmanfm-qt", {"PCManFM-Qt (LXQt)", "pcmanfm-qt.desktop"}}
+	};
+	for (const auto& c : cands) {
+		if (has_program_in_path(c.first)) out.emplace_back(c.second.first, c.second.second);
+	}
+	return out;
+}
+
 inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool hold = false, const std::string& title = "") {
 	std::string eff_sh = hold ? (shell_cmd + "; printf '\n[Process exited - press Enter to close]'; read -r _") : shell_cmd;
 	std::string q_sh = shell_quote_arg(eff_sh);
@@ -426,7 +493,7 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 	}
 	if (has_program_in_path("xfce4-terminal")) {
 		const char* xdg_desk = std::getenv("XDG_CURRENT_DESKTOP");
-		bool is_xfce = (xdg_desk && std::strstr(xdg_desk, "XFCE") != nullptr);
+		bool is_xfce = (!std::getenv("TPP_XSESSION") && xdg_desk && std::strstr(xdg_desk, "XFCE") != nullptr);
 		std::string srv_flag = (!is_xfce && xfce4_terminal_supports_disable_server()) ? " --disable-server" : "";
 		std::string inner = shell_quote_arg(std::string("/bin/sh -c ") + (hold ? q_raw : q_sh));
 		return std::string("xfce4-terminal") + srv_flag + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -e " + inner;
@@ -480,6 +547,15 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 }
 
 inline std::string detect_default_terminal_cmd() {
+	const std::string& pref = preferred_terminal_ref();
+	if (!pref.empty() && pref != "auto" && has_program_in_path(pref.c_str())) {
+		if (pref == "xfce4-terminal") {
+			const char* xdg = std::getenv("XDG_CURRENT_DESKTOP");
+			bool is_xfce = (!std::getenv("TPP_XSESSION") && xdg && std::strstr(xdg, "XFCE") != nullptr);
+			return (!is_xfce && xfce4_terminal_supports_disable_server()) ? "xfce4-terminal --disable-server" : "xfce4-terminal";
+		}
+		return pref;
+	}
 	if (const char* env_t = std::getenv("TERMINAL"); env_t && *env_t) {
 		std::string tstr(env_t);
 		std::string bin = tstr.substr(0, tstr.find(' '));
@@ -491,7 +567,7 @@ inline std::string detect_default_terminal_cmd() {
 	}
 	if (has_program_in_path("xfce4-terminal")) {
 		const char* xdg_desk = std::getenv("XDG_CURRENT_DESKTOP");
-		bool is_xfce = (xdg_desk && std::strstr(xdg_desk, "XFCE") != nullptr);
+		bool is_xfce = (!std::getenv("TPP_XSESSION") && xdg_desk && std::strstr(xdg_desk, "XFCE") != nullptr);
 		return (!is_xfce && xfce4_terminal_supports_disable_server()) ? "xfce4-terminal --disable-server" : "xfce4-terminal";
 	}
 	for (const char* term : {"ptyxis", "konsole", "gnome-terminal", "kgx", "mate-terminal", "qterminal", "lxterminal", "tilix", "terminator", "sakura", "foot", "kitty", "alacritty", "wezterm", "urxvt", "xterm", "x-terminal-emulator"}) {

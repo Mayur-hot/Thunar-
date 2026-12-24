@@ -48,7 +48,7 @@ inline void prepare_icewm_config() {
 	fs::create_directories(dir, ec);
 	fs::path pref = dir / "preferences";
 	if (!fs::is_regular_file(pref, ec)) {
-		for (const char* sp : {"/etc/X11/icewm/preferences", "/usr/share/icewm/preferences", "/usr/local/share/icewm/preferences", "/etc/xdg/icewm/preferences"}) {
+		for (const char* sp : {"/etc/X11/icewm/preferences", "/etc/icewm/preferences", "/usr/share/icewm/preferences", "/usr/local/share/icewm/preferences", "/etc/xdg/icewm/preferences"}) {
 			if (fs::is_regular_file(sp, ec)) { fs::copy_file(sp, pref, ec); break; }
 		}
 	}
@@ -79,7 +79,7 @@ inline void prepare_icewm_config() {
 
 	fs::path keys = dir / "keys";
 	if (!fs::is_regular_file(keys, ec)) {
-		for (const char* sk : {"/etc/X11/icewm/keys", "/usr/share/icewm/keys", "/usr/local/share/icewm/keys", "/etc/xdg/icewm/keys"}) {
+		for (const char* sk : {"/etc/X11/icewm/keys", "/etc/icewm/keys", "/usr/share/icewm/keys", "/usr/local/share/icewm/keys", "/etc/xdg/icewm/keys"}) {
 			if (fs::is_regular_file(sk, ec)) { fs::copy_file(sk, keys, ec); break; }
 		}
 	}
@@ -180,10 +180,10 @@ inline bool restore_default_wm_config(const std::string& wm_in) {
 			fs::remove(dir / (std::string(fn) + ".thunarcpp"), ec);
 			fs::remove(dir / fn, ec);
 		}
-		for (const char* sp : {"/etc/X11/icewm/preferences", "/usr/share/icewm/preferences", "/usr/local/share/icewm/preferences", "/etc/xdg/icewm/preferences"}) {
+		for (const char* sp : {"/etc/X11/icewm/preferences", "/etc/icewm/preferences", "/usr/share/icewm/preferences", "/usr/local/share/icewm/preferences", "/etc/xdg/icewm/preferences"}) {
 			if (fs::is_regular_file(sp, ec)) { fs::copy_file(sp, dir / "preferences", fs::copy_options::overwrite_existing, ec); break; }
 		}
-		for (const char* sk : {"/etc/X11/icewm/keys", "/usr/share/icewm/keys", "/usr/local/share/icewm/keys", "/etc/xdg/icewm/keys"}) {
+		for (const char* sk : {"/etc/X11/icewm/keys", "/etc/icewm/keys", "/usr/share/icewm/keys", "/usr/local/share/icewm/keys", "/etc/xdg/icewm/keys"}) {
 			if (fs::is_regular_file(sk, ec)) { fs::copy_file(sk, dir / "keys", fs::copy_options::overwrite_existing, ec); break; }
 		}
 		if (selected_wm_ref() == "icewm" || detect_running_wm() == "icewm") prepare_icewm_config();
@@ -398,13 +398,13 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 			fs::path ob_rc = fs::path(hm) / ".config/openbox/rc.xml";
 			if (!fs::is_regular_file(ob_rc, ec)) {
 				fs::create_directories(ob_rc.parent_path(), ec);
-				for (const char* src : {"/etc/xdg/openbox/rc.xml", "/usr/share/openbox/rc.xml"}) {
+				for (const char* src : {"/etc/xdg/openbox/rc.xml", "/usr/etc/xdg/openbox/rc.xml", "/usr/share/openbox/rc.xml", "/usr/local/etc/xdg/openbox/rc.xml"}) {
 					if (fs::is_regular_file(src, ec)) { fs::copy_file(src, ob_rc, ec); break; }
 				}
 			}
 		}
 		if (!force_launch && detect_running_wm() == "openbox") return;
-		const char* ob_bin = has_program_in_path("openbox-session") ? "openbox-session" : "openbox";
+		const char* ob_bin = (!std::getenv("TPP_XSESSION") && has_program_in_path("openbox-session")) ? "openbox-session" : "openbox";
 		cmd = cur_env + stop_others + "nohup " + ob_bin + " >/dev/null 2>&1 & j=0; while [ $j -lt 30 ] && ! pgrep -x openbox >/dev/null 2>&1; do sleep 0.05; j=$((j+1)); done; ";
 	} else {
 		return;

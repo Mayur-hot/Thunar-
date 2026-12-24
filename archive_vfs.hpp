@@ -24,6 +24,7 @@ enum class ArcConflictMode { RENAME, OVERWRITE, SKIP };
 
 std::string get_archive_password(const std::string& arc);
 void set_archive_password(const std::string& arc, const std::string& pw);
+void clear_all_archive_passwords();
 bool is_archive_uri(const std::string& p);
 std::pair<std::string, std::string> split_archive_uri(const std::string& uri);
 std::string sanitize_archive_relpath(const std::string& raw);

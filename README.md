@@ -1,6 +1,11 @@
-# Thunar++ (`thunar-cpp` v1.0.44)
+# Thunar++ (`thunar-cpp` v1.0.45)
 
-## New in v1.0.44
+## New in v1.0.45
+- **Default Terminal & File Manager Selectors (`Desktop Properties -> General Settings`)**: Choose your preferred terminal (`xfce4-terminal`, `gnome-terminal`, `konsole`, `kitty`, `alacritty`, etc.) and default file manager (`Thunar++`, `Thunar`, `Nautilus`, `Dolphin`, `Nemo`, `PCManFM`) with automatic `xdg-mime` / XFCE `helpers.rc` sync and a built-in **Open Terminal Here** context menu action.
+- **PipeWire Equalizer & DSP Stability & Unity Gain**: Fixed Audacious seek freezes (`node.always-process = true`), 100% unity sink/stream gain lock at `0 dB`, lock-free background `.vdc`/`.irs` loading, Bluetooth/USB hotplug sink re-routing, and multi-distro `libtpp_eq.so` detection with dependency status warnings.
+- **Streamlined Audio Mixer & Startup Power Sync**: Removed duplicate Equalizer controls from the Audio Mixer in favor of the opt-in DSP service, synced Power Mode on startup/reload regardless of panel icon visibility, and hardened multi-distro `thunarcpp-xsession` + openSUSE RPM CI builds.
+
+## Previously in v1.0.44
 - **Opt-In Equalizer & DSP Service (`eq_dsp_service.hpp` + `libtpp_eq.so`)**: Zero-overhead opt-in PipeWire LADSPA DSP service with a dedicated panel icon, 10-band Winamp EQ & presets, ViPER DDC (`.vdc`), 4-channel True-Stereo Partitioned FFT Convolver (`.irs`), native C++ STFT Denoiser, Mono Downmix (`L+R`), and one-click **Reset to JamesDSP** import.
 - **System Monitor Panel Plugin (`CPU`, `RAM`, `DSK`, `NET`)**: Live panel readout, dynamic tooltip synced with enabled metrics, color-coded 4-trace Activity Graph with legend, and right-click launcher for all installed system monitors (`lxtask`, `xfce4-taskmanager`, `mate-system-monitor`, `gnome-system-monitor`, `plasma-systemmonitor`, `btop`, `htop`, `top`, or custom command).
 - **Live Disk Activity Monitor (`disk_monitor.hpp`)**: Real-time `fanotify` file I/O monitor (`CREATE`, `WRITE`, `DELETE`, `RENAME`, `READ`, `OPEN`) supporting mixed `overlayfs` + `squashfs` + `ext3` + `NTFS` filesystems, color-coded operations, 50 ms UI batching, configurable line cap (up to 10,000), folder/path exclusions, double-click reveal in Thunar++, and CSV export.
@@ -83,7 +88,7 @@ cmake --build build -j
 | `-w`, `--wallpaper <path>` / `--wallpaper=<path>` | Set desktop wallpaper image on startup |
 | `-panel` / `-panel=<mode>` | Override panel mode (`auto`, `override`/`always`, `off`/`never`) |
 | `--debug` | Print all GTK/GLib theme parsing and runtime warnings |
-| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.44`) or CLI help |
+| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.45`) or CLI help |
 
 ---
 

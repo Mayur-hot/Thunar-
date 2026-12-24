@@ -12,13 +12,14 @@ export XDG_SESSION_TYPE=x11
 export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-XFCE}"
 
 extra_cfg=""
-for d in /etc/xdg/xdg-xfce /etc/xdg/xdg-ubuntu /etc/xdg; do
+for d in /etc/xdg/xdg-xfce /etc/xdg/xdg-ubuntu /etc/xdg/xfce4 /usr/etc/xdg /etc/xdg; do
     [ -d "$d" ] && extra_cfg="${extra_cfg:+$extra_cfg:}$d"
 done
 export XDG_CONFIG_DIRS="${extra_cfg:-/etc/xdg}"
+export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 
 if [ -z "$XDG_MENU_PREFIX" ]; then
-    for m in xfce- lxde- mate- gnome-; do
+    for m in xfce- lxde- mate- gnome- ""; do
         if [ -f "/etc/xdg/menus/${m}applications.menu" ]; then
             export XDG_MENU_PREFIX="$m"
             break
@@ -59,7 +60,7 @@ command -v xdg-user-dirs-update >/dev/null 2>&1 && xdg-user-dirs-update >/dev/nu
 
 POLKIT_PID=""
 start_polkit_agent() {
-    for agent in         /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1         /usr/libexec/polkit-gnome-authentication-agent-1         /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1         /usr/lib/x86_64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1         /usr/lib/mate-polkit/polkit-mate-authentication-agent-1         /usr/libexec/polkit-mate-authentication-agent-1         /usr/lib/xfce-polkit/xfce-polkit         /usr/libexec/xfce-polkit         /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1         /usr/lib/polkit-kde-authentication-agent-1         /usr/libexec/kf5/polkit-kde-authentication-agent-1         /usr/libexec/kf6/polkit-kde-authentication-agent-1         /usr/libexec/lxqt-policykit-agent         /usr/bin/lxpolkit; do
+    for agent in         /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1         /usr/libexec/polkit-gnome-authentication-agent-1         /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1         /usr/lib/x86_64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1         /usr/lib/mate-polkit/polkit-mate-authentication-agent-1         /usr/libexec/polkit-mate-authentication-agent-1         /usr/lib/xfce-polkit/xfce-polkit         /usr/libexec/xfce-polkit         /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1         /usr/lib/polkit-kde-authentication-agent-1         /usr/libexec/kf5/polkit-kde-authentication-agent-1         /usr/libexec/kf6/polkit-kde-authentication-agent-1         /usr/libexec/lxqt-policykit-agent         /usr/lib/lxqt-policykit/lxqt-policykit-agent /usr/libexec/polkit-1/polkit-agent-helper-1 /usr/bin/lxpolkit; do
         if [ -x "$agent" ]; then
             "$agent" >/dev/null 2>&1 &
             POLKIT_PID=$!

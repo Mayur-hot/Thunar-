@@ -61,7 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Build Dependencies
-        run: zypper --non-interactive install -y cmake gcc-c++ pkg-config rpm-build gtk3-devel glib2-devel zlib-devel binutils
+        run: zypper --non-interactive refresh && zypper --non-interactive install --allow-downgrade --allow-vendor-change -y cmake gcc-c++ pkg-config rpm-build gtk3-devel glib2-devel zlib-devel binutils
       - name: Configure and Build LTO .rpm
         run: |
           cmake -B build-rpm -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX=/usr

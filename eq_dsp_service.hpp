@@ -107,6 +107,46 @@ inline void save_cfg() {
 	atomic_write_file(ini_path(), o.str());
 }
 
+inline std::string find_ladspa_plugin() {
+	if (const char* lp = std::getenv("LADSPA_PATH"); lp && *lp) {
+		std::stringstream ss(lp); std::string dir;
+		while (std::getline(ss, dir, ':')) {
+			if (!dir.empty()) {
+				std::string p = dir + "/libtpp_eq.so";
+				if (g_file_test(p.c_str(), G_FILE_TEST_EXISTS)) return p;
+			}
+		}
+	}
+	if (const char* hm = std::getenv("HOME"); hm && *hm) {
+		std::string up = std::string(hm) + "/.ladspa/libtpp_eq.so";
+		if (g_file_test(up.c_str(), G_FILE_TEST_EXISTS)) return up;
+	}
+	for (const char* cand : {
+#ifdef THUNARCPP_LADSPA_DIR
+		THUNARCPP_LADSPA_DIR "/libtpp_eq.so",
+#endif
+		"/usr/lib64/ladspa/libtpp_eq.so", "/usr/local/lib64/ladspa/libtpp_eq.so",
+		"/usr/local/lib/ladspa/libtpp_eq.so", "/usr/lib/ladspa/libtpp_eq.so"
+	}) { if (g_file_test(cand, G_FILE_TEST_EXISTS)) return cand; }
+	return "";
+}
+
+inline bool check_runtime_deps(std::string* out_err = nullptr) {
+	if (find_ladspa_plugin().empty()) {
+		if (out_err) *out_err = "libtpp_eq.so LADSPA plugin not found (run sudo cmake --install build)";
+		return false;
+	}
+	if (!has_program_in_path("pw-loopback")) {
+		if (out_err) *out_err = "pw-loopback not found (install pipewire / pipewire-bin)";
+		return false;
+	}
+	if (!has_program_in_path("pactl")) {
+		if (out_err) *out_err = "pactl not found (install pipewire-pulse or pulseaudio-utils)";
+		return false;
+	}
+	return true;
+}
+
 inline std::string detect_hw_sink() {
 	if (!has_program_in_path("pactl")) return "";
 	gchar* out = nullptr; std::string found;
@@ -163,7 +203,9 @@ inline void stop_backend(bool restore_sink = true) {
 	if (!hw_sink_ref().empty()) {
 		gchar* qs = g_shell_quote(hw_sink_ref().c_str());
 		std::string cmd = std::string("pactl set-default-sink ") + qs + " >/dev/null 2>&1 || true; pactl list short sink-inputs 2>/dev/null | awk '{print $1}' | while read -r i; do pactl move-sink-input \"$i\" " + qs + " >/dev/null 2>&1 || true; done";
-		g_free(qs); g_spawn_command_line_async(("sh -c " + std::string(g_shell_quote(cmd.c_str()))).c_str(), nullptr);
+		g_free(qs);
+		gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
+		g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
 	}
 }
 
@@ -171,16 +213,11 @@ inline void sync_backend(bool bump_dsp = false) {
 	write_shm(bump_dsp);
 	const Config& c = cfg_ref();
 	bool want_active = enabled_ref() && (c.eq_on || (c.vdc_on && !c.vdc_path.empty()) || (c.irs_on && !c.irs_path.empty()) || c.denoise_on || c.mono_on);
-	if (!want_active || !has_program_in_path("pw-loopback")) { stop_backend(true); return; }
+	const char* pw_bin = has_program_in_path("pipewire") ? "pipewire" : (has_program_in_path("pw-loopback") ? "pw-loopback" : nullptr);
+	if (!want_active || !pw_bin) { stop_backend(true); return; }
 	if (pw_pid_ref() > 0) return;
 	if (hw_sink_ref().empty() || hw_sink_ref() == "tpp_eq_sink") hw_sink_ref() = detect_hw_sink();
-	std::string plugin_path;
-	for (const char* cand : {
-#ifdef THUNARCPP_LADSPA_DIR
-		THUNARCPP_LADSPA_DIR "/libtpp_eq.so",
-#endif
-		"/usr/local/lib/ladspa/libtpp_eq.so", "/usr/lib/ladspa/libtpp_eq.so"
-	}) { if (g_file_test(cand, G_FILE_TEST_EXISTS)) { plugin_path = cand; break; } }
+	std::string plugin_path = find_ladspa_plugin();
 	if (plugin_path.empty()) return;
 	std::filesystem::path cfg_dir = ini_path().parent_path();
 	std::ostringstream conf;
@@ -189,20 +226,22 @@ inline void sync_backend(bool bump_dsp = false) {
 	     << "  { name = libpipewire-module-client-device }\n  { name = libpipewire-module-adapter }\n  { name = libpipewire-module-metadata }\n  { name = libpipewire-module-session-manager }\n"
 	     << "  { name = libpipewire-module-filter-chain args = { node.description = \"Thunar++ Equalizer\" media.name = \"Thunar++ Equalizer\"\n"
 	     << "      filter.graph = { nodes = [ { type = ladspa name = eq plugin = \"" << plugin_path << "\" label = tpp_eq } ] }\n"
-	     << "      capture.props = { node.name = \"tpp_eq_sink\" media.class = Audio/Sink audio.channels = 2 audio.position = [ FL FR ] }\n"
-	     << "      playback.props = { node.name = \"tpp_eq_out\" node.passive = true audio.channels = 2 audio.position = [ FL FR ]"
+	     << "      capture.props = { node.name = \"tpp_eq_sink\" media.class = Audio/Sink audio.channels = 2 audio.position = [ FL FR ] node.always-process = true node.pause-on-idle = false session.suspend-timeout-seconds = 0 }\n"
+	     << "      playback.props = { node.name = \"tpp_eq_out\" node.passive = false node.always-process = true node.pause-on-idle = false session.suspend-timeout-seconds = 0 stream.dont-remix = true audio.channels = 2 audio.position = [ FL FR ]"
 	     << (hw_sink_ref().empty() ? "" : (" node.target = \"" + hw_sink_ref() + "\" target.object = \"" + hw_sink_ref() + "\"")) << " } } }\n]\n";
 	atomic_write_file(cfg_dir / "tpp-eq-client.conf", conf.str());
 	std::string cdir_s = cfg_dir.string();
 	gchar** envp = g_environ_setenv(g_environ_setenv(g_get_environ(), "PIPEWIRE_CONFIG_DIR", cdir_s.c_str(), TRUE), "PIPEWIRE_CONFIG_NAME", "tpp-eq-client.conf", TRUE);
-	gchar* av[] = { const_cast<gchar*>("pw-loopback"), const_cast<gchar*>("-g"), const_cast<gchar*>("tpp_eq_grp"), const_cast<gchar*>("--capture-props={ node.autoconnect = false }"), const_cast<gchar*>("--playback-props={ node.autoconnect = false }"), nullptr };
+	gchar* av_pw[] = { const_cast<gchar*>("pipewire"), const_cast<gchar*>("-c"), const_cast<gchar*>("tpp-eq-client.conf"), nullptr };
+	gchar* av_lb[] = { const_cast<gchar*>("pw-loopback"), const_cast<gchar*>("-g"), const_cast<gchar*>("tpp_eq_grp"), const_cast<gchar*>("--capture-props={ node.autoconnect = false }"), const_cast<gchar*>("--playback-props={ node.autoconnect = false }"), nullptr };
+	gchar** av = (std::strcmp(pw_bin, "pipewire") == 0) ? av_pw : av_lb;
 	bool ok = g_spawn_async(nullptr, av, envp, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL | G_SPAWN_DO_NOT_REAP_CHILD), +[](gpointer) { prctl(PR_SET_PDEATHSIG, SIGTERM); }, nullptr, &pw_pid_ref(), nullptr);
 	g_strfreev(envp);
 	if (ok) {
 		gchar* qhw = g_shell_quote(hw_sink_ref().c_str());
-		std::string sh = std::string("for _ in $(seq 1 30); do pactl list sinks short 2>/dev/null | grep -q 'tpp_eq_sink' && break; sleep 0.05; done; pactl set-default-sink tpp_eq_sink >/dev/null 2>&1 || true; ")
-			+ "eq_out_ids=$(pactl list sink-inputs 2>/dev/null | awk '/^Sink Input #/{id=$3; sub(\"#\",\"\",id)} /application\\.process\\.binary = \"pw-loopback\"/{print id}'); "
-			+ "if [ -n " + (qhw ? qhw : "''") + " ]; then for eid in $eq_out_ids; do pactl move-sink-input \"$eid\" " + (qhw ? qhw : "''") + " >/dev/null 2>&1 || true; done; fi; "
+		std::string sh = std::string("for _ in $(seq 1 30); do pactl list sinks short 2>/dev/null | grep -q 'tpp_eq_sink' && break; sleep 0.05; done; pactl set-default-sink tpp_eq_sink >/dev/null 2>&1 || true; pactl set-sink-volume tpp_eq_sink 100% >/dev/null 2>&1 || true; pactl set-sink-mute tpp_eq_sink 0 >/dev/null 2>&1 || true; ")
+			+ "eq_out_ids=$(pactl list sink-inputs 2>/dev/null | awk '/^Sink Input #/{id=$3; sub(\"#\",\"\",id)} /application\\.process\\.binary ~ \"^(pipewire|pw-loopback)$\"/{print id}'); "
+			+ "if [ -n " + (qhw ? qhw : "''") + " ]; then for eid in $eq_out_ids; do pactl set-sink-input-volume \"$eid\" 100% >/dev/null 2>&1 || true; pactl set-sink-input-mute \"$eid\" 0 >/dev/null 2>&1 || true; pactl move-sink-input \"$eid\" " + (qhw ? qhw : "''") + " >/dev/null 2>&1 || true; done; fi; "
 			+ "pactl list short sink-inputs 2>/dev/null | awk '{print $1}' | while read -r sid; do skip=0; for eid in $eq_out_ids; do [ \"$sid\" = \"$eid\" ] && skip=1; done; [ \"$skip\" -eq 0 ] && pactl move-sink-input \"$sid\" tpp_eq_sink >/dev/null 2>&1 || true; done";
 		gchar* qsh = g_shell_quote(sh.c_str());
 		g_spawn_command_line_async((std::string("/bin/sh -c ") + qsh).c_str(), nullptr);
@@ -216,6 +255,16 @@ inline std::string target_hw_sink() {
 	return hw_sink_ref();
 }
 
+inline void on_hw_sink_changed() {
+	if (!enabled_ref() || pw_pid_ref() <= 0) return;
+	std::string latest = detect_hw_sink();
+	if (!latest.empty() && latest != hw_sink_ref()) {
+		hw_sink_ref() = latest;
+		stop_backend(false);
+		sync_backend(true);
+	}
+}
+
 inline void show_dialog() {
 	if (dialog_ref() && GTK_IS_WINDOW(dialog_ref())) { gtk_window_present(GTK_WINDOW(dialog_ref())); return; }
 	Config& c = cfg_ref();
@@ -227,6 +276,16 @@ inline void show_dialog() {
 	gtk_window_set_default_size(GTK_WINDOW(dlg), 540, 420);
 	GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	gtk_container_set_border_width(GTK_CONTAINER(box), 10);
+	std::string dep_err;
+	if (!check_runtime_deps(&dep_err)) {
+		GtkWidget* warn_lbl = gtk_label_new(nullptr);
+		gchar* esc = g_markup_escape_text(dep_err.c_str(), -1);
+		gchar* mk = g_strdup_printf("<span foreground='#f59e0b' weight='bold'>⚠ DSP Unavailable: %s</span>", esc);
+		gtk_label_set_markup(GTK_LABEL(warn_lbl), mk);
+		gtk_widget_set_halign(warn_lbl, GTK_ALIGN_START);
+		g_free(esc); g_free(mk);
+		gtk_box_pack_start(GTK_BOX(box), warn_lbl, FALSE, FALSE, 2);
+	}
 	GtkWidget* top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	GtkWidget* sw = gtk_check_button_new_with_label(tr("Enable 10-Band Equalizer"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sw), c.eq_on);
@@ -373,6 +432,7 @@ inline void show_dialog() {
 }
 
 inline void set_enabled(bool on) {
+	if (on && !check_runtime_deps()) on = false;
 	enabled_ref() = on;
 	if (on) { load_cfg(); sync_backend(true); }
 	else { if (dialog_ref() && GTK_IS_WINDOW(dialog_ref())) gtk_widget_destroy(dialog_ref()); stop_backend(true); }

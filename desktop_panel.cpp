@@ -10,6 +10,7 @@
 #include "task_manager_service.hpp"
 #include "wm_switcher_service.hpp"
 #include "disk_monitor.hpp"
+#include "archive_vfs.hpp"
 #include "net_monitor.hpp"
 #include <gdk/gdkx.h>
 #include <X11/Xlib.h>
@@ -108,6 +109,7 @@ bool prompt_root_auth_password(GtkWindow* parent, const std::string& command_des
 			return true;
 		}
 		clear_cached_root_pw();
+	archive_vfs::clear_all_archive_passwords();
 	}
 	GtkWidget* dlg = gtk_dialog_new_with_buttons("Authentication Required", parent, GTK_DIALOG_MODAL,
 		"_Cancel", GTK_RESPONSE_CANCEL, "_Authenticate", GTK_RESPONSE_ACCEPT, nullptr);
@@ -269,13 +271,6 @@ void DesktopPanelConfig::load() {
 		else if (line.rfind("volume_spk_pct=", 0) == 0) { int vv = std::atoi(line.substr(15).c_str()); if (vv >= 0 && vv <= 100) volume_spk_pct = vv; }
 		else if (line.rfind("volume_spk_muted=", 0) == 0) volume_spk_muted = (line.substr(17) == "1");
 		else if (line.rfind("bt_preferred_codec=", 0) == 0) { std::string bc = line.substr(19); if (!bc.empty()) bt_preferred_codec = bc; }
-		else if (line.rfind("eq_enabled=", 0) == 0) eq_enabled = (line.substr(11) == "1");
-		else if (line.rfind("eq_preset=", 0) == 0) { std::string ep = line.substr(10); if (!ep.empty()) eq_preset = ep; }
-		else if (line.rfind("eq_preamp=", 0) == 0) eq_preamp = std::clamp(std::atof(line.substr(10).c_str()), -12.0, 12.0);
-		else if (line.rfind("eq_bands=", 0) == 0) {
-			std::stringstream es(line.substr(9)); std::string tok; int bi = 0;
-			while (std::getline(es, tok, ',') && bi < 10) eq_bands[bi++] = std::clamp(std::atof(tok.c_str()), -12.0, 12.0);
-		}
 		else if (line.rfind("touchpad_enabled=", 0) == 0) touchpad_enabled = (line.substr(17) != "0");
 		else if (line.rfind("auto_sleep_enabled=", 0) == 0) auto_sleep_enabled = (line.substr(19) == "1");
 		else if (line.rfind("auto_sleep_mins=", 0) == 0) auto_sleep_mins = std::clamp(std::atoi(line.substr(16).c_str()), 5, 60);
@@ -392,10 +387,6 @@ void DesktopPanelConfig::save() const {
 	if (volume_spk_pct >= 0 && volume_spk_pct <= 100) out << "volume_spk_pct=" << volume_spk_pct << "\n";
 	out << "volume_spk_muted=" << (volume_spk_muted ? "1" : "0") << "\n";
 	out << "bt_preferred_codec=" << bt_preferred_codec << "\n";
-	out << "eq_enabled=" << (eq_enabled ? "1" : "0") << "\n";
-	out << "eq_preset=" << eq_preset << "\n";
-	out << "eq_preamp=" << eq_preamp << "\n";
-	out << "eq_bands="; for (int i = 0; i < 10; ++i) { if (i) out << ","; out << eq_bands[i]; } out << "\n";
 	out << "touchpad_enabled=" << (touchpad_enabled ? "1" : "0") << "\n";
 	out << "auto_sleep_enabled=" << (auto_sleep_enabled ? "1" : "0") << "\n";
 	out << "auto_sleep_mins=" << std::clamp(auto_sleep_mins, 5, 60) << "\n";
@@ -2280,157 +2271,6 @@ static void toggle_mic_mute() {
 }
 
 
-static std::string g_prev_non_eq_sink;
-
-static void write_eq_shm(double preamp, const double bands[10]) {
-	struct EqShm { uint32_t magic; uint32_t gen; float pre; float bands[10]; };
-	static EqShm* mapped = nullptr;
-	static uint32_t gen = 1;
-	if (!mapped) {
-		char path[96];
-		std::snprintf(path, sizeof(path), "/dev/shm/tpp_eq_%u.bin", static_cast<unsigned>(getuid()));
-		int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-		if (fd >= 0) {
-			if (ftruncate(fd, sizeof(EqShm)) == 0) {
-				void* p = mmap(nullptr, sizeof(EqShm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-				if (p != MAP_FAILED) mapped = static_cast<EqShm*>(p);
-			}
-			close(fd);
-		}
-	}
-	if (mapped) {
-		mapped->pre = static_cast<float>(preamp);
-		for (int i = 0; i < 10; ++i) mapped->bands[i] = static_cast<float>(bands[i]);
-		mapped->gen = gen++;
-		mapped->magic = 0x54504551u;
-	}
-}
-
-static std::string detect_hw_audio_sink() {
-	if (!has_program_in_path("pactl")) return "";
-	gchar* out = nullptr;
-	std::string found;
-	if (g_spawn_command_line_sync("pactl get-default-sink", &out, nullptr, nullptr, nullptr) && out) {
-		std::string s = out;
-		while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
-		if (!s.empty() && s != "tpp_eq_sink") found = s;
-	}
-	g_free(out); out = nullptr;
-	if (!found.empty()) return found;
-	if (g_spawn_command_line_sync("pactl list sinks short", &out, nullptr, nullptr, nullptr) && out) {
-		std::istringstream iss(out); std::string ln;
-		while (std::getline(iss, ln)) {
-			size_t t1 = ln.find('\t');
-			if (t1 == std::string::npos) continue;
-			size_t t2 = ln.find('\t', t1 + 1);
-			std::string name = (t2 == std::string::npos) ? ln.substr(t1 + 1) : ln.substr(t1 + 1, t2 - t1 - 1);
-			if (!name.empty() && name != "tpp_eq_sink") { found = name; break; }
-		}
-	}
-	g_free(out);
-	return found;
-}
-
-static GPid g_eq_pw_pid = 0;
-
-static void stop_winamp_eq_pipewire(bool restore_sink = true) {
-	if (g_eq_pw_pid > 0) {
-		kill(g_eq_pw_pid, SIGTERM);
-		for (int i = 0; i < 15; ++i) {
-			int st = 0;
-			if (waitpid(g_eq_pw_pid, &st, WNOHANG) == g_eq_pw_pid) break;
-			g_usleep(20000);
-		}
-		g_spawn_close_pid(g_eq_pw_pid);
-		g_eq_pw_pid = 0;
-	}
-	if (!restore_sink || !has_program_in_path("pactl")) return;
-	if (g_prev_non_eq_sink.empty() || g_prev_non_eq_sink == "tpp_eq_sink") {
-		std::string hw = detect_hw_audio_sink();
-		if (!hw.empty()) g_prev_non_eq_sink = hw;
-	}
-	if (!g_prev_non_eq_sink.empty()) {
-		gchar* qs = g_shell_quote(g_prev_non_eq_sink.c_str());
-		std::ostringstream rs;
-		rs << "pactl set-default-sink " << qs << " >/dev/null 2>&1 || true; "
-		   << "pactl list short sink-inputs 2>/dev/null | awk '{print $1}' | while read -r i; do pactl move-sink-input \"$i\" " << qs << " >/dev/null 2>&1 || true; done";
-		g_free(qs);
-		spawn_detached_cmd(rs.str());
-	}
-}
-
-static void apply_winamp_eq_pipewire(bool enabled, double preamp, const double bands[10], bool live_only = false) {
-	write_eq_shm(preamp, bands);
-	if (!enabled || !has_program_in_path("pw-loopback")) {
-		stop_winamp_eq_pipewire(true);
-		return;
-	}
-	if (live_only && g_eq_pw_pid > 0) return;
-	if (g_prev_non_eq_sink.empty() || g_prev_non_eq_sink == "tpp_eq_sink") {
-		std::string hw = detect_hw_audio_sink();
-		if (!hw.empty()) g_prev_non_eq_sink = hw;
-	}
-	stop_winamp_eq_pipewire(false);
-	std::string plugin_path;
-	for (const char* cand : {
-#ifdef THUNARCPP_LADSPA_DIR
-		THUNARCPP_LADSPA_DIR "/libtpp_eq.so",
-#endif
-		"/usr/local/lib/ladspa/libtpp_eq.so",
-		"/usr/lib/ladspa/libtpp_eq.so"
-	}) {
-		if (g_file_test(cand, G_FILE_TEST_EXISTS)) { plugin_path = cand; break; }
-	}
-	if (plugin_path.empty()) return;
-	fs::path cfg_dir = ThunarConfig::get_ini_path().parent_path();
-	fs::path cfg_p = cfg_dir / "tpp-eq-client.conf";
-	std::ostringstream conf;
-	conf << "context.properties = { log.level = 0 }\n"
-	     << "context.spa-libs = { audio.convert.* = audioconvert/libspa-audioconvert support.* = support/libspa-support }\n"
-	     << "context.modules = [\n"
-	     << "  { name = libpipewire-module-rt flags = [ ifexists nofail ] }\n"
-	     << "  { name = libpipewire-module-protocol-native }\n"
-	     << "  { name = libpipewire-module-client-node }\n"
-	     << "  { name = libpipewire-module-client-device }\n"
-	     << "  { name = libpipewire-module-adapter }\n"
-	     << "  { name = libpipewire-module-metadata }\n"
-	     << "  { name = libpipewire-module-session-manager }\n"
-	     << "  { name = libpipewire-module-filter-chain args = {\n"
-	     << "      node.description = \"Thunar++ Equalizer\"\n"
-	     << "      media.name = \"Thunar++ Equalizer\"\n"
-	     << "      filter.graph = {\n"
-	     << "        nodes = [ { type = ladspa name = eq plugin = \"" << plugin_path << "\" label = tpp_eq } ]\n"
-	     << "      }\n"
-	     << "      capture.props = { node.name = \"tpp_eq_sink\" media.class = Audio/Sink audio.channels = 2 audio.position = [ FL FR ] }\n"
-	     << "      playback.props = { node.name = \"tpp_eq_out\" node.passive = true audio.channels = 2 audio.position = [ FL FR ]"
-	     << (g_prev_non_eq_sink.empty() ? "" : (" node.target = \"" + g_prev_non_eq_sink + "\" target.object = \"" + g_prev_non_eq_sink + "\"")) << " }\n"
-	     << "  } }\n]\n";
-	atomic_write_file(cfg_p, conf.str());
-	std::string cdir_s = cfg_dir.string();
-	gchar** envp = g_get_environ();
-	envp = g_environ_setenv(envp, "PIPEWIRE_CONFIG_DIR", cdir_s.c_str(), TRUE);
-	envp = g_environ_setenv(envp, "PIPEWIRE_CONFIG_NAME", "tpp-eq-client.conf", TRUE);
-	gchar* av[] = { const_cast<gchar*>("pw-loopback"), const_cast<gchar*>("-g"), const_cast<gchar*>("tpp_eq_grp"),
-	                const_cast<gchar*>("--capture-props={ node.autoconnect = false }"),
-	                const_cast<gchar*>("--playback-props={ node.autoconnect = false }"), nullptr };
-	bool ok = g_spawn_async(nullptr, av, envp, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL | G_SPAWN_DO_NOT_REAP_CHILD),
-	    +[](gpointer) { prctl(PR_SET_PDEATHSIG, SIGTERM); }, nullptr, &g_eq_pw_pid, nullptr);
-	g_strfreev(envp);
-	if (ok) {
-		gchar* qhw = g_shell_quote(g_prev_non_eq_sink.c_str());
-		std::ostringstream sh;
-		sh << "for _ in $(seq 1 30); do pactl list sinks short 2>/dev/null | grep -q 'tpp_eq_sink' && break; sleep 0.05; done; "
-		   << "pactl set-default-sink tpp_eq_sink >/dev/null 2>&1 || true; "
-		   << "eq_out_ids=$(pactl list sink-inputs 2>/dev/null | awk '/^Sink Input #/{id=$3; sub(\"#\",\"\",id)} /application\\.process\\.binary = \"pw-loopback\"/{print id}'); "
-		   << "if [ -n " << qhw << " ]; then for eid in $eq_out_ids; do pactl move-sink-input \"$eid\" " << qhw << " >/dev/null 2>&1 || true; done; fi; "
-		   << "pactl list short sink-inputs 2>/dev/null | awk '{print $1}' | while read -r sid; do "
-		   << "skip=0; for eid in $eq_out_ids; do [ \"$sid\" = \"$eid\" ] && skip=1; done; "
-		   << "[ \"$skip\" -eq 0 ] && pactl move-sink-input \"$sid\" tpp_eq_sink >/dev/null 2>&1 || true; done";
-		g_free(qhw);
-		spawn_detached_cmd(sh.str());
-	}
-}
-
 static void show_audio_mixer_dialog() {
 	static GtkWidget* active_mix = nullptr;
 	if (active_mix && GTK_IS_WINDOW(active_mix)) { gtk_window_present(GTK_WINDOW(active_mix)); return; }
@@ -2451,118 +2291,6 @@ static void show_audio_mixer_dialog() {
 	gtk_notebook_append_page(GTK_NOTEBOOK(nb), wrap_sc(pb_box), gtk_label_new(tr("Playback")));
 	gtk_notebook_append_page(GTK_NOTEBOOK(nb), wrap_sc(out_box), gtk_label_new(tr("Output Devices")));
 	gtk_notebook_append_page(GTK_NOTEBOOK(nb), wrap_sc(in_box), gtk_label_new(tr("Input Devices")));
-	GtkWidget* eq_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-	gtk_container_set_border_width(GTK_CONTAINER(eq_box), 10);
-	GtkWidget* eq_top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	GtkWidget* eq_sw = gtk_check_button_new_with_label("Enable Equalizer");
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(eq_sw), g_panel ? g_panel->cfg.eq_enabled : false);
-	GtkWidget* eq_pre_cb = gtk_combo_box_text_new();
-	struct EqPreset { const char* name; double pre; double b[10]; };
-	static const EqPreset kPresets[] = {
-		{"Flat", 0.0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
-		{"Rock", -1.0, {4.5, 3.0, -2.5, -4.0, -1.5, 2.0, 4.5, 6.0, 6.5, 6.5}},
-		{"Pop", -1.0, {-1.5, 2.5, 4.0, 4.5, 3.0, 0.0, -1.5, -1.5, -1.0, -1.0}},
-		{"Jazz", 0.0, {3.5, 2.5, 1.0, 1.5, -1.5, -1.5, 0.0, 1.5, 3.0, 3.5}},
-		{"Classical", 0.0, {4.0, 3.0, 2.0, 1.0, -1.0, -1.0, 0.0, 2.0, 3.0, 4.0}},
-		{"Bass Boost", -2.5, {6.5, 5.0, 3.5, 1.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0}},
-		{"Treble Boost", -2.0, {0.0, 0.0, 0.0, 0.0, 0.0, 1.5, 3.5, 5.5, 6.5, 7.0}},
-		{"Vocal", -1.0, {-2.0, -2.5, -1.5, 1.5, 4.5, 4.5, 3.0, 1.0, 0.0, -1.0}},
-		{"Electronic", -2.0, {5.0, 4.0, 1.0, 0.0, -2.0, 1.5, 0.5, 3.5, 5.0, 5.5}},
-		{"Custom", 0.0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
-	};
-	int act_p = 0;
-	std::string cur_p = g_panel ? g_panel->cfg.eq_preset : "Flat";
-	for (int pi = 0; pi < 10; ++pi) {
-		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(eq_pre_cb), kPresets[pi].name);
-		if (cur_p == kPresets[pi].name) act_p = pi;
-	}
-	gtk_combo_box_set_active(GTK_COMBO_BOX(eq_pre_cb), act_p);
-	GtkWidget* eq_rst = gtk_button_new_with_label("Reset (0 dB)");
-	gtk_box_pack_start(GTK_BOX(eq_top), eq_sw, FALSE, FALSE, 0);
-	gtk_box_pack_end(GTK_BOX(eq_top), eq_rst, FALSE, FALSE, 0);
-	gtk_box_pack_end(GTK_BOX(eq_top), eq_pre_cb, FALSE, FALSE, 4);
-	gtk_box_pack_end(GTK_BOX(eq_top), gtk_label_new("Preset:"), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(eq_box), eq_top, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(eq_box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
-
-	struct EqUiCtx {
-		GtkWidget* sw; GtkWidget* pre_cb; GtkWidget* scales[11]; GtkWidget* db_lbls[11];
-		bool syncing = false;
-	};
-	auto* eqc = new EqUiCtx{eq_sw, eq_pre_cb, {}, {}, false};
-	g_object_set_data_full(G_OBJECT(dlg), "eq_ui_ctx", eqc, [](gpointer d){ delete static_cast<EqUiCtx*>(d); });
-	GtkWidget* sliders_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-	gtk_box_set_homogeneous(GTK_BOX(sliders_row), TRUE);
-	const char* b_names[11] = {"Preamp", "60", "170", "310", "600", "1K", "3K", "6K", "12K", "14K", "16K"};
-	for (int si = 0; si < 11; ++si) {
-		GtkWidget* col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-		double init_v = g_panel ? (si == 0 ? g_panel->cfg.eq_preamp : g_panel->cfg.eq_bands[si - 1]) : 0.0;
-		char db_b[24]; std::snprintf(db_b, sizeof(db_b), "%+.1f", init_v);
-		GtkWidget* dl = gtk_label_new(db_b);
-		GtkWidget* sc = gtk_scale_new_with_range(GTK_ORIENTATION_VERTICAL, -12.0, 12.0, 0.5);
-		gtk_range_set_inverted(GTK_RANGE(sc), TRUE);
-		gtk_scale_set_draw_value(GTK_SCALE(sc), FALSE);
-		gtk_scale_add_mark(GTK_SCALE(sc), 0.0, GTK_POS_RIGHT, nullptr);
-		gtk_range_set_value(GTK_RANGE(sc), init_v);
-		gtk_widget_set_size_request(sc, -1, 185);
-		GtkWidget* fl = gtk_label_new(b_names[si]);
-		gtk_box_pack_start(GTK_BOX(col), dl, FALSE, FALSE, 0);
-		gtk_box_pack_start(GTK_BOX(col), sc, TRUE, TRUE, 0);
-		gtk_box_pack_start(GTK_BOX(col), fl, FALSE, FALSE, 0);
-		eqc->scales[si] = sc; eqc->db_lbls[si] = dl;
-		g_object_set_data(G_OBJECT(sc), "band_idx", GINT_TO_POINTER(si));
-		g_signal_connect(sc, "value-changed", G_CALLBACK(+[](GtkRange* r, gpointer d) {
-			auto* c = static_cast<EqUiCtx*>(d);
-			int idx = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(r), "band_idx"));
-			double v = gtk_range_get_value(r);
-			char b[24]; std::snprintf(b, sizeof(b), "%+.1f", v);
-			gtk_label_set_text(GTK_LABEL(c->db_lbls[idx]), b);
-			if (c->syncing || !g_panel) return;
-			if (idx == 0) g_panel->cfg.eq_preamp = v; else g_panel->cfg.eq_bands[idx - 1] = v;
-			g_panel->cfg.eq_preset = "Custom";
-			c->syncing = true; gtk_combo_box_set_active(GTK_COMBO_BOX(c->pre_cb), 9); c->syncing = false;
-			g_panel->cfg.save();
-			if (g_panel->cfg.eq_enabled) apply_winamp_eq_pipewire(true, g_panel->cfg.eq_preamp, g_panel->cfg.eq_bands, true);
-		}), eqc);
-		gtk_box_pack_start(GTK_BOX(sliders_row), col, TRUE, TRUE, 0);
-		if (si == 0) gtk_box_pack_start(GTK_BOX(sliders_row), gtk_separator_new(GTK_ORIENTATION_VERTICAL), FALSE, FALSE, 4);
-	}
-	gtk_box_pack_start(GTK_BOX(eq_box), sliders_row, TRUE, TRUE, 4);
-	g_signal_connect(eq_sw, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
-		if (!g_panel) return;
-		g_panel->cfg.eq_enabled = gtk_toggle_button_get_active(b);
-		g_panel->cfg.save();
-		apply_winamp_eq_pipewire(g_panel->cfg.eq_enabled, g_panel->cfg.eq_preamp, g_panel->cfg.eq_bands, false);
-	}), nullptr);
-	g_signal_connect(eq_pre_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
-		auto* c = static_cast<EqUiCtx*>(d);
-		if (c->syncing || !g_panel) return;
-		int pi = gtk_combo_box_get_active(cb);
-		if (pi < 0 || pi >= 9) return;
-		static const double kPre[9] = {0.0, -1.0, -1.0, 0.0, 0.0, -2.5, -2.0, -1.0, -2.0};
-		static const double kBnd[9][10] = {
-			{0,0,0,0,0,0,0,0,0,0}, {4.5,3.0,-2.5,-4.0,-1.5,2.0,4.5,6.0,6.5,6.5},
-			{-1.5,2.5,4.0,4.5,3.0,0.0,-1.5,-1.5,-1.0,-1.0}, {3.5,2.5,1.0,1.5,-1.5,-1.5,0.0,1.5,3.0,3.5},
-			{4.0,3.0,2.0,1.0,-1.0,-1.0,0.0,2.0,3.0,4.0}, {6.5,5.0,3.5,1.5,0.0,0.0,0.0,0.0,0.0,0.0},
-			{0.0,0.0,0.0,0.0,0.0,1.5,3.5,5.5,6.5,7.0}, {-2.0,-2.5,-1.5,1.5,4.5,4.5,3.0,1.0,0.0,-1.0},
-			{5.0,4.0,1.0,0.0,-2.0,1.5,0.5,3.5,5.0,5.5}
-		};
-		gchar* pname = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(cb));
-		g_panel->cfg.eq_preset = pname ? pname : "Flat";
-		g_free(pname);
-		c->syncing = true;
-		g_panel->cfg.eq_preamp = kPre[pi];
-		gtk_range_set_value(GTK_RANGE(c->scales[0]), kPre[pi]);
-		for (int i = 0; i < 10; ++i) { g_panel->cfg.eq_bands[i] = kBnd[pi][i]; gtk_range_set_value(GTK_RANGE(c->scales[i + 1]), kBnd[pi][i]); }
-		c->syncing = false;
-		g_panel->cfg.save();
-		if (g_panel->cfg.eq_enabled) apply_winamp_eq_pipewire(true, g_panel->cfg.eq_preamp, g_panel->cfg.eq_bands, true);
-	})), eqc);
-	g_signal_connect(eq_rst, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
-		auto* c = static_cast<EqUiCtx*>(d);
-		gtk_combo_box_set_active(GTK_COMBO_BOX(c->pre_cb), 0);
-	}), eqc);
-	gtk_notebook_append_page(GTK_NOTEBOOK(nb), eq_box, gtk_label_new("Equalizer"));
 	GtkWidget* meter_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_container_set_border_width(GTK_CONTAINER(meter_box), 8);
 	auto draw_meter = +[](GtkWidget* w, cairo_t* cr, gpointer) -> gboolean {
@@ -3764,7 +3492,6 @@ static void stop_audio_event_watcher() {
 
 static void start_audio_event_watcher() {
 	stop_audio_event_watcher();
-	stop_winamp_eq_pipewire(false);
 	if (!has_program_in_path("pactl")) return;
 	gchar* av[] = { const_cast<gchar*>("pactl"), const_cast<gchar*>("subscribe"), nullptr };
 	GPid pid = 0;
@@ -3780,6 +3507,7 @@ static void start_audio_event_watcher() {
 		while (fp && std::fgets(line, sizeof(line), fp)) {
 			if (!g_pactl_sub_active.load()) break;
 			if (std::strstr(line, "'new' on sink") || std::strstr(line, "'new' on card")) {
+				g_idle_add(+[](gpointer) -> gboolean { eq_dsp_service::on_hw_sink_changed(); return G_SOURCE_REMOVE; }, nullptr);
 				g_idle_add(+[](gpointer) -> gboolean { apply_bt_default_and_codec_async(); return G_SOURCE_REMOVE; }, nullptr);
 			}
 			if (std::strstr(line, " on sink") || std::strstr(line, " on card") || std::strstr(line, " on server")) {
@@ -3896,12 +3624,9 @@ static void set_volume_percent(int pct, bool persist = true) {
 	g_cached_vol_pct.store(pct);
 	g_vol_cache_ts.store(g_get_monotonic_time());
 	if (persist) queue_panel_volume_save(pct, g_cached_vol_muted.load());
-	if (g_prev_non_eq_sink.empty() || g_prev_non_eq_sink == "tpp_eq_sink") { std::string hw = detect_hw_audio_sink(); if (!hw.empty()) g_prev_non_eq_sink = hw; }
-	std::string tgt_s = (!g_prev_non_eq_sink.empty() && g_prev_non_eq_sink != "tpp_eq_sink") ? g_prev_non_eq_sink : "@DEFAULT_SINK@";
-	gchar* qt = g_shell_quote(tgt_s.c_str());
 	char wp_vol[16]; std::snprintf(wp_vol, sizeof(wp_vol), "%.2f", pct / 100.0);
-	std::string cmd = std::string("pactl set-sink-volume ") + qt + " " + std::to_string(pct) + "% >/dev/null 2>&1 || wpctl set-volume @DEFAULT_AUDIO_SINK@ " + wp_vol + " >/dev/null 2>&1 || amixer -q sset Master " + std::to_string(pct) + "% >/dev/null 2>&1";
-	g_free(qt);
+	std::string hw_s = eq_dsp_service::target_hw_sink(); gchar* qhw = hw_s.empty() ? nullptr : g_shell_quote(hw_s.c_str());
+	std::string cmd = std::string("pactl set-sink-volume ") + (qhw ? qhw : "@DEFAULT_SINK@") + " " + std::to_string(pct) + "% >/dev/null 2>&1 || wpctl set-volume @DEFAULT_AUDIO_SINK@ " + wp_vol + " >/dev/null 2>&1 || amixer -q sset Master " + std::to_string(pct) + "% >/dev/null 2>&1"; g_free(qhw);
 	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 	g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
 }
@@ -3910,13 +3635,10 @@ static void apply_volume_mute_cmd(int state) {
 	const char* wp_a = (state < 0) ? "toggle" : (state ? "1" : "0");
 	const char* pa_a = (state < 0) ? "toggle" : (state ? "1" : "0");
 	const char* am_a = (state < 0) ? "toggle" : (state ? "mute" : "unmute");
-	if (g_prev_non_eq_sink.empty() || g_prev_non_eq_sink == "tpp_eq_sink") { std::string hw = detect_hw_audio_sink(); if (!hw.empty()) g_prev_non_eq_sink = hw; }
-	std::string tgt_s = (!g_prev_non_eq_sink.empty() && g_prev_non_eq_sink != "tpp_eq_sink") ? g_prev_non_eq_sink : "@DEFAULT_SINK@";
-	gchar* qt = g_shell_quote(tgt_s.c_str());
-	std::string cmd = std::string("pactl set-sink-mute ") + qt + " " + pa_a +
+	std::string hw_s = eq_dsp_service::target_hw_sink(); gchar* qhw = hw_s.empty() ? nullptr : g_shell_quote(hw_s.c_str());
+	std::string cmd = std::string("pactl set-sink-mute ") + (qhw ? qhw : "@DEFAULT_SINK@") + " " + pa_a +
 	                  " >/dev/null 2>&1 || wpctl set-mute @DEFAULT_AUDIO_SINK@ " + wp_a +
-	                  " >/dev/null 2>&1 || amixer -q sset Master " + am_a + " >/dev/null 2>&1";
-	g_free(qt);
+	                  " >/dev/null 2>&1 || amixer -q sset Master " + am_a + " >/dev/null 2>&1"; g_free(qhw);
 	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 	g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
 }
@@ -4234,6 +3956,8 @@ static int query_brightness_percent(std::string* out_dev = nullptr, uint64_t* ou
 	static bool probed = false;
 	static fs::path cached_dev;
 	static uint64_t cached_max = 0;
+	std::error_code br_ec;
+	if (!cached_dev.empty() && !fs::exists(cached_dev, br_ec)) { probed = false; cached_dev.clear(); cached_max = 0; }
 	if (!probed) {
 		probed = true;
 		std::error_code ec;
@@ -4632,6 +4356,8 @@ static void update_battery_button(PanelRuntime* pr) {
 	if (!pr || !pr->bat_btn) return;
 	static bool bat_probed = false;
 	static fs::path bat_path;
+	std::error_code bat_ec;
+	if (!bat_path.empty() && !fs::exists(bat_path, bat_ec)) { bat_probed = false; bat_path.clear(); }
 	if (!bat_probed) {
 		bat_probed = true;
 		std::error_code ec;
@@ -7306,6 +7032,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			GtkWidget* bpop = make_panel_popup_window(pvb);
 			g_object_set_data_full(G_OBJECT(pr->bat_btn), "bpop", bpop, reinterpret_cast<GDestroyNotify>(gtk_widget_destroy));
 			g_object_set_data(G_OBJECT(bpop), "pm_stat", pm_stat);
+			g_object_set_data(G_OBJECT(bpop), "pm_cb", pm_cb);
 			g_signal_connect(pm_cb, "notify::popup-shown", G_CALLBACK((+[](GObject* obj, GParamSpec*, gpointer d) {
 				gboolean shown = FALSE;
 				g_object_get(obj, "popup-shown", &shown, nullptr);
@@ -7320,6 +7047,21 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				if (GtkWidget* ps = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "pm_stat"))) {
 					std::string st = format_power_status_line();
 					gtk_label_set_text(GTK_LABEL(ps), st.c_str());
+				}
+				if (GtkWidget* pcb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "pm_cb")); pcb && g_panel) {
+					std::string gov, epp, prof;
+					std::ifstream fg("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"); std::getline(fg, gov);
+					std::ifstream fe("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"); std::getline(fe, epp);
+					std::ifstream fp("/sys/firmware/acpi/platform_profile"); std::getline(fp, prof);
+					std::string det = g_panel->cfg.power_mode;
+					if (gov == "performance" || epp == "performance" || prof == "performance") det = "performance";
+					else if (epp == "power" || prof == "low-power") det = "power-saver";
+					else if (!gov.empty() || !epp.empty() || !prof.empty()) det = "balanced";
+					g_panel->cfg.power_mode = det;
+					int want_i = (det == "power-saver") ? 0 : (det == "performance" ? 2 : 1);
+					g_object_set_data(G_OBJECT(pcb), "reverting", GINT_TO_POINTER(1));
+					gtk_combo_box_set_active(GTK_COMBO_BOX(pcb), want_i);
+					g_object_set_data(G_OBJECT(pcb), "reverting", nullptr);
 				}
 				if (GtkWidget* ib = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "inh_box"))) {
 					GList* ch = gtk_container_get_children(GTK_CONTAINER(ib));
@@ -7992,12 +7734,10 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 				}, nullptr, nullptr);
 		}
 	}, nullptr);
-	if (pr->bat_btn) {
-		apply_power_mode(pr->cfg.power_mode, false);
-		apply_auto_sleep_dpms(pr->cfg.auto_sleep_enabled, pr->cfg.auto_sleep_mins);
-		apply_touchpad_enabled(pr->cfg.touchpad_enabled);
-	}
-	if (pr->bat_btn && !pr->cfg.touchpad_enabled) {
+	apply_power_mode(pr->cfg.power_mode, false);
+	apply_auto_sleep_dpms(pr->cfg.auto_sleep_enabled, pr->cfg.auto_sleep_mins);
+	apply_touchpad_enabled(pr->cfg.touchpad_enabled);
+	if (!pr->cfg.touchpad_enabled) {
 		g_timeout_add(1200, +[](gpointer) -> gboolean {
 			if (g_panel && !g_panel->cfg.touchpad_enabled) apply_touchpad_enabled(false);
 			return G_SOURCE_REMOVE;
@@ -8006,7 +7746,6 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 	setup_super_keygrab(pr, true);
 	if (pr->vol_btn) {
 		start_audio_event_watcher();
-		if (pr->cfg.eq_enabled) apply_winamp_eq_pipewire(true, pr->cfg.eq_preamp, pr->cfg.eq_bands, false);
 	}
 	g_timeout_add(350, +[](gpointer) -> gboolean {
 		if (g_panel && g_panel->win) { setup_super_keygrab(g_panel, false); setup_super_keygrab(g_panel, true); }

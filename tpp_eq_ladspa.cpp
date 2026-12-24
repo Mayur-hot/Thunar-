@@ -11,6 +11,8 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <atomic>
+#include <thread>
 
 extern "C" {
 typedef float LADSPA_Data;
@@ -37,6 +39,9 @@ typedef struct _LADSPA_Descriptor {
 struct Biquad {
 	double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0, z1 = 0.0, z2 = 0.0;
 	void set_peaking(double fs, double f0, double q, double db_gain) {
+		if (fs <= 0.0 || f0 >= 0.46 * fs || std::fabs(db_gain) < 0.01) {
+			b0 = 1.0; b1 = b2 = a1 = a2 = 0.0; return;
+		}
 		double A = std::pow(10.0, db_gain / 40.0), w0 = 2.0 * M_PI * f0 / fs;
 		double alpha = std::sin(w0) / (2.0 * q), cosw = std::cos(w0), a0 = 1.0 + alpha / A;
 		b0 = (1.0 + alpha * A) / a0; b1 = (-2.0 * cosw) / a0; b2 = (1.0 - alpha * A) / a0;
@@ -45,6 +50,8 @@ struct Biquad {
 	inline float tick(float in) {
 		double out = b0 * in + z1;
 		z1 = b1 * in - a1 * out + z2; z2 = b2 * in - a2 * out;
+		if (std::fabs(z1) < 1e-25) z1 = 0.0;
+		if (std::fabs(z2) < 1e-25) z2 = 0.0;
 		return static_cast<float>(out);
 	}
 };
@@ -279,7 +286,7 @@ struct StftDenoiser {
 					double g = 0.0;
 					if (im_coh >= 1e-12 && coh >= 1e-12) {
 						im_coh = im_coh / (1.0 + im_coh);
-						g = std::min(1.0, im_coh * exp_half_e1(im_coh * coh));
+						g = std::clamp(im_coh * exp_half_e1(im_coh * coh), 0.05, 1.0);
 					}
 					xu[c][k] = coh * (g * g);
 					float gf = static_cast<float>(g);
@@ -297,10 +304,17 @@ struct StftDenoiser {
 	}
 };
 
+struct AsyncDspPayload {
+	std::vector<Biquad> vdc_l, vdc_r;
+	FftConvolver conv;
+};
+
 struct EqInst {
 	double sr = 48000.0; LADSPA_Data *in_l = nullptr, *in_r = nullptr, *out_l = nullptr, *out_r = nullptr, *ctrl[11] = {nullptr};
 	Biquad flt_l[10], flt_r[10]; std::vector<Biquad> vdc_l, vdc_r; FftConvolver conv; StftDenoiser denoiser;
-	float last_vals[11] = {999.0f}; uint32_t last_dsp_gen = 0; EqShm* shm = nullptr;
+	float last_vals[11] = {999.0f}; float cur_pre_lin = 1.0f; uint32_t last_dsp_gen = 0; EqShm* shm = nullptr;
+	std::atomic<AsyncDspPayload*> pending_dsp{nullptr};
+	std::atomic<bool> loading_dsp{false};
 };
 
 static void load_vdc_file(const char* path, double sr, std::vector<Biquad>& vl, std::vector<Biquad>& vr) {
@@ -334,17 +348,36 @@ static void eq_connect_port(LADSPA_Handle inst, unsigned long port, LADSPA_Data*
 }
 static void eq_run(LADSPA_Handle inst, unsigned long n) {
 	auto* st = static_cast<EqInst*>(inst); if (!st->in_l || !st->out_l) return;
+	if (!st->shm) {
+		char path[96]; std::snprintf(path, sizeof(path), "/dev/shm/tpp_eq_%u.bin", static_cast<unsigned>(getuid()));
+		int fd = open(path, O_RDONLY | O_CLOEXEC);
+		if (fd >= 0) { void* p = mmap(nullptr, sizeof(EqShm), PROT_READ, MAP_SHARED, fd, 0); if (p != MAP_FAILED) st->shm = static_cast<EqShm*>(p); close(fd); }
+	}
+	if (AsyncDspPayload* ready_p = st->pending_dsp.exchange(nullptr)) {
+		st->vdc_l = std::move(ready_p->vdc_l); st->vdc_r = std::move(ready_p->vdc_r);
+		st->conv = std::move(ready_p->conv);
+		delete ready_p;
+	}
 	static constexpr double kFreqs[10] = {60.0, 170.0, 310.0, 600.0, 1000.0, 3000.0, 6000.0, 12000.0, 14000.0, 16000.0};
 	float vals[11] = {0.0f};
 	if (st->shm && st->shm->magic == 0x54504551u) {
 		if (st->shm->eq_on) { vals[0] = st->shm->pre; for (int i = 0; i < 10; ++i) vals[i + 1] = st->shm->bands[i]; }
-		if (st->shm->dsp_gen != st->last_dsp_gen) {
+		if (st->shm->dsp_gen != st->last_dsp_gen && !st->loading_dsp.exchange(true)) {
 			st->last_dsp_gen = st->shm->dsp_gen;
-			if (st->shm->vdc_on) load_vdc_file(st->shm->vdc_path, st->sr, st->vdc_l, st->vdc_r); else { st->vdc_l.clear(); st->vdc_r.clear(); }
-			if (st->shm->irs_on) st->conv.load_wav(st->shm->irs_path); else st->conv.clear();
+			bool v_on = (st->shm->vdc_on != 0), i_on = (st->shm->irs_on != 0);
+			std::string vp(st->shm->vdc_path, strnlen(st->shm->vdc_path, sizeof(st->shm->vdc_path)));
+			std::string ip(st->shm->irs_path, strnlen(st->shm->irs_path, sizeof(st->shm->irs_path)));
+			double sr = st->sr;
+			std::thread([st, v_on, i_on, vp, ip, sr]() {
+				auto* pl = new AsyncDspPayload();
+				if (v_on) load_vdc_file(vp.c_str(), sr, pl->vdc_l, pl->vdc_r);
+				if (i_on) pl->conv.load_wav(ip.c_str());
+				if (AsyncDspPayload* old = st->pending_dsp.exchange(pl)) delete old;
+				st->loading_dsp.store(false);
+			}).detach();
 			bool want_dn = (st->shm->denoise_on != 0);
 			if (want_dn && !st->denoiser.active) st->denoiser.reset();
-			st->denoiser.active = want_dn;
+		st->denoiser.active = want_dn;
 		}
 	}
 	bool dirty = false; for (int i = 0; i < 11; ++i) if (std::fabs(vals[i] - st->last_vals[i]) > 0.01f) dirty = true;
@@ -352,10 +385,11 @@ static void eq_run(LADSPA_Handle inst, unsigned long n) {
 		for (int i = 0; i < 11; ++i) st->last_vals[i] = vals[i];
 		for (int b = 0; b < 10; ++b) { st->flt_l[b].set_peaking(st->sr, kFreqs[b], 1.41, vals[b + 1]); st->flt_r[b].set_peaking(st->sr, kFreqs[b], 1.41, vals[b + 1]); }
 	}
-	float pre_lin = std::pow(10.0f, vals[0] / 20.0f); size_t n_vdc = st->vdc_l.size();
+	float target_pre = std::pow(10.0f, vals[0] / 20.0f); size_t n_vdc = st->vdc_l.size();
 	bool mono = (st->shm && st->shm->magic == 0x54504551u && st->shm->mono_on != 0);
 	for (unsigned long s = 0; s < n; ++s) {
-		float l = st->in_l[s] * pre_lin, r = (st->in_r ? st->in_r[s] : st->in_l[s]) * pre_lin;
+		st->cur_pre_lin += 0.005f * (target_pre - st->cur_pre_lin);
+		float l = st->in_l[s] * st->cur_pre_lin, r = (st->in_r ? st->in_r[s] : st->in_l[s]) * st->cur_pre_lin;
 		if (mono) { float m = 0.5f * (l + r); l = m; r = m; }
 		for (int b = 0; b < 10; ++b) { l = st->flt_l[b].tick(l); r = st->flt_r[b].tick(r); }
 		for (size_t v = 0; v < n_vdc; ++v) { l = st->vdc_l[v].tick(l); r = st->vdc_r[v].tick(r); }
@@ -366,7 +400,7 @@ static void eq_run(LADSPA_Handle inst, unsigned long n) {
 		st->out_l[s] = std::clamp(l, -1.0f, 1.0f); if (st->out_r) st->out_r[s] = std::clamp(r, -1.0f, 1.0f);
 	}
 }
-static void eq_cleanup(LADSPA_Handle inst) { auto* st = static_cast<EqInst*>(inst); if (st->shm) munmap(st->shm, sizeof(EqShm)); delete st; }
+static void eq_cleanup(LADSPA_Handle inst) { auto* st = static_cast<EqInst*>(inst); while (st->loading_dsp.load()) usleep(1000); delete st->pending_dsp.exchange(nullptr); if (st->shm) munmap(st->shm, sizeof(EqShm)); delete st; }
 static const LADSPA_PortDescriptor kPortDesc[15] = { 1|8, 1|8, 2|8, 2|8, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2 };
 static const char* const kPortNames[15] = { "Input L","Input R","Output L","Output R","Preamp","60Hz","170Hz","310Hz","600Hz","1kHz","3kHz","6kHz","12kHz","14kHz","16kHz" };
 static const LADSPA_PortRangeHint kHints[15] = { {0,0,0},{0,0,0},{0,0,0},{0,0,0},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12} };

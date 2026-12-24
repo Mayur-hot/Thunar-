@@ -87,10 +87,12 @@ struct Win7DesktopGrid {
 	std::unordered_map<std::string, std::pair<int, int>> load_saved_coords() const {
 		std::unordered_map<std::string, std::pair<int, int>> out;
 		if (is_safe_mode()) return out;
-		std::istringstream mem_in(grid_disk_file().dirty ? grid_disk_file().pending : std::string());
+		bool is_dirty = grid_disk_file().dirty;
+		std::string mem_snap = is_dirty ? grid_disk_file().pending : std::string();
+		std::istringstream mem_in(std::move(mem_snap));
 		std::ifstream file_in;
-		if (!grid_disk_file().dirty) file_in.open(grid_ini_path());
-		std::istream& in = grid_disk_file().dirty ? static_cast<std::istream&>(mem_in) : static_cast<std::istream&>(file_in);
+		if (!is_dirty) file_in.open(grid_ini_path());
+		std::istream& in = is_dirty ? static_cast<std::istream&>(mem_in) : static_cast<std::istream&>(file_in);
 		std::string line;
 		while (std::getline(in, line)) {
 			while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();

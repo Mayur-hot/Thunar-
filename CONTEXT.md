@@ -1,4 +1,4 @@
-# Thunar++ (`thunar-cpp` v1.0.44) — Project Context & Architecture
+# Thunar++ (`thunar-cpp` v1.0.45) — Project Context & Architecture
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and desktop icon/wallpaper manager built as a modern replacement and companion for XFCE4 Thunar and `xfdesktop`. It preserves full compatibility with native `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding Opera/Chromium-style titlebar-mixed tabs, dual-pane split view, a lazy-loaded directory tree side pane, a Windows 7 Drive & NTFS Partition view, in-place archive browsing, LRU directory caching, viewport-lazy thumbnail decoding, POSIX sequential I/O transfers, a Windows 7-style interactive desktop icon grid, and instant type-ahead navigation.
 
@@ -21,7 +21,13 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
 
 ---
 
-## Recent Features & Hardening (`v1.0.44`)
+## Recent Features & Hardening (`v1.0.45`)
+
+* **Default Terminal & File Manager Selectors + Open Terminal Here (`desktop_props.hpp`, `xfce_integration.hpp`, `context_menu.cpp`):** Added user-selectable **Default Terminal** and **Default File Manager** dropdowns under **Desktop Properties -> General Settings** (persisting `/misc-default-terminal` in `settings.ini` and syncing `xdg-mime`, `gio mime`, and XFCE `helpers.rc`), plus a built-in **Open Terminal Here** context menu action across Ubuntu, Fedora, Arch, and openSUSE.
+* **Audio Mixer Cleanup, PipeWire Seek-Freeze Fix & Real-Time DSP Hardening (`desktop_panel.cpp`, `desktop_panel.hpp`, `eq_dsp_service.hpp`, `tpp_eq_ladspa.cpp`):** Removed the redundant built-in Equalizer tab from the Audio Mixer in favor of the opt-in **Equalizer & DSP Service**, locked `tpp_eq_sink` / `tpp_eq_out` to 100% unity gain with `node.always-process = true` and `session.suspend-timeout-seconds = 0` to eliminate Audacious seek freezes and 0 dB volume drops, moved `.vdc`/`.irs` loading off the real-time audio thread, added Nyquist clamping, denormal flushing, preamp gain smoothing, multi-distro `libtpp_eq.so` discovery + dependency warning banner, and Bluetooth/USB hotplug sink re-routing.
+* **Startup Power Mode Sync, Single-Source Session & Security Hygiene (`desktop_panel.cpp`, `CMakeLists.txt`, `app_state.hpp`, `archive_vfs.*`, `properties.cpp`, `desktop_grid.hpp`, `net_monitor.hpp`, `uca_and_plugins_ui.hpp`):** Synced CPU Power Mode on startup/reload even when the Battery icon is hidden, switched `CMakeLists.txt` to `configure_file(thunarcpp-xsession.in ...)`, added `AppState::alive` lifetime guards, wiped cached archive passwords on teardown, skipped `/proc`/`/sys`/`/dev`/`/run` in recursive folder size scans, and capped NetMon's reverse-DNS cache.
+
+### Previously in `v1.0.44`
 
 * **Opt-In Equalizer & DSP Service (`eq_dsp_service.hpp`, `tpp_eq_ladspa.cpp`, `CMakeLists.txt`, `desktop_props.hpp`, `desktop_panel.cpp`, `main.cpp`):** Added a zero-overhead opt-in **Equalizer & DSP Service** (`service_equalizer` in `desktop.ini`, toggled in **Desktop Properties -> Services**, with a theme-aware panel icon beside Clipboard and persistent state in `~/.config/thunar-cpp/eq_dsp.ini`) backed by a custom real-time PipeWire LADSPA plugin (`libtpp_eq.so` installed to `${CMAKE_INSTALL_LIBDIR}/ladspa`) and `/dev/shm` lock-free parameter updates: includes a 10-band Winamp graphic EQ (`Preamp` + `60 Hz`–`16 kHz` + 9 presets), ViPER DDC (`.vdc`) cascaded biquad loader, 32-partition overlap-save FFT Convolver (`.irs`) supporting mono, stereo, and 4-channel True-Stereo (`LL, LR, RL, RR`) impulses with `-80 dB` / `-100 dB` silence trim, native C++ Ephraim-Malah MMSE STFT Denoiser, Mono Downmix (`L+R`), one-click **Reset to JamesDSP** (`~/.config/jamesdsp/audio.conf` import), and transparent hardware-sink volume/mute passthrough.
 

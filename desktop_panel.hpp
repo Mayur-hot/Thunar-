@@ -35,10 +35,6 @@ struct DesktopPanelConfig {
 	int volume_spk_pct = -1;
 	bool volume_spk_muted = false;
 	std::string bt_preferred_codec = "aac";
-	bool eq_enabled = false;
-	std::string eq_preset = "Flat";
-	double eq_preamp = 0.0;
-	double eq_bands[10] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
 	bool touchpad_enabled = true;
 	bool auto_sleep_enabled = true;
 	int auto_sleep_mins = 15;
