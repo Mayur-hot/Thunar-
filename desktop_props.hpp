@@ -25,6 +25,7 @@
 #include "window_snap_service.hpp"
 #include "folder_color_service.hpp"
 #include "clipboard_service.hpp"
+#include "eq_dsp_service.hpp"
 #include "filemanager1_service.hpp"
 #include "wm_switcher_service.hpp"
 #include "task_manager_service.hpp"
@@ -1740,6 +1741,23 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_widget_set_margin_start(clip_desc, 22);
 	gtk_widget_set_opacity(clip_desc, 0.78);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), clip_desc, FALSE, FALSE, 0);
+
+	GtkWidget* eq_chk = gtk_check_button_new_with_label("Enable Equalizer & DSP Service (10-Band EQ, DDC, Convolver, LiveProg)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(eq_chk), app->service_equalizer);
+	g_signal_connect(eq_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_equalizer = gtk_toggle_button_get_active(b);
+		eq_dsp_service::set_enabled(a->service_equalizer);
+		persist_desktop_prefs_and_refresh(a);
+	})), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), eq_chk, FALSE, FALSE, 0);
+
+	GtkWidget* eq_desc = gtk_label_new("Adds a dedicated Equalizer & DSP icon to the panel for 10-band Winamp EQ and JamesDSP .vdc / .irs / .eel effects (zero overhead when disabled).");
+	gtk_label_set_line_wrap(GTK_LABEL(eq_desc), TRUE);
+	gtk_widget_set_halign(eq_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(eq_desc, 22);
+	gtk_widget_set_opacity(eq_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), eq_desc, FALSE, FALSE, 0);
 
 	GtkWidget* svc_scroll = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(svc_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);

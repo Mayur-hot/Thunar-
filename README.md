@@ -1,6 +1,7 @@
 # Thunar++ (`thunar-cpp` v1.0.44)
 
 ## New in v1.0.44
+- **Opt-In Equalizer & DSP Service (`eq_dsp_service.hpp` + `libtpp_eq.so`)**: Zero-overhead opt-in PipeWire LADSPA DSP service with a dedicated panel icon, 10-band Winamp EQ & presets, ViPER DDC (`.vdc`), 4-channel True-Stereo Partitioned FFT Convolver (`.irs`), native C++ STFT Denoiser, Mono Downmix (`L+R`), and one-click **Reset to JamesDSP** import.
 - **System Monitor Panel Plugin (`CPU`, `RAM`, `DSK`, `NET`)**: Live panel readout, dynamic tooltip synced with enabled metrics, color-coded 4-trace Activity Graph with legend, and right-click launcher for all installed system monitors (`lxtask`, `xfce4-taskmanager`, `mate-system-monitor`, `gnome-system-monitor`, `plasma-systemmonitor`, `btop`, `htop`, `top`, or custom command).
 - **Live Disk Activity Monitor (`disk_monitor.hpp`)**: Real-time `fanotify` file I/O monitor (`CREATE`, `WRITE`, `DELETE`, `RENAME`, `READ`, `OPEN`) supporting mixed `overlayfs` + `squashfs` + `ext3` + `NTFS` filesystems, color-coded operations, 50 ms UI batching, configurable line cap (up to 10,000), folder/path exclusions, double-click reveal in Thunar++, and CSV export.
 - **Live Network Activity Monitor (`net_monitor.hpp`)**: Real-time `/proc/net/{tcp,tcp6,udp,udp6}` + `/proc/<pid>/fd` per-process socket monitor with color-coded states, asynchronous reverse-DNS hostname resolution, per-interface RX/TX speeds, CSV export, and process controls.
@@ -26,7 +27,7 @@
 #### Desktop Mode & Taskbar Panel (`thunarcpp -d`)
 * **Windows 7 & Windows 11 Taskbar Styles:** Configurable panel position (`Bottom`, `Top`, `Left`, `Right`), row size (`24px`–`64px`), auto-hide, resolution-adaptive 3-mode Window Grouping (`Never`, `When Panel is Full`, `Always`), live window title updates, mouse-wheel window cycling (including per-group cycling), theme-matched 32-bit ARGB System Tray, Speaker & Microphone volume popup with built-in PulseAudio/PipeWire **Audio Mixer** (live Cairo peak level bars, crossed mute icons & BIOS/hardware mic detection), Workspace Switcher (`1`–`8`), LCD 7-segment Clock & Calendar, CPU, RAM & Disk Activity monitor (`sysmon` with right-click metric toggles and floating multi-line Activity Graph), `nmcli` Wi-Fi/Static IP/DNS manager, and Screenshot tool with Region/Area rubberband selection, `3s`/`5s`/`10s` countdown timer & toast preview.
 * **Power, Brightness, Night Light & Lock Screen:** Backlight brightness (`logind` / sysfs / `brightnessctl` / `xrandr`, plus mouse-wheel `±5%` adjustment on the panel battery/power icon), Night Light gamma warmth slider, Touchpad toggle, CPU Power Modes (`Power Saver`, `Balanced`, `Game Mode`), Presentation Mode with D-Bus sleep-inhibit tracking, 7-segment LED battery percentage, one-click power actions, KDE-style Leave Session dialog (with active TTY warning), and native Lock Screen (`Ctrl+Alt+L`).
-* **9 Opt-In Modular Services (`Desktop Properties -> Services`):**
+* **10 Opt-In Modular Services (`Desktop Properties -> Services`):**
   1. **libunity LauncherEntry (`libunity.so.9` shim + D-Bus):** Live green/amber download progress bars on browser taskbar buttons and File/Archive progress dialogs.
   2. **Aero Window Snapping:** Multi-monitor drag-to-edge half/quarter/maximize tiling + optional `Super+Arrow` snapping.
   3. **Folder Color Tags:** Right-click folder tinting (`Blue`, `Green`, `Orange`, `Purple`, `Red`) across file manager and desktop grid.
@@ -36,6 +37,7 @@
   7. **Start Menu (`Recent`, `Favorites` & `Expand All`), Live Multi-WM Switcher & Theme Galleries:** Includes a collapsible `Recent` / Frequently Used apps section, `Expand All / Collapse All` category toggle, and live switching between Openbox, IceWM (`icewm-session`), and Fluxbox (`startfluxbox`) with XDG autostart support across Ubuntu, Debian, Fedora, openSUSE, and Arch without logging out, plus modeless Cairo window border/theme galleries.
   8. **Window Compositor Service (`picom` / `xcompmgr` / Custom):** Configurable drop shadows, smooth fading, RGBA transparency presets, KDE-style 60fps desktop/panel startup fade-in, and dimmed logout backdrop across Openbox, IceWM, and Fluxbox.
   9. **Network Browsing & Connect to Server (`network:///`):** Opt-in GIO/GVFS discovery of local SMB/SFTP/DNS-SD shares plus a built-in **Connect to Server...** dialog (`smb://`, `sftp://`, `ftp://`, `dav://`, `nfs://`).
+  10. **Equalizer & DSP (`libtpp_eq.so` PipeWire LADSPA):** Dedicated panel icon for 10-band Winamp EQ & presets, ViPER DDC (`.vdc`), 4-channel True-Stereo FFT Convolver (`.irs`), native STFT Denoiser, Mono Downmix (`L+R`), and JamesDSP defaults import (zero background processes when disabled).
 
 ---
 

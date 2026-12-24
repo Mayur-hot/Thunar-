@@ -93,6 +93,7 @@ struct AppState {
 	bool service_window_snap_keys = false;
 	bool service_folder_colors = false;
 	bool service_clipboard = false;
+	bool service_equalizer = false;
 	bool service_media_preview = false;
 	std::string service_media_backend = "mpv";
 	bool service_media_keys = false;

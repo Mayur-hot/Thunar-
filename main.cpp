@@ -43,6 +43,7 @@ namespace fs = std::filesystem;
 #include "window_snap_service.hpp"
 #include "folder_color_service.hpp"
 #include "clipboard_service.hpp"
+#include "eq_dsp_service.hpp"
 #include "filemanager1_service.hpp"
 #include "wm_switcher_service.hpp"
 #include "task_manager_service.hpp"
@@ -5082,6 +5083,7 @@ static void save_desktop_prefs(AppState* app) {
 	    << "service_window_snap_keys=" << (app->service_window_snap_keys ? "true" : "false") << "\n"
 	    << "service_folder_colors=" << (app->service_folder_colors ? "true" : "false") << "\n";
 	out << "service_clipboard=" << (app->service_clipboard ? "true" : "false") << "\n"
+	    << "service_equalizer=" << (app->service_equalizer ? "true" : "false") << "\n"
 	    << "service_media_preview=" << (app->service_media_preview ? "true" : "false") << "\n"
 	    << "service_media_backend=" << app->service_media_backend << "\n"
 	    << "service_media_keys=" << (app->service_media_keys ? "true" : "false") << "\n"
@@ -5150,6 +5152,8 @@ void load_desktop_prefs(AppState* app) {
 			app->service_folder_colors = (line.substr(22) == "true");
 		} else if (line.rfind("service_clipboard=", 0) == 0) {
 			app->service_clipboard = (line.substr(18) == "true");
+		} else if (line.rfind("service_equalizer=", 0) == 0) {
+			app->service_equalizer = (line.substr(18) == "true");
 		} else if (line.rfind("service_media_preview=", 0) == 0) {
 			app->service_media_preview = (line.substr(22) == "true");
 		} else if (line.rfind("service_media_backend=", 0) == 0) {
@@ -9202,6 +9206,7 @@ int main(int argc, char* argv[]) {
 		window_snap_service::set_enabled(window_snap_service::is_active_on_disk());
 		folder_color_service::set_enabled(app.service_folder_colors);
 		clipboard_service::set_enabled(app.service_clipboard);
+		eq_dsp_service::set_enabled(app.service_equalizer);
 	media_preview_service::enabled_ref() = app.service_media_preview;
 	media_preview_service::backend_ref() = app.service_media_backend;
 	media_preview_service::keys_enabled_ref() = app.service_media_keys;

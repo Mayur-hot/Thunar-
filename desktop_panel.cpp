@@ -6,6 +6,7 @@
 #include "unity_service.hpp"
 #include "window_snap_service.hpp"
 #include "clipboard_service.hpp"
+#include "eq_dsp_service.hpp"
 #include "task_manager_service.hpp"
 #include "wm_switcher_service.hpp"
 #include "disk_monitor.hpp"
@@ -7475,6 +7476,24 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			})), nullptr);
 			clipboard_service::attach_panel_button(cb_btn);
 			gtk_box_pack_start(GTK_BOX(pr->box), cb_btn, FALSE, FALSE, 0);
+			GtkWidget* eq_btn = gtk_button_new();
+			gtk_button_set_relief(GTK_BUTTON(eq_btn), GTK_RELIEF_NONE);
+			const char* eq_icon_name = "multimedia-volume-control";
+			if (GtkIconTheme* it = gtk_icon_theme_get_default()) {
+				for (const char* cand : {"multimedia-equalizer-symbolic", "multimedia-equalizer", "multimedia-volume-control-symbolic", "multimedia-volume-control", "audio-card-symbolic", "preferences-desktop-sound"}) {
+					if (gtk_icon_theme_has_icon(it, cand)) { eq_icon_name = cand; break; }
+				}
+			}
+			GtkWidget* eq_ico = gtk_image_new_from_icon_name(eq_icon_name, GTK_ICON_SIZE_MENU);
+			gtk_image_set_pixel_size(GTK_IMAGE(eq_ico), std::clamp(pr->cfg.size - 14, 16, 40));
+			gtk_widget_show(eq_ico);
+			gtk_container_add(GTK_CONTAINER(eq_btn), eq_ico);
+			gtk_widget_set_tooltip_text(eq_btn, "Equalizer & DSP");
+			gtk_widget_set_no_show_all(eq_btn, TRUE);
+			gtk_widget_set_visible(eq_btn, eq_dsp_service::enabled_ref());
+			g_signal_connect(eq_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { eq_dsp_service::show_dialog(); }), nullptr);
+			eq_dsp_service::attach_panel_button(eq_btn);
+			gtk_box_pack_start(GTK_BOX(pr->box), eq_btn, FALSE, FALSE, 0);
 			GtkWidget* cb = gtk_button_new();
 			pr->clock_btn = cb;
 			gtk_button_set_relief(GTK_BUTTON(cb), GTK_RELIEF_NONE);
@@ -8010,6 +8029,7 @@ void destroy_desktop_panel() {
 	unity_service::stop();
 	window_snap_service::stop_runtime();
 	clipboard_service::set_enabled(false);
+	eq_dsp_service::set_enabled(false);
 	DesktopPanelConfig::flush_now();
 	clear_cached_root_pw();
 	x11_clear_icon_cache();
