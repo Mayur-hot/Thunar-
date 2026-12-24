@@ -200,7 +200,12 @@ inline const std::vector<std::string>& i18n::default_keys() {
 		"Show CPU", "Show RAM", "Show Disk Activity", "Show Network Activity", "Disk Activity Monitor...", "Network Activity Monitor...",
 		// Bluetooth, Audio Mixer & Network
 		"Audio Mixer (PulseAudio / PipeWire)", "Bluetooth Radio", "Enabling Bluetooth...", "Disabling Bluetooth...",
-		"Live Network Activity Monitor (NetMon)", "Connect to Server...", "Network"
+		"Live Network Activity Monitor (NetMon)", "Connect to Server...", "Network",
+		// Equalizer & DSP Service
+		"Equalizer & DSP", "Enable 10-Band Equalizer", "Preset:", "Reset (0 dB)", "Reset to JamesDSP",
+		"DDC (.vdc):", "Convolver (.irs):", "Select file...", "Select DSP File",
+		"STFT Denoiser (Background Noise Reduction)", "Mono Downmix (L+R)",
+		"Enable Equalizer & DSP Service (10-Band EQ, DDC, Convolver, STFT Denoiser)"
 	};
 	return keys;
 }

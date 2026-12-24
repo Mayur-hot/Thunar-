@@ -7488,7 +7488,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_image_set_pixel_size(GTK_IMAGE(eq_ico), std::clamp(pr->cfg.size - 14, 16, 40));
 			gtk_widget_show(eq_ico);
 			gtk_container_add(GTK_CONTAINER(eq_btn), eq_ico);
-			gtk_widget_set_tooltip_text(eq_btn, "Equalizer & DSP");
+			gtk_widget_set_tooltip_text(eq_btn, tr("Equalizer & DSP"));
 			gtk_widget_set_no_show_all(eq_btn, TRUE);
 			gtk_widget_set_visible(eq_btn, eq_dsp_service::enabled_ref());
 			g_signal_connect(eq_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { eq_dsp_service::show_dialog(); }), nullptr);

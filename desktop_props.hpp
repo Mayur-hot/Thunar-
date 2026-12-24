@@ -1742,7 +1742,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_widget_set_opacity(clip_desc, 0.78);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), clip_desc, FALSE, FALSE, 0);
 
-	GtkWidget* eq_chk = gtk_check_button_new_with_label("Enable Equalizer & DSP Service (10-Band EQ, DDC, Convolver, LiveProg)");
+	GtkWidget* eq_chk = gtk_check_button_new_with_label(tr("Enable Equalizer & DSP Service (10-Band EQ, DDC, Convolver, STFT Denoiser)"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(eq_chk), app->service_equalizer);
 	g_signal_connect(eq_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);

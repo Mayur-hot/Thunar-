@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <sys/prctl.h>
 #include "xfce_integration.hpp"
+#include "i18n.hpp"
 
 namespace eq_dsp_service {
 
@@ -218,7 +219,7 @@ inline std::string target_hw_sink() {
 inline void show_dialog() {
 	if (dialog_ref() && GTK_IS_WINDOW(dialog_ref())) { gtk_window_present(GTK_WINDOW(dialog_ref())); return; }
 	Config& c = cfg_ref();
-	GtkWidget* dlg = gtk_dialog_new_with_buttons("Equalizer & DSP", nullptr, static_cast<GtkDialogFlags>(0), "_Close", GTK_RESPONSE_CLOSE, nullptr);
+	GtkWidget* dlg = gtk_dialog_new_with_buttons(tr("Equalizer & DSP"), nullptr, static_cast<GtkDialogFlags>(0), "_Close", GTK_RESPONSE_CLOSE, nullptr);
 	dialog_ref() = dlg;
 	g_signal_connect(dlg, "destroy", G_CALLBACK(+[](GtkWidget* w, gpointer) { if (dialog_ref() == w) dialog_ref() = nullptr; }), nullptr);
 	gtk_window_set_icon_name(GTK_WINDOW(dlg), "multimedia-volume-control");
@@ -227,16 +228,16 @@ inline void show_dialog() {
 	GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	gtk_container_set_border_width(GTK_CONTAINER(box), 10);
 	GtkWidget* top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	GtkWidget* sw = gtk_check_button_new_with_label("Enable 10-Band Equalizer");
+	GtkWidget* sw = gtk_check_button_new_with_label(tr("Enable 10-Band Equalizer"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sw), c.eq_on);
 	GtkWidget* pre_cb = gtk_combo_box_text_new();
 	const char* pnames[10] = {"Flat","Rock","Pop","Jazz","Classical","Bass Boost","Treble Boost","Vocal","Electronic","Custom"};
 	int ap = 0; for (int i = 0; i < 10; ++i) { gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(pre_cb), pnames[i]); if (c.preset == pnames[i]) ap = i; }
 	gtk_combo_box_set_active(GTK_COMBO_BOX(pre_cb), ap);
-	GtkWidget* rst = gtk_button_new_with_label("Reset (0 dB)");
-	GtkWidget* j_rst = gtk_button_new_with_label("Reset to JamesDSP");
+	GtkWidget* rst = gtk_button_new_with_label(tr("Reset (0 dB)"));
+	GtkWidget* j_rst = gtk_button_new_with_label(tr("Reset to JamesDSP"));
 	gtk_box_pack_start(GTK_BOX(top), sw, FALSE, FALSE, 0); gtk_box_pack_end(GTK_BOX(top), j_rst, FALSE, FALSE, 0); gtk_box_pack_end(GTK_BOX(top), rst, FALSE, FALSE, 4);
-	gtk_box_pack_end(GTK_BOX(top), pre_cb, FALSE, FALSE, 4); gtk_box_pack_end(GTK_BOX(top), gtk_label_new("Preset:"), FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(top), pre_cb, FALSE, FALSE, 4); gtk_box_pack_end(GTK_BOX(top), gtk_label_new(tr("Preset:")), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), top, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 	struct UiCtx { GtkWidget *cb, *sc[11], *lbl[11]; bool sync = false; };
@@ -291,7 +292,7 @@ inline void show_dialog() {
 		GtkWidget* chk = gtk_check_button_new_with_label(lbl);
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk), init_on && !init_p.empty());
 		gtk_widget_set_sensitive(chk, !init_p.empty());
-		std::string bn = init_p.empty() ? "Select file..." : std::filesystem::path(init_p).filename().string();
+		std::string bn = init_p.empty() ? tr("Select file...") : std::filesystem::path(init_p).filename().string();
 		GtkWidget* pick = gtk_button_new_with_label(bn.c_str());
 		gtk_widget_set_tooltip_text(pick, init_p.empty() ? "Browse" : init_p.c_str());
 		GtkWidget* clr = gtk_button_new_from_icon_name("edit-clear-symbolic", GTK_ICON_SIZE_MENU);
@@ -305,7 +306,7 @@ inline void show_dialog() {
 		}), rc);
 		g_signal_connect(pick, "clicked", G_CALLBACK(+[](GtkButton* b, gpointer d) {
 			auto* r = static_cast<RCtx*>(d);
-			GtkWidget* fc = gtk_file_chooser_dialog_new("Select DSP File", GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(b))),
+			GtkWidget* fc = gtk_file_chooser_dialog_new(tr("Select DSP File"), GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(b))),
 				GTK_FILE_CHOOSER_ACTION_OPEN, "_Cancel", GTK_RESPONSE_CANCEL, "_Open", GTK_RESPONSE_ACCEPT, nullptr);
 			GtkFileFilter* flt = gtk_file_filter_new();
 			gtk_file_filter_set_name(flt, r->pat.c_str()); gtk_file_filter_add_pattern(flt, r->pat.c_str());
@@ -333,7 +334,7 @@ inline void show_dialog() {
 			else { g.irs_path.clear(); g.irs_on = false; }
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(r->chk), FALSE);
 			gtk_widget_set_sensitive(r->chk, FALSE);
-			gtk_button_set_label(GTK_BUTTON(r->pick), "Select file...");
+			gtk_button_set_label(GTK_BUTTON(r->pick), tr("Select file..."));
 			gtk_widget_set_tooltip_text(r->pick, "Browse");
 			save_cfg(); sync_backend(true);
 		}), rc);
@@ -342,17 +343,17 @@ inline void show_dialog() {
 		gtk_box_pack_end(GTK_BOX(row), clr, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
 	};
-	add_dsp_row("DDC (.vdc):", "*.vdc", "vdc", c.vdc_on, c.vdc_path, 0);
-	add_dsp_row("Convolver (.irs):", "*.irs", "irs", c.irs_on, c.irs_path, 1);
+	add_dsp_row(tr("DDC (.vdc):"), "*.vdc", "vdc", c.vdc_on, c.vdc_path, 0);
+	add_dsp_row(tr("Convolver (.irs):"), "*.irs", "irs", c.irs_on, c.irs_path, 1);
 	GtkWidget* extra_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-	GtkWidget* dn_chk = gtk_check_button_new_with_label("STFT Denoiser (Background Noise Reduction)");
+	GtkWidget* dn_chk = gtk_check_button_new_with_label(tr("STFT Denoiser (Background Noise Reduction)"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dn_chk), c.denoise_on);
 	g_signal_connect(dn_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
 		cfg_ref().denoise_on = gtk_toggle_button_get_active(b);
 		save_cfg();
 		sync_backend(true);
 	}), nullptr);
-	GtkWidget* mono_chk = gtk_check_button_new_with_label("Mono Downmix (L+R)");
+	GtkWidget* mono_chk = gtk_check_button_new_with_label(tr("Mono Downmix (L+R)"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mono_chk), c.mono_on);
 	g_signal_connect(mono_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
 		cfg_ref().mono_on = gtk_toggle_button_get_active(b);
