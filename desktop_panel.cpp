@@ -647,7 +647,8 @@ static guint g_shot_toast_tid = 0;
 static guint g_shot_cd_tid = 0;
 
 static void dismiss_screenshot_toast() {
-	dismiss_screenshot_toast();
+	if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
+	if (g_shot_toast && GTK_IS_WIDGET(g_shot_toast)) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }
 }
 
 static void show_screenshot_toast(GdkPixbuf* pb, const fs::path& saved_path) {
@@ -7822,6 +7823,7 @@ void destroy_desktop_panel() {
 		if (GdkWindow* gw = gtk_widget_get_window(g_panel->win)) {
 			gdk_window_remove_filter(gw, x11_tray_filter, g_panel);
 		}
+		g_panel->tray_box = nullptr;
 		gtk_widget_destroy(g_panel->win);
 		g_panel->win = nullptr;
 	}

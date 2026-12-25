@@ -367,21 +367,6 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			open_new_window_for_path(m->paths[0]);
 		})), act, "document-open-symbolic");
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-		auto defer_vol_op = [](AppState* a, const std::string& p, bool ej) {
-			if (!a || p.empty()) return;
-			struct VolOpReq { AppState* app; GtkWidget* win; std::string path; bool eject; };
-			auto* req = new VolOpReq{a, a->window, p, ej};
-			if (req->win) g_object_add_weak_pointer(G_OBJECT(req->win), reinterpret_cast<gpointer*>(&req->win));
-			g_idle_add(+[](gpointer ptr) -> gboolean {
-				std::unique_ptr<VolOpReq> h(static_cast<VolOpReq*>(ptr));
-				if (h->win) {
-					g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win));
-					if (h->app && h->app->window == h->win) eject_or_unmount_path_volume(h->app, h->path, h->eject);
-				}
-				return G_SOURCE_REMOVE;
-			}, req);
-		};
-		(void)defer_vol_op;
 		add_menu_item(menu, tr("Unmount Volume"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			if (!m || !m->app || m->paths.empty()) return;

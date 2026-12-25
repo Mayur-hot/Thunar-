@@ -497,6 +497,7 @@ inline void show_disk_monitor_dialog(GtkWindow* parent) {
 			g_data_input_stream_read_line_async(G_DATA_INPUT_STREAM(src), G_PRIORITY_DEFAULT, nullptr, on_dm_line, nullptr);
 		} else {
 			if (line) g_free(line);
+			if (cp && (*cp)->sp) g_subprocess_wait_async((*cp)->sp, nullptr, nullptr, nullptr);
 			g_object_unref(src);
 		}
 	};
