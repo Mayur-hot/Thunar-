@@ -12,7 +12,9 @@ if [ -z "$XDG_RUNTIME_DIR" ] || [ ! -d "$XDG_RUNTIME_DIR" ]; then
     mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 fi
 if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
-    if command -v dbus-run-session >/dev/null 2>&1 && [ -z "$TPP_IN_DBUS_RUN" ]; then
+    if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+    elif command -v dbus-run-session >/dev/null 2>&1 && [ -z "$TPP_IN_DBUS_RUN" ]; then
         export TPP_IN_DBUS_RUN=1
         exec dbus-run-session -- "$0" "$@"
     elif command -v dbus-launch >/dev/null 2>&1; then
@@ -105,7 +107,7 @@ launch_fluxbox() {
     [ -f "$HOME/.fluxbox/init" ] && [ ! -f "$HOME/.fluxbox/init.thunarcpp" ] && cp -f "$HOME/.fluxbox/init" "$HOME/.fluxbox/init.thunarcpp"
     touch "$HOME/.fluxbox/init"
     grep -vE '^session\.screen0\.(toolbar\.visible|edgeSnapThreshold|workspacewarping|rootCommand):' "$HOME/.fluxbox/init" > "$HOME/.fluxbox/init.tmp" || true
-    printf 'session.screen0.toolbar.visible:\tfalse\nsession.screen0.edgeSnapThreshold:\t0\nsession.screen0.workspacewarping:\tfalse\nsession.screen0.rootCommand:\txsetroot -solid '#000000'\n' >> "$HOME/.fluxbox/init.tmp"
+    printf 'session.screen0.toolbar.visible:\tfalse\nsession.screen0.edgeSnapThreshold:\t0\nsession.screen0.workspacewarping:\tfalse\nsession.screen0.rootCommand:\txsetroot -solid "#000000"\n' >> "$HOME/.fluxbox/init.tmp"
     grep -q '^session\.keyFile:' "$HOME/.fluxbox/init.tmp" || printf 'session.keyFile:\t%s/.fluxbox/keys\n' "$HOME" >> "$HOME/.fluxbox/init.tmp"
     mv -f "$HOME/.fluxbox/init.tmp" "$HOME/.fluxbox/init"
     if [ ! -f "$HOME/.fluxbox/keys" ]; then

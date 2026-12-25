@@ -496,8 +496,7 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 		}
 	}
 	if (has_program_in_path("xfce4-terminal")) {
-		std::string inner = shell_quote_arg(std::string("/bin/sh -c ") + (hold ? q_raw : q_sh));
-		return xfce4_terminal_launch_prefix() + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -e " + inner;
+		return xfce4_terminal_launch_prefix() + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + (hold ? q_raw : q_sh);
 	}
 	if (has_program_in_path("konsole")) {
 		return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;
