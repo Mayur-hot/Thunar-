@@ -77,7 +77,7 @@ fi
 launch_icewm() {
     mkdir -p "$HOME/.icewm"
     if [ ! -f "$HOME/.icewm/preferences" ]; then
-        for sp in /etc/X11/icewm/preferences /usr/share/icewm/preferences /usr/local/share/icewm/preferences; do
+        for sp in /etc/X11/icewm/preferences /etc/icewm/preferences /usr/share/icewm/preferences /usr/local/share/icewm/preferences /etc/xdg/icewm/preferences; do
             [ -f "$sp" ] && cp -f "$sp" "$HOME/.icewm/preferences" && break
         done
     fi
@@ -100,7 +100,7 @@ launch_icewm() {
 launch_fluxbox() {
     mkdir -p "$HOME/.fluxbox"
     if [ ! -f "$HOME/.fluxbox/init" ]; then
-        for si in /usr/share/fluxbox/init /usr/local/share/fluxbox/init /etc/X11/fluxbox/init; do
+        for si in /usr/share/fluxbox/init /usr/local/share/fluxbox/init /etc/X11/fluxbox/init /etc/xdg/fluxbox/init; do
             [ -f "$si" ] && cp -f "$si" "$HOME/.fluxbox/init" && break
         done
     fi
@@ -124,6 +124,9 @@ launch_fluxbox() {
 run_xdg_autostart() {
     [ -n "$TPP_AUTOSTART_DONE" ] && return 0
     export TPP_AUTOSTART_DONE=1
+    for pa in /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/x86_64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1 /usr/libexec/polkit-mate-authentication-agent-1 /usr/bin/lxpolkit /usr/libexec/xfce-polkit; do
+        [ -x "$pa" ] && "$pa" >/dev/null 2>&1 & break
+    done
     USER_AS="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
     SEEN_AS="|"
     for dir in "$USER_AS" /etc/xdg/autostart; do

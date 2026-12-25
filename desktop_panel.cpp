@@ -6641,11 +6641,14 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 						if (GTK_IS_WINDOW(top_w)) gtk_window_resize(GTK_WINDOW(top_w), 1, 1);
 						reposition_panel_popup_window(top_w);
 					} else {
-					struct BtAsyncFill { GtkWidget* box; std::vector<BtAudioDevice> devs; };
-					auto* req = new BtAsyncFill{btb, {}};
+					struct BtAsyncFill { GtkWidget* box; std::vector<BtAudioDevice> devs; std::string cards_out; };
+					auto* req = new BtAsyncFill{btb, {}, {}};
 					g_object_add_weak_pointer(G_OBJECT(btb), reinterpret_cast<gpointer*>(&req->box));
 					std::thread([req]() {
 						req->devs = query_paired_bt_audio_devices();
+						gchar* co = nullptr;
+						if (g_spawn_command_line_sync("pactl list cards", &co, nullptr, nullptr, nullptr) && co) req->cards_out = co;
+						g_free(co);
 						g_idle_add(+[](gpointer ptr) -> gboolean {
 							std::unique_ptr<BtAsyncFill> h(static_cast<BtAsyncFill*>(ptr));
 							if (!h->box || !GTK_IS_BOX(h->box)) return G_SOURCE_REMOVE;
@@ -6682,10 +6685,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 								if (bd.connected && g_panel) {
 									std::string mac_u = bd.mac;
 									for (char& ch : mac_u) if (ch == ':') ch = '_';
-									gchar* out_c = nullptr;
-									std::string p_info;
-									if (g_spawn_command_line_sync("pactl list cards", &out_c, nullptr, nullptr, nullptr) && out_c) p_info = out_c;
-									g_free(out_c);
+									const std::string& p_info = h->cards_out;
 									bool is_mic_now = false;
 									size_t cpos = p_info.find("bluez_card." + mac_u);
 									if (cpos == std::string::npos) cpos = p_info.find("bluez_card.");
