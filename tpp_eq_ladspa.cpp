@@ -92,7 +92,19 @@ struct FftConvolver {
 	std::vector<float> fdl_re[2][kMaxParts], fdl_im[2][kMaxParts];
 	std::vector<float> in_buf[2], out_buf[2], overlap[2], work_re, work_im, acc_re, acc_im;
 
-	void clear() { ready = false; true_stereo = false; n_parts = 0; }
+	void clear() {
+		ready = false; true_stereo = false; n_parts = 0;
+		for (int c = 0; c < 4; ++c)
+			for (size_t pt = 0; pt < kMaxParts; ++pt) {
+				std::vector<float>().swap(ir_re[c][pt]);
+				std::vector<float>().swap(ir_im[c][pt]);
+			}
+		for (int c = 0; c < 2; ++c)
+			for (size_t pt = 0; pt < kMaxParts; ++pt) {
+				std::vector<float>().swap(fdl_re[c][pt]);
+				std::vector<float>().swap(fdl_im[c][pt]);
+			}
+	}
 
 	bool load_wav(const char* path) {
 		clear();
@@ -151,7 +163,9 @@ struct FftConvolver {
 		while (s0 + 1 < e0 && max_tap(s0) < lead_thr) ++s0;
 		while (e0 > s0 + 1 && max_tap(e0 - 1) < trail_thr) --e0;
 		for (int c = 0; c < n_mat; ++c) taps[c] = std::vector<float>(taps[c].begin() + s0, taps[c].begin() + e0);
+		if (taps[0].empty()) return false;
 		n_parts = std::min<size_t>(kMaxParts, (taps[0].size() + kPart - 1) / kPart);
+		if (n_parts == 0) return false;
 		double sum_sq = 0.0;
 		for (int c = 0; c < n_mat; ++c) {
 			for (size_t i = 0; i < taps[c].size(); ++i) sum_sq += static_cast<double>(taps[c][i]) * taps[c][i];
@@ -354,10 +368,14 @@ static void eq_run(LADSPA_Handle inst, unsigned long n) {
 	}
 	static constexpr double kFreqs[10] = {60.0, 170.0, 310.0, 600.0, 1000.0, 3000.0, 6000.0, 12000.0, 14000.0, 16000.0};
 	float vals[11] = {0.0f};
-	if (st->shm && st->shm->magic == 0x54504551u) {
+	if (st->shm && __atomic_load_n(&st->shm->magic, __ATOMIC_ACQUIRE) == TPP_EQ_SHM_MAGIC) {
 		if (st->shm->eq_on) { vals[0] = st->shm->pre; for (int i = 0; i < 10; ++i) vals[i + 1] = st->shm->bands[i]; }
-		if (st->shm->dsp_gen != st->last_dsp_gen && !st->loading_dsp.exchange(true)) {
-			st->last_dsp_gen = st->shm->dsp_gen;
+		bool want_dn = (st->shm->denoise_on != 0);
+		if (want_dn && !st->denoiser.active) st->denoiser.reset();
+		st->denoiser.active = want_dn;
+		uint32_t cur_dsp_gen = __atomic_load_n(&st->shm->dsp_gen, __ATOMIC_ACQUIRE);
+		if (cur_dsp_gen != st->last_dsp_gen && !st->loading_dsp.exchange(true)) {
+			st->last_dsp_gen = cur_dsp_gen;
 			bool v_on = (st->shm->vdc_on != 0), i_on = (st->shm->irs_on != 0);
 			std::string vp(st->shm->vdc_path, strnlen(st->shm->vdc_path, sizeof(st->shm->vdc_path)));
 			std::string ip(st->shm->irs_path, strnlen(st->shm->irs_path, sizeof(st->shm->irs_path)));
@@ -367,11 +385,8 @@ static void eq_run(LADSPA_Handle inst, unsigned long n) {
 				if (v_on) load_vdc_file(vp.c_str(), sr, pl->vdc_l, pl->vdc_r);
 				if (i_on) pl->conv.load_wav(ip.c_str());
 				if (AsyncDspPayload* old = st->pending_dsp.exchange(pl)) delete old;
-				st->loading_dsp.store(false);
+				st->loading_dsp.store(false, std::memory_order_release);
 			}).detach();
-			bool want_dn = (st->shm->denoise_on != 0);
-			if (want_dn && !st->denoiser.active) st->denoiser.reset();
-		st->denoiser.active = want_dn;
 		}
 	}
 	bool dirty = false; for (int i = 0; i < 11; ++i) if (std::fabs(vals[i] - st->last_vals[i]) > 0.01f) dirty = true;

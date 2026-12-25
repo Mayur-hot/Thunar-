@@ -146,8 +146,8 @@ inline bool check_runtime_deps(std::string* out_err = nullptr) {
 		if (out_err) *out_err = "libtpp_eq.so LADSPA plugin not found (run sudo cmake --install build)";
 		return false;
 	}
-	if (!has_program_in_path("pw-loopback")) {
-		if (out_err) *out_err = "pw-loopback not found (install pipewire / pipewire-bin)";
+	if (!has_program_in_path("pipewire") && !has_program_in_path("pw-loopback")) {
+		if (out_err) *out_err = "pipewire not found (install pipewire / pipewire-bin)";
 		return false;
 	}
 	if (!has_program_in_path("pactl")) {
@@ -200,7 +200,9 @@ inline void stop_backend(bool restore_sink = true) {
 	GPid& pid = pw_pid_ref();
 	if (pid > 0) {
 		kill(pid, SIGTERM);
-		for (int i = 0; i < 15; ++i) { int st = 0; if (waitpid(pid, &st, WNOHANG) == pid) break; g_usleep(20000); }
+		bool reaped = false;
+		for (int i = 0; i < 15; ++i) { int st = 0; if (waitpid(pid, &st, WNOHANG) == pid) { reaped = true; break; } g_usleep(20000); }
+		if (!reaped) { int st = 0; kill(pid, SIGKILL); waitpid(pid, &st, 0); }
 		g_spawn_close_pid(pid); pid = 0;
 	}
 	if (!restore_sink || !has_program_in_path("pactl")) return;
@@ -221,7 +223,8 @@ inline void sync_backend(bool bump_dsp = false) {
 	const char* pw_bin = has_program_in_path("pipewire") ? "pipewire" : (has_program_in_path("pw-loopback") ? "pw-loopback" : nullptr);
 	if (!want_active || !pw_bin) { stop_backend(true); return; }
 	if (pw_pid_ref() > 0) return;
-	if (hw_sink_ref().empty() || hw_sink_ref() == "tpp_eq_sink") hw_sink_ref() = detect_hw_sink();
+	hw_sink_ref() = detect_hw_sink();
+	if (hw_sink_ref().empty() || hw_sink_ref() == "tpp_eq_sink") return;
 	std::string plugin_path = find_ladspa_plugin();
 	if (plugin_path.empty()) return;
 	std::filesystem::path cfg_dir = ini_path().parent_path();
@@ -486,6 +489,7 @@ inline void set_enabled(bool on) {
 }
 
 inline void attach_panel_button(GtkWidget* btn) {
+	if (panel_btn_ref()) g_object_remove_weak_pointer(G_OBJECT(panel_btn_ref()), reinterpret_cast<gpointer*>(&panel_btn_ref()));
 	panel_btn_ref() = btn;
 	if (btn) g_object_add_weak_pointer(G_OBJECT(btn), reinterpret_cast<gpointer*>(&panel_btn_ref()));
 }
