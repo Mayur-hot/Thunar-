@@ -1,6 +1,6 @@
-# Thunar++ (`thunar-cpp` v1.0.45)
+# Thunar++ (`thunar-cpp` v1.0.46)
 
-## New in v1.0.45
+## New in v1.0.46
 - **Default Terminal & File Manager Selectors (`Desktop Properties -> General Settings`)**: Choose your preferred terminal (`xfce4-terminal`, `gnome-terminal`, `konsole`, `kitty`, `alacritty`, etc.) and default file manager (`Thunar++`, `Thunar`, `Nautilus`, `Dolphin`, `Nemo`, `PCManFM`) with automatic `xdg-mime` / XFCE `helpers.rc` sync and a built-in **Open Terminal Here** context menu action.
 - **PipeWire Equalizer & DSP Stability & Unity Gain**: Fixed Audacious seek freezes (`node.always-process = true`), 100% unity sink/stream gain lock at `0 dB`, lock-free background `.vdc`/`.irs` loading, Bluetooth/USB hotplug sink re-routing, and multi-distro `libtpp_eq.so` detection with dependency status warnings.
 - **Streamlined Audio Mixer & Startup Power Sync**: Removed duplicate Equalizer controls from the Audio Mixer in favor of the opt-in DSP service, synced Power Mode on startup/reload regardless of panel icon visibility, and hardened multi-distro `thunarcpp-xsession` + openSUSE RPM CI builds.
@@ -88,7 +88,7 @@ cmake --build build -j
 | `-w`, `--wallpaper <path>` / `--wallpaper=<path>` | Set desktop wallpaper image on startup |
 | `-panel` / `-panel=<mode>` | Override panel mode (`auto`, `override`/`always`, `off`/`never`) |
 | `--debug` | Print all GTK/GLib theme parsing and runtime warnings |
-| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.45`) or CLI help |
+| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.46`) or CLI help |
 
 ---
 
