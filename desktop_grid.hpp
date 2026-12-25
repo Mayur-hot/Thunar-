@@ -378,9 +378,12 @@ struct Win7DesktopGrid {
 			cairo_set_source_rgba(cr, 0.45, 0.72, 1.0, 0.75); cairo_set_line_width(cr, 1.2); cairo_stroke(cr);
 			return FALSE;
 		})), nullptr);
-		gtk_window_set_type_hint(GTK_WINDOW(osd_win), GDK_WINDOW_TYPE_HINT_SPLASHSCREEN);
+		gtk_window_set_type_hint(GTK_WINDOW(osd_win), GDK_WINDOW_TYPE_HINT_NOTIFICATION);
 		gtk_window_stick(GTK_WINDOW(osd_win));
 		gtk_window_set_gravity(GTK_WINDOW(osd_win), GDK_GRAVITY_STATIC);
+		g_signal_connect(osd_win, "realize", G_CALLBACK(+[](GtkWidget* w, gpointer) {
+			if (GdkWindow* gw = gtk_widget_get_window(w)) gdk_window_set_override_redirect(gw, TRUE);
+		}), nullptr);
 		gtk_widget_show_all(osd_win);
 		int nat_w = 0, nat_h = 0;
 		gtk_widget_get_preferred_width(osd_win, nullptr, &nat_w);
@@ -1060,11 +1063,15 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 		}
 
 		cairo_save(cr);
-		cairo_set_source_rgb(cr, 0.11, 0.14, 0.19);
+		GdkRGBA bg_rgba{0.11, 0.14, 0.19, 1.0};
+		if (a && a->desktop_wp_mode != "none" && !a->desktop_bg_color.empty())
+			gdk_rgba_parse(&bg_rgba, a->desktop_bg_color.c_str());
+		cairo_set_source_rgb(cr, bg_rgba.red, bg_rgba.green, bg_rgba.blue);
 		cairo_paint(cr);
 
 		static std::string last_mode, last_wp_path;
-		if (a && (!a->desktop_wallpaper.empty() || a->desktop_wp_raw || a->desktop_wp_scaled)) {
+		if (a && a->desktop_wp_mode != "none" && a->desktop_wp_mode != "color" &&
+		    (!a->desktop_wallpaper.empty() || a->desktop_wp_raw || a->desktop_wp_scaled)) {
 			if (!a->desktop_wp_scaled || a->desktop_wp_w != scr_w || a->desktop_wp_h != scr_h || last_mode != a->desktop_wp_mode || last_wp_path != a->desktop_wallpaper) {
 				if (a->desktop_wp_scaled) { g_object_unref(a->desktop_wp_scaled); a->desktop_wp_scaled = nullptr; }
 				if (!a->desktop_wp_raw && !a->desktop_wallpaper.empty()) {

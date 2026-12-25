@@ -54,6 +54,8 @@ bool is_mounted_volume_root(const std::string& path, bool* out_can_eject = nullp
 void eject_or_unmount_path_volume(AppState* app, const std::string& mount_path, bool eject);
 void persist_desktop_prefs_and_refresh(AppState* app);
 void set_desktop_wallpaper_live(AppState* app, const std::string& img_path);
+void spotlight_prev_wallpaper(AppState* app);
+void spotlight_next_wallpaper(AppState* app);
 void apply_desktop_icon_alignment(AppState* app, const std::string& align);
 void app_open_bulk_rename(AppState* app, const std::vector<std::string>& paths);
 void open_archive_entry_external(AppState* app, TabContext* tab, const std::string& uri);
@@ -1027,6 +1029,16 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
 	if (is_background && app->desktop_mode) {
+		if (app->service_spotlight) {
+			add_menu_item(menu, "Next Spotlight Wallpaper", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				spotlight_next_wallpaper(static_cast<MenuActionData*>(d)->app);
+			})), act, "go-next-symbolic");
+			GtkWidget* sp_prev_mi = add_menu_item(menu, "Previous Spotlight Wallpaper", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+				spotlight_prev_wallpaper(static_cast<MenuActionData*>(d)->app);
+			})), act, "go-previous-symbolic");
+			gtk_widget_set_sensitive(sp_prev_mi, app->spotlight_hist_idx > 0);
+			gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+		}
 		add_menu_item(menu, tr("Desktop Properties..."), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			auto* wp = new std::pair<AppState*, GtkWidget*>(m->app, m->app ? m->app->window : nullptr);

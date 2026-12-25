@@ -488,6 +488,25 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 	std::string q_sh = shell_quote_arg(eff_sh);
 	std::string q_raw = shell_quote_arg(shell_cmd);
 	std::string q_t = title.empty() ? "" : shell_quote_arg(title);
+	const std::string& pref = preferred_terminal_ref();
+	auto fmt_for_bin = [&](const std::string& tbin) -> std::string {
+		if (tbin == "xfce4-terminal") return xfce4_terminal_launch_prefix() + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + (hold ? q_raw : q_sh);
+		if (tbin == "konsole") return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;
+		if (tbin == "gnome-terminal") return std::string("gnome-terminal") + (title.empty() ? "" : (" --title=" + q_t)) + " -- /bin/sh -c " + q_sh;
+		if (tbin == "kgx") return std::string("kgx") + (title.empty() ? "" : (" --title=" + q_t)) + " -e /bin/sh -c " + q_sh;
+		if (tbin == "mate-terminal") return std::string("mate-terminal") + (title.empty() ? "" : (" -t " + q_t)) + " -e /bin/sh -c " + q_sh;
+		if (tbin == "kitty") return std::string("kitty") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " -- /bin/sh -c " + q_raw;
+		if (tbin == "alacritty") return std::string("alacritty") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " -e /bin/sh -c " + q_raw;
+		if (tbin == "ptyxis") return std::string("ptyxis") + (title.empty() ? "" : (" --title=" + q_t)) + " -- /bin/sh -c " + q_sh;
+		if (tbin == "sakura") return std::string("sakura") + (hold ? " -h" : "") + (title.empty() ? "" : (" -t " + q_t)) + " -x /bin/sh -c " + q_raw;
+		if (tbin == "wezterm") return "wezterm start -- /bin/sh -c " + q_sh;
+		if (tbin == "foot") return std::string("foot") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -T " + q_t)) + " /bin/sh -c " + q_raw;
+		if (tbin == "tilix") return std::string("tilix") + (title.empty() ? "" : (" -t " + q_t)) + " -e /bin/sh -c " + q_sh;
+		if (tbin == "terminator") return std::string("terminator") + (title.empty() ? "" : (" -T " + q_t)) + " -x /bin/sh -c " + q_sh;
+		if (tbin == "lxterminal") return std::string("lxterminal") + (title.empty() ? "" : (" -t " + q_t)) + " -e " + shell_quote_arg("/bin/sh -c " + q_sh);
+		return tbin + " -e /bin/sh -c " + q_sh;
+	};
+	if (!pref.empty() && pref != "auto" && has_program_in_path(pref.c_str())) return fmt_for_bin(pref);
 	if (const char* env_t = std::getenv("TERMINAL"); env_t && *env_t) {
 		std::string tstr(env_t);
 		std::string tbin = tstr.substr(0, tstr.find(' '));

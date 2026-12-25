@@ -41,6 +41,10 @@ std::string get_freedesktop_thumb_path(const std::string& filepath, bool large);
 struct AppState;
 void set_desktop_wallpaper_live(AppState* app, const std::string& img_path);
 void set_desktop_wallpaper_mode_live(AppState* app, const std::string& mode);
+void set_desktop_bg_color_live(AppState* app, const std::string& hex_col);
+void spotlight_prev_wallpaper(AppState* app);
+void spotlight_next_wallpaper(AppState* app);
+std::string pick_random_spotlight_wallpaper(const std::string& exclude_path, const std::string& source = "local");
 void load_desktop_prefs(AppState* app);
 void persist_desktop_prefs_and_refresh(AppState* app);
 void refresh_sidebar(AppState* app);
@@ -871,6 +875,11 @@ inline void show_desktop_properties_dialog(AppState* app) {
 				gchar* wp_path = nullptr;
 				gtk_tree_model_get(mdl, &iter, 2, &wp_path, -1);
 				if (wp_path) {
+					if (a && (a->desktop_wp_mode == "color" || a->desktop_wp_mode == "none")) {
+						set_desktop_wallpaper_mode_live(a, "fit");
+						if (GtkWidget* mcb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(iv), "mode_cb")))
+							gtk_combo_box_set_active(GTK_COMBO_BOX(mcb), 2);
+					}
 					if (a && a->desktop_wallpaper != wp_path) set_desktop_wallpaper_live(a, wp_path);
 					g_free(wp_path);
 				}
@@ -908,15 +917,62 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_combo), "Center");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_combo), "Stretch");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_combo), "Fit");
-	int m_idx = (app->desktop_wp_mode == "center") ? 0 : ((app->desktop_wp_mode == "stretch") ? 1 : 2);
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_combo), "Solid Color");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_combo), "None");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_combo), "Spotlight (Change on Login)");
+	int m_idx = (app->desktop_wp_mode == "center") ? 0 : (app->desktop_wp_mode == "stretch" ? 1 : (app->desktop_wp_mode == "color" ? 3 : (app->desktop_wp_mode == "none" ? 4 : (app->desktop_wp_mode == "spotlight" ? 5 : 2))));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(mode_combo), m_idx);
-	g_signal_connect(mode_combo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+	GdkRGBA init_col{0.11, 0.14, 0.19, 1.0};
+	gdk_rgba_parse(&init_col, app->desktop_bg_color.c_str());
+	GtkWidget* col_btn = gtk_color_button_new_with_rgba(&init_col);
+	gtk_widget_set_tooltip_text(col_btn, "Choose Desktop Background Color");
+	gtk_widget_set_sensitive(col_btn, m_idx != 4);
+	GtkWidget* next_sp_btn = gtk_button_new_with_label("Next Wallpaper");
+	gtk_widget_set_tooltip_text(next_sp_btn, "Pick another random Spotlight wallpaper now");
+	gtk_widget_set_no_show_all(next_sp_btn, m_idx != 5);
+	g_signal_connect(next_sp_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		if (!a) return;
+		std::string nw = pick_random_spotlight_wallpaper(a->desktop_wallpaper);
+		if (!nw.empty()) set_desktop_wallpaper_live(a, nw);
+	})), app);
+	g_object_set_data(G_OBJECT(mode_combo), "col_btn", col_btn);
+	g_object_set_data(G_OBJECT(mode_combo), "next_sp_btn", next_sp_btn);
+	g_object_set_data(G_OBJECT(col_btn), "mode_cb", mode_combo);
+	g_signal_connect(col_btn, "color-set", G_CALLBACK((+[](GtkColorButton* cb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		GdkRGBA c{}; gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(cb), &c);
+		char hex[16];
+		std::snprintf(hex, sizeof(hex), "#%02x%02x%02x", int(c.red * 255 + 0.5), int(c.green * 255 + 0.5), int(c.blue * 255 + 0.5));
+		if (a && a->desktop_wp_mode != "color" && a->desktop_wp_mode != "center" && a->desktop_wp_mode != "fit" && a->desktop_wp_mode != "spotlight") {
+			set_desktop_wallpaper_mode_live(a, "color");
+			if (GtkWidget* mcb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(cb), "mode_cb")))
+				gtk_combo_box_set_active(GTK_COMBO_BOX(mcb), 3);
+		}
+		set_desktop_bg_color_live(a, hex);
+	})), app);
+	g_object_set_data(G_OBJECT(bg_icon_view), "mode_cb", mode_combo);
+	g_signal_connect(mode_combo, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		int idx = gtk_combo_box_get_active(cb);
-		const char* m = (idx == 0) ? "center" : ((idx == 1) ? "stretch" : "fit");
-		set_desktop_wallpaper_mode_live(a, m);
-	}), app);
+		const char* modes[6] = {"center", "stretch", "fit", "color", "none", "spotlight"};
+		if (idx >= 0 && idx < 6) {
+			set_desktop_wallpaper_mode_live(a, modes[idx]);
+			if (idx == 5 && a) {
+				std::string nw = pick_random_spotlight_wallpaper(a->desktop_wallpaper);
+				if (!nw.empty()) set_desktop_wallpaper_live(a, nw);
+			}
+		}
+		if (GtkWidget* cbtn = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(cb), "col_btn")))
+			gtk_widget_set_sensitive(cbtn, idx != 4);
+		if (GtkWidget* nbtn = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(cb), "next_sp_btn"))) {
+			gtk_widget_set_no_show_all(nbtn, idx != 5);
+			gtk_widget_set_visible(nbtn, idx == 5);
+		}
+	})), app);
 	gtk_box_pack_start(GTK_BOX(bg_ctrl_hbox), mode_combo, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(bg_ctrl_hbox), col_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(bg_ctrl_hbox), next_sp_btn, FALSE, FALSE, 0);
 
 	GtkWidget* browse_wp_btn = gtk_button_new_with_label("Browse Other Image...");
 	g_signal_connect(browse_wp_btn, "clicked", G_CALLBACK(+[](GtkButton* btn, gpointer d) {
@@ -1385,6 +1441,122 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		gtk_widget_set_margin_top(sh, 6);
 		gtk_box_pack_start(GTK_BOX(svc_vbox), sh, FALSE, FALSE, 2);
 	}
+	GtkWidget* wms_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget* wm_lbl = gtk_label_new(nullptr);
+	gtk_label_set_markup(GTK_LABEL(wm_lbl), "<b>Window Manager Service (Live X11 WM Switcher):</b>");
+	GtkWidget* wm_cb = gtk_combo_box_text_new();
+	std::vector<std::string> wm_ids = {"auto"};
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(wm_cb), "Session Default (Keep Current)");
+	for (const auto& opt : std::vector<std::pair<const char*, const char*>>{{"openbox", "Openbox"}, {"icewm", "IceWM (Auto-Hides IceWM Taskbar)"}, {"fluxbox", "Fluxbox (Auto-Hides Fluxbox Toolbar)"}}) {
+		if (has_program_in_path(opt.first)) {
+			wm_ids.emplace_back(opt.first);
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(wm_cb), opt.second);
+		}
+	}
+	int sel_wm = 0;
+	for (size_t i = 0; i < wm_ids.size(); ++i) if (app->service_window_manager == wm_ids[i]) { sel_wm = static_cast<int>(i); break; }
+	gtk_combo_box_set_active(GTK_COMBO_BOX(wm_cb), sel_wm);
+	struct WmSwitchCtx { AppState* app; std::vector<std::string> ids; GtkWidget* rst_btn; };
+	auto* wm_ctx = new WmSwitchCtx{app, std::move(wm_ids), nullptr};
+	g_signal_connect_data(wm_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* p = static_cast<WmSwitchCtx*>(d);
+		int idx = gtk_combo_box_get_active(cb);
+		if (idx >= 0 && idx < static_cast<int>(p->ids.size())) {
+			p->app->service_window_manager = p->ids[idx];
+			if (p->app->service_window_manager == "auto") {
+				wm_switcher_service::selected_wm_ref() = "auto";
+				wm_switcher_service::restore_all_wm_backups();
+			} else {
+				wm_switcher_service::switch_to_wm(p->app->service_window_manager, true);
+			}
+			GtkWidget* rb = p->rst_btn ? p->rst_btn : static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(cb), "rst_btn"));
+			if (GTK_IS_BUTTON(rb)) {
+				std::string wm = wm_switcher_service::active_wm_name();
+				gtk_button_set_label(GTK_BUTTON(rb),
+					wm == "icewm" ? "Restore Default IceWM Config (~/.icewm)"
+					: (wm == "fluxbox" ? "Restore Default Fluxbox Config (~/.fluxbox)"
+					                   : "Restore Default Openbox Config (/etc/xdg/openbox/rc.xml)"));
+			}
+			persist_desktop_prefs_and_refresh(p->app);
+		}
+	})), wm_ctx, [](gpointer d, GClosure*) { delete static_cast<WmSwitchCtx*>(d); }, static_cast<GConnectFlags>(0));
+	gtk_box_pack_start(GTK_BOX(wms_row), wm_lbl, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(wms_row), wm_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), wms_row, FALSE, FALSE, 0);
+
+	GtkWidget* wm_desc = gtk_label_new("Switch between Openbox, IceWM, and Fluxbox live without logging out. Automatically backs up and disables conflicting WM toolbars, edge-snapping, and Super keybindings, and restores original configs when switched back.");
+	gtk_label_set_line_wrap(GTK_LABEL(wm_desc), TRUE);
+	gtk_widget_set_halign(wm_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(wm_desc, 22);
+	gtk_widget_set_opacity(wm_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), wm_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* spot_chk = gtk_check_button_new_with_label("Enable Spotlight Wallpaper Service (Change Wallpaper on Login)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(spot_chk), app->service_spotlight);
+	GtkWidget* spot_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_widget_set_margin_start(spot_row, 22);
+	GtkWidget* spot_cb = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Local Backgrounds");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Bing Daily Wallpaper (Online)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Bing + Local Mix");
+	int sp_idx = (app->service_spotlight_source == "bing") ? 1 : (app->service_spotlight_source == "mix" ? 2 : 0);
+	gtk_combo_box_set_active(GTK_COMBO_BOX(spot_cb), sp_idx);
+	GtkWidget* spot_prev_btn = gtk_button_new_with_label("◀ Previous");
+	GtkWidget* spot_next_btn = gtk_button_new_with_label("Next ▶");
+	gtk_widget_set_sensitive(spot_cb, app->service_spotlight);
+	gtk_widget_set_sensitive(spot_prev_btn, app->service_spotlight && app->spotlight_hist_idx > 0);
+	gtk_widget_set_sensitive(spot_next_btn, app->service_spotlight);
+	gtk_box_pack_start(GTK_BOX(spot_row), gtk_label_new("Wallpaper Source:"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(spot_row), spot_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(spot_row), spot_prev_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(spot_row), spot_next_btn, FALSE, FALSE, 0);
+
+	g_object_set_data(G_OBJECT(spot_chk), "spot_cb", spot_cb);
+	g_object_set_data(G_OBJECT(spot_chk), "spot_prev", spot_prev_btn);
+	g_object_set_data(G_OBJECT(spot_chk), "spot_next", spot_next_btn);
+	g_signal_connect(spot_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		bool en = gtk_toggle_button_get_active(b);
+		a->service_spotlight = en;
+		if (GtkWidget* cb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_cb"))) gtk_widget_set_sensitive(cb, en);
+		if (GtkWidget* pb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_prev"))) gtk_widget_set_sensitive(pb, en && a->spotlight_hist_idx > 0);
+		if (GtkWidget* nb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_next"))) gtk_widget_set_sensitive(nb, en);
+		if (en) {
+			if (a->desktop_wp_mode == "color" || a->desktop_wp_mode == "none") set_desktop_wallpaper_mode_live(a, "fit");
+			spotlight_next_wallpaper(a);
+		}
+		persist_desktop_prefs_and_refresh(a);
+	})), app);
+	g_signal_connect(spot_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		int i = gtk_combo_box_get_active(cb);
+		a->service_spotlight_source = (i == 1) ? "bing" : (i == 2 ? "mix" : "local");
+		persist_desktop_prefs_and_refresh(a);
+	})), app);
+	g_object_set_data(G_OBJECT(spot_prev_btn), "next_btn", spot_next_btn);
+	g_object_set_data(G_OBJECT(spot_next_btn), "prev_btn", spot_prev_btn);
+	g_signal_connect(spot_prev_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		spotlight_prev_wallpaper(a);
+		gtk_widget_set_sensitive(GTK_WIDGET(b), a && a->spotlight_hist_idx > 0);
+	})), app);
+	g_signal_connect(spot_next_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		spotlight_next_wallpaper(a);
+		if (GtkWidget* pb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "prev_btn")))
+			gtk_widget_set_sensitive(pb, a && a->spotlight_hist_idx >= 0);
+	})), app);
+	GtkWidget* spot_desc = gtk_label_new("Automatically rotates your desktop wallpaper at login from Local Backgrounds or Bing Daily Wallpapers without running any background timer.");
+	gtk_label_set_line_wrap(GTK_LABEL(spot_desc), TRUE);
+	gtk_widget_set_halign(spot_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(spot_desc, 22);
+	gtk_widget_set_opacity(spot_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_chk, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_row, FALSE, FALSE, 2);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
 	GtkWidget* comp_chk = gtk_check_button_new_with_label("Enable Window Compositor Service (Shadows, Fading & RGBA Transparency)");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(comp_chk), app->service_compositor);
 	GtkWidget* comp_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -1530,57 +1702,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(pr->second), FALSE);
 		}
 	})), rst_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<AppState*, GtkWidget*>*>(d); }, static_cast<GConnectFlags>(0));
+	g_object_set_data(G_OBJECT(wm_cb), "rst_btn", rst_ob_btn);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), rst_ob_btn, FALSE, FALSE, 4);
-	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
-
-	GtkWidget* wms_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	GtkWidget* wm_lbl = gtk_label_new(nullptr);
-	gtk_label_set_markup(GTK_LABEL(wm_lbl), "<b>Window Manager Service (Live X11 WM Switcher):</b>");
-	GtkWidget* wm_cb = gtk_combo_box_text_new();
-	std::vector<std::string> wm_ids = {"auto"};
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(wm_cb), "Session Default (Keep Current)");
-	for (const auto& opt : std::vector<std::pair<const char*, const char*>>{{"openbox", "Openbox"}, {"icewm", "IceWM (Auto-Hides IceWM Taskbar)"}, {"fluxbox", "Fluxbox (Auto-Hides Fluxbox Toolbar)"}}) {
-		if (has_program_in_path(opt.first)) {
-			wm_ids.emplace_back(opt.first);
-			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(wm_cb), opt.second);
-		}
-	}
-	int sel_wm = 0;
-	for (size_t i = 0; i < wm_ids.size(); ++i) if (app->service_window_manager == wm_ids[i]) { sel_wm = static_cast<int>(i); break; }
-	gtk_combo_box_set_active(GTK_COMBO_BOX(wm_cb), sel_wm);
-	struct WmSwitchCtx { AppState* app; std::vector<std::string> ids; GtkWidget* rst_btn; };
-	auto* wm_ctx = new WmSwitchCtx{app, std::move(wm_ids), rst_ob_btn};
-	g_signal_connect_data(wm_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
-		auto* p = static_cast<WmSwitchCtx*>(d);
-		int idx = gtk_combo_box_get_active(cb);
-		if (idx >= 0 && idx < static_cast<int>(p->ids.size())) {
-			p->app->service_window_manager = p->ids[idx];
-			if (p->app->service_window_manager == "auto") {
-				wm_switcher_service::selected_wm_ref() = "auto";
-				wm_switcher_service::restore_all_wm_backups();
-			} else {
-				wm_switcher_service::switch_to_wm(p->app->service_window_manager, true);
-			}
-			if (GTK_IS_BUTTON(p->rst_btn)) {
-				std::string wm = wm_switcher_service::active_wm_name();
-				gtk_button_set_label(GTK_BUTTON(p->rst_btn),
-					wm == "icewm" ? "Restore Default IceWM Config (~/.icewm)"
-					: (wm == "fluxbox" ? "Restore Default Fluxbox Config (~/.fluxbox)"
-					                   : "Restore Default Openbox Config (/etc/xdg/openbox/rc.xml)"));
-			}
-			persist_desktop_prefs_and_refresh(p->app);
-		}
-	})), wm_ctx, [](gpointer d, GClosure*) { delete static_cast<WmSwitchCtx*>(d); }, static_cast<GConnectFlags>(0));
-	gtk_box_pack_start(GTK_BOX(wms_row), wm_lbl, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(wms_row), wm_cb, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(svc_vbox), wms_row, FALSE, FALSE, 0);
-
-	GtkWidget* wm_desc = gtk_label_new("Switch between Openbox, IceWM, and Fluxbox live without logging out. Automatically backs up and disables conflicting WM toolbars, edge-snapping, and Super keybindings, and restores original configs when switched back.");
-	gtk_label_set_line_wrap(GTK_LABEL(wm_desc), TRUE);
-	gtk_widget_set_halign(wm_desc, GTK_ALIGN_START);
-	gtk_widget_set_margin_start(wm_desc, 22);
-	gtk_widget_set_opacity(wm_desc, 0.78);
-	gtk_box_pack_start(GTK_BOX(svc_vbox), wm_desc, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 
 	GtkWidget* tm_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);

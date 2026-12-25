@@ -77,6 +77,7 @@ struct AppState {
 	GVolumeMonitor* volume_monitor = nullptr;
 	std::string desktop_wallpaper;
 	std::string desktop_wp_mode = "fit";
+	std::string desktop_bg_color = "#1c2430";
 	std::string desktop_align = "left";
 	std::string desktop_theme = "system";
 	bool desktop_prefer_dark = false;
@@ -108,6 +109,10 @@ struct AppState {
 	bool service_sysmon_monitors = true;
 	bool service_compositor = false;
 	bool service_network = false;
+	bool service_spotlight = false;
+	std::string service_spotlight_source = "local";
+	std::vector<std::string> spotlight_history;
+	int spotlight_hist_idx = -1;
 	bool bluetooth_enabled = true;
 	std::string service_compositor_backend = "auto";
 	std::string service_compositor_preset = "balanced";

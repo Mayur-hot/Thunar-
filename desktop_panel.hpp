@@ -22,6 +22,7 @@ struct DesktopPanelConfig {
 	bool show_battery_pct = false;
 	bool sysmon_cpu = true, sysmon_ram = true, sysmon_disk = true, sysmon_net = true, sysmon_graph = false;
 	bool win11_style = false;
+	bool hide_window_titles = false;
 	std::string window_grouping = "none"; // "none", "full", "always"
 	bool wheel_switch_windows = true;
 	bool show_hidden_apps = false;

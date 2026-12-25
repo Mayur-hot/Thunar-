@@ -253,6 +253,7 @@ void DesktopPanelConfig::load() {
 		else if (line.rfind("sysmon_net=", 0) == 0) sysmon_net = (line.substr(11) != "0");
 		else if (line.rfind("sysmon_graph=", 0) == 0) sysmon_graph = (line.substr(13) == "1");
 		else if (line.rfind("win11_style=", 0) == 0) win11_style = (line.substr(12) == "1");
+		else if (line.rfind("hide_window_titles=", 0) == 0) hide_window_titles = (line.substr(19) == "1");
 		else if (line.rfind("window_grouping=", 0) == 0) { std::string wg = line.substr(16); if (wg == "none" || wg == "full" || wg == "always") window_grouping = wg; }
 		else if (line.rfind("wheel_switch_windows=", 0) == 0) wheel_switch_windows = (line.substr(21) != "0");
 		else if (line.rfind("show_hidden_apps=", 0) == 0) show_hidden_apps = (line.substr(17) == "1");
@@ -366,6 +367,7 @@ void DesktopPanelConfig::save() const {
 	out << "show_date=" << (show_date ? "1" : "0") << "\n";
 	out << "show_battery_pct=" << (show_battery_pct ? "1" : "0") << "\n";
 	out << "win11_style=" << (win11_style ? "1" : "0") << "\n";
+	out << "hide_window_titles=" << (hide_window_titles ? "1" : "0") << "\n";
 	out << "window_grouping=" << window_grouping << "\n";
 	out << "wheel_switch_windows=" << (wheel_switch_windows ? "1" : "0") << "\n";
 	out << "show_hidden_apps=" << (show_hidden_apps ? "1" : "0") << "\n";
@@ -665,6 +667,9 @@ static void show_screenshot_toast(GdkPixbuf* pb, const fs::path& saved_path) {
 	gtk_window_set_type_hint(GTK_WINDOW(win), GDK_WINDOW_TYPE_HINT_UTILITY);
 	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_accept_focus(GTK_WINDOW(win), FALSE);
+	g_signal_connect(win, "realize", G_CALLBACK(+[](GtkWidget* w, gpointer) {
+		if (GdkWindow* gw = gtk_widget_get_window(w)) gdk_window_set_override_redirect(gw, TRUE);
+	}), nullptr);
 	gtk_widget_set_app_paintable(win, TRUE);
 	if (GdkScreen* s = gtk_widget_get_screen(win))
 		if (GdkVisual* v = gdk_screen_get_rgba_visual(s)) gtk_widget_set_visual(win, v);
@@ -1311,10 +1316,34 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 		GdkRectangle live_wa = get_primary_monitor_rect(false);
 		bool vert_p = (pr->cfg.position == "left" || pr->cfg.position == "right");
 		int pan_span = vert_p ? live_wa.height : live_wa.width;
-		int avail = pr->cfg.win11_style ? std::clamp(live_wa.width / 2, 220, std::max(460, live_wa.width / 2)) : std::max(200, pan_span - std::min(340, pan_span / 3));
+		int used_other = 0;
+		GtkWidget* task_sc = pr->task_box ? gtk_widget_get_parent(pr->task_box) : nullptr;
+		if (pr->box && GTK_IS_BOX(pr->box)) {
+			GList* bch = gtk_container_get_children(GTK_CONTAINER(pr->box));
+			for (GList* l = bch; l; l = l->next) {
+				GtkWidget* cw = GTK_WIDGET(l->data);
+				if (cw == task_sc || !gtk_widget_get_visible(cw)) continue;
+				gboolean exp = FALSE, fill = FALSE; guint pad = 0; GtkPackType pt = GTK_PACK_START;
+				gtk_box_query_child_packing(GTK_BOX(pr->box), cw, &exp, &fill, &pad, &pt);
+				if (exp) continue;
+				int mw = 0, nw = 0;
+				if (vert_p) gtk_widget_get_preferred_height(cw, &mw, &nw);
+				else gtk_widget_get_preferred_width(cw, &mw, &nw);
+				int item_s = std::max(mw, nw);
+				if (item_s <= 0) item_s = vert_p ? gtk_widget_get_allocated_height(cw) : gtk_widget_get_allocated_width(cw);
+				used_other += std::max(0, item_s) + 4 + static_cast<int>(pad) * 2;
+			}
+			g_list_free(bch);
+		}
+		int real_rem = std::max(48, pan_span - used_other - 8);
+		int avail = pr->cfg.win11_style ? std::min(real_rem, std::clamp(live_wa.width / 2, 220, std::max(460, live_wa.width / 2))) : real_rem;
+		bool icon_only_tasks = vert_p || pr->cfg.hide_window_titles;
 		if (pr->cfg.window_grouping == "full" && items.size() > 1) {
-			int per_btn = vert_p ? (pr->cfg.size + 4) : (pr->cfg.win11_style ? (pr->cfg.size + 10) : 104);
-			do_group = (static_cast<int>(items.size()) * per_btn > avail);
+			std::unordered_set<std::string> uniq_cls;
+			for (const auto& it : items) uniq_cls.insert(it.wm_class.empty() ? ("win:" + std::to_string(it.w)) : it.wm_class);
+			bool can_reduce = (uniq_cls.size() < items.size());
+			int per_btn = vert_p ? (pr->cfg.size + 4) : (icon_only_tasks ? (pr->cfg.size + 10) : 84);
+			do_group = can_reduce && (static_cast<int>(items.size()) * per_btn > avail);
 		}
 		struct GroupMeta { std::vector<PanelRuntime::TrackedWin> wins; std::string app_name; };
 		std::unordered_map<Window, GroupMeta> grp_map;
@@ -1418,7 +1447,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 			if (kv.urgent && !is_act) gtk_style_context_add_class(bsc, "tpp-task-urgent");
 			GtkWidget* bh = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
 			GtkWidget* wico = nullptr;
-			int tico_sz = std::clamp(pr->cfg.size - (pr->cfg.win11_style ? 12 : 14), 16, 44);
+			int tico_sz = std::clamp(pr->cfg.size - ((pr->cfg.win11_style && pr->cfg.hide_window_titles) ? 12 : 14), 16, 44);
 			if (GdkPixbuf* xpb = x11_get_window_icon(dpy, w, tico_sz)) { wico = gtk_image_new_from_pixbuf(xpb); g_object_unref(xpb); }
 			else {
 				static std::unordered_map<std::string, std::string> cls_ico_cache;
@@ -1440,7 +1469,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 			gtk_widget_set_tooltip_text(btn, (inum > 0 ? ("#" + std::to_string(inum) + " " + title) : title).c_str());
 			g_object_set_data(G_OBJECT(btn), "inst_num", GINT_TO_POINTER(inum));
 			int slot_w = std::clamp(avail / std::max<int>(1, static_cast<int>(items.size())) - 4, 34, std::clamp(live_wa.width / 8, 96, 180));
-			bool vert = (pr->cfg.position == "left" || pr->cfg.position == "right") || pr->cfg.win11_style || (slot_w < 64);
+			bool vert = (pr->cfg.position == "left" || pr->cfg.position == "right") || pr->cfg.hide_window_titles || (slot_w < 54);
 			if (!vert) {
 				std::string disp_t = (inst_num[&kv - items.data()] > 0) ? ("#" + std::to_string(inst_num[&kv - items.data()]) + " " + title) : title;
 				GtkWidget* lbl = gtk_label_new(disp_t.c_str());
@@ -3767,6 +3796,9 @@ static void toggle_sysmon_graph_window(PanelRuntime* pr, bool show) {
 	gtk_window_set_type_hint(GTK_WINDOW(win), GDK_WINDOW_TYPE_HINT_UTILITY);
 	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_accept_focus(GTK_WINDOW(win), FALSE);
+	g_signal_connect(win, "realize", G_CALLBACK(+[](GtkWidget* w, gpointer) {
+		if (GdkWindow* gw = gtk_widget_get_window(w)) gdk_window_set_override_redirect(gw, TRUE);
+	}), nullptr);
 	gtk_window_stick(GTK_WINDOW(win));
 	gtk_window_set_default_size(GTK_WINDOW(win), 240, 118);
 	gtk_style_context_add_class(gtk_widget_get_style_context(win), "tpp-panel");
@@ -4474,6 +4506,7 @@ static void configure_tray_socket(GtkWidget* sock, int tsz) {
 	g_signal_connect(sock, "plug-removed", G_CALLBACK((+[](GtkSocket* w, gpointer) -> gboolean {
 		g_idle_add(+[](gpointer ptr) -> gboolean {
 			if (GTK_IS_WIDGET(ptr)) gtk_widget_destroy(GTK_WIDGET(ptr));
+			if (g_panel && g_panel->cfg.window_grouping == "full") refresh_window_buttons(g_panel);
 			return G_SOURCE_REMOVE;
 		}, g_object_ref(w));
 		return TRUE;
@@ -5169,6 +5202,7 @@ static GdkFilterReturn x11_tray_filter(GdkXEvent* xev, GdkEvent*, gpointer d) {
 			gtk_socket_add_id(GTK_SOCKET(sock), icon_win);
 			XSync(dpy, False);
 			if (gd) gdk_x11_display_error_trap_pop_ignored(gd);
+			if (pr->cfg.window_grouping == "full") g_idle_add(+[](gpointer d)->gboolean{ if(g_panel && g_panel == d) refresh_window_buttons(g_panel); return G_SOURCE_REMOVE; }, pr);
 			return GDK_FILTER_REMOVE;
 		}
 	}
@@ -5429,7 +5463,11 @@ void show_panel_preferences_dialog(AppState* app) {
 	gtk_combo_box_set_active(GTK_COMBO_BOX(sty_cb), pr->cfg.win11_style ? 1 : 0);
 	g_signal_connect(sty_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* p = static_cast<PanelRuntime*>(d);
-		p->cfg.win11_style = (gtk_combo_box_get_active(cb) == 1);
+		bool w11 = (gtk_combo_box_get_active(cb) == 1);
+		p->cfg.win11_style = w11;
+		p->cfg.hide_window_titles = w11;
+		if (GtkWidget* chk = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(cb), "hid_ttl_chk")))
+			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk), w11);
 		p->cfg.save(); rebuild_panel_widgets(p);
 	})), pr);
 	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Panel Style:"), 0, 2, 1, 1);
@@ -5485,9 +5523,20 @@ void show_panel_preferences_dialog(AppState* app) {
 		p->cfg.wheel_switch_windows = gtk_toggle_button_get_active(b);
 		p->cfg.save();
 	})), pr);
+	GtkWidget* hid_ttl_chk = gtk_check_button_new_with_label("Hide window title (icon only)");
+	gtk_widget_set_tooltip_text(hid_ttl_chk, "Show app icons only on the taskbar (supported in both Windows 7 and Windows 11 styles)");
+	g_object_set_data(G_OBJECT(sty_cb), "hid_ttl_chk", hid_ttl_chk);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(hid_ttl_chk), pr->cfg.hide_window_titles);
+	g_signal_connect(hid_ttl_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* p = static_cast<PanelRuntime*>(d);
+		p->cfg.hide_window_titles = gtk_toggle_button_get_active(b);
+		p->last_task_sig.clear();
+		p->cfg.save(); refresh_window_buttons(p, true);
+	})), pr);
 	gtk_grid_attach(GTK_GRID(grid), ah_chk, 0, 6, 2, 1);
 	gtk_grid_attach(GTK_GRID(grid), whl_chk, 0, 7, 2, 1);
 	gtk_grid_attach(GTK_GRID(grid), hid_sm_chk, 0, 8, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), hid_ttl_chk, 0, 9, 2, 1);
 	gtk_box_pack_start(GTK_BOX(cols_hbox), grid, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(cols_hbox), gtk_separator_new(GTK_ORIENTATION_VERTICAL), FALSE, FALSE, 0);
 
@@ -7426,6 +7475,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 		update_clock_tooltip(pr, tb);
 	}
 	gtk_widget_show_all(pr->win);
+	g_idle_add(+[](gpointer d)->gboolean{ if(g_panel && g_panel == d) refresh_window_buttons(g_panel, true); return G_SOURCE_REMOVE; }, pr);
 	refresh_window_buttons(pr, true);
 	unity_service::task_box_ref() = pr->task_box;
 	unity_service::refresh_task_buttons_visuals();

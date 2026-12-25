@@ -4986,6 +4986,7 @@ static void save_desktop_prefs(AppState* app) {
 	std::ostringstream out;
 	out << "wallpaper=" << app->desktop_wallpaper << "\n"
 	    << "wp_mode=" << app->desktop_wp_mode << "\n"
+	    << "bg_color=" << app->desktop_bg_color << "\n"
 	    << "align=" << app->desktop_align << "\n"
 	    << "theme=" << app->desktop_theme << "\n"
 	    << "prefer_dark=" << (app->desktop_prefer_dark ? "true" : "false") << "\n";
@@ -5016,6 +5017,8 @@ static void save_desktop_prefs(AppState* app) {
 	    << "service_compositor_preset=" << app->service_compositor_preset << "\n"
 	    << "service_compositor_cmd=" << app->service_compositor_cmd << "\n"
 	    << "service_network=" << (app->service_network ? "true" : "false") << "\n"
+	    << "service_spotlight=" << (app->service_spotlight ? "true" : "false") << "\n"
+	    << "service_spotlight_source=" << app->service_spotlight_source << "\n"
 	    << "bluetooth_enabled=" << (app->bluetooth_enabled ? "true" : "false") << "\n";
 	if (!app->desktop_output.empty()) out << "display_output=" << app->desktop_output << "\n";
 	if (!app->desktop_res_mode.empty()) out << "display_mode=" << app->desktop_res_mode << "\n";
@@ -5036,7 +5039,9 @@ void load_desktop_prefs(AppState* app) {
 			app->desktop_wallpaper = line.substr(10);
 		} else if (line.rfind("wp_mode=", 0) == 0) {
 			std::string wm = line.substr(8);
-			if (wm == "center" || wm == "stretch" || wm == "fit") app->desktop_wp_mode = wm;
+			if (wm == "center" || wm == "stretch" || wm == "fit" || wm == "color" || wm == "none" || wm == "spotlight") app->desktop_wp_mode = wm;
+		} else if (line.rfind("bg_color=", 0) == 0 && !line.substr(9).empty()) {
+			app->desktop_bg_color = line.substr(9);
 		} else if (line.rfind("align=", 0) == 0) {
 			std::string al = line.substr(6);
 			if (al == "left" || al == "top" || al == "right") app->desktop_align = al;
@@ -5100,6 +5105,11 @@ void load_desktop_prefs(AppState* app) {
 			app->service_compositor_cmd = line.substr(23);
 		} else if (line.rfind("service_network=", 0) == 0) {
 			app->service_network = (line.substr(16) == "true");
+		} else if (line.rfind("service_spotlight=", 0) == 0) {
+			app->service_spotlight = (line.substr(18) == "true");
+		} else if (line.rfind("service_spotlight_source=", 0) == 0) {
+			std::string ss = line.substr(25);
+			if (ss == "local" || ss == "bing" || ss == "mix") app->service_spotlight_source = ss;
 		} else if (line.rfind("bluetooth_enabled=", 0) == 0) {
 			app->bluetooth_enabled = (line.substr(18) == "true");
 		} else if (line.rfind("display_output=", 0) == 0) {
@@ -5137,6 +5147,113 @@ void set_desktop_wallpaper_live(AppState* app, const std::string& img_path) {
 	if (g_win7_desk && g_win7_desk->fixed) gtk_widget_queue_draw(g_win7_desk->fixed);
 	if (TabContext* tab = get_active_tab(app)) {
 		if (tab->stack) gtk_widget_queue_draw(tab->stack);
+	}
+}
+
+void set_desktop_bg_color_live(AppState* app, const std::string& hex_col) {
+	if (!app) return;
+	app->desktop_bg_color = hex_col;
+	save_desktop_prefs(app);
+	if (g_win7_desk && g_win7_desk->fixed) gtk_widget_queue_draw(g_win7_desk->fixed);
+}
+
+std::string pick_random_spotlight_wallpaper(const std::string& exclude_path, const std::string& source = "local") {
+	std::vector<std::string> bing_pool, local_pool;
+	std::error_code ec;
+	fs::path bcache = fs::path(g_get_user_cache_dir()) / "thunar-cpp/spotlight";
+	if (fs::is_directory(bcache, ec)) {
+		for (const auto& de : fs::directory_iterator(bcache, ec))
+			if (de.is_regular_file(ec) && de.file_size(ec) > 4096) bing_pool.push_back(de.path().string());
+	}
+	if (source != "bing" || bing_pool.empty()) {
+		const char* hm = std::getenv("HOME");
+		std::vector<fs::path> dirs = {"/usr/share/backgrounds", "/usr/share/xfce4/backdrops"};
+		if (hm && *hm) dirs.push_back(fs::path(hm) / "Pictures/Wallpapers");
+		for (const auto& d : dirs) {
+			if (!fs::is_directory(d, ec)) { ec.clear(); continue; }
+			for (auto it = fs::recursive_directory_iterator(d, fs::directory_options::skip_permission_denied, ec);
+			     it != fs::recursive_directory_iterator() && local_pool.size() < 2000; it.increment(ec)) {
+				if (ec) { ec.clear(); continue; }
+				if (!it->is_regular_file(ec)) { ec.clear(); continue; }
+				std::string ext = to_lower(it->path().extension().string());
+				if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".webp")
+					local_pool.push_back(it->path().string());
+			}
+		}
+	}
+	std::vector<std::string> pool;
+	if (source == "bing" && !bing_pool.empty()) pool = std::move(bing_pool);
+	else if (source == "mix") {
+		pool = std::move(bing_pool);
+		pool.insert(pool.end(), local_pool.begin(), local_pool.end());
+	} else pool = std::move(local_pool);
+	if (pool.empty()) return exclude_path;
+	if (pool.size() > 1 && !exclude_path.empty())
+		pool.erase(std::remove(pool.begin(), pool.end(), exclude_path), pool.end());
+	size_t idx = static_cast<size_t>(g_get_real_time() ^ getpid()) % pool.size();
+	return pool[idx];
+}
+
+void spotlight_push_and_apply(AppState* app, const std::string& wp, bool show_osd = true) {
+	if (!app || wp.empty()) return;
+	if (app->spotlight_hist_idx >= 0 && app->spotlight_hist_idx + 1 < static_cast<int>(app->spotlight_history.size()))
+		app->spotlight_history.resize(app->spotlight_hist_idx + 1);
+	if (app->spotlight_history.empty() || app->spotlight_history.back() != wp) {
+		if (app->spotlight_history.size() >= 30) app->spotlight_history.erase(app->spotlight_history.begin());
+		app->spotlight_history.push_back(wp);
+	}
+	app->spotlight_hist_idx = static_cast<int>(app->spotlight_history.size()) - 1;
+	set_desktop_wallpaper_live(app, wp);
+	if (show_osd) show_desktop_osd(app, "Spotlight: " + fs::path(wp).filename().string());
+}
+
+void spotlight_prev_wallpaper(AppState* app) {
+	if (!app) return;
+	std::error_code ec;
+	while (app->spotlight_hist_idx > 0) {
+		app->spotlight_hist_idx--;
+		const std::string& wp = app->spotlight_history[app->spotlight_hist_idx];
+		if (fs::is_regular_file(wp, ec)) {
+			set_desktop_wallpaper_live(app, wp);
+			show_desktop_osd(app, "Spotlight: " + fs::path(wp).filename().string());
+			return;
+		}
+	}
+}
+
+void spotlight_next_wallpaper(AppState* app) {
+	if (!app) return;
+	std::error_code hec;
+	while (app->spotlight_hist_idx >= 0 && app->spotlight_hist_idx + 1 < static_cast<int>(app->spotlight_history.size())) {
+		app->spotlight_hist_idx++;
+		const std::string& wp = app->spotlight_history[app->spotlight_hist_idx];
+		if (fs::is_regular_file(wp, hec)) {
+			set_desktop_wallpaper_live(app, wp);
+			show_desktop_osd(app, "Spotlight: " + fs::path(wp).filename().string());
+			return;
+		}
+	}
+	if (!app->desktop_wallpaper.empty() && app->spotlight_history.empty()) {
+		app->spotlight_history.push_back(app->desktop_wallpaper);
+		app->spotlight_hist_idx = 0;
+	}
+	std::string src = app->service_spotlight_source;
+	if (src == "bing" || src == "mix") {
+		show_desktop_osd(app, "Fetching Bing Wallpaper...");
+		std::thread([app, src]() {
+			std::string bcmd = "mkdir -p \"$HOME/.cache/thunar-cpp/spotlight\" && out=\"$HOME/.cache/thunar-cpp/spotlight/bing_$(date +%Y%m%d_%H%M%S).jpg\"; api=\"https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN\"; json=$(curl -fsSL -A \"Mozilla/5.0\" --max-time 8 \"$api\" 2>/dev/null || wget -qO- -T 8 \"$api\" 2>/dev/null); u=$(printf \"%s\" \"$json\" | grep -o '\"url\":\"[^\"]*\"' | sed 's/\"url\":\"//;s/\"//' | shuf -n 1); [ -n \"$u\" ] && (curl -fsSL -A \"Mozilla/5.0\" --max-time 12 \"https://www.bing.com$u\" -o \"$out\" 2>/dev/null || wget -q -T 12 \"https://www.bing.com$u\" -O \"$out\" 2>/dev/null); if [ -s \"$out\" ]; then ls -1t \"$HOME/.cache/thunar-cpp/spotlight\"/bing_*.jpg 2>/dev/null | tail -n +11 | xargs -r rm -f; else rm -f \"$out\"; fi";
+			g_spawn_command_line_sync(("/bin/sh -c " + shell_quote_arg(bcmd)).c_str(), nullptr, nullptr, nullptr, nullptr);
+			auto* res = new std::pair<AppState*, std::string>(app, src);
+			g_idle_add(+[](gpointer d) -> gboolean {
+				std::unique_ptr<std::pair<AppState*, std::string>> h(static_cast<std::pair<AppState*, std::string>*>(d));
+				std::string nw = pick_random_spotlight_wallpaper(h->first->desktop_wallpaper, h->second);
+				spotlight_push_and_apply(h->first, nw, true);
+				return G_SOURCE_REMOVE;
+			}, res);
+		}).detach();
+	} else {
+		std::string nw = pick_random_spotlight_wallpaper(app->desktop_wallpaper, src);
+		spotlight_push_and_apply(app, nw, true);
 	}
 }
 
@@ -7799,33 +7916,48 @@ static void build_fm_window_ui(AppState& app) {
 			auto sync_desk_geom = +[](GdkScreen*, gpointer d) {
 				auto* a = static_cast<AppState*>(d);
 				if (!a || !a->window) return;
-				GdkDisplay* dp = gdk_display_get_default();
-				GdkMonitor* mn = dp ? gdk_display_get_primary_monitor(dp) : nullptr;
-				if (!mn && dp && gdk_display_get_n_monitors(dp) > 0) mn = gdk_display_get_monitor(dp, 0);
-				GdkRectangle r = get_primary_monitor_rect(true);
-				if (g_win7_desk && g_win7_desk->fixed) gtk_widget_set_size_request(g_win7_desk->fixed, 100, 100);
-				GdkGeometry gh{}; gh.min_width = gh.max_width = r.width; gh.min_height = gh.max_height = r.height;
-				gtk_window_set_geometry_hints(GTK_WINDOW(a->window), nullptr, &gh, static_cast<GdkWindowHints>(GDK_HINT_MIN_SIZE | GDK_HINT_MAX_SIZE));
-				gtk_window_resize(GTK_WINDOW(a->window), r.width, r.height);
-				gtk_window_move(GTK_WINDOW(a->window), r.x, r.y);
-				if (GdkWindow* dgw = gtk_widget_get_window(a->window); dgw && GDK_IS_X11_WINDOW(dgw)) {
-					Display* dpy = GDK_WINDOW_XDISPLAY(dgw); Window xw = GDK_WINDOW_XID(dgw);
-					XSizeHints sh{}; sh.flags = USPosition | PPosition | USSize | PSize | PMinSize | PMaxSize;
-					sh.x = r.x; sh.y = r.y; sh.width = sh.min_width = sh.max_width = r.width; sh.height = sh.min_height = sh.max_height = r.height;
-					XSetWMNormalHints(dpy, xw, &sh);
-					XMoveResizeWindow(dpy, xw, r.x, r.y, r.width, r.height);
-					XFlush(dpy);
-				}
-				if (g_win7_desk) g_win7_desk->reposition_all_widgets();
-				g_timeout_add(160, +[](gpointer p) -> gboolean {
-					auto* ap = static_cast<AppState*>(p);
-					if (!ap || !ap->window || !ap->desktop_mode) return G_SOURCE_REMOVE;
-					GdkRectangle r2 = get_primary_monitor_rect(true);
-					gtk_window_resize(GTK_WINDOW(ap->window), r2.width, r2.height);
-					gtk_window_move(GTK_WINDOW(ap->window), r2.x, r2.y);
+				auto apply_rect = [](AppState* ap) {
+					if (!ap || !ap->window || !ap->desktop_mode) return;
+					GdkRectangle r = get_primary_monitor_rect(true);
+					if (g_win7_desk && g_win7_desk->fixed) gtk_widget_set_size_request(g_win7_desk->fixed, 100, 100);
+					gtk_window_set_geometry_hints(GTK_WINDOW(ap->window), nullptr, nullptr, static_cast<GdkWindowHints>(0));
+					if (GdkWindow* dgw = gtk_widget_get_window(ap->window); dgw && GDK_IS_X11_WINDOW(dgw)) {
+						Display* dpy = GDK_WINDOW_XDISPLAY(dgw); Window xw = GDK_WINDOW_XID(dgw);
+						XSizeHints sh{}; sh.flags = USPosition | PPosition | USSize | PSize | PMinSize | PMaxSize;
+						sh.x = r.x; sh.y = r.y; sh.width = sh.min_width = sh.max_width = r.width; sh.height = sh.min_height = sh.max_height = r.height;
+						XSetWMNormalHints(dpy, xw, &sh);
+						XMoveResizeWindow(dpy, xw, r.x, r.y, r.width, r.height);
+						XSync(dpy, False);
+					}
+					gtk_window_resize(GTK_WINDOW(ap->window), r.width, r.height);
+					gtk_window_move(GTK_WINDOW(ap->window), r.x, r.y);
+					GdkGeometry gh{}; gh.min_width = gh.max_width = r.width; gh.min_height = gh.max_height = r.height;
+					gtk_window_set_geometry_hints(GTK_WINDOW(ap->window), nullptr, &gh, static_cast<GdkWindowHints>(GDK_HINT_MIN_SIZE | GDK_HINT_MAX_SIZE));
 					if (g_win7_desk) g_win7_desk->reposition_all_widgets();
-					return G_SOURCE_REMOVE;
-				}, a);
+				};
+				apply_rect(a);
+				for (guint ms : {160U, 480U}) {
+					g_timeout_add(ms, +[](gpointer p) -> gboolean {
+						auto* ap = static_cast<AppState*>(p);
+						if (!ap || !ap->window || !ap->desktop_mode) return G_SOURCE_REMOVE;
+						GdkRectangle r = get_primary_monitor_rect(true);
+						gtk_window_set_geometry_hints(GTK_WINDOW(ap->window), nullptr, nullptr, static_cast<GdkWindowHints>(0));
+						if (GdkWindow* dgw = gtk_widget_get_window(ap->window); dgw && GDK_IS_X11_WINDOW(dgw)) {
+							Display* dpy = GDK_WINDOW_XDISPLAY(dgw); Window xw = GDK_WINDOW_XID(dgw);
+							XSizeHints sh{}; sh.flags = USPosition | PPosition | USSize | PSize | PMinSize | PMaxSize;
+							sh.x = r.x; sh.y = r.y; sh.width = sh.min_width = sh.max_width = r.width; sh.height = sh.min_height = sh.max_height = r.height;
+							XSetWMNormalHints(dpy, xw, &sh);
+							XMoveResizeWindow(dpy, xw, r.x, r.y, r.width, r.height);
+							XSync(dpy, False);
+						}
+						gtk_window_resize(GTK_WINDOW(ap->window), r.width, r.height);
+						gtk_window_move(GTK_WINDOW(ap->window), r.x, r.y);
+						GdkGeometry gh{}; gh.min_width = gh.max_width = r.width; gh.min_height = gh.max_height = r.height;
+						gtk_window_set_geometry_hints(GTK_WINDOW(ap->window), nullptr, &gh, static_cast<GdkWindowHints>(GDK_HINT_MIN_SIZE | GDK_HINT_MAX_SIZE));
+						if (g_win7_desk) g_win7_desk->reposition_all_widgets();
+						return G_SOURCE_REMOVE;
+					}, a);
+				}
 			};
 			g_signal_connect(scr, "size-changed", G_CALLBACK(sync_desk_geom), &app);
 			g_signal_connect(scr, "monitors-changed", G_CALLBACK(sync_desk_geom), &app);
@@ -9486,6 +9618,24 @@ int main(int argc, char* argv[]) {
 				}
 			}
 		}
+		if (!safe_mode && cli_wallpaper.empty() && (app.service_spotlight || app.desktop_wp_mode == "spotlight")) {
+			if (app.service_spotlight_source == "bing" || app.service_spotlight_source == "mix") {
+				AppState* ap_ptr = &app;
+				g_timeout_add(3500, +[](gpointer d) -> gboolean {
+					auto* a = static_cast<AppState*>(d);
+					if (g_primary_app == a && a->window && a->service_spotlight_source == "bing" &&
+					    a->desktop_wallpaper.find("/thunar-cpp/spotlight/") == std::string::npos) {
+						std::string nw = pick_random_spotlight_wallpaper(a->desktop_wallpaper, "bing");
+						if (nw.find("/thunar-cpp/spotlight/") != std::string::npos) spotlight_push_and_apply(a, nw, false);
+					}
+					return G_SOURCE_REMOVE;
+				}, ap_ptr);
+				std::string bcmd = "mkdir -p \"$HOME/.cache/thunar-cpp/spotlight\" && out=\"$HOME/.cache/thunar-cpp/spotlight/bing_$(date +%Y%m%d_%H%M%S).jpg\"; api=\"https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN\"; json=$(curl -fsSL -A \"Mozilla/5.0\" --max-time 8 \"$api\" 2>/dev/null || wget -qO- -T 8 \"$api\" 2>/dev/null); u=$(printf \"%s\" \"$json\" | grep -o '\"url\":\"[^\"]*\"' | sed 's/\"url\":\"//;s/\"//' | shuf -n 1); [ -n \"$u\" ] && (curl -fsSL -A \"Mozilla/5.0\" --max-time 12 \"https://www.bing.com$u\" -o \"$out\" 2>/dev/null || wget -q -T 12 \"https://www.bing.com$u\" -O \"$out\" 2>/dev/null); if [ -s \"$out\" ]; then ls -1t \"$HOME/.cache/thunar-cpp/spotlight\"/bing_*.jpg 2>/dev/null | tail -n +11 | xargs -r rm -f; else rm -f \"$out\"; fi";				g_spawn_command_line_async(("/bin/sh -c " + shell_quote_arg(bcmd)).c_str(), nullptr);
+			}
+			std::string next_wp = pick_random_spotlight_wallpaper(app.desktop_wallpaper, app.service_spotlight_source);
+			if (!next_wp.empty()) app.desktop_wallpaper = next_wp;
+		}
+		if (!app.desktop_wallpaper.empty()) { app.spotlight_history = {app.desktop_wallpaper}; app.spotlight_hist_idx = 0; }
 		set_desktop_wallpaper_live(&app, app.desktop_wallpaper);
 		init_desktop_panel(&app, cli_panel_mode, safe_mode);
 		if (safe_mode) show_desktop_osd(&app, "Safe Mode: Loaded desktop with default settings");

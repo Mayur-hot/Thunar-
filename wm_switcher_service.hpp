@@ -402,10 +402,12 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 
 	gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 	g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
-	g_timeout_add(450, +[](gpointer) -> gboolean {
-		if (on_wm_switched_ref()) on_wm_switched_ref()();
-		return G_SOURCE_REMOVE;
-	}, nullptr);
+	for (guint delay : {450U, 1100U}) {
+		g_timeout_add(delay, +[](gpointer) -> gboolean {
+			if (on_wm_switched_ref()) on_wm_switched_ref()();
+			return G_SOURCE_REMOVE;
+		}, nullptr);
+	}
 }
 
 } // namespace wm_switcher_service
