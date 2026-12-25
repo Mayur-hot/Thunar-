@@ -56,11 +56,7 @@ struct Biquad {
 	}
 };
 
-struct EqShm {
-	uint32_t magic; uint32_t gen; float pre; float bands[10];
-	uint32_t dsp_gen; uint8_t eq_on; uint8_t vdc_on; uint8_t irs_on; uint8_t denoise_on; uint8_t mono_on; uint8_t pad[3];
-	char vdc_path[512]; char irs_path[512];
-};
+#include "tpp_eq_shm.hpp"
 
 static void fft_radix2(std::vector<float>& re, std::vector<float>& im, bool inv) {
 	size_t n = re.size();
@@ -312,7 +308,7 @@ struct AsyncDspPayload {
 struct EqInst {
 	double sr = 48000.0; LADSPA_Data *in_l = nullptr, *in_r = nullptr, *out_l = nullptr, *out_r = nullptr, *ctrl[11] = {nullptr};
 	Biquad flt_l[10], flt_r[10]; std::vector<Biquad> vdc_l, vdc_r; FftConvolver conv; StftDenoiser denoiser;
-	float last_vals[11] = {999.0f}; float cur_pre_lin = 1.0f; uint32_t last_dsp_gen = 0; EqShm* shm = nullptr;
+	float last_vals[11] = {999.0f}; float cur_pre_lin = 1.0f, cur_gl_lin = 1.0f, cur_gr_lin = 1.0f; uint32_t last_dsp_gen = 0; EqShm* shm = nullptr;
 	std::atomic<AsyncDspPayload*> pending_dsp{nullptr};
 	std::atomic<bool> loading_dsp{false};
 };
@@ -335,11 +331,11 @@ static void load_vdc_file(const char* path, double sr, std::vector<Biquad>& vl, 
 	if (!parse(h1)) parse(h2);
 }
 
+static inline void tick_biquad_chain(Biquad* fl, Biquad* fr, size_t n, float& l, float& r) { for (size_t i = 0; i < n; ++i) { l = fl[i].tick(l); r = fr[i].tick(r); } }
+
 static LADSPA_Handle eq_instantiate(const LADSPA_Descriptor*, unsigned long sr) {
 	auto* st = new EqInst(); st->sr = (sr > 0) ? static_cast<double>(sr) : 48000.0; st->denoiser.init(st->sr);
-	char path[96]; std::snprintf(path, sizeof(path), "/dev/shm/tpp_eq_%u.bin", static_cast<unsigned>(getuid()));
-	int fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd >= 0) { void* p = mmap(nullptr, sizeof(EqShm), PROT_READ, MAP_SHARED, fd, 0); if (p != MAP_FAILED) st->shm = static_cast<EqShm*>(p); close(fd); }
+	st->shm = tpp_open_eq_shm(false);
 	return st;
 }
 static void eq_connect_port(LADSPA_Handle inst, unsigned long port, LADSPA_Data* loc) {
@@ -349,9 +345,7 @@ static void eq_connect_port(LADSPA_Handle inst, unsigned long port, LADSPA_Data*
 static void eq_run(LADSPA_Handle inst, unsigned long n) {
 	auto* st = static_cast<EqInst*>(inst); if (!st->in_l || !st->out_l) return;
 	if (!st->shm) {
-		char path[96]; std::snprintf(path, sizeof(path), "/dev/shm/tpp_eq_%u.bin", static_cast<unsigned>(getuid()));
-		int fd = open(path, O_RDONLY | O_CLOEXEC);
-		if (fd >= 0) { void* p = mmap(nullptr, sizeof(EqShm), PROT_READ, MAP_SHARED, fd, 0); if (p != MAP_FAILED) st->shm = static_cast<EqShm*>(p); close(fd); }
+		st->shm = tpp_open_eq_shm(false);
 	}
 	if (AsyncDspPayload* ready_p = st->pending_dsp.exchange(nullptr)) {
 		st->vdc_l = std::move(ready_p->vdc_l); st->vdc_r = std::move(ready_p->vdc_r);
@@ -385,14 +379,17 @@ static void eq_run(LADSPA_Handle inst, unsigned long n) {
 		for (int i = 0; i < 11; ++i) st->last_vals[i] = vals[i];
 		for (int b = 0; b < 10; ++b) { st->flt_l[b].set_peaking(st->sr, kFreqs[b], 1.41, vals[b + 1]); st->flt_r[b].set_peaking(st->sr, kFreqs[b], 1.41, vals[b + 1]); }
 	}
-	float target_pre = std::pow(10.0f, vals[0] / 20.0f); size_t n_vdc = st->vdc_l.size();
-	bool mono = (st->shm && st->shm->magic == 0x54504551u && st->shm->mono_on != 0);
+	bool ok_shm = (st->shm && st->shm->magic == TPP_EQ_SHM_MAGIC);
+	float target_pre = std::pow(10.0f, vals[0] / 20.0f), target_gl = ok_shm ? std::pow(10.0f, st->shm->gain_l / 20.0f) : 1.0f, target_gr = ok_shm ? std::pow(10.0f, st->shm->gain_r / 20.0f) : 1.0f;
+	size_t n_vdc = st->vdc_l.size(); bool mono = (ok_shm && st->shm->mono_on != 0);
 	for (unsigned long s = 0; s < n; ++s) {
 		st->cur_pre_lin += 0.005f * (target_pre - st->cur_pre_lin);
-		float l = st->in_l[s] * st->cur_pre_lin, r = (st->in_r ? st->in_r[s] : st->in_l[s]) * st->cur_pre_lin;
+		st->cur_gl_lin += 0.005f * (target_gl - st->cur_gl_lin);
+		st->cur_gr_lin += 0.005f * (target_gr - st->cur_gr_lin);
+		float l = st->in_l[s] * st->cur_pre_lin * st->cur_gl_lin, r = (st->in_r ? st->in_r[s] : st->in_l[s]) * st->cur_pre_lin * st->cur_gr_lin;
 		if (mono) { float m = 0.5f * (l + r); l = m; r = m; }
-		for (int b = 0; b < 10; ++b) { l = st->flt_l[b].tick(l); r = st->flt_r[b].tick(r); }
-		for (size_t v = 0; v < n_vdc; ++v) { l = st->vdc_l[v].tick(l); r = st->vdc_r[v].tick(r); }
+		tick_biquad_chain(st->flt_l, st->flt_r, 10, l, r);
+		if (n_vdc > 0) tick_biquad_chain(st->vdc_l.data(), st->vdc_r.data(), n_vdc, l, r);
 		st->conv.process_sample(l, r);
 		st->denoiser.process_sample(l, r);
 		if (!std::isfinite(l)) l = 0.0f;

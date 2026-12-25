@@ -15,6 +15,7 @@
 #include <sys/prctl.h>
 #include "xfce_integration.hpp"
 #include "i18n.hpp"
+#include "tpp_eq_shm.hpp"
 
 namespace eq_dsp_service {
 
@@ -22,6 +23,8 @@ struct Config {
 	bool eq_on = false;
 	std::string preset = "Flat";
 	double preamp = 0.0;
+	double gain_l = 0.0;
+	double gain_r = 0.0;
 	double bands[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 	bool vdc_on = false; std::string vdc_path;
 	bool irs_on = false; std::string irs_path;
@@ -83,6 +86,8 @@ inline void load_cfg() {
 		if (ln.rfind("eq_on=", 0) == 0) c.eq_on = (ln.substr(6) == "1");
 		else if (ln.rfind("preset=", 0) == 0) c.preset = ln.substr(7);
 		else if (ln.rfind("preamp=", 0) == 0) c.preamp = std::clamp(std::atof(ln.substr(7).c_str()), -12.0, 12.0);
+		else if (ln.rfind("gain_l=", 0) == 0) c.gain_l = std::clamp(std::atof(ln.substr(7).c_str()), -24.0, 12.0);
+		else if (ln.rfind("gain_r=", 0) == 0) c.gain_r = std::clamp(std::atof(ln.substr(7).c_str()), -24.0, 12.0);
 		else if (ln.rfind("bands=", 0) == 0) {
 			std::stringstream ss(ln.substr(6)); std::string t; int i = 0;
 			while (std::getline(ss, t, ',') && i < 10) c.bands[i++] = std::clamp(std::atof(t.c_str()), -12.0, 12.0);
@@ -99,7 +104,7 @@ inline void load_cfg() {
 inline void save_cfg() {
 	const Config& c = cfg_ref();
 	std::ostringstream o;
-	o << "eq_on=" << (c.eq_on ? "1" : "0") << "\npreset=" << c.preset << "\npreamp=" << c.preamp << "\nbands=";
+	o << "eq_on=" << (c.eq_on ? "1" : "0") << "\npreset=" << c.preset << "\npreamp=" << c.preamp << "\ngain_l=" << c.gain_l << "\ngain_r=" << c.gain_r << "\nbands=";
 	for (int i = 0; i < 10; ++i) { if (i) o << ","; o << c.bands[i]; }
 	o << "\nvdc_on=" << (c.vdc_on ? "1" : "0") << "\nvdc_path=" << c.vdc_path
 	  << "\nirs_on=" << (c.irs_on ? "1" : "0") << "\nirs_path=" << c.irs_path
@@ -169,26 +174,19 @@ inline std::string detect_hw_sink() {
 }
 
 inline void write_shm(bool bump_dsp = false) {
-	struct EqShm {
-		uint32_t magic; uint32_t gen; float pre; float bands[10];
-		uint32_t dsp_gen; uint8_t eq_on; uint8_t vdc_on; uint8_t irs_on; uint8_t denoise_on; uint8_t mono_on; uint8_t pad[3];
-		char vdc_path[512]; char irs_path[512];
-	};
 	static EqShm* mapped = nullptr; static uint32_t gen = 1, dsp_g = 1;
-	if (!mapped) {
-		char path[96]; std::snprintf(path, sizeof(path), "/dev/shm/tpp_eq_%u.bin", static_cast<unsigned>(getuid()));
-		int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-		if (fd >= 0) { if (ftruncate(fd, sizeof(EqShm)) == 0) { void* p = mmap(nullptr, sizeof(EqShm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0); if (p != MAP_FAILED) mapped = static_cast<EqShm*>(p); } close(fd); }
-	}
+	if (!mapped) mapped = tpp_open_eq_shm(true);
 	if (!mapped) return;
 	const Config& c = cfg_ref();
 	mapped->pre = static_cast<float>(c.preamp);
+	mapped->gain_l = static_cast<float>(c.gain_l);
+	mapped->gain_r = static_cast<float>(c.gain_r);
 	for (int i = 0; i < 10; ++i) mapped->bands[i] = static_cast<float>(c.bands[i]);
 	mapped->eq_on = c.eq_on ? 1 : 0; mapped->vdc_on = c.vdc_on ? 1 : 0; mapped->irs_on = c.irs_on ? 1 : 0; mapped->denoise_on = c.denoise_on ? 1 : 0; mapped->mono_on = c.mono_on ? 1 : 0;
 	std::strncpy(mapped->vdc_path, c.vdc_path.c_str(), sizeof(mapped->vdc_path) - 1); mapped->vdc_path[sizeof(mapped->vdc_path) - 1] = '\0';
 	std::strncpy(mapped->irs_path, c.irs_path.c_str(), sizeof(mapped->irs_path) - 1); mapped->irs_path[sizeof(mapped->irs_path) - 1] = '\0';
 	if (bump_dsp || mapped->dsp_gen == 0) mapped->dsp_gen = dsp_g++;
-	mapped->gen = gen++; mapped->magic = 0x54504551u;
+	mapped->gen = gen++; mapped->magic = TPP_EQ_SHM_MAGIC;
 }
 
 inline void stop_backend(bool restore_sink = true) {
@@ -212,7 +210,7 @@ inline void stop_backend(bool restore_sink = true) {
 inline void sync_backend(bool bump_dsp = false) {
 	write_shm(bump_dsp);
 	const Config& c = cfg_ref();
-	bool want_active = enabled_ref() && (c.eq_on || (c.vdc_on && !c.vdc_path.empty()) || (c.irs_on && !c.irs_path.empty()) || c.denoise_on || c.mono_on);
+	bool want_active = enabled_ref() && (c.eq_on || (c.vdc_on && !c.vdc_path.empty()) || (c.irs_on && !c.irs_path.empty()) || c.denoise_on || c.mono_on || std::fabs(c.gain_l) > 0.01 || std::fabs(c.gain_r) > 0.01);
 	const char* pw_bin = has_program_in_path("pipewire") ? "pipewire" : (has_program_in_path("pw-loopback") ? "pw-loopback" : nullptr);
 	if (!want_active || !pw_bin) { stop_backend(true); return; }
 	if (pw_pid_ref() > 0) return;
@@ -299,8 +297,8 @@ inline void show_dialog() {
 	gtk_box_pack_end(GTK_BOX(top), pre_cb, FALSE, FALSE, 4); gtk_box_pack_end(GTK_BOX(top), gtk_label_new(tr("Preset:")), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), top, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
-	struct UiCtx { GtkWidget *cb, *sc[11], *lbl[11]; bool sync = false; };
-	auto* uctx = new UiCtx{pre_cb, {}, {}, false};
+	struct UiCtx { GtkWidget *cb, *sc[11], *lbl[11], *gl_sc, *gr_sc; bool sync = false; };
+	auto* uctx = new UiCtx{pre_cb, {}, {}, nullptr, nullptr, false};
 	g_object_set_data_full(G_OBJECT(dlg), "uctx", uctx, [](gpointer d){ delete static_cast<UiCtx*>(d); });
 	GtkWidget* srow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4); gtk_box_set_homogeneous(GTK_BOX(srow), TRUE);
 	const char* bn[11] = {"Preamp","60","170","310","600","1K","3K","6K","12K","14K","16K"};
@@ -328,6 +326,25 @@ inline void show_dialog() {
 		if (i == 0) gtk_box_pack_start(GTK_BOX(srow), gtk_separator_new(GTK_ORIENTATION_VERTICAL), FALSE, FALSE, 4);
 	}
 	gtk_box_pack_start(GTK_BOX(box), srow, TRUE, TRUE, 2);
+	GtkWidget* lr_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	auto add_lr_gain = [&](const char* title, double* val, GtkWidget** out_sc) {
+		gtk_box_pack_start(GTK_BOX(lr_row), gtk_label_new(tr(title)), FALSE, FALSE, 0);
+		GtkWidget* sc = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, -24.0, 12.0, 0.5);
+		gtk_scale_set_value_pos(GTK_SCALE(sc), GTK_POS_RIGHT);
+		gtk_range_set_value(GTK_RANGE(sc), *val);
+		*out_sc = sc;
+		g_object_set_data(G_OBJECT(sc), "u", uctx);
+		g_signal_connect(sc, "value-changed", G_CALLBACK(+[](GtkRange* r, gpointer d) {
+			auto* u = static_cast<UiCtx*>(g_object_get_data(G_OBJECT(r), "u"));
+			if (u && u->sync) return;
+			*static_cast<double*>(d) = gtk_range_get_value(r);
+			save_cfg(); sync_backend(false);
+		}), val);
+		gtk_box_pack_start(GTK_BOX(lr_row), sc, TRUE, TRUE, 0);
+	};
+	add_lr_gain("Left Gain (dB):", &c.gain_l, &uctx->gl_sc);
+	add_lr_gain("Right Gain (dB):", &c.gain_r, &uctx->gr_sc);
+	gtk_box_pack_start(GTK_BOX(box), lr_row, FALSE, FALSE, 2);
 	g_signal_connect(sw, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) { cfg_ref().eq_on = gtk_toggle_button_get_active(b); save_cfg(); sync_backend(false); }), nullptr);
 	g_signal_connect(pre_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* u = static_cast<UiCtx*>(d); int pi = gtk_combo_box_get_active(cb); if (u->sync || pi < 0 || pi >= 9) return;
@@ -336,6 +353,7 @@ inline void show_dialog() {
 		gchar* pn = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(cb)); cfg_ref().preset = pn ? pn : "Flat"; g_free(pn);
 		u->sync = true; cfg_ref().preamp = kPre[pi]; gtk_range_set_value(GTK_RANGE(u->sc[0]), kPre[pi]);
 		for (int i = 0; i < 10; ++i) { cfg_ref().bands[i] = kB[pi][i]; gtk_range_set_value(GTK_RANGE(u->sc[i + 1]), kB[pi][i]); }
+		if (pi == 0) { cfg_ref().gain_l = 0.0; cfg_ref().gain_r = 0.0; if (u->gl_sc) gtk_range_set_value(GTK_RANGE(u->gl_sc), 0.0); if (u->gr_sc) gtk_range_set_value(GTK_RANGE(u->gr_sc), 0.0); }
 		u->sync = false; save_cfg(); write_shm(false);
 	})), uctx);
 	g_signal_connect(rst, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) { gtk_combo_box_set_active(GTK_COMBO_BOX(static_cast<UiCtx*>(d)->cb), 0); }), uctx);

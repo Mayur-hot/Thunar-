@@ -645,9 +645,12 @@ static GtkWidget* g_shot_toast = nullptr;
 static guint g_shot_toast_tid = 0;
 static guint g_shot_cd_tid = 0;
 
+static void dismiss_screenshot_toast() {
+	dismiss_screenshot_toast();
+}
+
 static void show_screenshot_toast(GdkPixbuf* pb, const fs::path& saved_path) {
-	if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
-	if (g_shot_toast && GTK_IS_WIDGET(g_shot_toast)) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }
+	dismiss_screenshot_toast();
 	GtkWidget* win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	g_shot_toast = win;
 	g_signal_connect(win, "destroy", G_CALLBACK((+[](GtkWidget* w, gpointer) {
@@ -688,8 +691,7 @@ static void show_screenshot_toast(GdkPixbuf* pb, const fs::path& saved_path) {
 			auto* p_th = new std::string(saved_path.string());
 			g_signal_connect_data(th_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 				std::string fp = *static_cast<std::string*>(d);
-				if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
-				if (g_shot_toast) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }
+				dismiss_screenshot_toast();
 				if (gchar* uri = g_filename_to_uri(fp.c_str(), nullptr, nullptr)) { g_app_info_launch_default_for_uri(uri, nullptr, nullptr); g_free(uri); }
 			})), p_th, [](gpointer d, GClosure*) { delete static_cast<std::string*>(d); }, static_cast<GConnectFlags>(0));
 			gtk_box_pack_start(GTK_BOX(hbox), th_btn, FALSE, FALSE, 0);
@@ -714,20 +716,17 @@ static void show_screenshot_toast(GdkPixbuf* pb, const fs::path& saved_path) {
 	auto* p_copy1 = new std::string(saved_path.string());
 	g_signal_connect_data(open_img_b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		std::string fp = *static_cast<std::string*>(d);
-		if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
-		if (g_shot_toast) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }
+		dismiss_screenshot_toast();
 		if (gchar* uri = g_filename_to_uri(fp.c_str(), nullptr, nullptr)) { g_app_info_launch_default_for_uri(uri, nullptr, nullptr); g_free(uri); }
 	})), p_copy1, [](gpointer d, GClosure*) { delete static_cast<std::string*>(d); }, static_cast<GConnectFlags>(0));
 	auto* p_copy2 = new std::string(saved_path.string());
 	g_signal_connect_data(open_dir_b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		std::string fp = *static_cast<std::string*>(d);
-		if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
-		if (g_shot_toast) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }
+		dismiss_screenshot_toast();
 		open_new_window_select_file(fp);
 	})), p_copy2, [](gpointer d, GClosure*) { delete static_cast<std::string*>(d); }, static_cast<GConnectFlags>(0));
 	g_signal_connect(close_b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
-		if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
-		if (g_shot_toast) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }
+		dismiss_screenshot_toast();
 	})), nullptr);
 	gtk_box_pack_start(GTK_BOX(brow), open_img_b, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(brow), open_dir_b, FALSE, FALSE, 0);
@@ -815,8 +814,7 @@ static void save_and_notify_screenshot(GdkPixbuf* pb) {
 
 static void take_desktop_screenshot(bool active_win_only = false) {
 	if (g_shot_cd_tid != 0) { g_source_remove(g_shot_cd_tid); g_shot_cd_tid = 0; }
-	if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
-	if (g_shot_toast && GTK_IS_WIDGET(g_shot_toast)) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }
+	dismiss_screenshot_toast();
 	GdkDisplay* gd = gdk_display_get_default();
 	GdkScreen* scr = gdk_screen_get_default();
 	GdkWindow* root = scr ? gdk_screen_get_root_window(scr) : nullptr;
@@ -849,8 +847,7 @@ static void take_desktop_screenshot(bool active_win_only = false) {
 
 static void take_region_screenshot() {
 	if (g_shot_cd_tid != 0) { g_source_remove(g_shot_cd_tid); g_shot_cd_tid = 0; }
-	if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
-	if (g_shot_toast && GTK_IS_WIDGET(g_shot_toast)) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }
+	dismiss_screenshot_toast();
 	GdkDisplay* gd = gdk_display_get_default();
 	GdkScreen* scr = gdk_screen_get_default();
 	GdkWindow* root = scr ? gdk_screen_get_root_window(scr) : nullptr;
@@ -2489,20 +2486,18 @@ END{flush_a()}'
 					GtkWidget* lr_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
 					gtk_widget_set_margin_start(lr_box, 28);
 					gtk_widget_set_no_show_all(lr_box, TRUE);
-					GtkWidget* l_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-					GtkWidget* r_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-					GtkWidget* l_sc = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 150, 5);
-					GtkWidget* r_sc = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 150, 5);
-					gtk_scale_set_value_pos(GTK_SCALE(l_sc), GTK_POS_RIGHT);
-					gtk_scale_set_value_pos(GTK_SCALE(r_sc), GTK_POS_RIGHT);
-					gtk_range_set_value(GTK_RANGE(l_sc), vl);
-					gtk_range_set_value(GTK_RANGE(r_sc), vr);
-					gtk_box_pack_start(GTK_BOX(l_row), gtk_label_new("L:"), FALSE, FALSE, 0);
-					gtk_box_pack_start(GTK_BOX(l_row), l_sc, TRUE, TRUE, 0);
-					gtk_box_pack_start(GTK_BOX(r_row), gtk_label_new("R:"), FALSE, FALSE, 0);
-					gtk_box_pack_start(GTK_BOX(r_row), r_sc, TRUE, TRUE, 0);
-					gtk_box_pack_start(GTK_BOX(lr_box), l_row, FALSE, FALSE, 0);
-					gtk_box_pack_start(GTK_BOX(lr_box), r_row, FALSE, FALSE, 0);
+					auto mk_ch = [&](const char* lbl, int v) {
+						GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+						GtkWidget* s_ch = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 150, 5);
+						gtk_scale_set_value_pos(GTK_SCALE(s_ch), GTK_POS_RIGHT);
+						gtk_range_set_value(GTK_RANGE(s_ch), v);
+						gtk_box_pack_start(GTK_BOX(row), gtk_label_new(lbl), FALSE, FALSE, 0);
+						gtk_box_pack_start(GTK_BOX(row), s_ch, TRUE, TRUE, 0);
+						gtk_box_pack_start(GTK_BOX(lr_box), row, FALSE, FALSE, 0);
+						return s_ch;
+					};
+					GtkWidget* l_sc = mk_ch("L:", vl);
+					GtkWidget* r_sc = mk_ch("R:", vr);
 					GtkWidget* split_b = gtk_toggle_button_new_with_label("L / R");
 					gtk_widget_set_tooltip_text(split_b, "Adjust Left & Right Speaker Balance Separately");
 					gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(split_b), vl != vr);
@@ -2511,8 +2506,9 @@ END{flush_a()}'
 					struct LrCtx { std::string base_cmd; GtkWidget *main_sc, *l_sc, *r_sc, *lr_box; bool syncing = false; };
 					auto* lr = new LrCtx{"pactl set-sink-volume " + tgt, sc, l_sc, r_sc, lr_box, false};
 					g_object_set_data_full(G_OBJECT(card), "lr_ctx", lr, [](gpointer d){ delete static_cast<LrCtx*>(d); });
-					g_signal_connect(l_sc, "value-changed", G_CALLBACK((+[](GtkRange*, gpointer d){ auto* x = static_cast<LrCtx*>(d); if (!x->syncing) { int lv = static_cast<int>(gtk_range_get_value(GTK_RANGE(x->l_sc))); int rv = static_cast<int>(gtk_range_get_value(GTK_RANGE(x->r_sc))); spawn_detached_cmd(x->base_cmd + " " + std::to_string(lv) + "% " + std::to_string(rv) + "%"); x->syncing = true; gtk_range_set_value(GTK_RANGE(x->main_sc), std::max(lv, rv)); x->syncing = false; } })), lr);
-					g_signal_connect(r_sc, "value-changed", G_CALLBACK((+[](GtkRange*, gpointer d){ auto* x = static_cast<LrCtx*>(d); if (!x->syncing) { int lv = static_cast<int>(gtk_range_get_value(GTK_RANGE(x->l_sc))); int rv = static_cast<int>(gtk_range_get_value(GTK_RANGE(x->r_sc))); spawn_detached_cmd(x->base_cmd + " " + std::to_string(lv) + "% " + std::to_string(rv) + "%"); x->syncing = true; gtk_range_set_value(GTK_RANGE(x->main_sc), std::max(lv, rv)); x->syncing = false; } })), lr);
+					auto on_lr_chg = G_CALLBACK((+[](GtkRange*, gpointer d){ auto* x = static_cast<LrCtx*>(d); if (!x->syncing) { int lv = static_cast<int>(gtk_range_get_value(GTK_RANGE(x->l_sc))); int rv = static_cast<int>(gtk_range_get_value(GTK_RANGE(x->r_sc))); spawn_detached_cmd(x->base_cmd + " " + std::to_string(lv) + "% " + std::to_string(rv) + "%"); x->syncing = true; gtk_range_set_value(GTK_RANGE(x->main_sc), std::max(lv, rv)); x->syncing = false; } }));
+					g_signal_connect(l_sc, "value-changed", on_lr_chg, lr);
+					g_signal_connect(r_sc, "value-changed", on_lr_chg, lr);
 					g_signal_connect(sc, "value-changed", G_CALLBACK(+[](GtkRange* r, gpointer d){ auto* x = static_cast<LrCtx*>(d); if (x->syncing) return; x->syncing = true; int v = static_cast<int>(gtk_range_get_value(r)); gtk_range_set_value(GTK_RANGE(x->l_sc), v); gtk_range_set_value(GTK_RANGE(x->r_sc), v); x->syncing = false; }), lr);
 					g_signal_connect(split_b, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d){ auto* x = static_cast<LrCtx*>(d); bool on = gtk_toggle_button_get_active(b); gtk_widget_set_no_show_all(x->lr_box, !on); if (on) gtk_widget_show_all(x->lr_box); else gtk_widget_hide(x->lr_box); }), lr);
 					if (vl != vr) { gtk_widget_set_no_show_all(lr_box, FALSE); gtk_widget_show_all(lr_box); }
@@ -7776,8 +7772,7 @@ void destroy_desktop_panel() {
 	destroy_disk_monitor_dialog();
 	destroy_network_monitor_dialog();
 	if (g_shot_cd_tid != 0) { g_source_remove(g_shot_cd_tid); g_shot_cd_tid = 0; }
-	if (g_shot_toast_tid != 0) { g_source_remove(g_shot_toast_tid); g_shot_toast_tid = 0; }
-	if (g_shot_toast && GTK_IS_WIDGET(g_shot_toast)) { gtk_widget_destroy(g_shot_toast); g_shot_toast = nullptr; }
+	dismiss_screenshot_toast();
 	if (!g_panel) return;
 	if (g_panel->dbus_conn) {
 		if (g_panel->inh_sub) { g_dbus_connection_signal_unsubscribe(g_panel->dbus_conn, g_panel->inh_sub); g_panel->inh_sub = 0; }
