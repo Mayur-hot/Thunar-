@@ -562,7 +562,16 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			persist_desktop_prefs_and_refresh(a);
 		}
 	})), app);
-	auto* sync_fn = new std::function<void()>([app, icon_chks, isz_cb]() {
+	auto* sync_fn = new std::function<void()>([app, icon_chks, isz_cb, win]() {
+		if (GTK_IS_WIDGET(win)) {
+			if (GtkWidget* pb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(win), "spot_prev_btn")))
+				gtk_widget_set_sensitive(pb, app->service_spotlight && app->spotlight_hist_idx > 0);
+			if (GtkWidget* sc = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(win), "spot_chk_ref"))) {
+				g_object_set_data(G_OBJECT(sc), "syncing", GINT_TO_POINTER(1));
+				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sc), app->service_spotlight);
+				g_object_set_data(G_OBJECT(sc), "syncing", nullptr);
+			}
+		}
 		for (const auto& kv : icon_chks) {
 			if (GTK_IS_TOGGLE_BUTTON(kv.first)) {
 				g_object_set_data(G_OBJECT(kv.first), "syncing", GINT_TO_POINTER(1));
@@ -657,9 +666,27 @@ inline void show_desktop_properties_dialog(AppState* app) {
 
 
 
-	// Tab 2: Backgrounds (/usr/share/backgrounds + Center / Stretch / Fit) — Viewport-Lazy Thumbnails
+	// Tab 2: Backgrounds (Spotlight Cache + Local Wallpapers) — Viewport-Lazy Thumbnails
 	GtkWidget* bg_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	gtk_container_set_border_width(GTK_CONTAINER(bg_vbox), 12);
+
+	GtkWidget* bg_cat_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_box_pack_start(GTK_BOX(bg_cat_hbox), gtk_label_new("Category:"), FALSE, FALSE, 0);
+	GtkWidget* bg_cat_cb = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(bg_cat_cb), "Spotlight Cache");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(bg_cat_cb), "All Wallpapers");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(bg_cat_cb), "Local Backgrounds");
+	fs::path spot_cache_dir = fs::path(g_get_user_cache_dir()) / "thunar-cpp/spotlight";
+	std::error_code sc_ec;
+	bool has_spot_imgs = false;
+	if (fs::is_directory(spot_cache_dir, sc_ec)) {
+		for (const auto& de : fs::directory_iterator(spot_cache_dir, sc_ec))
+			if (de.is_regular_file(sc_ec)) { has_spot_imgs = true; break; }
+	}
+	int init_cat = (app->service_spotlight && has_spot_imgs) ? 0 : (has_spot_imgs ? 1 : 2);
+	gtk_combo_box_set_active(GTK_COMBO_BOX(bg_cat_cb), init_cat);
+	gtk_box_pack_start(GTK_BOX(bg_cat_hbox), bg_cat_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(bg_vbox), bg_cat_hbox, FALSE, FALSE, 0);
 
 	GtkListStore* bg_store = gtk_list_store_new(4, GDK_TYPE_PIXBUF, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_BOOLEAN);
 	GtkWidget* bg_icon_view = gtk_icon_view_new_with_model(GTK_TREE_MODEL(bg_store));
@@ -676,7 +703,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		GtkIconView* iv = nullptr;
 		GdkPixbuf* placeholder = nullptr;
 		std::string current_wp;
-		std::vector<fs::path> scan_dirs{"/usr/share/backgrounds", "/usr/share/xfce4/backdrops"};
+		std::vector<fs::path> scan_dirs;
 		size_t dir_idx = 0;
 		fs::recursive_directory_iterator dir_it;
 		bool scanning_dir = false;
@@ -694,6 +721,14 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	bg_ctx->iv = GTK_ICON_VIEW(bg_icon_view);
 	bg_ctx->placeholder = placeholder_pb;
 	bg_ctx->current_wp = app->desktop_wallpaper;
+	auto set_cat_dirs = [spot_cache_dir](const std::shared_ptr<BgLoaderCtx>& c, int cat) {
+		const char* hm = std::getenv("HOME");
+		fs::path user_wp = (hm && *hm) ? (fs::path(hm) / "Pictures/Wallpapers") : fs::path();
+		if (cat == 0) c->scan_dirs = {spot_cache_dir};
+		else if (cat == 1) c->scan_dirs = {spot_cache_dir, "/usr/share/backgrounds", "/usr/share/xfce4/backdrops", user_wp};
+		else c->scan_dirs = {"/usr/share/backgrounds", "/usr/share/xfce4/backdrops", user_wp};
+	};
+	set_cat_dirs(bg_ctx, init_cat);
 
 	std::thread([bg_ctx]() {
 		while (bg_ctx->alive.load()) {
@@ -795,8 +830,15 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		std::shared_ptr<BgLoaderCtx> ctx;
 		decltype(schedule_wp_decode) sched;
 	};
-	auto* bg_idle_holder = new IdleWrap{bg_ctx, schedule_wp_decode};
-	bg_ctx->idle_id = g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, +[](gpointer d) -> gboolean {
+	auto start_bg_scan = [bg_ctx, schedule_wp_decode]() {
+		if (bg_ctx->idle_id != 0) { g_source_remove(bg_ctx->idle_id); bg_ctx->idle_id = 0; }
+		{ std::lock_guard<std::mutex> lk(bg_ctx->mtx); bg_ctx->batch_gen++; bg_ctx->pending_jobs.clear(); }
+		gtk_list_store_clear(bg_ctx->store);
+		bg_ctx->dir_idx = 0;
+		bg_ctx->scanning_dir = false;
+		bg_ctx->listed_count = 0;
+		auto* holder = new IdleWrap{bg_ctx, schedule_wp_decode};
+		bg_ctx->idle_id = g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, +[](gpointer d) -> gboolean {
 		auto* w = static_cast<IdleWrap*>(d);
 		auto& c = w->ctx;
 		if (!c->alive.load() || c->listed_count >= 1000) {
@@ -863,7 +905,16 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		}
 		if (added_any && c->listed_count <= 24) w->sched(c);
 		return G_SOURCE_CONTINUE;
-	}, bg_idle_holder, [](gpointer d) { delete static_cast<IdleWrap*>(d); });
+	}, holder, [](gpointer d) { delete static_cast<IdleWrap*>(d); });
+	};
+	start_bg_scan();
+	struct CatChangeCtx { std::shared_ptr<BgLoaderCtx> ctx; decltype(set_cat_dirs) set_fn; decltype(start_bg_scan) scan_fn; };
+	auto* cat_ctx = new CatChangeCtx{bg_ctx, set_cat_dirs, start_bg_scan};
+	g_signal_connect_data(bg_cat_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* cc = static_cast<CatChangeCtx*>(d);
+		cc->set_fn(cc->ctx, gtk_combo_box_get_active(cb));
+		cc->scan_fn();
+	})), cat_ctx, [](gpointer d, GClosure*) { delete static_cast<CatChangeCtx*>(d); }, static_cast<GConnectFlags>(0));
 
 	g_signal_connect(bg_icon_view, "selection-changed", G_CALLBACK(+[](GtkIconView* iv, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
@@ -959,8 +1010,9 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (idx >= 0 && idx < 6) {
 			set_desktop_wallpaper_mode_live(a, modes[idx]);
 			if (idx == 5 && a) {
-				std::string nw = pick_random_spotlight_wallpaper(a->desktop_wallpaper);
-				if (!nw.empty()) set_desktop_wallpaper_live(a, nw);
+				a->service_spotlight = true;
+				spotlight_next_wallpaper(a);
+				persist_desktop_prefs_and_refresh(a);
 			}
 		}
 		if (GtkWidget* cbtn = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(cb), "col_btn")))
@@ -1492,7 +1544,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_box_pack_start(GTK_BOX(svc_vbox), wm_desc, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 
-	GtkWidget* spot_chk = gtk_check_button_new_with_label("Enable Spotlight Wallpaper Service (Change Wallpaper on Login)");
+	GtkWidget* spot_chk = gtk_check_button_new_with_label(tr("Enable Spotlight Wallpaper Service (Change Wallpaper on Login)"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(spot_chk), app->service_spotlight);
 	GtkWidget* spot_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_widget_set_margin_start(spot_row, 22);
@@ -1502,24 +1554,50 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Bing + Local Mix");
 	int sp_idx = (app->service_spotlight_source == "bing") ? 1 : (app->service_spotlight_source == "mix" ? 2 : 0);
 	gtk_combo_box_set_active(GTK_COMBO_BOX(spot_cb), sp_idx);
+	GtkWidget* spot_max_cb = gtk_combo_box_text_new();
+	const int spot_max_vals[] = {10, 25, 50, 100, 200, 365};
+	int sel_smax = 0;
+	for (int i = 0; i < 6; ++i) {
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_max_cb), std::to_string(spot_max_vals[i]).c_str());
+		if (app->service_spotlight_cache_max == spot_max_vals[i]) sel_smax = i;
+	}
+	gtk_combo_box_set_active(GTK_COMBO_BOX(spot_max_cb), sel_smax);
+	gtk_widget_set_tooltip_text(spot_max_cb, "Maximum number of downloaded Spotlight wallpapers kept in cache (up to 365)");
+	gtk_widget_set_sensitive(spot_max_cb, app->service_spotlight);
+	g_signal_connect(spot_max_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		const int vals[] = {10, 25, 50, 100, 200, 365};
+		int i = gtk_combo_box_get_active(cb);
+		if (i >= 0 && i < 6) {
+			a->service_spotlight_cache_max = vals[i];
+			persist_desktop_prefs_and_refresh(a);
+		}
+	})), app);
 	GtkWidget* spot_prev_btn = gtk_button_new_with_label("◀ Previous");
 	GtkWidget* spot_next_btn = gtk_button_new_with_label("Next ▶");
 	gtk_widget_set_sensitive(spot_cb, app->service_spotlight);
 	gtk_widget_set_sensitive(spot_prev_btn, app->service_spotlight && app->spotlight_hist_idx > 0);
 	gtk_widget_set_sensitive(spot_next_btn, app->service_spotlight);
-	gtk_box_pack_start(GTK_BOX(spot_row), gtk_label_new("Wallpaper Source:"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(spot_row), gtk_label_new(tr("Wallpaper Source:")), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(spot_row), spot_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(spot_row), gtk_label_new("Max Cached:"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(spot_row), spot_max_cb, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(spot_row), spot_prev_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(spot_row), spot_next_btn, FALSE, FALSE, 0);
 
+	g_object_set_data(G_OBJECT(win), "spot_chk_ref", spot_chk);
+	g_object_set_data(G_OBJECT(win), "spot_prev_btn", spot_prev_btn);
 	g_object_set_data(G_OBJECT(spot_chk), "spot_cb", spot_cb);
+	g_object_set_data(G_OBJECT(spot_chk), "spot_max", spot_max_cb);
 	g_object_set_data(G_OBJECT(spot_chk), "spot_prev", spot_prev_btn);
 	g_object_set_data(G_OBJECT(spot_chk), "spot_next", spot_next_btn);
 	g_signal_connect(spot_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		if (g_object_get_data(G_OBJECT(b), "syncing")) return;
 		auto* a = static_cast<AppState*>(d);
 		bool en = gtk_toggle_button_get_active(b);
 		a->service_spotlight = en;
 		if (GtkWidget* cb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_cb"))) gtk_widget_set_sensitive(cb, en);
+		if (GtkWidget* mb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_max"))) gtk_widget_set_sensitive(mb, en);
 		if (GtkWidget* pb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_prev"))) gtk_widget_set_sensitive(pb, en && a->spotlight_hist_idx > 0);
 		if (GtkWidget* nb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_next"))) gtk_widget_set_sensitive(nb, en);
 		if (en) {

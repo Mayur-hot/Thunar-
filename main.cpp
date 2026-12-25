@@ -5019,6 +5019,7 @@ static void save_desktop_prefs(AppState* app) {
 	    << "service_network=" << (app->service_network ? "true" : "false") << "\n"
 	    << "service_spotlight=" << (app->service_spotlight ? "true" : "false") << "\n"
 	    << "service_spotlight_source=" << app->service_spotlight_source << "\n"
+	    << "service_spotlight_cache_max=" << app->service_spotlight_cache_max << "\n"
 	    << "bluetooth_enabled=" << (app->bluetooth_enabled ? "true" : "false") << "\n";
 	if (!app->desktop_output.empty()) out << "display_output=" << app->desktop_output << "\n";
 	if (!app->desktop_res_mode.empty()) out << "display_mode=" << app->desktop_res_mode << "\n";
@@ -5110,6 +5111,9 @@ void load_desktop_prefs(AppState* app) {
 		} else if (line.rfind("service_spotlight_source=", 0) == 0) {
 			std::string ss = line.substr(25);
 			if (ss == "local" || ss == "bing" || ss == "mix") app->service_spotlight_source = ss;
+		} else if (line.rfind("service_spotlight_cache_max=", 0) == 0) {
+			int mv = std::atoi(line.substr(28).c_str());
+			if (mv >= 5 && mv <= 365) app->service_spotlight_cache_max = mv;
 		} else if (line.rfind("bluetooth_enabled=", 0) == 0) {
 			app->bluetooth_enabled = (line.substr(18) == "true");
 		} else if (line.rfind("display_output=", 0) == 0) {
@@ -5241,7 +5245,7 @@ void spotlight_next_wallpaper(AppState* app) {
 	if (src == "bing" || src == "mix") {
 		show_desktop_osd(app, "Fetching Bing Wallpaper...");
 		std::thread([app, src]() {
-			std::string bcmd = "mkdir -p \"$HOME/.cache/thunar-cpp/spotlight\" && out=\"$HOME/.cache/thunar-cpp/spotlight/bing_$(date +%Y%m%d_%H%M%S).jpg\"; api=\"https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN\"; json=$(curl -fsSL -A \"Mozilla/5.0\" --max-time 8 \"$api\" 2>/dev/null || wget -qO- -T 8 \"$api\" 2>/dev/null); u=$(printf \"%s\" \"$json\" | grep -o '\"url\":\"[^\"]*\"' | sed 's/\"url\":\"//;s/\"//' | shuf -n 1); [ -n \"$u\" ] && (curl -fsSL -A \"Mozilla/5.0\" --max-time 12 \"https://www.bing.com$u\" -o \"$out\" 2>/dev/null || wget -q -T 12 \"https://www.bing.com$u\" -O \"$out\" 2>/dev/null); if [ -s \"$out\" ]; then ls -1t \"$HOME/.cache/thunar-cpp/spotlight\"/bing_*.jpg 2>/dev/null | tail -n +11 | xargs -r rm -f; else rm -f \"$out\"; fi";
+			std::string bcmd = "mkdir -p \"$HOME/.cache/thunar-cpp/spotlight\" && j1=$(curl -fsSL -A \"Mozilla/5.0\" --max-time 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN\" 2>/dev/null || wget -qO- -T 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN\" 2>/dev/null); j2=$(curl -fsSL -A \"Mozilla/5.0\" --max-time 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN\" 2>/dev/null || wget -qO- -T 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN\" 2>/dev/null); pairs=$(printf \"%s\\n%s\" \"$j1\" \"$j2\" | grep -o '\"url\":\"[^\"]*\"[^}]*\"hsh\":\"[^\"]*\"' | sed -E 's/.*\"url\":\"([^\"]*)\".*\"hsh\":\"([^\"]*)\".*/\\2|\\1/'); pick=\"\"; for item in $(printf \"%s\\n\" \"$pairs\" | shuf); do   h=\"${item%%|*}\"; u=\"${item#*|}\";   [ -n \"$h\" ] && [ -n \"$u\" ] && [ ! -s \"$HOME/.cache/thunar-cpp/spotlight/bing_${h}.jpg\" ] && pick=\"$item\" && break; done; if [ -n \"$pick\" ]; then   h=\"${pick%%|*}\"; u=\"${pick#*|}\"; out=\"$HOME/.cache/thunar-cpp/spotlight/bing_${h}.jpg\";   (curl -fsSL -A \"Mozilla/5.0\" --max-time 12 \"https://www.bing.com$u\" -o \"$out\" 2>/dev/null || wget -q -T 12 \"https://www.bing.com$u\" -O \"$out\" 2>/dev/null);   [ ! -s \"$out\" ] && rm -f \"$out\"; fi; ls -1t \"$HOME/.cache/thunar-cpp/spotlight\"/bing_*.jpg 2>/dev/null | tail -n +" + std::to_string(std::clamp(app->service_spotlight_cache_max, 5, 365) + 1) + " | xargs -r rm -f";
 			g_spawn_command_line_sync(("/bin/sh -c " + shell_quote_arg(bcmd)).c_str(), nullptr, nullptr, nullptr, nullptr);
 			auto* res = new std::pair<AppState*, std::string>(app, src);
 			g_idle_add(+[](gpointer d) -> gboolean {
@@ -9570,7 +9574,7 @@ int main(int argc, char* argv[]) {
 			".win7-desk-item:hover { background-color: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.35); }"
 			".win7-desk-item.win7-desk-selected { background-color: rgba(52, 132, 228, 0.45); border-color: rgba(110, 180, 255, 0.85); }"
 			".win7-desk-item.win7-desk-cut { opacity: 0.48; }"
-			".win7-desk-item label { color: #ffffff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95); }",
+			".win7-desk-item image { -gtk-icon-shadow: 0 2px 4px rgba(0, 0, 0, 0.75); } "".win7-desk-item label { color: #ffffff; background-color: rgba(12, 16, 24, 0.38); border-radius: 4px; padding: 1px 4px; text-shadow: 0 1px 2px rgba(0, 0, 0, 1.0), 0 0 4px rgba(0, 0, 0, 0.95), 1px 1px 3px rgba(0, 0, 0, 0.9); } "".win7-desk-item.win7-desk-selected label { background-color: transparent; }",
 			-1, nullptr);
 		gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
 			GTK_STYLE_PROVIDER(dcss), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -9630,7 +9634,7 @@ int main(int argc, char* argv[]) {
 					}
 					return G_SOURCE_REMOVE;
 				}, ap_ptr);
-				std::string bcmd = "mkdir -p \"$HOME/.cache/thunar-cpp/spotlight\" && out=\"$HOME/.cache/thunar-cpp/spotlight/bing_$(date +%Y%m%d_%H%M%S).jpg\"; api=\"https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN\"; json=$(curl -fsSL -A \"Mozilla/5.0\" --max-time 8 \"$api\" 2>/dev/null || wget -qO- -T 8 \"$api\" 2>/dev/null); u=$(printf \"%s\" \"$json\" | grep -o '\"url\":\"[^\"]*\"' | sed 's/\"url\":\"//;s/\"//' | shuf -n 1); [ -n \"$u\" ] && (curl -fsSL -A \"Mozilla/5.0\" --max-time 12 \"https://www.bing.com$u\" -o \"$out\" 2>/dev/null || wget -q -T 12 \"https://www.bing.com$u\" -O \"$out\" 2>/dev/null); if [ -s \"$out\" ]; then ls -1t \"$HOME/.cache/thunar-cpp/spotlight\"/bing_*.jpg 2>/dev/null | tail -n +11 | xargs -r rm -f; else rm -f \"$out\"; fi";				g_spawn_command_line_async(("/bin/sh -c " + shell_quote_arg(bcmd)).c_str(), nullptr);
+				std::string bcmd = "mkdir -p \"$HOME/.cache/thunar-cpp/spotlight\" && j1=$(curl -fsSL -A \"Mozilla/5.0\" --max-time 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN\" 2>/dev/null || wget -qO- -T 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN\" 2>/dev/null); j2=$(curl -fsSL -A \"Mozilla/5.0\" --max-time 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN\" 2>/dev/null || wget -qO- -T 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN\" 2>/dev/null); pairs=$(printf \"%s\\n%s\" \"$j1\" \"$j2\" | grep -o '\"url\":\"[^\"]*\"[^}]*\"hsh\":\"[^\"]*\"' | sed -E 's/.*\"url\":\"([^\"]*)\".*\"hsh\":\"([^\"]*)\".*/\\2|\\1/'); pick=\"\"; for item in $(printf \"%s\\n\" \"$pairs\" | shuf); do   h=\"${item%%|*}\"; u=\"${item#*|}\";   [ -n \"$h\" ] && [ -n \"$u\" ] && [ ! -s \"$HOME/.cache/thunar-cpp/spotlight/bing_${h}.jpg\" ] && pick=\"$item\" && break; done; if [ -n \"$pick\" ]; then   h=\"${pick%%|*}\"; u=\"${pick#*|}\"; out=\"$HOME/.cache/thunar-cpp/spotlight/bing_${h}.jpg\";   (curl -fsSL -A \"Mozilla/5.0\" --max-time 12 \"https://www.bing.com$u\" -o \"$out\" 2>/dev/null || wget -q -T 12 \"https://www.bing.com$u\" -O \"$out\" 2>/dev/null);   [ ! -s \"$out\" ] && rm -f \"$out\"; fi; ls -1t \"$HOME/.cache/thunar-cpp/spotlight\"/bing_*.jpg 2>/dev/null | tail -n +" + std::to_string(std::clamp(app.service_spotlight_cache_max, 5, 365) + 1) + " | xargs -r rm -f";				g_spawn_command_line_async(("/bin/sh -c " + shell_quote_arg(bcmd)).c_str(), nullptr);
 			}
 			std::string next_wp = pick_random_spotlight_wallpaper(app.desktop_wallpaper, app.service_spotlight_source);
 			if (!next_wp.empty()) app.desktop_wallpaper = next_wp;

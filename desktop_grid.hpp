@@ -823,10 +823,12 @@ inline void Win7DesktopGrid::reload() {
 		gtk_label_set_justify(GTK_LABEL(lbl), GTK_JUSTIFY_CENTER);
 		gtk_label_set_xalign(GTK_LABEL(lbl), 0.5f);
 		gtk_label_set_yalign(GTK_LABEL(lbl), 0.0f);
-		gtk_widget_set_size_request(lbl, cell_w - 14, -1);
+		gtk_label_set_max_width_chars(GTK_LABEL(lbl), std::max(8, (cell_w - 14) / 7));
+		gtk_widget_set_halign(lbl, GTK_ALIGN_CENTER);
+		gtk_widget_set_valign(lbl, GTK_ALIGN_START);
 
 		gtk_box_pack_start(GTK_BOX(vbox), img, FALSE, FALSE, 0);
-		gtk_box_pack_start(GTK_BOX(vbox), lbl, TRUE, TRUE, 0);
+		gtk_box_pack_start(GTK_BOX(vbox), lbl, FALSE, FALSE, 0);
 		gtk_container_add(GTK_CONTAINER(ebox), vbox);
 
 		g_object_set_data_full(G_OBJECT(ebox), "item_path", g_strdup(it.path.c_str()), g_free);

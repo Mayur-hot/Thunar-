@@ -1030,10 +1030,10 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 
 	if (is_background && app->desktop_mode) {
 		if (app->service_spotlight) {
-			add_menu_item(menu, "Next Spotlight Wallpaper", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			add_menu_item(menu, tr("Next Spotlight Wallpaper"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				spotlight_next_wallpaper(static_cast<MenuActionData*>(d)->app);
 			})), act, "go-next-symbolic");
-			GtkWidget* sp_prev_mi = add_menu_item(menu, "Previous Spotlight Wallpaper", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			GtkWidget* sp_prev_mi = add_menu_item(menu, tr("Previous Spotlight Wallpaper"), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				spotlight_prev_wallpaper(static_cast<MenuActionData*>(d)->app);
 			})), act, "go-previous-symbolic");
 			gtk_widget_set_sensitive(sp_prev_mi, app->spotlight_hist_idx > 0);

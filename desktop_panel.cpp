@@ -5523,7 +5523,7 @@ void show_panel_preferences_dialog(AppState* app) {
 		p->cfg.wheel_switch_windows = gtk_toggle_button_get_active(b);
 		p->cfg.save();
 	})), pr);
-	GtkWidget* hid_ttl_chk = gtk_check_button_new_with_label("Hide window title (icon only)");
+	GtkWidget* hid_ttl_chk = gtk_check_button_new_with_label(tr("Hide window title (icon only)"));
 	gtk_widget_set_tooltip_text(hid_ttl_chk, "Show app icons only on the taskbar (supported in both Windows 7 and Windows 11 styles)");
 	g_object_set_data(G_OBJECT(sty_cb), "hid_ttl_chk", hid_ttl_chk);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(hid_ttl_chk), pr->cfg.hide_window_titles);
