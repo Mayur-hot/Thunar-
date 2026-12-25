@@ -403,13 +403,15 @@ inline std::string shell_quote_arg(const std::string& arg) {
 inline bool xfce4_terminal_supports_disable_server() {
 	static int cached = -1;
 	if (cached != -1) return cached == 1;
-	gchar* out = nullptr;
-	if (g_spawn_command_line_sync("xfce4-terminal --help-all", &out, nullptr, nullptr, nullptr) && out) {
-		cached = (std::strstr(out, "--disable-server") != nullptr) ? 1 : 0;
-	} else if (g_spawn_command_line_sync("xfce4-terminal --help", &out, nullptr, nullptr, nullptr) && out) {
-		cached = (std::strstr(out, "--disable-server") != nullptr) ? 1 : 0;
-	} else cached = 0;
-	g_free(out);
+	cached = 0;
+	for (const char* flag : {"--help", "--help-all"}) {
+		gchar* out = nullptr;
+		gchar* av[] = { const_cast<gchar*>("xfce4-terminal"), const_cast<gchar*>(flag), nullptr };
+		if (g_spawn_sync(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &out, nullptr, nullptr, nullptr) && out) {
+			if (std::strstr(out, "--disable-server") != nullptr) { cached = 1; g_free(out); break; }
+		}
+		g_free(out);
+	}
 	return cached == 1;
 }
 

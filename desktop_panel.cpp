@@ -271,7 +271,7 @@ void DesktopPanelConfig::load() {
 		else if (line.rfind("volume_hp_muted=", 0) == 0) volume_hp_muted = (line.substr(16) == "1");
 		else if (line.rfind("volume_spk_pct=", 0) == 0) { int vv = std::atoi(line.substr(15).c_str()); if (vv >= 0 && vv <= 100) volume_spk_pct = vv; }
 		else if (line.rfind("volume_spk_muted=", 0) == 0) volume_spk_muted = (line.substr(17) == "1");
-		else if (line.rfind("bt_preferred_codec=", 0) == 0) { std::string bc = line.substr(19); if (!bc.empty()) bt_preferred_codec = bc; }
+		else if (line.rfind("bt_preferred_codec=", 0) == 0) { std::string bc = line.substr(19); if (!bc.empty() && bc != "headset") bt_preferred_codec = bc; }
 		else if (line.rfind("touchpad_enabled=", 0) == 0) touchpad_enabled = (line.substr(17) != "0");
 		else if (line.rfind("auto_sleep_enabled=", 0) == 0) auto_sleep_enabled = (line.substr(19) == "1");
 		else if (line.rfind("auto_sleep_mins=", 0) == 0) auto_sleep_mins = std::clamp(std::atoi(line.substr(16).c_str()), 5, 60);
@@ -387,7 +387,7 @@ void DesktopPanelConfig::save() const {
 	out << "volume_hp_muted=" << (volume_hp_muted ? "1" : "0") << "\n";
 	if (volume_spk_pct >= 0 && volume_spk_pct <= 100) out << "volume_spk_pct=" << volume_spk_pct << "\n";
 	out << "volume_spk_muted=" << (volume_spk_muted ? "1" : "0") << "\n";
-	out << "bt_preferred_codec=" << bt_preferred_codec << "\n";
+	out << "bt_preferred_codec=" << (bt_preferred_codec == "headset" ? "aac" : bt_preferred_codec) << "\n";
 	out << "touchpad_enabled=" << (touchpad_enabled ? "1" : "0") << "\n";
 	out << "auto_sleep_enabled=" << (auto_sleep_enabled ? "1" : "0") << "\n";
 	out << "auto_sleep_mins=" << std::clamp(auto_sleep_mins, 5, 60) << "\n";
@@ -2087,37 +2087,56 @@ static std::atomic<guint64> g_bt_switching_until_us{0};
 static void apply_bt_default_and_codec_async(const std::string& mac = "", bool user_initiated = false) {
 	if (!has_program_in_path("pactl")) return;
 	guint64 now_us = g_get_monotonic_time();
-	if (user_initiated) g_bt_switching_until_us.store(now_us + 1500000ULL);
+	if (user_initiated) g_bt_switching_until_us.store(now_us + 3000000ULL);
 	else if (now_us < g_bt_switching_until_us.load()) return;
 	std::string pref = g_panel ? g_panel->cfg.bt_preferred_codec : "aac";
 	std::string mac_us = mac;
 	for (char& ch : mac_us) if (ch == ':') ch = '_';
 	gchar* qp = g_shell_quote(pref.c_str());
 	gchar* qm = g_shell_quote(mac_us.c_str());
-	std::string cmd = std::string(R"SH(export LC_ALL=C
-pref=)SH") + (qp ? qp : "'aac'") + "; target_mac=" + (qm ? qm : "''") + R"SH(
-card=$(pactl list cards short 2>/dev/null | awk -v m="$target_mac" '$2 ~ /^bluez_card\./ && (m=="" || index($2,m)>0) {print $2; exit}')
+	std::string cmd = std::string("export LC_ALL=C\npref=") + (qp ? qp : "'aac'") + "; target_mac=" + (qm ? qm : "''") + "\n" +
+R"SH(card=$(pactl list cards short 2>/dev/null | awk -v m="$target_mac" 'BEGIN{ml=tolower(m)} tolower($2) ~ /^bluez_card\./ && (ml=="" || index(tolower($2),ml)>0) {print $2; exit}')
+[ -z "$card" ] && card=$(pactl list cards short 2>/dev/null | awk 'tolower($2) ~ /^bluez_card\./ {print $2; exit}')
 if [ -n "$card" ]; then
-  profs=$(pactl list cards 2>/dev/null | awk -v c="$card" '/^Card #/{m=0} /^[[:space:]]*Name:/{if($2==c)m=1} m && /^[[:space:]]*Profiles:/{p=1;next} m && /^[[:space:]]*Active Profile:/{p=0} m && p && /available: yes/{sub(/^[[:space:]]*/,""); sub(/: .*/,""); print $0}')
+  profs=$(pactl list cards 2>/dev/null | awk -v c="$card" '
+    /^Card #/{m=0}
+    /^[[:space:]]*Name:/{if($2==c)m=1}
+    m && /^[[:space:]]*Profiles:/{p=1;next}
+    m && /^[[:space:]]*(Active Profile|Ports):/{p=0}
+    m && p && !/available: no/{
+      sub(/^[[:space:]]+/,"")
+      idx=index($0,": ")
+      if(idx>0) print substr($0,1,idx-1)
+    }')
   chosen=""
-  if [ "$pref" != "auto" ]; then
-    chosen=$(printf '%s
-' "$profs" | grep -i "a2dp.*$pref" | head -n1)
-    [ -z "$chosen" ] && chosen=$(printf '%s
-' "$profs" | grep -i "$pref" | head -n1)
+  if [ "$pref" = "headset" ]; then
+    chosen=$(printf '%s\n' "$profs" | grep -iE 'headset-head-unit-msbc|headset-head-unit|handsfree_head_unit|headset_head_unit|hfp|hsp' | head -n1)
+  elif [ "$pref" != "auto" ]; then
+    chosen=$(printf '%s\n' "$profs" | grep -iE "a2dp.*$pref" | head -n1)
+    [ -z "$chosen" ] && chosen=$(printf '%s\n' "$profs" | grep -i "$pref" | head -n1)
   fi
-  [ -z "$chosen" ] && chosen=$(printf '%s
-' "$profs" | grep -iE 'a2dp.*(aac|aptx|ldac|sbc_xq|sbc)' | head -n1)
-  [ -z "$chosen" ] && chosen=$(printf '%s
-' "$profs" | grep -i 'a2dp' | head -n1)
+  if [ "$pref" != "headset" ]; then
+    [ -z "$chosen" ] && chosen=$(printf '%s\n' "$profs" | grep -iE 'a2dp.*(aac|aptx|ldac|sbc_xq|sbc)' | head -n1)
+    [ -z "$chosen" ] && chosen=$(printf '%s\n' "$profs" | grep -i 'a2dp' | head -n1)
+  fi
   [ -n "$chosen" ] && pactl set-card-profile "$card" "$chosen" >/dev/null 2>&1 || true
 fi
-bsink=$(pactl list sinks short 2>/dev/null | awk -v m="$target_mac" '$2 ~ /^bluez_/ && (m=="" || index($2,m)>0) {print $2; exit}')
+bsink=""
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  bsink=$(pactl list sinks short 2>/dev/null | awk -v m="$target_mac" 'BEGIN{ml=tolower(m)} tolower($2) ~ /^bluez_(sink|output)\./ && (ml=="" || index(tolower($2),ml)>0) {print $2; exit}')
+  [ -z "$bsink" ] && bsink=$(pactl list sinks short 2>/dev/null | awk 'tolower($2) ~ /^bluez_(sink|output)\./ {print $2; exit}')
+  [ -n "$bsink" ] && break
+  sleep 0.12
+done
 if [ -n "$bsink" ]; then
-  pactl set-default-sink "$bsink" >/dev/null 2>&1 || true
-  pactl list short sink-inputs 2>/dev/null | awk '{print $1}' | while read -r sid; do
-    [ -n "$sid" ] && pactl move-sink-input "$sid" "$bsink" >/dev/null 2>&1 || true
-  done
+  if pactl list sinks short 2>/dev/null | awk '{print $2}' | grep -qx "tpp_eq_sink"; then
+    pactl set-default-sink tpp_eq_sink >/dev/null 2>&1 || true
+  else
+    pactl set-default-sink "$bsink" >/dev/null 2>&1 || true
+    pactl list sink-inputs short 2>/dev/null | awk '{print $1}' | while read -r sid; do
+      [ -n "$sid" ] && pactl move-sink-input "$sid" "$bsink" >/dev/null 2>&1 || true
+    done
+  fi
 fi)SH";
 	g_free(qp); g_free(qm);
 	spawn_detached_cmd(cmd);
@@ -2504,7 +2523,20 @@ END{flush_a()}'
 				gtk_box_pack_start(GTK_BOX(target_box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 			}
 			bool bt_radio_on = query_bluetooth_radio_enabled();
-			auto bt_list = bt_radio_on ? query_paired_bt_audio_devices() : std::vector<BtAudioDevice>{};
+			std::vector<BtAudioDevice> bt_list;
+			if (bt_radio_on) {
+				gchar* b_out = nullptr;
+				const char* fast_bt = R"SH(pactl list cards 2>/dev/null | awk 'function f(){if(b&&m!=""){printf "%s\t1\t%s\n",m,(d!=""?d:m)}b=0;m="";d=""} /^Card #/{f()} /^[[:space:]]*Name:[[:space:]]*bluez_card\./{b=1;sub(/^[[:space:]]*Name:[[:space:]]*bluez_card\./,"");gsub(/_/,":");m=$0} /device\.description =/{sub(/^.*= "/,"");sub(/"$/,"");d=$0} END{f()}')SH";
+				gchar* b_av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(fast_bt), nullptr };
+				if (g_spawn_sync(nullptr, b_av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &b_out, nullptr, nullptr, nullptr) && b_out) {
+					std::istringstream bss(b_out); std::string bln;
+					while (std::getline(bss, bln)) {
+						size_t t1 = bln.find('\t'), t2 = (t1 == std::string::npos) ? std::string::npos : bln.find('\t', t1 + 1);
+						if (t2 != std::string::npos) bt_list.push_back({bln.substr(0, t1), bln.substr(t2 + 1), true});
+					}
+				}
+				g_free(b_out);
+			}
 			bool has_bt_card = false;
 			if (bt_radio_on) { gchar* bc_out = nullptr; if (g_spawn_command_line_sync("pactl list cards short", &bc_out, nullptr, nullptr, nullptr) && bc_out && std::strstr(bc_out, "bluez_card.")) has_bt_card = true; g_free(bc_out); }
 			if (bt_radio_on && (!bt_list.empty() || has_bt_card)) {
@@ -2639,6 +2671,7 @@ END{flush_a()}'
 		g_free(o); return s;
 	};
 	std::string def_sink = query_def("pactl get-default-sink 2>/dev/null");
+	if (def_sink == "tpp_eq_sink") def_sink = eq_dsp_service::target_hw_sink();
 	std::string def_src = query_def("pactl get-default-source 2>/dev/null");
 	std::string mon_dev = def_sink.empty() ? "@DEFAULT_MONITOR@" : (def_sink + ".monitor");
 	std::string mic_dev = def_src.empty() ? "@DEFAULT_SOURCE@" : def_src;
@@ -3489,9 +3522,11 @@ static void start_audio_event_watcher() {
 		char line[256];
 		while (fp && std::fgets(line, sizeof(line), fp)) {
 			if (!g_pactl_sub_active.load()) break;
-			if (std::strstr(line, "'new' on sink") || std::strstr(line, "'new' on card")) {
-				g_idle_add(+[](gpointer) -> gboolean { eq_dsp_service::on_hw_sink_changed(); return G_SOURCE_REMOVE; }, nullptr);
+			if (std::strstr(line, "'new' on card")) {
 				g_idle_add(+[](gpointer) -> gboolean { apply_bt_default_and_codec_async(); return G_SOURCE_REMOVE; }, nullptr);
+			}
+			if (std::strstr(line, "'new' on sink") || std::strstr(line, "'remove' on sink")) {
+				g_timeout_add(500, +[](gpointer) -> gboolean { eq_dsp_service::on_hw_sink_changed(); return G_SOURCE_REMOVE; }, nullptr);
 			}
 			if (std::strstr(line, " on sink") || std::strstr(line, " on card") || std::strstr(line, " on server")) {
 				g_vol_cache_ts.store(0);
@@ -3514,7 +3549,7 @@ static void start_audio_event_watcher() {
 }
 
 static void on_audio_route_changed(int new_hp) {
-	if (!g_panel) return;
+	if (!g_panel || static_cast<guint64>(g_get_monotonic_time()) < g_bt_switching_until_us.load()) return;
 	auto& c = g_panel->cfg;
 	bool is_hp = (new_hp == 1);
 	int target_pct = is_hp ? (c.volume_hp_pct >= 0 ? c.volume_hp_pct : 40)
@@ -3541,7 +3576,10 @@ static int query_volume_percent(bool* out_muted = nullptr) {
 hp=0
 if command -v pactl >/dev/null 2>&1; then
   ds=$(pactl get-default-sink 2>/dev/null)
-  [ "$ds" = "tpp_eq_sink" ] && ds=$(pactl list sinks short 2>/dev/null | awk '$2 != "tpp_eq_sink" {print $2; exit}')
+  if [ "$ds" = "tpp_eq_sink" ]; then
+    ds=$(pactl list sinks short 2>/dev/null | awk '$2 ~ /^bluez_(sink|output)\./ {print $2; exit}')
+    [ -z "$ds" ] && ds=$(pactl list sinks short 2>/dev/null | awk '$2 != "tpp_eq_sink" {print $2; exit}')
+  fi
   ap=$(pactl list sinks 2>/dev/null | awk -v d="$ds" '/^Sink #/{m=0} /^[[:space:]]*Name:/{if($2==d)m=1} m && /^[[:space:]]*Active Port:/{print tolower($3); exit}')
   case "$ds $ap" in *headphone*|*headset*|*bluez*) hp=1 ;; esac
 elif command -v amixer >/dev/null 2>&1; then
@@ -6642,17 +6680,50 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 								gtk_box_pack_start(GTK_BOX(row), lbl, TRUE, TRUE, 0);
 								gtk_box_pack_end(GTK_BOX(row), cbtn, FALSE, FALSE, 0);
 								if (bd.connected && g_panel) {
-									const std::string& cur_c = g_panel->cfg.bt_preferred_codec;
-									const char* blbl = (cur_c == "headset") ? "Mic" : (cur_c == "sbc" ? "SBC" : (cur_c == "auto" ? "Auto" : "AAC"));
-									GtkWidget* pbtn = gtk_button_new_with_label(blbl);
-									gtk_widget_set_tooltip_text(pbtn, "Toggle Audio Mode (A2DP) / Call Mic Mode (HFP)");
-									g_signal_connect(pbtn, "clicked", G_CALLBACK(+[](GtkButton* pb, gpointer) {
+									std::string mac_u = bd.mac;
+									for (char& ch : mac_u) if (ch == ':') ch = '_';
+									gchar* out_c = nullptr;
+									std::string p_info;
+									if (g_spawn_command_line_sync("pactl list cards", &out_c, nullptr, nullptr, nullptr) && out_c) p_info = out_c;
+									g_free(out_c);
+									bool is_mic_now = false;
+									size_t cpos = p_info.find("bluez_card." + mac_u);
+									if (cpos == std::string::npos) cpos = p_info.find("bluez_card.");
+									if (cpos != std::string::npos) {
+										size_t ap = p_info.find("Active Profile:", cpos);
+										if (ap != std::string::npos) {
+											size_t eol = p_info.find('\n', ap);
+											std::string act_p = p_info.substr(ap, eol == std::string::npos ? std::string::npos : eol - ap);
+											is_mic_now = (act_p.find("headset") != std::string::npos || act_p.find("handsfree") != std::string::npos || act_p.find("hfp") != std::string::npos || act_p.find("hsp") != std::string::npos);
+										}
+									}
+									if (!is_mic_now && g_panel->cfg.bt_preferred_codec == "headset") is_mic_now = false;
+									GtkWidget* pbtn = gtk_button_new_with_label(is_mic_now ? "Mic" : "AAC");
+									gtk_widget_set_tooltip_text(pbtn, "Toggle Bluetooth Profile: AAC (Music) / Mic (Calling)");
+									g_object_set_data_full(G_OBJECT(pbtn), "bt_mac", g_strdup(bd.mac.c_str()), g_free);
+									g_object_set_data(G_OBJECT(pbtn), "is_mic", GINT_TO_POINTER(is_mic_now ? 1 : 0));
+									g_signal_connect(pbtn, "clicked", G_CALLBACK((+[](GtkButton* pb, gpointer) {
 										if (!g_panel) return;
-										bool to_mic = (g_panel->cfg.bt_preferred_codec != "headset");
+										const char* m = static_cast<const char*>(g_object_get_data(G_OBJECT(pb), "bt_mac"));
+										std::string mac_s = m ? m : "";
+										bool to_mic = (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(pb), "is_mic")) == 0);
+										g_object_set_data(G_OBJECT(pb), "is_mic", GINT_TO_POINTER(to_mic ? 1 : 0));
 										std::string next_id = to_mic ? "headset" : "aac";
+										gtk_widget_set_sensitive(GTK_WIDGET(pb), FALSE);
 										gtk_button_set_label(pb, to_mic ? "Mic" : "AAC");
-										select_bt_preferred_codec(next_id);
-									}), nullptr);
+										g_panel->cfg.bt_preferred_codec = next_id;
+										if (next_id != "headset") g_panel->cfg.save();
+										apply_bt_default_and_codec_async(mac_s, true);
+										if (g_panel->app) show_desktop_osd(g_panel->app, to_mic ? "Bluetooth: Mic (Calling)" : "Bluetooth: AAC (Music)");
+										g_timeout_add_full(G_PRIORITY_DEFAULT, 900, +[](gpointer p) -> gboolean {
+											GtkWidget* b = GTK_WIDGET(p);
+											if (GTK_IS_WIDGET(b)) gtk_widget_set_sensitive(b, TRUE);
+											eq_dsp_service::on_hw_sink_changed();
+											g_vol_cache_ts.store(0);
+											if (g_panel && g_panel->vol_btn) update_volume_button(g_panel, false);
+											return G_SOURCE_REMOVE;
+										}, g_object_ref(pb), g_object_unref);
+									})), nullptr);
 									gtk_box_pack_end(GTK_BOX(row), pbtn, FALSE, FALSE, 0);
 								}
 								gtk_box_pack_start(GTK_BOX(h->box), row, FALSE, FALSE, 0);

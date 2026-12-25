@@ -159,23 +159,26 @@ inline bool check_runtime_deps(std::string* out_err = nullptr) {
 
 inline std::string detect_hw_sink() {
 	if (!has_program_in_path("pactl")) return "";
-	gchar* out = nullptr; std::string found;
+	gchar* out = nullptr; std::string def_s, bt_sink, first_sink;
 	if (g_spawn_command_line_sync("pactl get-default-sink", &out, nullptr, nullptr, nullptr) && out) {
-		std::string s = out; while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
-		if (!s.empty() && s != "tpp_eq_sink") found = s;
+		def_s = out; while (!def_s.empty() && (def_s.back() == '\n' || def_s.back() == '\r')) def_s.pop_back();
 	}
 	g_free(out); out = nullptr;
-	if (!found.empty()) return found;
 	if (g_spawn_command_line_sync("pactl list sinks short", &out, nullptr, nullptr, nullptr) && out) {
 		std::istringstream iss(out); std::string ln;
 		while (std::getline(iss, ln)) {
 			size_t t1 = ln.find('\t'); if (t1 == std::string::npos) continue;
 			size_t t2 = ln.find('\t', t1 + 1);
 			std::string nm = (t2 == std::string::npos) ? ln.substr(t1 + 1) : ln.substr(t1 + 1, t2 - t1 - 1);
-			if (!nm.empty() && nm != "tpp_eq_sink") { found = nm; break; }
+			if (nm.empty() || nm == "tpp_eq_sink") continue;
+			if (nm.rfind("bluez_", 0) == 0 && bt_sink.empty()) bt_sink = nm;
+			if (first_sink.empty()) first_sink = nm;
 		}
 	}
-	g_free(out); return found;
+	g_free(out);
+	if (!bt_sink.empty()) return bt_sink;
+	if (!def_s.empty() && def_s != "tpp_eq_sink") return def_s;
+	return first_sink;
 }
 
 inline void write_shm(bool bump_dsp = false) {
@@ -209,7 +212,7 @@ inline void stop_backend(bool restore_sink = true) {
 	if (hw_sink_ref().empty() || hw_sink_ref() == "tpp_eq_sink") hw_sink_ref() = detect_hw_sink();
 	if (!hw_sink_ref().empty()) {
 		gchar* qs = g_shell_quote(hw_sink_ref().c_str());
-		std::string cmd = std::string("pactl set-default-sink ") + qs + " >/dev/null 2>&1 || true; pactl list short sink-inputs 2>/dev/null | awk '{print $1}' | while read -r i; do pactl move-sink-input \"$i\" " + qs + " >/dev/null 2>&1 || true; done";
+		std::string cmd = std::string("pactl set-default-sink ") + qs + " >/dev/null 2>&1 || true; pactl list sink-inputs short 2>/dev/null | awk '{print $1}' | while read -r i; do pactl move-sink-input \"$i\" " + qs + " >/dev/null 2>&1 || true; done";
 		g_free(qs);
 		gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 		g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
@@ -235,7 +238,7 @@ inline void sync_backend(bool bump_dsp = false) {
 	     << "  { name = libpipewire-module-filter-chain args = { node.description = \"Thunar++ Equalizer\" media.name = \"Thunar++ Equalizer\"\n"
 	     << "      filter.graph = { nodes = [ { type = ladspa name = eq plugin = \"" << plugin_path << "\" label = tpp_eq } ] }\n"
 	     << "      capture.props = { node.name = \"tpp_eq_sink\" media.class = Audio/Sink audio.channels = 2 audio.position = [ FL FR ] node.always-process = true node.pause-on-idle = false session.suspend-timeout-seconds = 0 }\n"
-	     << "      playback.props = { node.name = \"tpp_eq_out\" node.passive = false node.always-process = true node.pause-on-idle = false session.suspend-timeout-seconds = 0 stream.dont-remix = true audio.channels = 2 audio.position = [ FL FR ]"
+	     << "      playback.props = { node.name = \"tpp_eq_out\" node.passive = false node.always-process = true node.pause-on-idle = false session.suspend-timeout-seconds = 0 audio.channels = 2 audio.position = [ FL FR ]"
 	     << (hw_sink_ref().empty() ? "" : (" node.target = \"" + hw_sink_ref() + "\" target.object = \"" + hw_sink_ref() + "\"")) << " } } }\n]\n";
 	atomic_write_file(cfg_dir / "tpp-eq-client.conf", conf.str());
 	std::string cdir_s = cfg_dir.string();
@@ -248,9 +251,9 @@ inline void sync_backend(bool bump_dsp = false) {
 	if (ok) {
 		gchar* qhw = g_shell_quote(hw_sink_ref().c_str());
 		std::string sh = std::string("for _ in $(seq 1 30); do pactl list sinks short 2>/dev/null | grep -q 'tpp_eq_sink' && break; sleep 0.05; done; pactl set-default-sink tpp_eq_sink >/dev/null 2>&1 || true; pactl set-sink-volume tpp_eq_sink 100% >/dev/null 2>&1 || true; pactl set-sink-mute tpp_eq_sink 0 >/dev/null 2>&1 || true; ")
-			+ "eq_out_ids=$(pactl list sink-inputs 2>/dev/null | awk '/^Sink Input #/{id=$3; sub(\"#\",\"\",id)} /application\\.process\\.binary ~ \"^(pipewire|pw-loopback)$\"/{print id}'); "
+			+ R"SH(eq_out_ids=$(pactl list sink-inputs 2>/dev/null | awk '/^Sink Input #/{id=$3; sub("#","",id)} /node\.name = "tpp_eq_out"|media\.name = "Thunar\+\+ Equalizer"|application\.process\.binary = "(pipewire|pw-loopback)"/{if(id!="")print id}'); )SH"
 			+ "if [ -n " + (qhw ? qhw : "''") + " ]; then for eid in $eq_out_ids; do pactl set-sink-input-volume \"$eid\" 100% >/dev/null 2>&1 || true; pactl set-sink-input-mute \"$eid\" 0 >/dev/null 2>&1 || true; pactl move-sink-input \"$eid\" " + (qhw ? qhw : "''") + " >/dev/null 2>&1 || true; done; fi; "
-			+ "pactl list short sink-inputs 2>/dev/null | awk '{print $1}' | while read -r sid; do skip=0; for eid in $eq_out_ids; do [ \"$sid\" = \"$eid\" ] && skip=1; done; [ \"$skip\" -eq 0 ] && pactl move-sink-input \"$sid\" tpp_eq_sink >/dev/null 2>&1 || true; done";
+			+ "pactl list sink-inputs short 2>/dev/null | awk '{print $1}' | while read -r sid; do skip=0; for eid in $eq_out_ids; do [ \"$sid\" = \"$eid\" ] && skip=1; done; [ \"$skip\" -eq 0 ] && pactl move-sink-input \"$sid\" tpp_eq_sink >/dev/null 2>&1 || true; done";
 		gchar* qsh = g_shell_quote(sh.c_str());
 		g_spawn_command_line_async((std::string("/bin/sh -c ") + qsh).c_str(), nullptr);
 		g_free(qhw); g_free(qsh);
