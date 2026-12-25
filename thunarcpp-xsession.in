@@ -1,105 +1,194 @@
 #!/bin/sh
+export PATH="$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+export HOME=${HOME:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6)}
+export XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
+export XDG_DATA_DIRS=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
+export XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-XFCE}
+export XDG_SESSION_DESKTOP=${XDG_SESSION_DESKTOP:-thunarcpp}
+export TPP_XSESSION=1
+UID_VAL=${UID:-$(id -u)}
+if [ -z "$XDG_RUNTIME_DIR" ] || [ ! -d "$XDG_RUNTIME_DIR" ]; then
+    export XDG_RUNTIME_DIR="/tmp/runtime-$UID_VAL"
+    mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+fi
 if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
-    if command -v dbus-run-session >/dev/null 2>&1; then
+    if command -v dbus-run-session >/dev/null 2>&1 && [ -z "$TPP_IN_DBUS_RUN" ]; then
+        export TPP_IN_DBUS_RUN=1
         exec dbus-run-session -- "$0" "$@"
     elif command -v dbus-launch >/dev/null 2>&1; then
         eval "$(dbus-launch --sh-syntax --exit-with-session)"
     fi
 fi
-
-export TPP_XSESSION=1
-export XDG_SESSION_TYPE=x11
-export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-XFCE}"
-
-extra_cfg=""
-for d in /etc/xdg/xdg-xfce /etc/xdg/xdg-ubuntu /etc/xdg/xfce4 /usr/etc/xdg /etc/xdg; do
-    [ -d "$d" ] && extra_cfg="${extra_cfg:+$extra_cfg:}$d"
-done
-export XDG_CONFIG_DIRS="${extra_cfg:-/etc/xdg}"
-export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-
-if [ -z "$XDG_MENU_PREFIX" ]; then
-    for m in xfce- lxde- mate- gnome- ""; do
-        if [ -f "/etc/xdg/menus/${m}applications.menu" ]; then
-            export XDG_MENU_PREFIX="$m"
-            break
-        fi
-    done
-fi
-
-[ -f /etc/profile ] && . /etc/profile >/dev/null 2>&1 || true
-[ -f "$HOME/.profile" ] && . "$HOME/.profile" >/dev/null 2>&1 || true
-[ -f "$HOME/.xprofile" ] && . "$HOME/.xprofile" >/dev/null 2>&1 || true
-[ -f "$HOME/.Xresources" ] && command -v xrdb >/dev/null 2>&1 && xrdb -merge "$HOME/.Xresources" >/dev/null 2>&1 || true
-
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_CONFIG_DIRS XDG_MENU_PREFIX TPP_XSESSION PATH >/dev/null 2>&1 || true
-    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_CONFIG_DIRS XDG_MENU_PREFIX TPP_XSESSION PATH >/dev/null 2>&1 || true
+    dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CONFIG_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP >/dev/null 2>&1 || true
+    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CONFIG_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP >/dev/null 2>&1 || true
 fi
-
-command -v xdg-user-dirs-update >/dev/null 2>&1 && xdg-user-dirs-update >/dev/null 2>&1 || true
-command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' -cursor_name left_ptr >/dev/null 2>&1 || true
-
-UID_NUM=$(id -u)
-CFG_WM=""
-CFG_INI="${XDG_CONFIG_HOME:-$HOME/.config}/thunar-cpp/desktop.ini"
-[ -f "$CFG_INI" ] && CFG_WM=$(awk -F= '/^service_window_manager=/{print $2; exit}' "$CFG_INI")
-
-pick_wm() {
-    for cand in "$1" openbox icewm fluxbox; do
-        [ -z "$cand" ] || [ "$cand" = "auto" ] && continue
-        command -v "$cand" >/dev/null 2>&1 && echo "$cand" && return
+apply_session_cursor() {
+    CUR_THM=""
+    if [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ]; then
+        CUR_THM=$(awk -F= '/^cursor_theme=/{print $2; exit}' "$INI_FILE")
+    fi
+    if [ -z "$CUR_THM" ] || [ "$CUR_THM" = "Default" ]; then
+        for cand in Adwaita DMZ-White breeze_cursors Bibata-Modern-Classic Oxygen_White; do
+            [ -d "/usr/share/icons/$cand/cursors" ] && CUR_THM="$cand" && break
+        done
+    fi
+    export XCURSOR_SIZE="${XCURSOR_SIZE:-24}"
+    if [ -n "$CUR_THM" ] && [ "$CUR_THM" != "Default" ]; then
+        export XCURSOR_THEME="$CUR_THM"
+        mkdir -p "$HOME/.icons/default"
+        printf '[Icon Theme]\nInherits=%s\n' "$CUR_THM" > "$HOME/.icons/default/index.theme"
+        command -v xrdb >/dev/null 2>&1 && printf 'Xcursor.theme: %s\nXcursor.size: %s\n' "$CUR_THM" "$XCURSOR_SIZE" | xrdb -merge >/dev/null 2>&1 || true
+    fi
+    if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+        dbus-update-activation-environment XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
+        [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
+    fi
+    command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' -cursor_name left_ptr >/dev/null 2>&1 || true
+}
+cleanup_wm_backups() {
+    trap - EXIT INT TERM HUP
+    apply_session_cursor
+    for proc in openbox-session icewm-session startfluxbox; do
+        pkill -TERM -f "(^|/)$proc($|[[:space:]])" >/dev/null 2>&1 || true
+    done
+    for proc in thunarcpp thunar-cpp openbox icewm icewmtray icewmbg fluxbox picom xcompmgr; do
+        pkill -TERM -x "$proc" >/dev/null 2>&1 || true
+    done
+    rm -f "$RUNTIME_BASE/thunarcpp-active-wm-$UID_VAL" "$RUNTIME_BASE/thunarcpp-active-wm-$UID_VAL.switching" >/dev/null 2>&1 || true
+    for f in "$HOME/.config/openbox/rc.xml" "$HOME/.icewm/preferences" "$HOME/.icewm/keys" "$HOME/.fluxbox/init" "$HOME/.fluxbox/keys"; do
+        [ -f "$f.thunarcpp" ] && mv -f "$f.thunarcpp" "$f"
+    done
+    exit 0
+}
+RUNTIME_BASE="${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}"
+mkdir -p "$RUNTIME_BASE" >/dev/null 2>&1 || RUNTIME_BASE="/tmp"
+trap cleanup_wm_backups EXIT INT TERM HUP
+WM_STATE_FILE="$RUNTIME_BASE/thunarcpp-active-wm-$UID_VAL"
+rm -f "${WM_STATE_FILE}.switching" >/dev/null 2>&1 || true
+INI_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/thunar-cpp/desktop.ini"
+TPP_SAFE=0; [ "$1" = "--safemode" ] && TPP_SAFE=1
+if [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ]; then
+    CFG_WM=$(awk -F= '/^service_window_manager=/{print $2; exit}' "$INI_FILE")
+    case "$CFG_WM" in openbox|icewm|fluxbox) printf '%s' "$CFG_WM" > "$WM_STATE_FILE" ;; esac
+fi
+launch_icewm() {
+    mkdir -p "$HOME/.icewm"
+    if [ ! -f "$HOME/.icewm/preferences" ]; then
+        for sp in /etc/X11/icewm/preferences /usr/share/icewm/preferences /usr/local/share/icewm/preferences; do
+            [ -f "$sp" ] && cp -f "$sp" "$HOME/.icewm/preferences" && break
+        done
+    fi
+    [ -f "$HOME/.icewm/preferences" ] && [ ! -f "$HOME/.icewm/preferences.thunarcpp" ] && cp -f "$HOME/.icewm/preferences" "$HOME/.icewm/preferences.thunarcpp"
+    touch "$HOME/.icewm/preferences"
+    grep -vE '^(ShowTaskBar|TaskBarShowWindows|EdgeSwitch|Win95Keys|KeySysWinMenu|DesktopBackgroundImage|DesktopBackgroundColor|UseThemeCursors)=' "$HOME/.icewm/preferences" > "$HOME/.icewm/preferences.tmp" || true
+    printf 'ShowTaskBar=0\nTaskBarShowWindows=0\nEdgeSwitch=0\nWin95Keys=0\nKeySysWinMenu=""\nDesktopBackgroundImage=""\nDesktopBackgroundColor="rgb:00/00/00"\nUseThemeCursors=0\n' >> "$HOME/.icewm/preferences.tmp"
+    mv -f "$HOME/.icewm/preferences.tmp" "$HOME/.icewm/preferences"
+    if [ ! -f "$HOME/.icewm/keys" ]; then
+        for sk in /etc/X11/icewm/keys /usr/share/icewm/keys /usr/local/share/icewm/keys /etc/xdg/icewm/keys; do
+            [ -f "$sk" ] && cp -f "$sk" "$HOME/.icewm/keys" && break
+        done
+    fi
+    if [ -f "$HOME/.icewm/keys" ]; then
+        [ ! -f "$HOME/.icewm/keys.thunarcpp" ] && cp -f "$HOME/.icewm/keys" "$HOME/.icewm/keys.thunarcpp"
+        sed -E '/[Ss][Uu][Pp][Ee][Rr]\+[EeRrDd]|[Cc][Tt][Rr][Ll]\+[Aa][Ll][Tt]\+[Dd]|[Pp][Rr][Ii][Nn][Tt]/s/^/# /' "$HOME/.icewm/keys" > "$HOME/.icewm/keys.tmp" && mv -f "$HOME/.icewm/keys.tmp" "$HOME/.icewm/keys"
+    fi
+    if command -v icewm-session >/dev/null 2>&1; then icewm-session -n & else icewm & fi
+}
+launch_fluxbox() {
+    mkdir -p "$HOME/.fluxbox"
+    if [ ! -f "$HOME/.fluxbox/init" ]; then
+        for si in /usr/share/fluxbox/init /usr/local/share/fluxbox/init /etc/X11/fluxbox/init; do
+            [ -f "$si" ] && cp -f "$si" "$HOME/.fluxbox/init" && break
+        done
+    fi
+    [ -f "$HOME/.fluxbox/init" ] && [ ! -f "$HOME/.fluxbox/init.thunarcpp" ] && cp -f "$HOME/.fluxbox/init" "$HOME/.fluxbox/init.thunarcpp"
+    touch "$HOME/.fluxbox/init"
+    grep -vE '^session\.screen0\.(toolbar\.visible|edgeSnapThreshold|workspacewarping|rootCommand):' "$HOME/.fluxbox/init" > "$HOME/.fluxbox/init.tmp" || true
+    printf 'session.screen0.toolbar.visible:\tfalse\nsession.screen0.edgeSnapThreshold:\t0\nsession.screen0.workspacewarping:\tfalse\nsession.screen0.rootCommand:\txsetroot -solid '#000000'\n' >> "$HOME/.fluxbox/init.tmp"
+    grep -q '^session\.keyFile:' "$HOME/.fluxbox/init.tmp" || printf 'session.keyFile:\t%s/.fluxbox/keys\n' "$HOME" >> "$HOME/.fluxbox/init.tmp"
+    mv -f "$HOME/.fluxbox/init.tmp" "$HOME/.fluxbox/init"
+    if [ ! -f "$HOME/.fluxbox/keys" ]; then
+        for sk in /usr/share/fluxbox/keys /usr/local/share/fluxbox/keys /etc/X11/fluxbox/keys /etc/xdg/fluxbox/keys; do
+            [ -f "$sk" ] && cp -f "$sk" "$HOME/.fluxbox/keys" && break
+        done
+    fi
+    if [ -f "$HOME/.fluxbox/keys" ]; then
+        [ ! -f "$HOME/.fluxbox/keys.thunarcpp" ] && cp -f "$HOME/.fluxbox/keys" "$HOME/.fluxbox/keys.thunarcpp"
+        sed -E '/[Mm][Oo][Dd]4 [EeRrDd]|[Cc][Oo][Nn][Tt][Rr][Oo][Ll] [Mm][Oo][Dd]1 [Dd]|[Pp][Rr][Ii][Nn][Tt]/s/^/! /' "$HOME/.fluxbox/keys" > "$HOME/.fluxbox/keys.tmp" && mv -f "$HOME/.fluxbox/keys.tmp" "$HOME/.fluxbox/keys"
+    fi
+    if command -v startfluxbox >/dev/null 2>&1; then startfluxbox & else fluxbox & fi
+}
+run_xdg_autostart() {
+    [ -n "$TPP_AUTOSTART_DONE" ] && return 0
+    export TPP_AUTOSTART_DONE=1
+    USER_AS="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
+    SEEN_AS="|"
+    for dir in "$USER_AS" /etc/xdg/autostart; do
+        [ "$dir" = "$USER_AS" ] && [ "$TPP_SAFE" = "1" ] && continue
+        [ -d "$dir" ] || continue
+        for f in "$dir"/*.desktop; do
+            [ -f "$f" ] || continue
+            bn=$(basename "$f")
+            case "$SEEN_AS" in *"|${bn}|"*) continue ;; esac
+            SEEN_AS="${SEEN_AS}${bn}|"
+            case "$bn" in
+                xfdesktop*|xfce4-panel*|xfce4-power-manager*|xfsettingsd*|light-locker*|xscreensaver*|gnome-screensaver*|mate-screensaver*|thunar-cpp-desktop*) continue ;;
+            esac
+            grep -Eq '^(Hidden|NoDisplay)=true' "$f" && continue
+            only=$(awk -F= '/^OnlyShowIn=/{print $2; exit}' "$f")
+            if [ -n "$only" ]; then
+                case ";$only;" in *";XFCE;"*|*";LXDE;"*|*";OPENBOX;"*) ;; *) continue ;; esac
+            fi
+            not_in=$(awk -F= '/^NotShowIn=/{print $2; exit}' "$f")
+            case ";$not_in;" in *";XFCE;"*|*";OPENBOX;"*) continue ;; esac
+            if command -v gio >/dev/null 2>&1; then
+                gio launch "$f" >/dev/null 2>&1 &
+            fi
+        done
     done
 }
-
-WM_BIN=$(pick_wm "$CFG_WM")
-STATE_BASE="${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}"
-mkdir -p "$STATE_BASE" >/dev/null 2>&1 || true
-STATE_FILE="$STATE_BASE/thunarcpp-active-wm-$UID_NUM"
-LOCK_FILE="$STATE_FILE.switching"
-rm -f "$LOCK_FILE" >/dev/null 2>&1 || true
-[ -n "$WM_BIN" ] && printf '%s' "$WM_BIN" > "$STATE_FILE"
-
-launch_wm() {
-    case "$1" in
-        openbox) openbox --replace >/dev/null 2>&1 </dev/null & ;;
-        icewm)   icewm --replace >/dev/null 2>&1 </dev/null & ;;
-        fluxbox) fluxbox >/dev/null 2>&1 </dev/null & ;;
-    esac
+start_default_wm() {
+    run_xdg_autostart
+    WANT_WM=""
+    [ -f "$WM_STATE_FILE" ] && WANT_WM=$(cat "$WM_STATE_FILE" 2>/dev/null)
+    if [ "$WANT_WM" = "icewm" ] && command -v icewm >/dev/null 2>&1; then
+        launch_icewm
+    elif [ "$WANT_WM" = "fluxbox" ] && command -v fluxbox >/dev/null 2>&1; then
+        launch_fluxbox
+    elif command -v openbox >/dev/null 2>&1; then
+        openbox &
+    elif command -v icewm >/dev/null 2>&1; then
+        launch_icewm
+    elif command -v fluxbox >/dev/null 2>&1; then
+        launch_fluxbox
+    fi
 }
-
-if [ -n "$WM_BIN" ]; then
-    launch_wm "$WM_BIN"
-    i=0
-    while [ $i -lt 40 ]; do
-        command -v xprop >/dev/null 2>&1 && xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id # 0x' && break
-        sleep 0.05
-        i=$((i + 1))
-    done
-fi
-
-(
-    while true; do
-        [ -f "$LOCK_FILE" ] && { sleep 0.2; continue; }
-        WANT_WM=$(cat "$STATE_FILE" 2>/dev/null)
-        [ -z "$WANT_WM" ] && WANT_WM="$WM_BIN"
-        [ -z "$WANT_WM" ] && break
-        if [ ! -f "$LOCK_FILE" ] && ! pgrep -u "$UID_NUM" -x "$WANT_WM" >/dev/null 2>&1; then
-            launch_wm "$WANT_WM"
-            sleep 0.5
-        fi
-        sleep 0.8
-    done
-) &
-SUP_PID=$!
-
-cleanup_session() {
-    kill "$SUP_PID" >/dev/null 2>&1 || true
-    rm -f "$STATE_FILE" "$LOCK_FILE" >/dev/null 2>&1 || true
+apply_session_cursor
+(command -v thunarcpp >/dev/null 2>&1 && exec thunarcpp -d "$@" || exec thunar-cpp -d "$@") &
+TPP_PID=$!
+start_default_wm
+wm_is_running() {
     for w in openbox icewm fluxbox; do
-        pkill -u "$UID_NUM" -TERM -x "$w" >/dev/null 2>&1 || true
+        pgrep -x "$w" >/dev/null 2>&1 && return 0
     done
+    for w in openbox-session icewm-session startfluxbox; do
+        pgrep -f "(^|/)$w($|[[:space:]])" >/dev/null 2>&1 && return 0
+    done
+    return 1
 }
-trap cleanup_session EXIT INT TERM
-
-"@CMAKE_INSTALL_FULL_BINDIR@/thunarcpp" -d "$@"
+tpp_is_running() {
+    kill -0 "$TPP_PID" >/dev/null 2>&1 && return 0
+    NEW_PID=$(pgrep -u "$UID_VAL" -f '(^|/)(thunarcpp|thunar-cpp)([[:space:]]|$).*(-d|--desktop)' | head -n 1)
+    if [ -n "$NEW_PID" ]; then
+        TPP_PID="$NEW_PID"
+        return 0
+    fi
+    return 1
+}
+while tpp_is_running; do
+    sleep 1
+    [ -f "${WM_STATE_FILE}.switching" ] && continue
+    wm_is_running || start_default_wm
+done
+exit 0
