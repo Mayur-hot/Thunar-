@@ -1,6 +1,10 @@
 # Thunar++ (`thunar-cpp` v1.0.46)
 
 ## New in v1.0.46
+- **Live Multi-WM Session & Cross-Distro `xfce4-terminal`**: Fixed session logout to LightDM/GDM on Ubuntu and other distros when switching live between Openbox, IceWM, and Fluxbox (`--replace` + detached `setsid`), and improved `xfce4-terminal --disable-server` detection via `--help-all`.
+- **Stability, Race-Condition & Codebase Hardening**: Fixed screenshot toast recursion crash, safe X11 system tray filter teardown, `FileTransferManager` timer lifetime guards, atomic PipeWire EQ shared-memory updates, non-blocking `libunity` progress signals, and view/DnD deduplication.
+
+## Previously in v1.0.45
 - **Default Terminal & File Manager Selectors (`Desktop Properties -> General Settings`)**: Choose your preferred terminal (`xfce4-terminal`, `gnome-terminal`, `konsole`, `kitty`, `alacritty`, etc.) and default file manager (`Thunar++`, `Thunar`, `Nautilus`, `Dolphin`, `Nemo`, `PCManFM`) with automatic `xdg-mime` / XFCE `helpers.rc` sync and a built-in **Open Terminal Here** context menu action.
 - **PipeWire Equalizer & DSP Stability & Unity Gain**: Fixed Audacious seek freezes (`node.always-process = true`), 100% unity sink/stream gain lock at `0 dB`, lock-free background `.vdc`/`.irs` loading, Bluetooth/USB hotplug sink re-routing, and multi-distro `libtpp_eq.so` detection with dependency status warnings.
 - **Streamlined Audio Mixer & Startup Power Sync**: Removed duplicate Equalizer controls from the Audio Mixer in favor of the opt-in DSP service, synced Power Mode on startup/reload regardless of panel icon visibility, and hardened multi-distro `thunarcpp-xsession` + openSUSE RPM CI builds.
