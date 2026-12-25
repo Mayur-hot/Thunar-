@@ -1,6 +1,6 @@
-# Thunar++ (`thunar-cpp` v1.0.46)
+# Thunar++ (`thunar-cpp` v1.0.47)
 
-## New in v1.0.46
+## New in v1.0.47
 - **Taskbar Hide Window Title & Plugin-Aware Grouping (`Panel Preferences`)**: Added **Hide window title (icon only)** support for both Windows 7 and Windows 11 panel styles, plus dynamic `"When Panel is Full"` grouping that accounts for all active panel plugins and system tray icons.
 - **Spotlight Wallpaper Service & Solid Color / None Backgrounds (`Desktop Properties`)**: Added **Solid Color** (with color picker) and **None** background modes, plus **Spotlight Wallpaper Service** (`Local Backgrounds`, `Bing Daily Wallpaper`, `Bing + Local Mix`) with automatic login rotation, `◀ Previous` / `Next ▶` buttons, and desktop right-click **Next / Previous Spotlight Wallpaper** menu items.
 - **Fluxbox & Multi-WM Polish**: Fixed OSD, Screenshot Toast, and Activity Graph positioning on Fluxbox via override-redirect, fixed desktop window resolution restoration after exiting low-resolution games on Fluxbox, moved **Window Manager Service** to the top of **Desktop & UI Services**, and honored the user's **Default Terminal** preference across all terminal execution commands.
@@ -95,7 +95,7 @@ cmake --build build -j
 | `-w`, `--wallpaper <path>` / `--wallpaper=<path>` | Set desktop wallpaper image on startup |
 | `-panel` / `-panel=<mode>` | Override panel mode (`auto`, `override`/`always`, `off`/`never`) |
 | `--debug` | Print all GTK/GLib theme parsing and runtime warnings |
-| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.46`) or CLI help |
+| `-V`, `--version` / `-h`, `--help` | Print version (`1.0.47`) or CLI help |
 
 ---
 

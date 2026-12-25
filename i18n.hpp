@@ -12,7 +12,7 @@ namespace fs = std::filesystem;
 
 namespace i18n {
 
-inline constexpr const char* kLangVersion = "1.0.45";
+inline constexpr const char* kLangVersion = "1.0.47";
 
 inline std::unordered_map<std::string, std::string>& map_ref() {
 	static std::unordered_map<std::string, std::string> m;
@@ -205,7 +205,13 @@ inline const std::vector<std::string>& i18n::default_keys() {
 		"Equalizer & DSP", "Enable 10-Band Equalizer", "Preset:", "Reset (0 dB)", "Reset to JamesDSP",
 		"DDC (.vdc):", "Convolver (.irs):", "Select file...", "Select DSP File",
 		"STFT Denoiser (Background Noise Reduction)", "Mono Downmix (L+R)",
-		"Enable Equalizer & DSP Service (10-Band EQ, DDC, Convolver, STFT Denoiser)"
+		"Enable Equalizer & DSP Service (10-Band EQ, DDC, Convolver, STFT Denoiser)",
+		// Taskbar Hide Title, Spotlight Wallpaper Service & Solid/None Backgrounds (v1.0.47)
+		"Hide window title (icon only)",
+		"Solid Color", "None", "Spotlight (Change on Login)", "Next Wallpaper",
+		"Enable Spotlight Wallpaper Service (Change Wallpaper on Login)",
+		"Wallpaper Source:", "Local Backgrounds", "Bing Daily Wallpaper (Online)", "Bing + Local Mix",
+		"Next Spotlight Wallpaper", "Previous Spotlight Wallpaper"
 	};
 	return keys;
 }

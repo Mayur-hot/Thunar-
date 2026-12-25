@@ -1,4 +1,4 @@
-# Thunar++ (`thunar-cpp` v1.0.46) — Project Context & Architecture
+# Thunar++ (`thunar-cpp` v1.0.47) — Project Context & Architecture
 
 **Thunar++** is a fast, lightweight C++17 / GTK3 / GIO file manager and desktop icon/wallpaper manager built as a modern replacement and companion for XFCE4 Thunar and `xfdesktop`. It preserves full compatibility with native `thunarx-3` `.so` extensions, `~/.config/Thunar/uca.xml` custom actions, and GTK3 bookmarks while adding Opera/Chromium-style titlebar-mixed tabs, dual-pane split view, a lazy-loaded directory tree side pane, a Windows 7 Drive & NTFS Partition view, in-place archive browsing, LRU directory caching, viewport-lazy thumbnail decoding, POSIX sequential I/O transfers, a Windows 7-style interactive desktop icon grid, and instant type-ahead navigation.
 
@@ -21,7 +21,7 @@ Requires Linux >= 4.11 and glibc >= 2.28 for `statx`. Verified against Ubuntu 22
 
 ---
 
-## Recent Features & Hardening (`v1.0.46`)
+## Recent Features & Hardening (`v1.0.47`)
 
 * **Taskbar Icon-Only Mode & Plugin-Aware Grouping (`desktop_panel.hpp`, `desktop_panel.cpp`):** Added **Hide window title (icon only)** (`hide_window_titles` in `panel.ini`) to Panel Preferences—supported in both Windows 7 and Windows 11 styles (defaulting on when switching to Windows 11 and off for Windows 7)—and fixed `"When Panel is Full"` grouping to measure real sibling plugin widths/heights (excluding expanding spacers) and re-evaluate on system tray socket changes.
 * **Solid Color / None Backgrounds & Spotlight Wallpaper Service (`app_state.hpp`, `main.cpp`, `desktop_grid.hpp`, `desktop_props.hpp`, `context_menu.cpp`):** Added **Solid Color** (with `GtkColorButton` picker, `bg_color` in `desktop.ini`) and **None** options in **Desktop Properties -> Backgrounds**, plus an inline **Spotlight Wallpaper Service** (`service_spotlight`, `service_spotlight_source` = `local` | `bing` | `mix` via Bing `HPImageArchive.aspx` cached in `~/.cache/thunar-cpp/spotlight/`) with login rotation, `◀ Previous` / `Next ▶` history controls, and desktop right-click **Next / Previous Spotlight Wallpaper** menu items.
