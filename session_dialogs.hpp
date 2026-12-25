@@ -17,6 +17,7 @@
 #include <fcntl.h>
 #include <utmpx.h>
 #include "xfce_integration.hpp"
+#include "x11_utils.hpp"
 
 namespace fs = std::filesystem;
 
@@ -86,12 +87,7 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 		return;
 	}
 	GdkDisplay* gd = gdk_display_get_default();
-	GdkRectangle mg{0, 0, 1024, 768};
-	if (gd) {
-		GdkMonitor* mn = gdk_display_get_primary_monitor(gd);
-		if (!mn && gdk_display_get_n_monitors(gd) > 0) mn = gdk_display_get_monitor(gd, 0);
-		if (mn) gdk_monitor_get_geometry(mn, &mg);
-	}
+	GdkRectangle mg = get_primary_monitor_rect(false);
 	while (GtkWidget* gr = gtk_grab_get_current()) gtk_grab_remove(gr);
 	GtkWidget* win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	lock_win_ref() = win;

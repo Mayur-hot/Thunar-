@@ -5,8 +5,6 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <algorithm>
-#include <cstdio>
-#include <filesystem>
 #include <unistd.h>
 #include "xfce_integration.hpp"
 

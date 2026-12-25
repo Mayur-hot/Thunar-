@@ -42,6 +42,7 @@ namespace fs = std::filesystem;
 #include "unity_service.hpp"
 #include "window_snap_service.hpp"
 #include "folder_color_service.hpp"
+#include "network_service.hpp"
 #include "clipboard_service.hpp"
 #include "eq_dsp_service.hpp"
 #include "filemanager1_service.hpp"
@@ -1971,10 +1972,11 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		return;
 	}
 	if (path == "trash:///") {
-		if (tab->current_path != path || !tab->dir_monitor) {
+		bool need_mon = (tab->current_path != path || !tab->dir_monitor);
+		populate_trash_directory(app, tab);
+		if (need_mon) {
 			attach_directory_monitor(app, tab, path);
 		}
-		populate_trash_directory(app, tab);
 		if (tab == get_active_tab(app)) { update_archive_banner(app, path); sync_sidebar_selection(app, path); }
 		update_trash_sidebar_icon(app, true);
 		return;
@@ -4117,33 +4119,37 @@ bool mount_unmounted_desktop_uri(AppState* app, const std::string& uri, bool ope
 	return true;
 }
 
-static void on_icon_item_activated(GtkIconView*, GtkTreePath* tp, gpointer data) {
-	auto* p = static_cast<std::pair<AppState*, TabContext*>*>(data);
+static void activate_model_item_at_path(AppState* app, TabContext* tab, GtkTreePath* tp) {
 	GtkTreeIter iter;
-	if (!gtk_tree_model_get_iter(GTK_TREE_MODEL(p->second->store), &iter, tp)) return;
-	gchar* filepath;
-	gboolean is_dir;
-	gtk_tree_model_get(GTK_TREE_MODEL(p->second->store), &iter, COL_PATH, &filepath, COL_IS_DIR, &is_dir, -1);
+	if (!gtk_tree_model_get_iter(GTK_TREE_MODEL(tab->store), &iter, tp)) return;
+	gchar* filepath = nullptr;
+	gboolean is_dir = FALSE;
+	gtk_tree_model_get(GTK_TREE_MODEL(tab->store), &iter, COL_PATH, &filepath, COL_IS_DIR, &is_dir, -1);
 	if (filepath && filepath[0] != '\0') {
 		std::string fp_str(filepath);
 		if (fp_str == "connect://server") {
-			show_network_connect_dialog_for_app(p->first, p->second);
+			show_network_connect_dialog_for_app(app, tab);
 		} else if (fp_str.find("://") != std::string::npos && fp_str.rfind("file://", 0) != 0 && fp_str.rfind("trash://", 0) != 0 && fp_str.rfind("computer://", 0) != 0 && fp_str.rfind("unmounted://", 0) != 0 && !archive_vfs::is_archive_uri(fp_str)) {
-			open_network_uri_in_app(p->first, p->second, fp_str);
+			open_network_uri_in_app(app, tab, fp_str);
 		} else if (fp_str.rfind("unmounted://", 0) == 0) {
-			mount_unmounted_desktop_uri(p->first, fp_str, true);
+			mount_unmounted_desktop_uri(app, fp_str, true);
 		} else if (is_dir) {
-			if (p->first->desktop_mode) open_new_window_for_path(fp_str);
-			else navigate_to(p->first, p->second, fp_str);
+			if (app->desktop_mode) open_new_window_for_path(fp_str);
+			else navigate_to(app, tab, fp_str);
 		} else if (archive_vfs::is_archive_uri(fp_str)) {
-			open_archive_entry_external(p->first, p->second, fp_str);
-		} else if (!p->first->desktop_mode && archive_vfs::is_browsable_archive(fp_str)) {
-			navigate_to(p->first, p->second, archive_vfs::make_archive_uri(fp_str));
+			open_archive_entry_external(app, tab, fp_str);
+		} else if (!app->desktop_mode && archive_vfs::is_browsable_archive(fp_str)) {
+			navigate_to(app, tab, archive_vfs::make_archive_uri(fp_str));
 		} else {
 			launch_local_file_uri(fp_str);
 		}
 	}
 	g_free(filepath);
+}
+
+static void on_icon_item_activated(GtkIconView*, GtkTreePath* tp, gpointer data) {
+	auto* p = static_cast<std::pair<AppState*, TabContext*>*>(data);
+	activate_model_item_at_path(p->first, p->second, tp);
 }
 
 static void show_column_chooser_menu(AppState* app, TabContext* tab, GdkEventButton* event) {
@@ -4267,31 +4273,7 @@ static void on_tree_selection_changed(GtkTreeSelection* tsel, gpointer data) {
 
 static void on_tree_row_activated(GtkTreeView*, GtkTreePath* tp, GtkTreeViewColumn*, gpointer data) {
 	auto* p = static_cast<std::pair<AppState*, TabContext*>*>(data);
-	GtkTreeIter iter;
-	if (!gtk_tree_model_get_iter(GTK_TREE_MODEL(p->second->store), &iter, tp)) return;
-	gchar* filepath;
-	gboolean is_dir;
-	gtk_tree_model_get(GTK_TREE_MODEL(p->second->store), &iter, COL_PATH, &filepath, COL_IS_DIR, &is_dir, -1);
-	if (filepath && filepath[0] != '\0') {
-		std::string fp_str(filepath);
-		if (fp_str == "connect://server") {
-			show_network_connect_dialog_for_app(p->first, p->second);
-		} else if (fp_str.find("://") != std::string::npos && fp_str.rfind("file://", 0) != 0 && fp_str.rfind("trash://", 0) != 0 && fp_str.rfind("computer://", 0) != 0 && fp_str.rfind("unmounted://", 0) != 0 && !archive_vfs::is_archive_uri(fp_str)) {
-			open_network_uri_in_app(p->first, p->second, fp_str);
-		} else if (fp_str.rfind("unmounted://", 0) == 0) {
-			mount_unmounted_desktop_uri(p->first, fp_str, true);
-		} else if (is_dir) {
-			if (p->first->desktop_mode) open_new_window_for_path(fp_str);
-			else navigate_to(p->first, p->second, fp_str);
-		} else if (archive_vfs::is_archive_uri(fp_str)) {
-			open_archive_entry_external(p->first, p->second, fp_str);
-		} else if (!p->first->desktop_mode && archive_vfs::is_browsable_archive(fp_str)) {
-			navigate_to(p->first, p->second, archive_vfs::make_archive_uri(fp_str));
-		} else {
-			launch_local_file_uri(fp_str);
-		}
-	}
-	g_free(filepath);
+	activate_model_item_at_path(p->first, p->second, tp);
 }
 
 static GtkNotebook* get_current_notebook(AppState* app) {
@@ -4937,20 +4919,15 @@ static void on_view_drag_data_get(GtkWidget*, GdkDragContext*, GtkSelectionData*
 	for (gchar* u : uri_vec) g_free(u);
 }
 
-static void on_icon_drag_data_received(GtkWidget* widget, GdkDragContext* ctx, gint x, gint y, GtkSelectionData* sel_data, guint, guint time, gpointer user_data) {
-	if (!ctx || gdk_drag_context_get_selected_action(ctx) == static_cast<GdkDragAction>(0)) { gtk_drag_finish(ctx, FALSE, FALSE, time); return; }
-	auto* pair = static_cast<std::pair<AppState*, TabContext*>*>(user_data);
+static void handle_view_uri_drop(std::pair<AppState*, TabContext*>* pair, GtkTreePath* tp, GdkDragContext* ctx, GtkSelectionData* sel_data, guint time) {
+	if (!ctx || gdk_drag_context_get_selected_action(ctx) == static_cast<GdkDragAction>(0)) { if (tp) gtk_tree_path_free(tp); gtk_drag_finish(ctx, FALSE, FALSE, time); return; }
 	gchar** uris = gtk_selection_data_get_uris(sel_data);
-	if (!uris) {
-		gtk_drag_finish(ctx, FALSE, FALSE, time);
-		return;
-	}
-
+	if (!uris) { if (tp) gtk_tree_path_free(tp); gtk_drag_finish(ctx, FALSE, FALSE, time); return; }
 	if (archive_vfs::is_archive_uri(pair->second->current_path)) {
+		if (tp) gtk_tree_path_free(tp);
 		std::vector<std::string> local_srcs;
-		for (int i = 0; uris[i] != nullptr; ++i) {
+		for (int i = 0; uris[i] != nullptr; ++i)
 			if (gchar* lp = g_filename_from_uri(uris[i], nullptr, nullptr)) { local_srcs.emplace_back(lp); g_free(lp); }
-		}
 		g_strfreev(uris);
 		auto [af, _] = archive_vfs::split_archive_uri(pair->second->current_path);
 		if (!local_srcs.empty() && archive_vfs::is_writable_archive(af)) {
@@ -4960,21 +4937,15 @@ static void on_icon_drag_data_received(GtkWidget* widget, GdkDragContext* ctx, g
 		return;
 	}
 	std::string target_dir = pair->second->current_path;
-	GtkTreePath* tp = gtk_icon_view_get_path_at_pos(GTK_ICON_VIEW(widget), x, y);
 	if (tp) {
 		GtkTreeIter iter;
 		if (gtk_tree_model_get_iter(GTK_TREE_MODEL(pair->second->store), &iter, tp)) {
-			gchar* fp = nullptr;
-			gboolean is_dir = FALSE;
+			gchar* fp = nullptr; gboolean is_dir = FALSE;
 			gtk_tree_model_get(GTK_TREE_MODEL(pair->second->store), &iter, COL_PATH, &fp, COL_IS_DIR, &is_dir, -1);
 			if (is_dir && fp) {
 				std::string fps(fp);
 				if (fps.rfind("unmounted://", 0) == 0 || (pair->first->desktop_mode && fps == "/")) {
-					g_free(fp);
-					gtk_tree_path_free(tp);
-					g_strfreev(uris);
-					gtk_drag_finish(ctx, FALSE, FALSE, time);
-					return;
+					g_free(fp); gtk_tree_path_free(tp); g_strfreev(uris); gtk_drag_finish(ctx, FALSE, FALSE, time); return;
 				}
 				target_dir = fps;
 			}
@@ -4982,7 +4953,6 @@ static void on_icon_drag_data_received(GtkWidget* widget, GdkDragContext* ctx, g
 		}
 		gtk_tree_path_free(tp);
 	}
-
 	for (int i = 0; uris[i] != nullptr; ++i) {
 		if (gchar* lp = g_filename_from_uri(uris[i], nullptr, nullptr)) {
 			std::string sp(lp); g_free(lp);
@@ -4991,70 +4961,19 @@ static void on_icon_drag_data_received(GtkWidget* widget, GdkDragContext* ctx, g
 			}
 		}
 	}
-	bool is_copy = (gdk_drag_context_get_selected_action(ctx) == GDK_ACTION_COPY);
-	transfer_uris_to_target(pair->first, uris, target_dir, is_copy);
+	transfer_uris_to_target(pair->first, uris, target_dir, gdk_drag_context_get_selected_action(ctx) == GDK_ACTION_COPY);
 	g_strfreev(uris);
 	gtk_drag_finish(ctx, TRUE, FALSE, time);
 }
 
+static void on_icon_drag_data_received(GtkWidget* widget, GdkDragContext* ctx, gint x, gint y, GtkSelectionData* sel_data, guint, guint time, gpointer user_data) {
+	handle_view_uri_drop(static_cast<std::pair<AppState*, TabContext*>*>(user_data), gtk_icon_view_get_path_at_pos(GTK_ICON_VIEW(widget), x, y), ctx, sel_data, time);
+}
+
 static void on_tree_drag_data_received(GtkWidget* widget, GdkDragContext* ctx, gint x, gint y, GtkSelectionData* sel_data, guint, guint time, gpointer user_data) {
-	if (!ctx || gdk_drag_context_get_selected_action(ctx) == static_cast<GdkDragAction>(0)) { gtk_drag_finish(ctx, FALSE, FALSE, time); return; }
-	auto* pair = static_cast<std::pair<AppState*, TabContext*>*>(user_data);
-	gchar** uris = gtk_selection_data_get_uris(sel_data);
-	if (!uris) {
-		gtk_drag_finish(ctx, FALSE, FALSE, time);
-		return;
-	}
-
-	if (archive_vfs::is_archive_uri(pair->second->current_path)) {
-		std::vector<std::string> local_srcs;
-		for (int i = 0; uris[i] != nullptr; ++i) {
-			if (gchar* lp = g_filename_from_uri(uris[i], nullptr, nullptr)) { local_srcs.emplace_back(lp); g_free(lp); }
-		}
-		g_strfreev(uris);
-		auto [af, _] = archive_vfs::split_archive_uri(pair->second->current_path);
-		if (!local_srcs.empty() && archive_vfs::is_writable_archive(af)) {
-			add_files_to_archive_async(pair->first, pair->second->current_path, std::move(local_srcs));
-			gtk_drag_finish(ctx, TRUE, FALSE, time);
-		} else gtk_drag_finish(ctx, FALSE, FALSE, time);
-		return;
-	}
-	std::string target_dir = pair->second->current_path;
 	GtkTreePath* tp = nullptr;
-	if (gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(widget), x, y, &tp, nullptr, nullptr, nullptr)) {
-		GtkTreeIter iter;
-		if (gtk_tree_model_get_iter(GTK_TREE_MODEL(pair->second->store), &iter, tp)) {
-			gchar* fp = nullptr;
-			gboolean is_dir = FALSE;
-			gtk_tree_model_get(GTK_TREE_MODEL(pair->second->store), &iter, COL_PATH, &fp, COL_IS_DIR, &is_dir, -1);
-			if (is_dir && fp) {
-				std::string fps(fp);
-				if (fps.rfind("unmounted://", 0) == 0 || (pair->first->desktop_mode && fps == "/")) {
-					g_free(fp);
-					gtk_tree_path_free(tp);
-					g_strfreev(uris);
-					gtk_drag_finish(ctx, FALSE, FALSE, time);
-					return;
-				}
-				target_dir = fps;
-			}
-			g_free(fp);
-		}
-		gtk_tree_path_free(tp);
-	}
-
-	for (int i = 0; uris[i] != nullptr; ++i) {
-		if (gchar* lp = g_filename_from_uri(uris[i], nullptr, nullptr)) {
-			std::string sp(lp); g_free(lp);
-			if (sp == target_dir || target_dir.rfind(sp + "/", 0) == 0 || fs::path(sp).parent_path().string() == target_dir) {
-				g_strfreev(uris); gtk_drag_finish(ctx, FALSE, FALSE, time); return;
-			}
-		}
-	}
-	bool is_copy = (gdk_drag_context_get_selected_action(ctx) == GDK_ACTION_COPY);
-	transfer_uris_to_target(pair->first, uris, target_dir, is_copy);
-	g_strfreev(uris);
-	gtk_drag_finish(ctx, TRUE, FALSE, time);
+	gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(widget), x, y, &tp, nullptr, nullptr, nullptr);
+	handle_view_uri_drop(static_cast<std::pair<AppState*, TabContext*>*>(user_data), tp, ctx, sel_data, time);
 }
 
 static GtkWidget* create_tab_header() {
@@ -6142,7 +6061,7 @@ void refresh_sidebar(AppState* app) {
 	const char* home = std::getenv("HOME");
 	std::string h = home ? home : "/";
 
-	auto places = get_standard_places();
+	auto places = get_standard_places(network_service::enabled_ref());
 
 	app->trash_icon_widget = nullptr;
 	std::error_code pec;

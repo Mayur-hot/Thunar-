@@ -208,9 +208,11 @@ void FileTransferManager::ensure_dialog(GtkWindow* parent) {
 		if (dialog_) {
 			gtk_window_present(GTK_WINDOW(dialog_));
 			if (ui_timer_ == 0) {
-				ui_timer_ = g_timeout_add(100, +[](gpointer d) -> gboolean {
-					return static_cast<FileTransferManager*>(d)->tick_ui();
-				}, this);
+				using UiCtx = std::pair<FileTransferManager*, std::shared_ptr<std::atomic<bool>>>;
+				ui_timer_ = g_timeout_add_full(G_PRIORITY_DEFAULT, 100, +[](gpointer d) -> gboolean {
+					auto* c = static_cast<UiCtx*>(d);
+					return c->second->load() ? c->first->tick_ui() : G_SOURCE_REMOVE;
+				}, new UiCtx(this, alive_), [](gpointer d) { delete static_cast<UiCtx*>(d); });
 			}
 			return;
 		}
@@ -331,9 +333,11 @@ void FileTransferManager::ensure_dialog(GtkWindow* parent) {
 
 		gtk_widget_show_all(dialog_);
 
-		ui_timer_ = g_timeout_add(100, +[](gpointer d) -> gboolean {
-			return static_cast<FileTransferManager*>(d)->tick_ui();
-		}, this);
+		using UiCtx = std::pair<FileTransferManager*, std::shared_ptr<std::atomic<bool>>>;
+		ui_timer_ = g_timeout_add_full(G_PRIORITY_DEFAULT, 100, +[](gpointer d) -> gboolean {
+			auto* c = static_cast<UiCtx*>(d);
+			return c->second->load() ? c->first->tick_ui() : G_SOURCE_REMOVE;
+		}, new UiCtx(this, alive_), [](gpointer d) { delete static_cast<UiCtx*>(d); });
 	}
 
 gboolean FileTransferManager::tick_ui() {

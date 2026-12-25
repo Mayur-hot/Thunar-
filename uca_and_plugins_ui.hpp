@@ -1,6 +1,5 @@
 #pragma once
 #include <gtk/gtk.h>
-#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <vector>
@@ -10,7 +9,6 @@
 #include <unordered_map>
 #include <fnmatch.h>
 #include <functional>
-#include <cstdlib>
 #include "thunarx_host.hpp"
 #include "sendto.hpp"
 

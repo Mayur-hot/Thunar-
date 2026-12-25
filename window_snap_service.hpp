@@ -1,8 +1,6 @@
 #pragma once
 #include <gtk/gtk.h>
 #include <gdk/gdkx.h>
-#include <X11/Xlib.h>
-#include <X11/Xatom.h>
 #include <algorithm>
 #include <unordered_map>
 #include <string>

@@ -94,7 +94,6 @@ inline std::string resolve_remote_endpoint_async(const std::string& ep) {
 		std::lock_guard<std::mutex> lk(dns_mtx);
 		in_flight.erase(ip);
 		if (dns_cache.size() >= 512) dns_cache.clear();
-		if (dns_cache.size() > 512) dns_cache.clear();
 		dns_cache[ip] = std::move(host);
 	}).detach();
 	return ep;

@@ -40,7 +40,6 @@ static void emit_upd(UEntry* e) {
 	g_variant_builder_add(&vb, "{sv}", "count", g_variant_new_int64(e->cnt));
 	g_variant_builder_add(&vb, "{sv}", "count-visible", g_variant_new_boolean(e->cvis));
 	g_dbus_connection_emit_signal(b, NULL, "/com/canonical/unity/launcherentry/1", "com.canonical.Unity.LauncherEntry", "Update", g_variant_new("(sa{sv})", e->uri, &vb), NULL);
-	g_dbus_connection_flush_sync(b, NULL, NULL);
 	g_object_unref(b);
 }
 

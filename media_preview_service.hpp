@@ -17,6 +17,7 @@
 #include <cstring>
 #include <cmath>
 #include "xfce_integration.hpp"
+#include "x11_utils.hpp"
 
 namespace fs = std::filesystem;
 
@@ -200,12 +201,7 @@ struct MpvPreviewPlayer {
 			gtk_window_set_resizable(GTK_WINDOW(pip_win), TRUE);
 			gtk_widget_set_size_request(pip_win, 220, 124);
 			gtk_window_set_default_size(GTK_WINDOW(pip_win), 340, 195);
-			GdkRectangle mg{0, 0, 1024, 768};
-			if (GdkDisplay* gd = gdk_display_get_default()) {
-				GdkMonitor* mn = gdk_display_get_primary_monitor(gd);
-				if (!mn && gdk_display_get_n_monitors(gd) > 0) mn = gdk_display_get_monitor(gd, 0);
-				if (mn) gdk_monitor_get_geometry(mn, &mg);
-			}
+			GdkRectangle mg = get_primary_monitor_rect(false);
 			int pip_w = std::min(340, std::max(220, mg.width - 24));
 			int pip_h = (pip_w * 9) / 16;
 			gtk_window_set_default_size(GTK_WINDOW(pip_win), pip_w, pip_h);

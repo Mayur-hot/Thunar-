@@ -1,3 +1,4 @@
+#include "network_service.hpp"
 #include "app_state.hpp"
 #include "x11_utils.hpp"
 #include "session_dialogs.hpp"
@@ -2978,7 +2979,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	gtk_box_pack_start(GTK_BOX(places_box), pl_hdr, FALSE, FALSE, 4);
 
 	std::error_code pec;
-	for (const auto& pl : get_standard_places()) {
+	for (const auto& pl : get_standard_places(network_service::enabled_ref())) {
 		if (pl.path != "trash:///" && pl.path != "computer:///" && pl.path != "network:///" && !fs::exists(pl.path, pec)) { pec.clear(); continue; }
 		GtkWidget* pb = gtk_button_new(); gtk_button_set_relief(GTK_BUTTON(pb), GTK_RELIEF_NONE);
 		GtkWidget* ph = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -5954,7 +5955,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			GtkWidget* pvb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2); gtk_container_set_border_width(GTK_CONTAINER(pvb), 6);
 			GtkWidget* ppop = make_panel_popup_window(pvb);
 			std::error_code pec;
-			for (const auto& it : get_standard_places()) {
+			for (const auto& it : get_standard_places(network_service::enabled_ref())) {
 				if (it.path != "trash:///" && it.path != "computer:///" && it.path != "network:///" && !fs::exists(it.path, pec)) { pec.clear(); continue; }
 				GtkWidget* b = gtk_button_new(); gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
 				GtkWidget* bh = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);

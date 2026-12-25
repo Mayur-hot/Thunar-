@@ -1,4 +1,5 @@
 #pragma once
+#include "network_service.hpp"
 #include <gtk/gtk.h>
 #include <filesystem>
 #include <vector>

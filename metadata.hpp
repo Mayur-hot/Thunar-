@@ -277,8 +277,9 @@ inline std::string get_video_info(const std::string& path) {
 	uint64_t fsz = static_cast<uint64_t>(f.tellg());
 	if (fsz < 32) return "";
 	f.seekg(0);
-	unsigned char h[12];
+	unsigned char h[12]{};
 	f.read(reinterpret_cast<char*>(h), 12);
+	if (f.gcount() < 12) return "";
 	auto be32 = [](const unsigned char* p) { return (uint32_t(p[0])<<24)|(uint32_t(p[1])<<16)|(uint32_t(p[2])<<8)|p[3]; };
 	auto le32 = [](const unsigned char* p) { return uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16)|(uint32_t(p[3])<<24); };
 	uint32_t vw = 0, vh = 0;

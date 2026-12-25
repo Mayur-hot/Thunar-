@@ -1,10 +1,8 @@
 #pragma once
 #include <gio/gio.h>
-#include <filesystem>
 #include <string>
 #include <vector>
 #include <functional>
-#include <unistd.h>
 #include "xfce_integration.hpp"
 
 namespace fs = std::filesystem;

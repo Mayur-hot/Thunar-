@@ -5,9 +5,6 @@
 #include <fstream>
 #include <sstream>
 #include <algorithm>
-#include <cstdio>
-#include <cstring>
-#include <cstdlib>
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -193,8 +190,10 @@ inline void write_shm(bool bump_dsp = false) {
 	mapped->eq_on = c.eq_on ? 1 : 0; mapped->vdc_on = c.vdc_on ? 1 : 0; mapped->irs_on = c.irs_on ? 1 : 0; mapped->denoise_on = c.denoise_on ? 1 : 0; mapped->mono_on = c.mono_on ? 1 : 0; mapped->swap_lr = c.swap_lr ? 1 : 0; mapped->mute_l = c.mute_l ? 1 : 0; mapped->mute_r = c.mute_r ? 1 : 0;
 	std::strncpy(mapped->vdc_path, c.vdc_path.c_str(), sizeof(mapped->vdc_path) - 1); mapped->vdc_path[sizeof(mapped->vdc_path) - 1] = '\0';
 	std::strncpy(mapped->irs_path, c.irs_path.c_str(), sizeof(mapped->irs_path) - 1); mapped->irs_path[sizeof(mapped->irs_path) - 1] = '\0';
-	if (bump_dsp || mapped->dsp_gen == 0) mapped->dsp_gen = dsp_g++;
-	mapped->gen = gen++; mapped->magic = TPP_EQ_SHM_MAGIC;
+	__atomic_thread_fence(__ATOMIC_RELEASE);
+	if (bump_dsp || mapped->dsp_gen == 0) __atomic_store_n(&mapped->dsp_gen, dsp_g++, __ATOMIC_RELEASE);
+	__atomic_store_n(&mapped->gen, gen++, __ATOMIC_RELEASE);
+	__atomic_store_n(&mapped->magic, TPP_EQ_SHM_MAGIC, __ATOMIC_RELEASE);
 }
 
 inline void stop_backend(bool restore_sink = true) {

@@ -6,7 +6,6 @@
 #include <vector>
 #include <algorithm>
 #include <functional>
-#include <cstdio>
 #include <malloc.h>
 #include "xfce_integration.hpp"
 

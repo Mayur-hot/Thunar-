@@ -1,12 +1,10 @@
 #pragma once
-#include <glib.h>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
 #include <functional>
-#include <cstdlib>
 #include "xfce_integration.hpp"
 
 namespace fs = std::filesystem;
@@ -272,18 +270,18 @@ inline void update_session_wm_icon(const std::string& target) {
 inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	selected_wm_ref() = target;
 	update_session_wm_icon(target);
-	std::error_code r_ec0;
-	const char* rdir0 = std::getenv("XDG_RUNTIME_DIR");
-	std::string rbase0 = (rdir0 && *rdir0 && fs::is_directory(rdir0, r_ec0)) ? rdir0 : g_get_user_cache_dir();
-	std::string st_file0 = rbase0 + "/thunarcpp-active-wm-" + std::to_string(getuid());
+	std::error_code r_ec;
+	const char* rdir = std::getenv("XDG_RUNTIME_DIR");
+	std::string rbase = (rdir && *rdir && fs::is_directory(rdir, r_ec)) ? rdir : g_get_user_cache_dir();
+	std::string st_file = rbase + "/thunarcpp-active-wm-" + std::to_string(getuid());
 	if (target == "auto" || target.empty()) {
 		std::error_code ec;
-		fs::remove(st_file0, ec);
+		fs::remove(st_file, ec);
 		restore_all_wm_backups();
 		if (std::getenv("TPP_XSESSION") && detect_running_wm() != "openbox" && has_program_in_path("openbox")) {
 			switch_to_wm("openbox", true);
 			selected_wm_ref() = "auto";
-			fs::remove(st_file0, ec);
+			fs::remove(st_file, ec);
 		}
 		return;
 	}
@@ -356,10 +354,6 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 		"[ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true; fi; "
 		"command -v xsetroot >/dev/null 2>&1 && xsetroot -cursor_name left_ptr >/dev/null 2>&1 || true; ";
 
-	std::error_code r_ec;
-	const char* rdir = std::getenv("XDG_RUNTIME_DIR");
-	std::string rbase = (rdir && *rdir && fs::is_directory(rdir, r_ec)) ? rdir : g_get_user_cache_dir();
-	std::string st_file = rbase + "/thunarcpp-active-wm-" + std::to_string(getuid());
 	std::string lock_path = st_file + ".switching";
 	atomic_write_file(st_file, target);
 	std::string lock_f = shell_quote_arg(lock_path);
@@ -383,14 +377,12 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	std::string cmd;
 	if (target == "icewm" && has_program_in_path("icewm")) {
 		prepare_icewm_config();
-		const char* ic_bin = "icewm";
-		if (!force_launch && detect_running_wm() == "icewm") cmd = cur_env + "icewm --restart >/dev/null 2>&1 || pkill -HUP -x icewm";
-		else cmd = cur_env + stop_others + "nohup " + ic_bin + " >/dev/null 2>&1 & j=0; while [ $j -lt 30 ] && ! pgrep -x icewm >/dev/null 2>&1; do sleep 0.05; j=$((j+1)); done; ";
+		if (!force_launch && detect_running_wm() == "icewm") cmd = cur_env + "icewm --restart >/dev/null 2>&1 || pkill -u $(id -u) -HUP -x icewm";
+		else cmd = cur_env + stop_others + "setsid icewm --replace >/dev/null 2>&1 </dev/null & j=0; while [ $j -lt 30 ] && ! pgrep -u $(id -u) -x icewm >/dev/null 2>&1; do sleep 0.05; j=$((j+1)); done; ";
 	} else if (target == "fluxbox" && has_program_in_path("fluxbox")) {
 		prepare_fluxbox_config();
-		const char* fb_bin = "fluxbox";
-		if (!force_launch && detect_running_wm() == "fluxbox") cmd = cur_env + "pkill -HUP -x fluxbox >/dev/null 2>&1 || true";
-		else cmd = cur_env + stop_others + "nohup " + fb_bin + " >/dev/null 2>&1 & j=0; while [ $j -lt 30 ] && ! pgrep -x fluxbox >/dev/null 2>&1; do sleep 0.05; j=$((j+1)); done; ";
+		if (!force_launch && detect_running_wm() == "fluxbox") cmd = cur_env + "pkill -u $(id -u) -HUP -x fluxbox >/dev/null 2>&1 || true";
+		else cmd = cur_env + stop_others + "setsid fluxbox >/dev/null 2>&1 </dev/null & j=0; while [ $j -lt 30 ] && ! pgrep -u $(id -u) -x fluxbox >/dev/null 2>&1; do sleep 0.05; j=$((j+1)); done; ";
 	} else if (target == "openbox" && has_program_in_path("openbox")) {
 		if (const char* hm = std::getenv("HOME")) {
 			std::error_code ec;
@@ -403,8 +395,7 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 			}
 		}
 		if (!force_launch && detect_running_wm() == "openbox") return;
-		const char* ob_bin = (!std::getenv("TPP_XSESSION") && has_program_in_path("openbox-session")) ? "openbox-session" : "openbox";
-		cmd = cur_env + stop_others + "nohup " + ob_bin + " >/dev/null 2>&1 & j=0; while [ $j -lt 30 ] && ! pgrep -x openbox >/dev/null 2>&1; do sleep 0.05; j=$((j+1)); done; ";
+		cmd = cur_env + stop_others + "setsid openbox --replace >/dev/null 2>&1 </dev/null & j=0; while [ $j -lt 30 ] && ! pgrep -u $(id -u) -x openbox >/dev/null 2>&1; do sleep 0.05; j=$((j+1)); done; ";
 	} else {
 		return;
 	}
