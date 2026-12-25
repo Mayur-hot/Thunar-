@@ -25,6 +25,10 @@ struct Config {
 	double preamp = 0.0;
 	double gain_l = 0.0;
 	double gain_r = 0.0;
+	bool link_lr = false;
+	bool swap_lr = false;
+	bool mute_l = false;
+	bool mute_r = false;
 	double bands[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 	bool vdc_on = false; std::string vdc_path;
 	bool irs_on = false; std::string irs_path;
@@ -98,6 +102,10 @@ inline void load_cfg() {
 		else if (ln.rfind("irs_path=", 0) == 0) c.irs_path = ln.substr(9);
 		else if (ln.rfind("denoise_on=", 0) == 0) c.denoise_on = (ln.substr(11) == "1");
 		else if (ln.rfind("mono_on=", 0) == 0) c.mono_on = (ln.substr(8) == "1");
+		else if (ln.rfind("link_lr=", 0) == 0) c.link_lr = (ln.substr(8) == "1");
+		else if (ln.rfind("swap_lr=", 0) == 0) c.swap_lr = (ln.substr(8) == "1");
+		else if (ln.rfind("mute_l=", 0) == 0) c.mute_l = (ln.substr(7) == "1");
+		else if (ln.rfind("mute_r=", 0) == 0) c.mute_r = (ln.substr(7) == "1");
 	}
 }
 
@@ -108,7 +116,7 @@ inline void save_cfg() {
 	for (int i = 0; i < 10; ++i) { if (i) o << ","; o << c.bands[i]; }
 	o << "\nvdc_on=" << (c.vdc_on ? "1" : "0") << "\nvdc_path=" << c.vdc_path
 	  << "\nirs_on=" << (c.irs_on ? "1" : "0") << "\nirs_path=" << c.irs_path
-	  << "\ndenoise_on=" << (c.denoise_on ? "1" : "0") << "\nmono_on=" << (c.mono_on ? "1" : "0") << "\n";
+	  << "\ndenoise_on=" << (c.denoise_on ? "1" : "0") << "\nmono_on=" << (c.mono_on ? "1" : "0") << "\nlink_lr=" << (c.link_lr ? "1" : "0") << "\nswap_lr=" << (c.swap_lr ? "1" : "0") << "\nmute_l=" << (c.mute_l ? "1" : "0") << "\nmute_r=" << (c.mute_r ? "1" : "0") << "\n";
 	atomic_write_file(ini_path(), o.str());
 }
 
@@ -182,7 +190,7 @@ inline void write_shm(bool bump_dsp = false) {
 	mapped->gain_l = static_cast<float>(c.gain_l);
 	mapped->gain_r = static_cast<float>(c.gain_r);
 	for (int i = 0; i < 10; ++i) mapped->bands[i] = static_cast<float>(c.bands[i]);
-	mapped->eq_on = c.eq_on ? 1 : 0; mapped->vdc_on = c.vdc_on ? 1 : 0; mapped->irs_on = c.irs_on ? 1 : 0; mapped->denoise_on = c.denoise_on ? 1 : 0; mapped->mono_on = c.mono_on ? 1 : 0;
+	mapped->eq_on = c.eq_on ? 1 : 0; mapped->vdc_on = c.vdc_on ? 1 : 0; mapped->irs_on = c.irs_on ? 1 : 0; mapped->denoise_on = c.denoise_on ? 1 : 0; mapped->mono_on = c.mono_on ? 1 : 0; mapped->swap_lr = c.swap_lr ? 1 : 0; mapped->mute_l = c.mute_l ? 1 : 0; mapped->mute_r = c.mute_r ? 1 : 0;
 	std::strncpy(mapped->vdc_path, c.vdc_path.c_str(), sizeof(mapped->vdc_path) - 1); mapped->vdc_path[sizeof(mapped->vdc_path) - 1] = '\0';
 	std::strncpy(mapped->irs_path, c.irs_path.c_str(), sizeof(mapped->irs_path) - 1); mapped->irs_path[sizeof(mapped->irs_path) - 1] = '\0';
 	if (bump_dsp || mapped->dsp_gen == 0) mapped->dsp_gen = dsp_g++;
@@ -210,7 +218,7 @@ inline void stop_backend(bool restore_sink = true) {
 inline void sync_backend(bool bump_dsp = false) {
 	write_shm(bump_dsp);
 	const Config& c = cfg_ref();
-	bool want_active = enabled_ref() && (c.eq_on || (c.vdc_on && !c.vdc_path.empty()) || (c.irs_on && !c.irs_path.empty()) || c.denoise_on || c.mono_on || std::fabs(c.gain_l) > 0.01 || std::fabs(c.gain_r) > 0.01);
+	bool want_active = enabled_ref() && (c.eq_on || (c.vdc_on && !c.vdc_path.empty()) || (c.irs_on && !c.irs_path.empty()) || c.denoise_on || c.mono_on || std::fabs(c.gain_l) > 0.01 || std::fabs(c.gain_r) > 0.01 || c.swap_lr || c.mute_l || c.mute_r);
 	const char* pw_bin = has_program_in_path("pipewire") ? "pipewire" : (has_program_in_path("pw-loopback") ? "pw-loopback" : nullptr);
 	if (!want_active || !pw_bin) { stop_backend(true); return; }
 	if (pw_pid_ref() > 0) return;
@@ -337,13 +345,34 @@ inline void show_dialog() {
 		g_signal_connect(sc, "value-changed", G_CALLBACK(+[](GtkRange* r, gpointer d) {
 			auto* u = static_cast<UiCtx*>(g_object_get_data(G_OBJECT(r), "u"));
 			if (u && u->sync) return;
-			*static_cast<double*>(d) = gtk_range_get_value(r);
+			double nv = gtk_range_get_value(r);
+			*static_cast<double*>(d) = nv;
+			if (u && cfg_ref().link_lr) {
+				u->sync = true;
+				cfg_ref().gain_l = nv; cfg_ref().gain_r = nv;
+				if (u->gl_sc) gtk_range_set_value(GTK_RANGE(u->gl_sc), nv);
+				if (u->gr_sc) gtk_range_set_value(GTK_RANGE(u->gr_sc), nv);
+				u->sync = false;
+			}
 			save_cfg(); sync_backend(false);
 		}), val);
 		gtk_box_pack_start(GTK_BOX(lr_row), sc, TRUE, TRUE, 0);
 	};
 	add_lr_gain("Left Gain (dB):", &c.gain_l, &uctx->gl_sc);
 	add_lr_gain("Right Gain (dB):", &c.gain_r, &uctx->gr_sc);
+	auto add_lr_chk = [&](const char* lbl, bool* flag) {
+		GtkWidget* b = gtk_toggle_button_new_with_label(tr(lbl));
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(b), *flag);
+		g_signal_connect(b, "toggled", G_CALLBACK(+[](GtkToggleButton* w, gpointer d) {
+			*static_cast<bool*>(d) = gtk_toggle_button_get_active(w);
+			save_cfg(); sync_backend(false);
+		}), flag);
+		gtk_box_pack_start(GTK_BOX(lr_row), b, FALSE, FALSE, 0);
+	};
+	add_lr_chk("Link", &c.link_lr);
+	add_lr_chk("Swap L/R", &c.swap_lr);
+	add_lr_chk("Mute L", &c.mute_l);
+	add_lr_chk("Mute R", &c.mute_r);
 	gtk_box_pack_start(GTK_BOX(box), lr_row, FALSE, FALSE, 2);
 	g_signal_connect(sw, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) { cfg_ref().eq_on = gtk_toggle_button_get_active(b); save_cfg(); sync_backend(false); }), nullptr);
 	g_signal_connect(pre_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {

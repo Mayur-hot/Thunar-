@@ -278,3 +278,27 @@ inline cairo_surface_t* x11_create_drag_badge_surface(size_t count) {
 	cairo_destroy(cr);
 	return surf;
 }
+
+namespace x11_utils {
+inline bool get_cardinal_prop(Display* dp, Window w, Atom prop, unsigned long& out) {
+	if (!dp || w == None || prop == None) return false;
+	Atom act = None; int fmt = 0; unsigned long n = 0, after = 0; unsigned char* data = nullptr;
+	if (XGetWindowProperty(dp, w, prop, 0, 1, False, XA_CARDINAL, &act, &fmt, &n, &after, &data) == Success && data) {
+		if (n >= 1 && fmt == 32) { out = *reinterpret_cast<unsigned long*>(data); XFree(data); return true; }
+		XFree(data);
+	}
+	return false;
+}
+
+inline std::string get_string_prop(Display* dp, Window w, Atom prop, Atom req_type = AnyPropertyType) {
+	if (!dp || w == None || prop == None) return "";
+	Atom act = None; int fmt = 0; unsigned long n = 0, after = 0; unsigned char* data = nullptr;
+	std::string res;
+	if (XGetWindowProperty(dp, w, prop, 0, 1024, False, req_type, &act, &fmt, &n, &after, &data) == Success && data) {
+		if (fmt == 8 && n > 0) res.assign(reinterpret_cast<char*>(data), strnlen(reinterpret_cast<char*>(data), n));
+		XFree(data);
+	}
+	return res;
+}
+} // namespace x11_utils
+

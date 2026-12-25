@@ -10,7 +10,8 @@ static constexpr uint32_t TPP_EQ_SHM_MAGIC = 0x54504551u;
 struct EqShm {
     uint32_t magic; uint32_t gen; float pre; float bands[10];
     float gain_l; float gain_r;
-    uint32_t dsp_gen; uint8_t eq_on; uint8_t vdc_on; uint8_t irs_on; uint8_t denoise_on; uint8_t mono_on; uint8_t pad[3];
+    uint32_t dsp_gen; uint8_t eq_on; uint8_t vdc_on; uint8_t irs_on; uint8_t denoise_on; uint8_t mono_on;
+    uint8_t swap_lr; uint8_t mute_l; uint8_t mute_r;
     char vdc_path[512]; char irs_path[512];
 };
 

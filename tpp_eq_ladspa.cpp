@@ -380,13 +380,14 @@ static void eq_run(LADSPA_Handle inst, unsigned long n) {
 		for (int b = 0; b < 10; ++b) { st->flt_l[b].set_peaking(st->sr, kFreqs[b], 1.41, vals[b + 1]); st->flt_r[b].set_peaking(st->sr, kFreqs[b], 1.41, vals[b + 1]); }
 	}
 	bool ok_shm = (st->shm && st->shm->magic == TPP_EQ_SHM_MAGIC);
-	float target_pre = std::pow(10.0f, vals[0] / 20.0f), target_gl = ok_shm ? std::pow(10.0f, st->shm->gain_l / 20.0f) : 1.0f, target_gr = ok_shm ? std::pow(10.0f, st->shm->gain_r / 20.0f) : 1.0f;
+	float target_pre = std::pow(10.0f, vals[0] / 20.0f), target_gl = (ok_shm && !st->shm->mute_l) ? std::pow(10.0f, st->shm->gain_l / 20.0f) : (ok_shm && st->shm->mute_l ? 0.0f : 1.0f), target_gr = (ok_shm && !st->shm->mute_r) ? std::pow(10.0f, st->shm->gain_r / 20.0f) : (ok_shm && st->shm->mute_r ? 0.0f : 1.0f);
 	size_t n_vdc = st->vdc_l.size(); bool mono = (ok_shm && st->shm->mono_on != 0);
 	for (unsigned long s = 0; s < n; ++s) {
 		st->cur_pre_lin += 0.005f * (target_pre - st->cur_pre_lin);
 		st->cur_gl_lin += 0.005f * (target_gl - st->cur_gl_lin);
 		st->cur_gr_lin += 0.005f * (target_gr - st->cur_gr_lin);
 		float l = st->in_l[s] * st->cur_pre_lin * st->cur_gl_lin, r = (st->in_r ? st->in_r[s] : st->in_l[s]) * st->cur_pre_lin * st->cur_gr_lin;
+		if (ok_shm && st->shm->swap_lr) std::swap(l, r);
 		if (mono) { float m = 0.5f * (l + r); l = m; r = m; }
 		tick_biquad_chain(st->flt_l, st->flt_r, 10, l, r);
 		if (n_vdc > 0) tick_biquad_chain(st->vdc_l.data(), st->vdc_r.data(), n_vdc, l, r);

@@ -1307,12 +1307,11 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 		});
 		bool do_group = (pr->cfg.window_grouping == "always");
 		GdkRectangle live_wa = get_primary_monitor_rect(false);
-		int dyn_btn_w = std::clamp(live_wa.width / 8, 96, 165);
+		bool vert_p = (pr->cfg.position == "left" || pr->cfg.position == "right");
+		int pan_span = vert_p ? live_wa.height : live_wa.width;
+		int avail = pr->cfg.win11_style ? std::clamp(live_wa.width / 2, 220, std::max(460, live_wa.width / 2)) : std::max(200, pan_span - std::min(340, pan_span / 3));
 		if (pr->cfg.window_grouping == "full" && items.size() > 1) {
-			bool vert_p = (pr->cfg.position == "left" || pr->cfg.position == "right");
-			int pan_span = vert_p ? live_wa.height : live_wa.width;
-			int avail = pr->cfg.win11_style ? std::clamp(live_wa.width / 2, 220, 460) : std::max(200, pan_span - 340);
-			int per_btn = vert_p ? (pr->cfg.size + 4) : (pr->cfg.win11_style ? (pr->cfg.size + 10) : (dyn_btn_w + 4));
+			int per_btn = vert_p ? (pr->cfg.size + 4) : (pr->cfg.win11_style ? (pr->cfg.size + 10) : 104);
 			do_group = (static_cast<int>(items.size()) * per_btn > avail);
 		}
 		struct GroupMeta { std::vector<PanelRuntime::TrackedWin> wins; std::string app_name; };
@@ -1381,7 +1380,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 				if (GtkWidget* bh = gtk_bin_get_child(GTK_BIN(b)); bh && GTK_IS_CONTAINER(bh)) {
 					GList* bc = gtk_container_get_children(GTK_CONTAINER(bh));
 					for (GList* c = bc; c; c = c->next)
-						if (GTK_IS_LABEL(c->data)) gtk_label_set_text(GTK_LABEL(c->data), dt.c_str());
+						if (GTK_IS_LABEL(c->data) && g_object_get_data(G_OBJECT(c->data), "is_title_lbl")) gtk_label_set_text(GTK_LABEL(c->data), dt.c_str());
 					g_list_free(bc);
 				}
 			}
@@ -1438,12 +1437,14 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 			int inum = inst_num[&kv - items.data()];
 			gtk_widget_set_tooltip_text(btn, (inum > 0 ? ("#" + std::to_string(inum) + " " + title) : title).c_str());
 			g_object_set_data(G_OBJECT(btn), "inst_num", GINT_TO_POINTER(inum));
-			bool vert = (pr->cfg.position == "left" || pr->cfg.position == "right") || pr->cfg.win11_style;
+			int slot_w = std::clamp(avail / std::max<int>(1, static_cast<int>(items.size())) - 4, 34, std::clamp(live_wa.width / 8, 96, 180));
+			bool vert = (pr->cfg.position == "left" || pr->cfg.position == "right") || pr->cfg.win11_style || (slot_w < 64);
 			if (!vert) {
 				std::string disp_t = (inst_num[&kv - items.data()] > 0) ? ("#" + std::to_string(inst_num[&kv - items.data()]) + " " + title) : title;
 				GtkWidget* lbl = gtk_label_new(disp_t.c_str());
-				gtk_label_set_max_width_chars(GTK_LABEL(lbl), 20);
+				gtk_label_set_max_width_chars(GTK_LABEL(lbl), std::clamp((slot_w - tico_sz - 14) / 7, 4, 24));
 				gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+				g_object_set_data(G_OBJECT(lbl), "is_title_lbl", GINT_TO_POINTER(1));
 				gtk_box_pack_start(GTK_BOX(bh), lbl, TRUE, TRUE, 0);
 			}
 			gtk_container_add(GTK_CONTAINER(btn), bh);
@@ -1563,25 +1564,13 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 						std::string spec;
 						auto installed_win = load_installed_apps();
 						const AppDesktopItem* best_ap = nullptr;
-						bool is_comp_win = false;
+						std::string raw_uri;
 						if (GdkDisplay* gd = gdk_display_get_default(); gd && GDK_IS_X11_DISPLAY(gd)) {
 							Display* dp = gdk_x11_display_get_xdisplay(gd);
-							Atom act; int fmt; unsigned long nn, af; unsigned char* dt = nullptr;
-							if (XGetWindowProperty(dp, t->w, XInternAtom(dp, "_TPP_LAUNCH_URI", False), 0, 64, False, AnyPropertyType, &act, &fmt, &nn, &af, &dt) == Success && dt) {
-								if (nn > 0 && std::strncmp(reinterpret_cast<char*>(dt), "computer:///", 12) == 0) is_comp_win = true;
-								XFree(dt);
-							}
+							raw_uri = x11_utils::get_string_prop(dp, t->w, XInternAtom(dp, "_TPP_LAUNCH_URI", False));
 						}
+						bool is_comp_win = (raw_uri.rfind("computer:///", 0) == 0);
 						if (t->wm_class.find("thunar") != std::string::npos) {
-							std::string raw_uri;
-							if (GdkDisplay* gd = gdk_display_get_default(); gd && GDK_IS_X11_DISPLAY(gd)) {
-								Display* dp = gdk_x11_display_get_xdisplay(gd);
-								Atom act; int fmt; unsigned long nn, af; unsigned char* dt = nullptr;
-								if (XGetWindowProperty(dp, t->w, XInternAtom(dp, "_TPP_LAUNCH_URI", False), 0, 512, False, AnyPropertyType, &act, &fmt, &nn, &af, &dt) == Success && dt) {
-									if (nn > 0) raw_uri.assign(reinterpret_cast<char*>(dt), nn);
-									XFree(dt);
-								}
-							}
 							const char* wt = static_cast<const char*>(g_object_get_data(G_OBJECT(bw), "win_title"));
 							std::string ttl = wt ? wt : "";
 							if (size_t suf = ttl.rfind(" - Thunar++"); suf != std::string::npos) ttl.resize(suf);
@@ -1616,14 +1605,10 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 							std::string proc_bin;
 							if (GdkDisplay* gd = gdk_display_get_default(); gd && GDK_IS_X11_DISPLAY(gd)) {
 								Display* dp = gdk_x11_display_get_xdisplay(gd);
-								Atom act; int fmt; unsigned long nn, af; unsigned char* dt = nullptr;
-								if (XGetWindowProperty(dp, t->w, XInternAtom(dp, "_NET_WM_PID", False), 0, 1, False, XA_CARDINAL, &act, &fmt, &nn, &af, &dt) == Success && dt) {
-									if (nn > 0) {
-										unsigned long pid = *reinterpret_cast<unsigned long*>(dt);
-										std::ifstream cf("/proc/" + std::to_string(pid) + "/cmdline", std::ios::binary);
-										std::getline(cf, proc_bin, '\0');
-									}
-									XFree(dt);
+								unsigned long pid = 0;
+								if (x11_utils::get_cardinal_prop(dp, t->w, XInternAtom(dp, "_NET_WM_PID", False), pid) && pid > 0) {
+									std::ifstream cf("/proc/" + std::to_string(pid) + "/cmdline", std::ios::binary);
+									std::getline(cf, proc_bin, '\0');
 								}
 							}
 							std::string pbase = to_lower(fs::path(proc_bin).filename().string());
@@ -1860,7 +1845,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 				update_task_icon_geometry(bw, tp, wx, wy, al->width, al->height);
 			})), nullptr);
 			bool stretch_btn = false;
-			if (!vert) gtk_widget_set_size_request(btn, dyn_btn_w, -1);
+			if (!vert) gtk_widget_set_size_request(btn, slot_w, -1);
 			gtk_box_pack_start(GTK_BOX(pr->task_box), btn, stretch_btn, stretch_btn, 1);
 		}
 
@@ -5228,6 +5213,9 @@ static void apply_panel_geometry(PanelRuntime* pr) {
 	if (!pr || !pr->win) return;
 	GdkDisplay* gd = gdk_display_get_default();
 	GdkRectangle wa = get_primary_monitor_rect(false);
+	GtkStyleContext* wctx = gtk_widget_get_style_context(pr->win);
+	if (wa.width <= 1024 || wa.height <= 768) gtk_style_context_add_class(wctx, "tpp-lowres");
+	else gtk_style_context_remove_class(wctx, "tpp-lowres");
 
 	GdkScreen* scr0 = gtk_widget_get_screen(pr->win);
 	bool comp0 = (scr0 && gdk_screen_is_composited(scr0));
@@ -5300,6 +5288,8 @@ static void apply_panel_geometry(PanelRuntime* pr) {
 		}
 	}
 	update_tray_colors_for_panel(pr);
+	if (pr->cfg.win11_style && pr->task_box) { if (GtkWidget* p = gtk_widget_get_parent(pr->task_box); GTK_IS_SCROLLED_WINDOW(p)) gtk_scrolled_window_set_max_content_width(GTK_SCROLLED_WINDOW(p), std::max(220, wa.width / 2)); }
+	refresh_window_buttons(pr, true);
 	if (pr->app && pr->app->window) gtk_widget_queue_resize(pr->app->window);
 }
 
@@ -6176,7 +6166,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(tsc), 8);
 			if (pr->cfg.win11_style) {
 				int mw = get_primary_monitor_rect(false).width;
-				gtk_scrolled_window_set_max_content_width(GTK_SCROLLED_WINDOW(tsc), std::clamp(mw / 2, 200, 520));
+				gtk_scrolled_window_set_max_content_width(GTK_SCROLLED_WINDOW(tsc), std::max(220, mw / 2));
 			}
 			gtk_widget_add_events(tsc, GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
 			g_signal_connect(tsc, "scroll-event", G_CALLBACK((+[](GtkWidget*, GdkEventScroll* ev, gpointer) -> gboolean {
@@ -6533,11 +6523,16 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				close_active_panel_popup();
 				show_audio_mixer_dialog();
 			})), nullptr);
+			GtkWidget* bt_sc = gtk_scrolled_window_new(nullptr, nullptr);
+			gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(bt_sc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+			gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(bt_sc), TRUE);
+			gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(bt_sc), std::min(180, get_primary_monitor_rect(false).height / 3));
+			gtk_widget_set_no_show_all(bt_sc, TRUE);
 			GtkWidget* bt_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-			gtk_widget_set_no_show_all(bt_box, TRUE);
+			gtk_container_add(GTK_CONTAINER(bt_sc), bt_box);
 			gtk_box_pack_start(GTK_BOX(vb), out_row, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(vb), mic_row, FALSE, FALSE, 0);
-			gtk_box_pack_start(GTK_BOX(vb), bt_box, FALSE, FALSE, 2);
+			gtk_box_pack_start(GTK_BOX(vb), bt_sc, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(vb), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 			gtk_box_pack_start(GTK_BOX(vb), mix_btn, FALSE, FALSE, 0);
 			GtkWidget* vpop = make_panel_popup_window(vb);
@@ -6559,6 +6554,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			g_object_set_data(G_OBJECT(vpop), "mic_scale", mic_sc);
 			g_object_set_data(G_OBJECT(vpop), "mic_mbtn", mic_mbtn);
 			g_object_set_data(G_OBJECT(vpop), "bt_box", bt_box);
+			g_object_set_data(G_OBJECT(vpop), "bt_sc", bt_sc);
 			g_signal_connect(pr->vol_btn, "button-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventButton* ev, gpointer d) -> gboolean {
 				if (ev->type == GDK_BUTTON_PRESS && ev->button == 2) {
 					toggle_volume_mute();
@@ -6598,9 +6594,11 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 						GList* ch = gtk_container_get_children(GTK_CONTAINER(btb));
 						for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
 						g_list_free(ch);
-						gtk_widget_set_no_show_all(btb, TRUE);
+						GtkWidget* bsc = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "bt_sc"));
+						if (bsc) { gtk_widget_set_no_show_all(bsc, TRUE); gtk_widget_hide(bsc); }
 						gtk_widget_hide(btb);
 						GtkWidget* top_w = gtk_widget_get_toplevel(btb);
+						if (GTK_IS_WINDOW(top_w)) gtk_window_resize(GTK_WINDOW(top_w), 1, 1);
 						reposition_panel_popup_window(top_w);
 					} else {
 					struct BtAsyncFill { GtkWidget* box; std::vector<BtAudioDevice> devs; };
@@ -6615,14 +6613,16 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 							GList* ch = gtk_container_get_children(GTK_CONTAINER(h->box));
 							for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
 							g_list_free(ch);
+							GtkWidget* tw = gtk_widget_get_toplevel(h->box);
+							GtkWidget* bsc = GTK_IS_WIDGET(tw) ? static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(tw), "bt_sc")) : nullptr;
 							if (h->devs.empty()) {
-								gtk_widget_set_no_show_all(h->box, TRUE);
+								if (bsc) { gtk_widget_set_no_show_all(bsc, TRUE); gtk_widget_hide(bsc); }
 								gtk_widget_hide(h->box);
-								GtkWidget* tw = gtk_widget_get_toplevel(h->box);
+								if (GTK_IS_WINDOW(tw)) gtk_window_resize(GTK_WINDOW(tw), 1, 1);
 								reposition_panel_popup_window(tw);
 								return G_SOURCE_REMOVE;
 							}
-							gtk_widget_set_no_show_all(h->box, FALSE);
+							if (bsc) { gtk_widget_set_no_show_all(bsc, FALSE); gtk_widget_show_all(bsc); }
 							gtk_box_pack_start(GTK_BOX(h->box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 							for (const auto& bd : h->devs) {
 								GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -6656,6 +6656,8 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 								gtk_box_pack_start(GTK_BOX(h->box), row, FALSE, FALSE, 0);
 							}
 							gtk_widget_show_all(h->box);
+							if (GTK_IS_WINDOW(tw)) gtk_window_resize(GTK_WINDOW(tw), 1, 1);
+							reposition_panel_popup_window(tw);
 							return G_SOURCE_REMOVE;
 						}, req);
 					}).detach();
@@ -7472,7 +7474,7 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 	if (!panel_css_added) {
 		panel_css_added = true;
 		GtkCssProvider* pcss = gtk_css_provider_new();
-		gtk_css_provider_load_from_data(pcss, ".tpp-panel button.tpp-show-desk { min-width: 4px; min-height: 4px; padding: 0; margin: 0; border-radius: 0; } .tpp-panel button.tpp-clock-btn { padding-top: 0; padding-bottom: 0; } .tpp-panel button.tpp-dnd-guide { border-left: 3px solid #4cc2ff; background-color: rgba(76, 194, 255, 0.24); } .tpp-panel button.tpp-task-btn { border: 1px solid transparent; } .tpp-panel list > row { border-radius: 4px; transition: background-color 80ms ease; } .tpp-panel list > row:hover, .tpp-panel list > row.tpp-row-hover { background-image: none; background-color: rgba(53, 132, 228, 0.28); } .tpp-panel button.tpp-task-urgent { background-color: rgba(245, 166, 35, 0.30); border-color: rgba(245, 166, 35, 0.85); box-shadow: inset 0 -2px 0 #f5a623; } .tpp-panel button.tpp-task-active { background-color: rgba(53, 132, 228, 0.22); border-color: rgba(53, 132, 228, 0.65); box-shadow: inset 0 -2px 0 #3584e4; } .tpp-panel button.tpp-ws-cell, .tpp-panel.w11-panel button.tpp-ws-cell { min-width: 18px; min-height: 12px; padding: 0 4px; margin: 0; font-size: 9.5px; border-radius: 3px; border: 1px solid rgba(128,128,128,0.40); opacity: 0.78; } .tpp-panel button.tpp-ws-cell.tpp-ws-active, .tpp-panel.w11-panel button.tpp-ws-cell.tpp-ws-active { background-image: none; background-color: #1e78d6; color: #ffffff; border-color: #7cc4ff; border-bottom: 2px solid #ffffff; font-weight: bold; opacity: 1.0; }", -1, nullptr);
+		gtk_css_provider_load_from_data(pcss, ".tpp-panel button.tpp-show-desk { min-width: 4px; min-height: 4px; padding: 0; margin: 0; border-radius: 0; } .tpp-panel button.tpp-clock-btn { padding-top: 0; padding-bottom: 0; } .tpp-panel.tpp-lowres label { font-size: 10.5px; } .tpp-panel.tpp-lowres button { padding-left: 3px; padding-right: 3px; } .tpp-panel button.tpp-dnd-guide { border-left: 3px solid #4cc2ff; background-color: rgba(76, 194, 255, 0.24); } .tpp-panel button.tpp-task-btn { border: 1px solid transparent; } .tpp-panel list > row { border-radius: 4px; transition: background-color 80ms ease; } .tpp-panel list > row:hover, .tpp-panel list > row.tpp-row-hover { background-image: none; background-color: rgba(53, 132, 228, 0.28); } .tpp-panel button.tpp-task-urgent { background-color: rgba(245, 166, 35, 0.30); border-color: rgba(245, 166, 35, 0.85); box-shadow: inset 0 -2px 0 #f5a623; } .tpp-panel button.tpp-task-active { background-color: rgba(53, 132, 228, 0.22); border-color: rgba(53, 132, 228, 0.65); box-shadow: inset 0 -2px 0 #3584e4; } .tpp-panel button.tpp-ws-cell, .tpp-panel.w11-panel button.tpp-ws-cell { min-width: 18px; min-height: 12px; padding: 0 4px; margin: 0; font-size: 9.5px; border-radius: 3px; border: 1px solid rgba(128,128,128,0.40); opacity: 0.78; } .tpp-panel button.tpp-ws-cell.tpp-ws-active, .tpp-panel.w11-panel button.tpp-ws-cell.tpp-ws-active { background-image: none; background-color: #1e78d6; color: #ffffff; border-color: #7cc4ff; border-bottom: 2px solid #ffffff; font-weight: bold; opacity: 1.0; }", -1, nullptr);
 		gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(pcss), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 		g_object_unref(pcss);
 	}

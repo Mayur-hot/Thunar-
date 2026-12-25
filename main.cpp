@@ -8671,6 +8671,15 @@ static void build_fm_window_ui(AppState& app) {
 	app.statusbar = gtk_statusbar_new();
 	g_object_add_weak_pointer(G_OBJECT(app.statusbar), reinterpret_cast<gpointer*>(&app.statusbar));
 	app.status_ctx = gtk_statusbar_get_context_id(GTK_STATUSBAR(app.statusbar), "file-info");
+	if (GtkWidget* ma = gtk_statusbar_get_message_area(GTK_STATUSBAR(app.statusbar))) {
+		if (GList* ch = gtk_container_get_children(GTK_CONTAINER(ma))) {
+			if (GTK_IS_LABEL(ch->data)) {
+				gtk_label_set_ellipsize(GTK_LABEL(ch->data), PANGO_ELLIPSIZE_END);
+				gtk_label_set_width_chars(GTK_LABEL(ch->data), 1);
+			}
+			g_list_free(ch);
+		}
+	}
 
 	app.preview_revealer = gtk_revealer_new();
 	gtk_revealer_set_transition_type(GTK_REVEALER(app.preview_revealer), GTK_REVEALER_TRANSITION_TYPE_SLIDE_LEFT);
@@ -9295,7 +9304,11 @@ int main(int argc, char* argv[]) {
 	const char* xdg_desk = g_get_user_special_dir(G_USER_DIRECTORY_DESKTOP);
 	std::string desktop_dir = (xdg_desk && *xdg_desk) ? std::string(xdg_desk) : (home ? (std::string(home) + "/Desktop") : "/tmp");
 	app.desktop_dir = desktop_dir;
-	std::string fallback_dir = drive_view_mode ? "computer:///" : (app.desktop_mode ? desktop_dir : (home ? home : "/"));
+	std::string cli_cwd;
+	if (!drive_view_mode && !app.desktop_mode && isatty(STDIN_FILENO)) {
+		if (gchar* cd = g_get_current_dir()) { cli_cwd = cd; g_free(cd); }
+	}
+	std::string fallback_dir = drive_view_mode ? "computer:///" : (app.desktop_mode ? desktop_dir : (!cli_cwd.empty() ? cli_cwd : (home ? home : "/")));
 	struct CliTarget { std::string dir; std::string select_file; };
 	auto resolve_cli_target = [&](std::string arg) -> CliTarget {
 		if (arg == "trash:///" || arg == "computer:///") return {arg, ""};

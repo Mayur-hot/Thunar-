@@ -361,7 +361,6 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	std::string rbase = (rdir && *rdir && fs::is_directory(rdir, r_ec)) ? rdir : g_get_user_cache_dir();
 	std::string st_file = rbase + "/thunarcpp-active-wm-" + std::to_string(getuid());
 	std::string lock_path = st_file + ".switching";
-	atomic_write_file(lock_path, std::to_string(getpid()));
 	atomic_write_file(st_file, target);
 	std::string lock_f = shell_quote_arg(lock_path);
 	std::string stop_others =
