@@ -1653,6 +1653,14 @@ static void update_tree_sort_indicators(AppState* app, TabContext* tab) {
 		gtk_tree_view_column_set_sort_indicator(tab->col_type, app->sort_field == SortField::TYPE);
 		if (app->sort_field == SortField::TYPE) gtk_tree_view_column_set_sort_order(tab->col_type, order);
 	}
+	if (tab->col_perms) {
+		gtk_tree_view_column_set_sort_indicator(tab->col_perms, app->sort_field == SortField::PERMS);
+		if (app->sort_field == SortField::PERMS) gtk_tree_view_column_set_sort_order(tab->col_perms, order);
+	}
+	if (tab->col_owner) {
+		gtk_tree_view_column_set_sort_indicator(tab->col_owner, app->sort_field == SortField::OWNER);
+		if (app->sort_field == SortField::OWNER) gtk_tree_view_column_set_sort_order(tab->col_owner, order);
+	}
 }
 
 static void apply_details_column_visibility(AppState* app, TabContext* tab) {
@@ -1743,7 +1751,7 @@ static void load_folder_prefs(AppState* app) {
 		bool asc = (line.substr(t2 + 1, t3 - t2 - 1) == "1");
 		std::string dir = line.substr(t3 + 1);
 		if (!dir.empty() && (vm == "icon" || vm == "details" || vm == "compact")) {
-			SortField fld = (sf == 1) ? SortField::SIZE : (sf == 2) ? SortField::MODIFIED : (sf == 3) ? SortField::CREATED : (sf == 4) ? SortField::TYPE : SortField::NAME;
+			SortField fld = (sf == 1) ? SortField::SIZE : (sf == 2) ? SortField::MODIFIED : (sf == 3) ? SortField::CREATED : (sf == 4) ? SortField::TYPE : (sf == 5) ? SortField::PERMS : (sf == 6) ? SortField::OWNER : SortField::NAME;
 			app->folder_prefs[dir] = {vm, fld, asc};
 		}
 	}
@@ -2236,6 +2244,12 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 			cmp = (a.btime < b.btime) ? -1 : (a.btime > b.btime ? 1 : 0);
 		} else if (app->sort_field == SortField::TYPE) {
 			cmp = g_ascii_strcasecmp(a.type_str.c_str(), b.type_str.c_str());
+		} else if (app->sort_field == SortField::PERMS) {
+			mode_t ma = (a.mode & 07777), mb = (b.mode & 07777);
+			cmp = (ma < mb) ? -1 : (ma > mb ? 1 : 0);
+		} else if (app->sort_field == SortField::OWNER) {
+			if (a.uid != b.uid) cmp = (a.uid < b.uid) ? -1 : 1;
+			else if (a.gid != b.gid) cmp = (a.gid < b.gid) ? -1 : 1;
 		}
 		if (cmp == 0) {
 			if (!a.sort_key.empty() || !b.sort_key.empty()) {
@@ -2665,7 +2679,8 @@ void show_rename_dialog(AppState* app, const std::string& filepath) {
 					gtk_tree_view_get_cell_area(GTK_TREE_VIEW(tab->tree_view), tp, tab->col_name, &rect);
 					int wx = 0, wy = 0;
 					gtk_tree_view_convert_bin_window_to_widget_coords(GTK_TREE_VIEW(tab->tree_view), rect.x, rect.y, &wx, &wy);
-					rect.x = wx; rect.y = wy;
+					rect.x = std::max(0, wx); rect.y = std::max(0, wy);
+					rect.width = std::min(rect.width, 260);
 					has_rect = true;
 				} else {
 					GtkWidget* iv = (vname == "compact") ? tab->compact_view : tab->icon_view;
@@ -3867,14 +3882,17 @@ static void update_rubberband_selection(GtkWidget* widget, TabContext* tab) {
 		GtkTreeSelection* sel = gtk_tree_view_get_selection(tv);
 		g_signal_handlers_block_matched(sel, G_SIGNAL_MATCH_FUNC, 0, 0, nullptr, (gpointer)on_tree_selection_changed, nullptr);
 		gtk_tree_selection_unselect_all(sel);
+		GtkTreeViewColumn* first_col = gtk_tree_view_get_column(tv, 0);
+		int tv_w = gtk_widget_get_allocated_width(widget);
 		for (int idx = first_idx; idx <= last_idx; ++idx) {
-			GdkRectangle cell_rect;
-			gtk_tree_view_get_background_area(tv, tp, nullptr, &cell_rect);
+			GdkRectangle cell_rect{};
+			gtk_tree_view_get_background_area(tv, tp, first_col, &cell_rect);
 			int bx = 0, by = 0;
-			gtk_tree_view_convert_bin_window_to_widget_coords(tv, cell_rect.x, cell_rect.y, &bx, &by);
-			cell_rect.x = bx;
+			gtk_tree_view_convert_bin_window_to_widget_coords(tv, 0, cell_rect.y, &bx, &by);
+			cell_rect.x = 0;
 			cell_rect.y = by;
-			if (gdk_rectangle_intersect(&box, &cell_rect, nullptr)) {
+			cell_rect.width = std::max(1, tv_w);
+			if (cell_rect.height > 0 && gdk_rectangle_intersect(&box, &cell_rect, nullptr)) {
 				gtk_tree_selection_select_path(sel, tp);
 			}
 			gtk_tree_path_next(tp);
@@ -3884,6 +3902,7 @@ static void update_rubberband_selection(GtkWidget* widget, TabContext* tab) {
 	gtk_tree_path_free(tp);
 }
 
+static void on_up_clicked(GtkButton*, gpointer data);
 static void attach_rubberband_gesture(GtkWidget* vw, std::pair<AppState*, TabContext*>* ctx_pair) {
 	GtkGesture* drag = gtk_gesture_drag_new(vw);
 	gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(drag), GDK_BUTTON_PRIMARY);
@@ -3929,9 +3948,33 @@ static void attach_rubberband_gesture(GtkWidget* vw, std::pair<AppState*, TabCon
 			gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_DENIED);
 			return;
 		}
-		gtk_widget_grab_focus(w);
 		GdkModifierType rb_mods = static_cast<GdkModifierType>(0);
 		gtk_get_current_event_state(&rb_mods);
+		gint dbl_ms = 400;
+		if (GtkSettings* gs = gtk_settings_get_default()) g_object_get(gs, "gtk-double-click-time", &dbl_ms, nullptr);
+		guint64 now_us = g_get_monotonic_time();
+		auto* prev_us_ptr = static_cast<guint64*>(g_object_get_data(G_OBJECT(w), "rb_empty_press_us"));
+		guint64 prev_us = prev_us_ptr ? *prev_us_ptr : 0;
+		bool is_dbl = (prev_us != 0 && (now_us - prev_us) <= static_cast<guint64>(dbl_ms) * 1000ULL);
+		if (!prev_us_ptr) {
+			prev_us_ptr = new guint64(0);
+			g_object_set_data_full(G_OBJECT(w), "rb_empty_press_us", prev_us_ptr, [](gpointer ptr){ delete static_cast<guint64*>(ptr); });
+		}
+		*prev_us_ptr = is_dbl ? 0 : now_us;
+		if (is_dbl) {
+			p->second->rb.active = false;
+			gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_DENIED);
+			if ((rb_mods & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_MOD1_MASK)) == 0 &&
+			    p->first->config.double_click_empty_go_up &&
+			    g_get_monotonic_time() - p->second->last_populated_us >= 350000ULL) {
+				GtkWidget* pg = p->second->overlay ? p->second->overlay : p->second->stack;
+				if (GtkWidget* nb = pg ? gtk_widget_get_parent(pg) : nullptr; nb && GTK_IS_NOTEBOOK(nb))
+					set_active_pane(p->first, nb, pg);
+				on_up_clicked(nullptr, p->first);
+			}
+			return;
+		}
+		gtk_widget_grab_focus(w);
 		if ((rb_mods & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) == 0) {
 			if (GTK_IS_ICON_VIEW(w)) gtk_icon_view_unselect_all(GTK_ICON_VIEW(w));
 			else if (GTK_IS_TREE_VIEW(w)) gtk_tree_selection_unselect_all(gtk_tree_view_get_selection(GTK_TREE_VIEW(w)));
@@ -3958,13 +4001,22 @@ static void attach_rubberband_gesture(GtkWidget* vw, std::pair<AppState*, TabCon
 			GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
 			auto idxs = get_selected_indices(p->second);
 			if (!idxs.empty()) {
+				auto sel_paths = get_selected_paths(p->second);
 				GtkTreePath* ftp = gtk_tree_path_new_from_indices(idxs.front(), -1);
 				if (GTK_IS_ICON_VIEW(w)) gtk_icon_view_set_cursor(GTK_ICON_VIEW(w), ftp, nullptr, FALSE);
 				else if (GTK_IS_TREE_VIEW(w)) gtk_tree_view_set_cursor(GTK_TREE_VIEW(w), ftp, nullptr, FALSE);
 				gtk_tree_path_free(ftp);
+				if (sel_paths.size() > 1) restore_selected_paths(p->first, p->second, sel_paths, false);
 			}
 			update_selection_statusbar(p->first, p->second);
 			gtk_widget_queue_draw(w);
+		}
+	})), ctx_pair);
+	g_signal_connect(drag, "cancel", G_CALLBACK((+[](GtkGesture* g, GdkEventSequence*, gpointer d) {
+		auto* p = static_cast<std::pair<AppState*, TabContext*>*>(d);
+		if (p->second->rb.active) {
+			p->second->rb.active = false;
+			gtk_widget_queue_draw(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g)));
 		}
 	})), ctx_pair);
 
@@ -4014,9 +4066,14 @@ static gboolean on_icon_button_press(GtkWidget* widget, GdkEventButton* event, g
 	auto* pair = static_cast<std::pair<AppState*, TabContext*>*>(user_data);
 	if (event->type == GDK_2BUTTON_PRESS && event->button == 1) {
 		cancel_slow_rename(pair->first);
+		pair->second->rb.active = false;
+		if ((event->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_MOD1_MASK)) != 0) return FALSE;
 		GtkTreePath* tp = gtk_icon_view_get_path_at_pos(GTK_ICON_VIEW(widget), static_cast<gint>(event->x), static_cast<gint>(event->y));
 		if (!tp) {
 			if (pair->first->config.double_click_empty_go_up) {
+				GtkWidget* pg = pair->second->overlay ? pair->second->overlay : pair->second->stack;
+				if (GtkWidget* nb = pg ? gtk_widget_get_parent(pg) : nullptr; nb && GTK_IS_NOTEBOOK(nb))
+					set_active_pane(pair->first, nb, pg);
 				on_up_clicked(nullptr, pair->first);
 				return TRUE;
 			}
@@ -4187,11 +4244,25 @@ static gboolean on_tree_button_press(GtkWidget* widget, GdkEventButton* event, g
 	auto* pair = static_cast<std::pair<AppState*, TabContext*>*>(user_data);
 	if (event->type == GDK_2BUTTON_PRESS && event->button == 1) {
 		cancel_slow_rename(pair->first);
-		int bx = 0, by = 0;
-		gtk_tree_view_convert_widget_to_bin_window_coords(GTK_TREE_VIEW(widget), static_cast<gint>(event->x), static_cast<gint>(event->y), &bx, &by);
+		pair->second->rb.active = false;
+		if ((event->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_MOD1_MASK)) != 0) return FALSE;
+		if (g_get_monotonic_time() - pair->second->last_populated_us < 350000ULL) return TRUE;
+		bool first_was_empty = (g_object_get_data(G_OBJECT(widget), "dbl_empty_ok") != nullptr);
+		g_object_set_data(G_OBJECT(widget), "dbl_empty_ok", nullptr);
+		if (!first_was_empty) return FALSE;
+		GtkTreeView* tv = GTK_TREE_VIEW(widget);
+		GdkWindow* bin_win = gtk_tree_view_get_bin_window(tv);
+		int bx = static_cast<gint>(event->x), by = static_cast<gint>(event->y);
+		if (event->window != bin_win) {
+			gtk_tree_view_convert_widget_to_bin_window_coords(tv, bx, by, &bx, &by);
+		}
+		if (by < 0) return FALSE;
 		GtkTreePath* tp = nullptr;
-		if (by >= 0 && !gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(widget), bx, by, &tp, nullptr, nullptr, nullptr)) {
+		if (!gtk_tree_view_get_path_at_pos(tv, bx, by, &tp, nullptr, nullptr, nullptr)) {
 			if (pair->first->config.double_click_empty_go_up) {
+				GtkWidget* pg = pair->second->overlay ? pair->second->overlay : pair->second->stack;
+				if (GtkWidget* nb = pg ? gtk_widget_get_parent(pg) : nullptr; nb && GTK_IS_NOTEBOOK(nb))
+					set_active_pane(pair->first, nb, pg);
 				on_up_clicked(nullptr, pair->first);
 				return TRUE;
 			}
@@ -4199,6 +4270,18 @@ static gboolean on_tree_button_press(GtkWidget* widget, GdkEventButton* event, g
 		}
 		if (tp) gtk_tree_path_free(tp);
 		return FALSE;
+	}
+	if (event->type == GDK_BUTTON_PRESS && event->button == 1) {
+		GtkTreeView* tv = GTK_TREE_VIEW(widget);
+		GdkWindow* bin_win = gtk_tree_view_get_bin_window(tv);
+		int bx = static_cast<gint>(event->x), by = static_cast<gint>(event->y);
+		if (event->window != bin_win) {
+			gtk_tree_view_convert_widget_to_bin_window_coords(tv, bx, by, &bx, &by);
+		}
+		GtkTreePath* chk_tp = nullptr;
+		bool is_empty_click = (by >= 0 && !gtk_tree_view_get_path_at_pos(tv, bx, by, &chk_tp, nullptr, nullptr, nullptr));
+		if (chk_tp) gtk_tree_path_free(chk_tp);
+		g_object_set_data(G_OBJECT(widget), "dbl_empty_ok", is_empty_click ? GINT_TO_POINTER(1) : nullptr);
 	}
 	if (event->type == GDK_BUTTON_PRESS && event->button == 1) {
 		bool has_ctrl = (event->state & GDK_CONTROL_MASK) != 0;
@@ -4234,21 +4317,28 @@ static gboolean on_tree_button_press(GtkWidget* widget, GdkEventButton* event, g
 		gtk_tree_view_convert_widget_to_bin_window_coords(GTK_TREE_VIEW(widget), static_cast<gint>(event->x), static_cast<gint>(event->y), &bx, &by);
 		GtkTreePath* tp = nullptr;
 		if (by >= 0 && gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(widget), bx, by, &tp, nullptr, nullptr, nullptr)) {
-			open_model_path_in_new_tab_if_dir(pair->first, pair->second, tp);
+			GtkTreeIter it;
+			gboolean is_d = FALSE;
+			if (pair->second->store && gtk_tree_model_get_iter(GTK_TREE_MODEL(pair->second->store), &it, tp))
+				gtk_tree_model_get(GTK_TREE_MODEL(pair->second->store), &it, COL_IS_DIR, &is_d, -1);
+			if (is_d) open_model_path_in_new_tab_if_dir(pair->first, pair->second, tp);
 			gtk_tree_path_free(tp);
-			return TRUE;
+			return is_d ? TRUE : FALSE;
 		}
 	}
 	if (event->type == GDK_BUTTON_PRESS && event->button == 3) {
 		cancel_slow_rename(pair->first);
 		GtkTreeView* tv = GTK_TREE_VIEW(widget);
 		GdkWindow* bin_win = gtk_tree_view_get_bin_window(tv);
-		if (event->window != bin_win) {
+		int bx = static_cast<gint>(event->x), by = static_cast<gint>(event->y);
+		if (gtk_widget_get_window(widget) == event->window)
+			gtk_tree_view_convert_widget_to_bin_window_coords(tv, bx, by, &bx, &by);
+		if (event->window != bin_win || by < 0) {
 			show_column_chooser_menu(pair->first, pair->second, event);
 			return TRUE;
 		}
 		GtkTreePath* tp = nullptr;
-		if (gtk_tree_view_get_path_at_pos(tv, static_cast<gint>(event->x), static_cast<gint>(event->y), &tp, nullptr, nullptr, nullptr)) {
+		if (gtk_tree_view_get_path_at_pos(tv, bx, by, &tp, nullptr, nullptr, nullptr)) {
 			GtkTreeSelection* sel = gtk_tree_view_get_selection(tv);
 			if (!gtk_tree_selection_path_is_selected(sel, tp)) {
 				gtk_tree_selection_unselect_all(sel);
@@ -5000,7 +5090,9 @@ static void on_icon_drag_data_received(GtkWidget* widget, GdkDragContext* ctx, g
 
 static void on_tree_drag_data_received(GtkWidget* widget, GdkDragContext* ctx, gint x, gint y, GtkSelectionData* sel_data, guint, guint time, gpointer user_data) {
 	GtkTreePath* tp = nullptr;
-	gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(widget), x, y, &tp, nullptr, nullptr, nullptr);
+	int bx = 0, by = 0;
+	gtk_tree_view_convert_widget_to_bin_window_coords(GTK_TREE_VIEW(widget), x, y, &bx, &by);
+	if (by >= 0) gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(widget), bx, by, &tp, nullptr, nullptr, nullptr);
 	handle_view_uri_drop(static_cast<std::pair<AppState*, TabContext*>*>(user_data), tp, ctx, sel_data, time);
 }
 
@@ -5018,7 +5110,7 @@ static void apply_tab_click_mode(AppState* app, TabContext* tab) {
 	}
 	if (tab->tree_view) {
 		gtk_tree_view_set_activate_on_single_click(GTK_TREE_VIEW(tab->tree_view), sc);
-		gtk_tree_view_set_hover_selection(GTK_TREE_VIEW(tab->tree_view), sc);
+		gtk_tree_view_set_hover_selection(GTK_TREE_VIEW(tab->tree_view), FALSE);
 		g_object_set_data(G_OBJECT(tab->tree_view), "hover_row_idx", GINT_TO_POINTER(-1));
 		gtk_widget_queue_draw(tab->tree_view);
 	}
@@ -5463,26 +5555,37 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 			g_free(nm); g_free(fp);
 		}, nullptr, nullptr);
 	gtk_tree_view_column_set_sizing(name_col, GTK_TREE_VIEW_COLUMN_FIXED);
-	gtk_tree_view_column_set_min_width(name_col, 160);
+	gtk_tree_view_column_set_fixed_width(name_col, app->config.col_w_name);
+	gtk_tree_view_column_set_min_width(name_col, 120);
 	gtk_tree_view_append_column(GTK_TREE_VIEW(tab->tree_view), name_col);
 	tab->col_name = name_col;
 
-	GtkTreeViewColumn* size_col = gtk_tree_view_column_new_with_attributes("Size", text_renderer, "text", COL_SIZE_STR, nullptr);
-	gtk_tree_view_column_set_sizing(size_col, GTK_TREE_VIEW_COLUMN_FIXED);
-	gtk_tree_view_column_set_fixed_width(size_col, 100);
-	gtk_tree_view_column_set_min_width(size_col, 60);
-	gtk_tree_view_column_set_resizable(size_col, TRUE);
-	gtk_tree_view_column_set_clickable(size_col, TRUE);
-	gtk_tree_view_append_column(GTK_TREE_VIEW(tab->tree_view), size_col);
+	auto make_detail_col = [&](const char* title, int model_col, int width, int min_w, bool sortable) -> GtkTreeViewColumn* {
+		GtkCellRenderer* r = gtk_cell_renderer_text_new();
+		g_object_set(r, "ellipsize", PANGO_ELLIPSIZE_END, nullptr);
+		GtkTreeViewColumn* c = gtk_tree_view_column_new_with_attributes(title, r, "text", model_col, nullptr);
+		gtk_tree_view_column_set_cell_data_func(c, r,
+			+[](GtkTreeViewColumn*, GtkCellRenderer* rend, GtkTreeModel* m, GtkTreeIter* it, gpointer) {
+				if (g_cut_paths_set.empty()) { g_object_set(rend, "sensitive", TRUE, nullptr); return; }
+				gchar* fp = nullptr;
+				gtk_tree_model_get(m, it, COL_PATH, &fp, -1);
+				bool is_cut = (fp && g_cut_paths_set.count(fp) > 0);
+				g_object_set(rend, "sensitive", !is_cut, nullptr);
+				g_free(fp);
+			}, nullptr, nullptr);
+		gtk_tree_view_column_set_sizing(c, GTK_TREE_VIEW_COLUMN_FIXED);
+		gtk_tree_view_column_set_fixed_width(c, width);
+		gtk_tree_view_column_set_min_width(c, min_w);
+		gtk_tree_view_column_set_resizable(c, TRUE);
+		gtk_tree_view_column_set_clickable(c, sortable);
+		gtk_tree_view_append_column(GTK_TREE_VIEW(tab->tree_view), c);
+		return c;
+	};
+
+	GtkTreeViewColumn* size_col = make_detail_col("Size", COL_SIZE_STR, app->config.col_w_size, 50, true);
 	tab->col_size = size_col;
 
-	GtkTreeViewColumn* date_col = gtk_tree_view_column_new_with_attributes("Date Modified", text_renderer, "text", COL_DATE_STR, nullptr);
-	gtk_tree_view_column_set_sizing(date_col, GTK_TREE_VIEW_COLUMN_FIXED);
-	gtk_tree_view_column_set_fixed_width(date_col, 160);
-	gtk_tree_view_column_set_min_width(date_col, 90);
-	gtk_tree_view_column_set_resizable(date_col, TRUE);
-	gtk_tree_view_column_set_clickable(date_col, TRUE);
-	gtk_tree_view_append_column(GTK_TREE_VIEW(tab->tree_view), date_col);
+	GtkTreeViewColumn* date_col = make_detail_col("Date Modified", COL_DATE_STR, app->config.col_w_date, 80, true);
 	tab->col_date = date_col;
 
 	auto connect_col_sort = [&](GtkTreeViewColumn* col, SortField field) {
@@ -5500,27 +5603,44 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 			populate_directory(c->app, c->tab, c->tab->current_path);
 		})), csd, [](gpointer d, GClosure*) { delete static_cast<ColSortData*>(d); }, static_cast<GConnectFlags>(0));
 	};
-	auto make_extra_col = [&](const char* title, int model_col, int width) -> GtkTreeViewColumn* {
-		GtkTreeViewColumn* c = gtk_tree_view_column_new_with_attributes(title, text_renderer, "text", model_col, nullptr);
-		gtk_tree_view_column_set_sizing(c, GTK_TREE_VIEW_COLUMN_FIXED);
-		gtk_tree_view_column_set_fixed_width(c, width);
-		gtk_tree_view_column_set_min_width(c, 60);
-		gtk_tree_view_column_set_resizable(c, TRUE);
-		gtk_tree_view_column_set_clickable(c, TRUE);
-		gtk_tree_view_append_column(GTK_TREE_VIEW(tab->tree_view), c);
-		return c;
+	auto make_extra_col = [&](const char* title, int model_col, int width, bool sortable = true) -> GtkTreeViewColumn* {
+		return make_detail_col(title, model_col, width, 60, sortable);
 	};
 
-	tab->col_type = make_extra_col("Type", COL_TYPE_STR, 150);
-	tab->col_created = make_extra_col("Date Created", COL_CREATED_STR, 150);
-	tab->col_perms = make_extra_col("Permissions", COL_PERMS_STR, 105);
-	tab->col_owner = make_extra_col("Owner", COL_OWNER_STR, 130);
+	tab->col_type = make_extra_col("Type", COL_TYPE_STR, app->config.col_w_type, true);
+	tab->col_created = make_extra_col("Date Created", COL_CREATED_STR, app->config.col_w_created, true);
+	tab->col_perms = make_extra_col("Permissions", COL_PERMS_STR, app->config.col_w_perms, true);
+	tab->col_owner = make_extra_col("Owner", COL_OWNER_STR, app->config.col_w_owner, true);
 
 	connect_col_sort(name_col, SortField::NAME);
 	connect_col_sort(size_col, SortField::SIZE);
 	connect_col_sort(date_col, SortField::MODIFIED);
 	connect_col_sort(tab->col_created, SortField::CREATED);
 	connect_col_sort(tab->col_type, SortField::TYPE);
+	connect_col_sort(tab->col_perms, SortField::PERMS);
+	connect_col_sort(tab->col_owner, SortField::OWNER);
+
+	auto track_col_width = [&](GtkTreeViewColumn* col, int* cfg_w, const char* ini_key) {
+		struct ColWidthCtx { AppState* app; int* dst; const char* key; };
+		auto* cw = new ColWidthCtx{app, cfg_w, ini_key};
+		g_signal_connect_data(col, "notify::width", G_CALLBACK(+[](GObject* obj, GParamSpec*, gpointer d) {
+			auto* c = static_cast<ColWidthCtx*>(d);
+			GtkTreeViewColumn* tc = GTK_TREE_VIEW_COLUMN(obj);
+			if (!gtk_tree_view_column_get_visible(tc)) return;
+			int w = gtk_tree_view_column_get_width(tc);
+			if (w > 40 && *c->dst != w) {
+				*c->dst = w;
+				ThunarConfig::set_ini_int(c->key, w);
+			}
+		}), cw, [](gpointer d, GClosure*) { delete static_cast<ColWidthCtx*>(d); }, static_cast<GConnectFlags>(0));
+	};
+	track_col_width(tab->col_name, &app->config.col_w_name, "/misc-col-w-name");
+	track_col_width(tab->col_size, &app->config.col_w_size, "/misc-col-w-size");
+	track_col_width(tab->col_date, &app->config.col_w_date, "/misc-col-w-date");
+	track_col_width(tab->col_type, &app->config.col_w_type, "/misc-col-w-type");
+	track_col_width(tab->col_created, &app->config.col_w_created, "/misc-col-w-created");
+	track_col_width(tab->col_perms, &app->config.col_w_perms, "/misc-col-w-perms");
+	track_col_width(tab->col_owner, &app->config.col_w_owner, "/misc-col-w-owner");
 	apply_details_column_visibility(app, tab);
 	update_tree_sort_indicators(app, tab);
 
@@ -5701,7 +5821,7 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 	g_signal_connect(tab->compact_view, "item-activated", G_CALLBACK(on_icon_item_activated), ctx_pair);
 	g_signal_connect(tab->compact_view, "button-press-event", G_CALLBACK(on_icon_button_press), ctx_pair);
 
-	gtk_tree_view_set_rubber_banding(GTK_TREE_VIEW(tab->tree_view), TRUE);
+	gtk_tree_view_set_rubber_banding(GTK_TREE_VIEW(tab->tree_view), FALSE);
 	GtkTreeSelection* tree_sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(tab->tree_view));
 	gtk_tree_selection_set_mode(tree_sel, GTK_SELECTION_MULTIPLE);
 	g_signal_connect(tree_sel, "changed", G_CALLBACK(on_tree_selection_changed), ctx_pair);
@@ -5779,7 +5899,9 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 		auto* p = static_cast<std::pair<AppState*, TabContext*>*>(d);
 		GtkTreeView* tv = GTK_TREE_VIEW(w);
 		GtkTreePath* tp = nullptr;
-		if (gtk_tree_view_get_path_at_pos(tv, x, y, &tp, nullptr, nullptr, nullptr) && tp) {
+		int bx = 0, by = 0;
+		gtk_tree_view_convert_widget_to_bin_window_coords(tv, x, y, &bx, &by);
+		if (by >= 0 && gtk_tree_view_get_path_at_pos(tv, bx, by, &tp, nullptr, nullptr, nullptr) && tp) {
 			GtkTreeIter iter;
 			if (p->second->store && gtk_tree_model_get_iter(GTK_TREE_MODEL(p->second->store), &iter, tp)) {
 				gchar* fp = nullptr; gboolean is_dir = FALSE;

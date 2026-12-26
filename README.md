@@ -117,5 +117,6 @@ sudo cmake --install build
 | **`Type Any Characters`** | Type-Ahead Jump-to-File (`Esc` or 1.2s timeout resets) |
 
 ### Recent Enhancements
-- **Click & Navigation Behavior Settings**: Toggle **Single-click to open files and folders** (with 220 ms hover-selection, pointer cursor, and Desktop hover-underline) and **Double-click empty area to go to parent folder** in *Settings → General* with live sync across all open windows and the Desktop.
+- **Click & Navigation Behavior Settings**: Toggle **Single-click to open files and folders** (with 220 ms hover-selection, pointer cursor, and Desktop hover-underline) and **Double-click empty area to go to parent folder** in *Settings → General* with live sync across all open windows, tabs, and the Desktop (fully localized via `lang.ini`).
+- **Details View Improvements**: Added sorting by **Permissions** and **Owner**, persistent column widths (`Name`, `Size`, `Date Modified`, `Type`, `Date Created`, `Permissions`, `Owner`) in `settings.ini`, full-row cut-state dimming, multi-row rubber-band drag selection, and accurate `bin_window` header coordinate handling.
 - **Cross-Distro Multi-WM Session & Terminal Handling**: Improved `thunarcpp-xsession` D-Bus/runtime initialization, Polkit agent detection, `.desktop` autostart fallback, and D-Bus-aware `xfce4-terminal` invocation across Ubuntu, Debian, Arch, Fedora, and minimal X11 environments.

@@ -35,13 +35,7 @@ enum {
 	NUM_COLS
 };
 
-enum class SortField {
-	NAME,
-	SIZE,
-	MODIFIED,
-	CREATED,
-	TYPE
-};
+enum class SortField { NAME, SIZE, MODIFIED, CREATED, TYPE, PERMS, OWNER };
 
 struct TabContext;
 struct AppState {

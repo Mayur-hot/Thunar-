@@ -212,7 +212,9 @@ inline const std::vector<std::string>& i18n::default_keys() {
 		"Enable Spotlight Wallpaper Service (Change Wallpaper on Login)",
 		"Wallpaper Source:", "Local Backgrounds", "Bing Daily Wallpaper (Online)", "Bing + Local Mix",
 		"Next Spotlight Wallpaper", "Previous Spotlight Wallpaper",
-		"Enable Thunarx-3 Plugins Service (Load .so Extensions & Settings Tab)"
+		"Enable Thunarx-3 Plugins Service (Load .so Extensions & Settings Tab)",
+		"Double-click empty area to go to parent folder",
+		"Single-click to open files and folders (unchecked = Double-click)"
 	};
 	return keys;
 }

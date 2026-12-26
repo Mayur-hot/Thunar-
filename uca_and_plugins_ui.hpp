@@ -945,7 +945,7 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		})), dc_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
 		gtk_box_pack_start(GTK_BOX(desk_vbox), del_ctx_chk, FALSE, FALSE, 0);
 
-		GtkWidget* dbl_up_chk = gtk_check_button_new_with_label("Double-click empty area to go to parent folder");
+		GtkWidget* dbl_up_chk = gtk_check_button_new_with_label(tr("Double-click empty area to go to parent folder"));
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dbl_up_chk), tcfg->double_click_empty_go_up);
 		auto* du_pair = new std::pair<ThunarConfig*, std::function<void()>>(tcfg, on_cfg_changed);
 		g_signal_connect_data(dbl_up_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
@@ -956,7 +956,7 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		})), du_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
 		gtk_box_pack_start(GTK_BOX(desk_vbox), dbl_up_chk, FALSE, FALSE, 0);
 
-		GtkWidget* single_clk_chk = gtk_check_button_new_with_label("Single-click to open files and folders (unchecked = Double-click)");
+		GtkWidget* single_clk_chk = gtk_check_button_new_with_label(tr("Single-click to open files and folders (unchecked = Double-click)"));
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(single_clk_chk), tcfg->single_click_to_open);
 		auto* sc_pair = new std::pair<ThunarConfig*, std::function<void()>>(tcfg, on_cfg_changed);
 		g_signal_connect_data(single_clk_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {

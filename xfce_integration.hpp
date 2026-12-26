@@ -630,6 +630,8 @@ struct ThunarConfig {
 	bool col_show_created = false;
 	bool col_show_perms = false;
 	bool col_show_owner = false;
+	int col_w_name = 260, col_w_size = 100, col_w_date = 160;
+	int col_w_type = 150, col_w_created = 150, col_w_perms = 105, col_w_owner = 130;
 	bool double_click_empty_go_up = true;
 	bool single_click_to_open = false;
 
@@ -718,6 +720,13 @@ struct ThunarConfig {
 			if (auto v = get_p("/misc-col-created"); !v.empty()) col_show_created = (v == "true");
 			if (auto v = get_p("/misc-col-perms"); !v.empty()) col_show_perms = (v == "true");
 			if (auto v = get_p("/misc-col-owner"); !v.empty()) col_show_owner = (v == "true");
+			parse_i(get_p("/misc-col-w-name"), col_w_name); col_w_name = std::clamp(col_w_name, 80, 1200);
+			parse_i(get_p("/misc-col-w-size"), col_w_size); col_w_size = std::clamp(col_w_size, 50, 600);
+			parse_i(get_p("/misc-col-w-date"), col_w_date); col_w_date = std::clamp(col_w_date, 80, 600);
+			parse_i(get_p("/misc-col-w-type"), col_w_type); col_w_type = std::clamp(col_w_type, 60, 600);
+			parse_i(get_p("/misc-col-w-created"), col_w_created); col_w_created = std::clamp(col_w_created, 80, 600);
+			parse_i(get_p("/misc-col-w-perms"), col_w_perms); col_w_perms = std::clamp(col_w_perms, 60, 400);
+			parse_i(get_p("/misc-col-w-owner"), col_w_owner); col_w_owner = std::clamp(col_w_owner, 60, 500);
 			if (auto v = get_p("/misc-double-click-empty-go-up"); !v.empty()) double_click_empty_go_up = (v == "true");
 			if (auto v = get_p("/misc-single-click-to-open"); !v.empty()) single_click_to_open = (v == "true");
 			if (auto v = get_p("/last-view"); !v.empty()) {
