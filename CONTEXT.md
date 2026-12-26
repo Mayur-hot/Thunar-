@@ -46,3 +46,7 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 11. **Clipboard History (`clipboard_service.hpp`)**: Taskbar clipboard history popup and persistence.
 12. **Equalizer & DSP (`eq_dsp_service.hpp`, `tpp_eq_ladspa.cpp`, `tpp_eq_shm.hpp`)**: Lock-free `/dev/shm/tpp_eq_<uid>.bin` shared-memory LADSPA plugin (`libtpp_eq.so`) running inside a dedicated 48 kHz PipeWire filter-chain instance with 10-band peaking EQ, `.vdc` biquad DDC, `.irs` FFT convolver, and STFT denoiser.
 13. **Thunarx-3 Plugins Service (`service_thunarx`, `thunarx_host.hpp/.cpp`)**: Opt-in loader for native `libthunarx-3` `.so` extensions and the *Thunarx Plugins* settings tab.
+
+## Latest Session Updates
+- **Settings → General (`ThunarConfig`)**: Added `/misc-single-click-to-open` (default `false`) and `/misc-double-click-empty-go-up` (default `true`), live-synced across `main.cpp` views (`IconView`, `CompactView`, `TreeView`) and `desktop_grid.hpp` (`Win7DesktopGrid`).
+- **Multi-WM Session (`thunarcpp-xsession.in`) & Terminal (`xfce_integration.hpp`, `uca_and_plugins_ui.hpp`, `wm_switcher_service.hpp`)**: Added `XDG_RUNTIME_DIR` fallback, `GDK_BACKEND=x11`, D-Bus session socket detection before passing `--disable-server` to `xfce4-terminal`, `gio` autostart fallback, and safe `--working-directory=` argument replacement.

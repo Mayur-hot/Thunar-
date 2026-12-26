@@ -3993,7 +3993,7 @@ static void cancel_slow_rename(AppState* app) {
 
 static void schedule_slow_rename(AppState* app, const std::string& path) {
 	cancel_slow_rename(app);
-	if (!app || path.empty() || path == "trash:///") return;
+	if (!app || app->config.single_click_to_open || path.empty() || path == "trash:///") return;
 	app->slow_rename_path = path;
 	app->slow_rename_timer = g_timeout_add(550, +[](gpointer d) -> gboolean {
 		auto* a = static_cast<AppState*>(d);
@@ -4016,8 +4016,11 @@ static gboolean on_icon_button_press(GtkWidget* widget, GdkEventButton* event, g
 		cancel_slow_rename(pair->first);
 		GtkTreePath* tp = gtk_icon_view_get_path_at_pos(GTK_ICON_VIEW(widget), static_cast<gint>(event->x), static_cast<gint>(event->y));
 		if (!tp) {
-			on_up_clicked(nullptr, pair->first);
-			return TRUE;
+			if (pair->first->config.double_click_empty_go_up) {
+				on_up_clicked(nullptr, pair->first);
+				return TRUE;
+			}
+			return FALSE;
 		}
 		gtk_tree_path_free(tp);
 		return FALSE;
@@ -4188,8 +4191,11 @@ static gboolean on_tree_button_press(GtkWidget* widget, GdkEventButton* event, g
 		gtk_tree_view_convert_widget_to_bin_window_coords(GTK_TREE_VIEW(widget), static_cast<gint>(event->x), static_cast<gint>(event->y), &bx, &by);
 		GtkTreePath* tp = nullptr;
 		if (by >= 0 && !gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(widget), bx, by, &tp, nullptr, nullptr, nullptr)) {
-			on_up_clicked(nullptr, pair->first);
-			return TRUE;
+			if (pair->first->config.double_click_empty_go_up) {
+				on_up_clicked(nullptr, pair->first);
+				return TRUE;
+			}
+			return FALSE;
 		}
 		if (tp) gtk_tree_path_free(tp);
 		return FALSE;
@@ -4998,6 +5004,26 @@ static void on_tree_drag_data_received(GtkWidget* widget, GdkDragContext* ctx, g
 	handle_view_uri_drop(static_cast<std::pair<AppState*, TabContext*>*>(user_data), tp, ctx, sel_data, time);
 }
 
+static void apply_tab_click_mode(AppState* app, TabContext* tab) {
+	if (!app || !tab) return;
+	bool sc = app->config.single_click_to_open;
+	for (GtkWidget* iv : {tab->icon_view, tab->compact_view}) {
+		if (!iv) continue;
+		gtk_icon_view_set_activate_on_single_click(GTK_ICON_VIEW(iv), sc);
+		const char* rkey = (iv == tab->icon_view) ? "iv_txt" : "cv_txt";
+		if (auto* tr = static_cast<GtkCellRenderer*>(g_object_get_data(G_OBJECT(iv), rkey))) {
+			g_object_set(tr, "underline", PANGO_UNDERLINE_NONE, nullptr);
+		}
+		g_object_set_data(G_OBJECT(iv), "hover_row_idx", GINT_TO_POINTER(-1));
+	}
+	if (tab->tree_view) {
+		gtk_tree_view_set_activate_on_single_click(GTK_TREE_VIEW(tab->tree_view), sc);
+		gtk_tree_view_set_hover_selection(GTK_TREE_VIEW(tab->tree_view), sc);
+		g_object_set_data(G_OBJECT(tab->tree_view), "hover_row_idx", GINT_TO_POINTER(-1));
+		gtk_widget_queue_draw(tab->tree_view);
+	}
+}
+
 static GtkWidget* create_tab_header() {
 	return gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 }
@@ -5498,6 +5524,8 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 	apply_details_column_visibility(app, tab);
 	update_tree_sort_indicators(app, tab);
 
+	gtk_icon_view_set_activate_on_single_click(GTK_ICON_VIEW(tab->icon_view), app->config.single_click_to_open);
+	gtk_tree_view_set_activate_on_single_click(GTK_TREE_VIEW(tab->tree_view), app->config.single_click_to_open);
 	gtk_tree_view_set_fixed_height_mode(GTK_TREE_VIEW(tab->tree_view), TRUE);
 	gtk_tree_view_set_enable_search(GTK_TREE_VIEW(tab->tree_view), FALSE);
 	tab->list_scroll = gtk_scrolled_window_new(nullptr, nullptr);
@@ -5522,7 +5550,9 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 		g_object_set(cv_txt, "ellipsize", PANGO_ELLIPSIZE_END, "single-paragraph-mode", TRUE, "xalign", 0.0f, nullptr);
 		gtk_cell_layout_pack_end(GTK_CELL_LAYOUT(tab->compact_view), cv_txt, TRUE);
 		gtk_cell_layout_set_attributes(GTK_CELL_LAYOUT(tab->compact_view), cv_txt, "text", COL_NAME, nullptr);
+		g_object_set_data(G_OBJECT(tab->compact_view), "cv_txt", cv_txt);
 	}
+	gtk_icon_view_set_activate_on_single_click(GTK_ICON_VIEW(tab->compact_view), app->config.single_click_to_open);
 	gtk_icon_view_set_tooltip_column(GTK_ICON_VIEW(tab->compact_view), COL_NAME);
 	gtk_icon_view_set_item_orientation(GTK_ICON_VIEW(tab->compact_view), GTK_ORIENTATION_HORIZONTAL);
 	gtk_icon_view_set_item_width(GTK_ICON_VIEW(tab->compact_view), std::max(160, get_small_icon_size(app->config.icon_size) + 150));
@@ -5771,7 +5801,60 @@ void create_new_tab_in_notebook(AppState* app, GtkNotebook* target_nb, const std
 		return FALSE;
 	})), ctx_pair);
 
+	apply_tab_click_mode(app, tab);
 	for (GtkWidget* vw : {tab->icon_view, tab->compact_view, tab->tree_view}) {
+		gtk_widget_add_events(vw, GDK_POINTER_MOTION_MASK | GDK_LEAVE_NOTIFY_MASK);
+		g_signal_connect(vw, "leave-notify-event", G_CALLBACK(+[](GtkWidget* w, GdkEventCrossing*, gpointer) -> gboolean {
+			g_object_set_data(G_OBJECT(w), "hover_row_idx", GINT_TO_POINTER(-1));
+			if (GdkWindow* gw = gtk_widget_get_window(w)) gdk_window_set_cursor(gw, nullptr);
+			gtk_widget_queue_draw(w);
+			return FALSE;
+		}), nullptr);
+		g_signal_connect(vw, "motion-notify-event", G_CALLBACK((+[](GtkWidget* w, GdkEventMotion* ev, gpointer d) -> gboolean {
+			auto* pair = static_cast<std::pair<AppState*, TabContext*>*>(d);
+			if (!pair->first->config.single_click_to_open || (ev->state & GDK_BUTTON1_MASK)) return FALSE;
+			int hit_idx = -1;
+			GtkTreePath* tp = nullptr;
+			if (GTK_IS_ICON_VIEW(w)) {
+				tp = gtk_icon_view_get_path_at_pos(GTK_ICON_VIEW(w), static_cast<gint>(ev->x), static_cast<gint>(ev->y));
+			} else if (GTK_IS_TREE_VIEW(w)) {
+				int bx = 0, by = 0;
+				gtk_tree_view_convert_widget_to_bin_window_coords(GTK_TREE_VIEW(w), static_cast<gint>(ev->x), static_cast<gint>(ev->y), &bx, &by);
+				if (by >= 0) gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(w), bx, by, &tp, nullptr, nullptr, nullptr);
+			}
+			if (tp) { hit_idx = gtk_tree_path_get_indices(tp)[0]; gtk_tree_path_free(tp); }
+			int prev_idx = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "hover_row_idx"));
+			if (hit_idx != prev_idx) {
+				g_object_set_data(G_OBJECT(w), "hover_row_idx", GINT_TO_POINTER(hit_idx));
+				if (GdkWindow* gw = gtk_widget_get_window(w)) {
+					GdkCursor* cur = (hit_idx >= 0) ? gdk_cursor_new_from_name(gdk_window_get_display(gw), "pointer") : nullptr;
+					gdk_window_set_cursor(gw, cur);
+					if (cur) g_object_unref(cur);
+				}
+				gtk_widget_queue_draw(w);
+				if (hit_idx >= 0 && (ev->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) == 0) {
+					struct HoverSel { GtkWidget* w; int idx; };
+					auto* hs = new HoverSel{w, hit_idx};
+					g_timeout_add_full(G_PRIORITY_DEFAULT, 220, +[](gpointer p) -> gboolean {
+						auto* h = static_cast<HoverSel*>(p);
+						if (GTK_IS_WIDGET(h->w) && GPOINTER_TO_INT(g_object_get_data(G_OBJECT(h->w), "hover_row_idx")) == h->idx) {
+							GtkTreePath* stp = gtk_tree_path_new_from_indices(h->idx, -1);
+							if (GTK_IS_ICON_VIEW(h->w)) {
+								gtk_icon_view_unselect_all(GTK_ICON_VIEW(h->w));
+								gtk_icon_view_select_path(GTK_ICON_VIEW(h->w), stp);
+							} else if (GTK_IS_TREE_VIEW(h->w)) {
+								GtkTreeSelection* sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(h->w));
+								gtk_tree_selection_unselect_all(sel);
+								gtk_tree_selection_select_path(sel, stp);
+							}
+							gtk_tree_path_free(stp);
+						}
+						return G_SOURCE_REMOVE;
+					}, hs, [](gpointer p) { delete static_cast<HoverSel*>(p); });
+				}
+			}
+			return FALSE;
+		})), ctx_pair);
 		attach_rubberband_gesture(vw, ctx_pair);
 		g_signal_connect(vw, "button-release-event", G_CALLBACK((+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
 			if (ev->button == 1 && g_object_get_data(G_OBJECT(w), "multi_drag_tp")) {
@@ -8323,7 +8406,26 @@ static void build_fm_window_ui(AppState& app) {
 			if (g_primary_app && g_primary_app != a) {
 				g_primary_app->config.show_hidden_drives = a->config.show_hidden_drives;
 				g_primary_app->config.show_unmounted_volumes = a->config.show_unmounted_volumes;
+				g_primary_app->config.double_click_empty_go_up = a->config.double_click_empty_go_up;
+				g_primary_app->config.single_click_to_open = a->config.single_click_to_open;
 				app_refresh_active_dir(g_primary_app);
+			}
+			for (auto& kv : a->tabs_by_id) {
+				if (!kv.second) continue;
+				if (kv.second->icon_view) gtk_icon_view_set_activate_on_single_click(GTK_ICON_VIEW(kv.second->icon_view), a->config.single_click_to_open);
+				if (kv.second->compact_view) gtk_icon_view_set_activate_on_single_click(GTK_ICON_VIEW(kv.second->compact_view), a->config.single_click_to_open);
+				if (kv.second->tree_view) gtk_tree_view_set_activate_on_single_click(GTK_TREE_VIEW(kv.second->tree_view), a->config.single_click_to_open);
+			}
+			for (AppState* fm : g_open_fm_apps) {
+				if (!fm || fm == a) continue;
+				fm->config.double_click_empty_go_up = a->config.double_click_empty_go_up;
+				fm->config.single_click_to_open = a->config.single_click_to_open;
+				for (auto& kv : fm->tabs_by_id) {
+					if (!kv.second) continue;
+					if (kv.second->icon_view) gtk_icon_view_set_activate_on_single_click(GTK_ICON_VIEW(kv.second->icon_view), fm->config.single_click_to_open);
+					if (kv.second->compact_view) gtk_icon_view_set_activate_on_single_click(GTK_ICON_VIEW(kv.second->compact_view), fm->config.single_click_to_open);
+					if (kv.second->tree_view) gtk_tree_view_set_activate_on_single_click(GTK_TREE_VIEW(kv.second->tree_view), fm->config.single_click_to_open);
+				}
 			}
 			a->transfer_mgr.debug_throttle_kbps = a->config.debug_copy_throttle ? a->config.debug_copy_kbps : 0;
 			trim_dir_cache(a);
@@ -9654,6 +9756,7 @@ int main(int argc, char* argv[]) {
 			".win7-desk-item:hover { background-color: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.35); }"
 			".win7-desk-item.win7-desk-selected { background-color: rgba(52, 132, 228, 0.45); border-color: rgba(110, 180, 255, 0.85); }"
 			".win7-desk-item.win7-desk-cut { opacity: 0.48; }"
+			".win7-desk-item.win7-desk-hover-link label { text-decoration: underline; }"
 			".win7-desk-item image { -gtk-icon-shadow: 0 2px 4px rgba(0, 0, 0, 0.75); } "".win7-desk-item label { color: #ffffff; background-color: rgba(12, 16, 24, 0.38); border-radius: 4px; padding: 1px 4px; text-shadow: 0 1px 2px rgba(0, 0, 0, 1.0), 0 0 4px rgba(0, 0, 0, 0.95), 1px 1px 3px rgba(0, 0, 0, 0.9); } "".win7-desk-item.win7-desk-selected label { background-color: transparent; }",
 			-1, nullptr);
 		gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),

@@ -1,16 +1,24 @@
 #!/bin/sh
 export PATH="$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
-export HOME=${HOME:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6)}
-export XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
-export XDG_DATA_DIRS=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
-export XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-XFCE}
-export XDG_SESSION_DESKTOP=${XDG_SESSION_DESKTOP:-thunarcpp}
+export HOME="${HOME:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6)}"
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-XFCE}"
+export XDG_SESSION_DESKTOP="${XDG_SESSION_DESKTOP:-thunarcpp}"
+export GDK_BACKEND=x11
 export TPP_XSESSION=1
-UID_VAL=${UID:-$(id -u)}
-if [ -z "$XDG_RUNTIME_DIR" ] || [ ! -d "$XDG_RUNTIME_DIR" ]; then
+
+UID_VAL="${UID:-$(id -u)}"
+if [ -z "$XDG_RUNTIME_DIR" ] || [ ! -d "$XDG_RUNTIME_DIR" ] || [ ! -w "$XDG_RUNTIME_DIR" ]; then
     export XDG_RUNTIME_DIR="/tmp/runtime-$UID_VAL"
-    mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+    if ! mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || ! chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null; then
+        export XDG_RUNTIME_DIR="$XDG_CACHE_HOME/thunarcpp-runtime"
+        mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+    fi
 fi
+
 if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
     if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
         export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
@@ -21,10 +29,18 @@ if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
         eval "$(dbus-launch --sh-syntax --exit-with-session)"
     fi
 fi
+
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CONFIG_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP >/dev/null 2>&1 || true
-    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CONFIG_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP >/dev/null 2>&1 || true
+    dbus-update-activation-environment DISPLAY XAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP GDK_BACKEND >/dev/null 2>&1 || true
+    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP GDK_BACKEND >/dev/null 2>&1 || true
 fi
+
+INI_FILE="$XDG_CONFIG_HOME/thunar-cpp/desktop.ini"
+TPP_SAFE=0
+for arg in "$@"; do
+    case "$arg" in -safemode|--safemode) TPP_SAFE=1 ;; esac
+done
+
 apply_session_cursor() {
     CUR_THM=""
     if [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ]; then
@@ -48,25 +64,26 @@ apply_session_cursor() {
     fi
     command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' -cursor_name left_ptr >/dev/null 2>&1 || true
 }
+
+RUNTIME_BASE="${XDG_RUNTIME_DIR:-$XDG_CACHE_HOME}"
+mkdir -p "$RUNTIME_BASE" >/dev/null 2>&1 || RUNTIME_BASE="/tmp"
+WM_STATE_FILE="$RUNTIME_BASE/thunarcpp-active-wm-$UID_VAL"
+
 cleanup_wm_backups() {
     trap - EXIT INT TERM HUP
     apply_session_cursor
     for proc in openbox-session icewm-session startfluxbox; do
-        pkill -TERM -f "(^|/)$proc($|[[:space:]])" >/dev/null 2>&1 || true
+        pkill -u "$UID_VAL" -TERM -f "(^|/)$proc($|[[:space:]])" >/dev/null 2>&1 || true
     done
     for proc in thunarcpp thunar-cpp openbox icewm icewmtray icewmbg fluxbox picom xcompmgr; do
-        pkill -TERM -x "$proc" >/dev/null 2>&1 || true
+        pkill -u "$UID_VAL" -TERM -x "$proc" >/dev/null 2>&1 || true
     done
-    rm -f "$RUNTIME_BASE/thunarcpp-active-wm-$UID_VAL" "$RUNTIME_BASE/thunarcpp-active-wm-$UID_VAL.switching" >/dev/null 2>&1 || true
+    rm -f "$WM_STATE_FILE" "${WM_STATE_FILE}.switching" >/dev/null 2>&1 || true
     exit 0
 }
-RUNTIME_BASE="${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}"
-mkdir -p "$RUNTIME_BASE" >/dev/null 2>&1 || RUNTIME_BASE="/tmp"
 trap cleanup_wm_backups EXIT INT TERM HUP
-WM_STATE_FILE="$RUNTIME_BASE/thunarcpp-active-wm-$UID_VAL"
 rm -f "${WM_STATE_FILE}.switching" >/dev/null 2>&1 || true
-INI_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/thunar-cpp/desktop.ini"
-TPP_SAFE=0; [ "$1" = "--safemode" ] && TPP_SAFE=1
+
 BT_ENABLED="true"
 AERO_ENABLED="false"
 if [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ]; then
@@ -78,20 +95,22 @@ if [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ]; then
     [ "$AERO_VAL" = "true" ] && AERO_ENABLED="true"
 fi
 if [ "$BT_ENABLED" = "false" ]; then
-    mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
-    printf '[Desktop Entry]\nType=Application\nName=Blueman Applet\nHidden=true\n' > "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/blueman.desktop"
+    mkdir -p "$XDG_CONFIG_HOME/autostart"
+    printf '[Desktop Entry]\nType=Application\nName=Blueman Applet\nHidden=true\n' > "$XDG_CONFIG_HOME/autostart/blueman.desktop"
 fi
-TPP_WM_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/thunar-cpp/wm"
+
+TPP_WM_DIR="$XDG_CONFIG_HOME/thunar-cpp/wm"
 launch_openbox() {
     mkdir -p "$TPP_WM_DIR/openbox"
     OB_RC="$TPP_WM_DIR/openbox/rc.xml"
     if [ ! -f "$OB_RC" ]; then
-        for so in "${XDG_CONFIG_HOME:-$HOME/.config}/openbox/rc.xml" /etc/xdg/openbox/rc.xml /usr/share/openbox/rc.xml /usr/local/etc/xdg/openbox/rc.xml; do
+        for so in "$XDG_CONFIG_HOME/openbox/rc.xml" /etc/xdg/openbox/rc.xml /usr/etc/xdg/openbox/rc.xml /usr/share/openbox/rc.xml /usr/local/etc/xdg/openbox/rc.xml; do
             [ -f "$so" ] && cp -f "$so" "$OB_RC" && break
         done
     fi
     if [ -f "$OB_RC" ]; then openbox --config-file "$OB_RC" & else openbox & fi
 }
+
 launch_icewm() {
     IC_DIR="$TPP_WM_DIR/icewm"
     mkdir -p "$IC_DIR"
@@ -114,6 +133,7 @@ launch_icewm() {
     fi
     if command -v icewm-session >/dev/null 2>&1; then ICEWM_PRIVCFG="$IC_DIR" icewm-session -n & else ICEWM_PRIVCFG="$IC_DIR" icewm & fi
 }
+
 launch_fluxbox() {
     FB_DIR="$TPP_WM_DIR/fluxbox"
     mkdir -p "$FB_DIR"
@@ -136,13 +156,14 @@ launch_fluxbox() {
     fi
     if command -v startfluxbox >/dev/null 2>&1; then startfluxbox -rc "$FB_DIR/init" & else fluxbox -rc "$FB_DIR/init" & fi
 }
+
 run_xdg_autostart() {
     [ -n "$TPP_AUTOSTART_DONE" ] && return 0
     export TPP_AUTOSTART_DONE=1
-    for pa in /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/x86_64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1 /usr/libexec/polkit-mate-authentication-agent-1 /usr/bin/lxpolkit /usr/libexec/xfce-polkit; do
+    for pa in /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/lib/x86_64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1 /usr/libexec/polkit-mate-authentication-agent-1 /usr/bin/lxpolkit /usr/libexec/xfce-polkit /usr/bin/lxqt-policykit-agent; do
         [ -x "$pa" ] && "$pa" >/dev/null 2>&1 & break
     done
-    USER_AS="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
+    USER_AS="$XDG_CONFIG_HOME/autostart"
     SEEN_AS="|"
     for dir in "$USER_AS" /etc/xdg/autostart; do
         [ "$dir" = "$USER_AS" ] && [ "$TPP_SAFE" = "1" ] && continue
@@ -165,10 +186,14 @@ run_xdg_autostart() {
             case ";$not_in;" in *";XFCE;"*|*";OPENBOX;"*) continue ;; esac
             if command -v gio >/dev/null 2>&1; then
                 gio launch "$f" >/dev/null 2>&1 &
+            else
+                cmd=$(awk -F= '/^Exec=/{sub(/^Exec=/,""); gsub(/%[fFuUdDnNickvm]/,""); print; exit}' "$f")
+                [ -n "$cmd" ] && /bin/sh -c "$cmd" >/dev/null 2>&1 &
             fi
         done
     done
 }
+
 start_default_wm() {
     run_xdg_autostart
     WANT_WM=""
@@ -178,23 +203,27 @@ start_default_wm() {
     elif [ "$WANT_WM" = "fluxbox" ] && command -v fluxbox >/dev/null 2>&1; then
         launch_fluxbox
     elif command -v openbox >/dev/null 2>&1; then
-        openbox &
+        launch_openbox
     elif command -v icewm >/dev/null 2>&1; then
         launch_icewm
     elif command -v fluxbox >/dev/null 2>&1; then
         launch_fluxbox
     fi
 }
+
 apply_session_cursor
-(command -v thunarcpp >/dev/null 2>&1 && exec thunarcpp -d "$@" || exec thunar-cpp -d "$@") &
+TPP_BIN=$(command -v thunarcpp 2>/dev/null || command -v thunar-cpp 2>/dev/null || true)
+[ -z "$TPP_BIN" ] && exit 1
+"$TPP_BIN" -d "$@" &
 TPP_PID=$!
 start_default_wm
 if [ "$AERO_ENABLED" = "true" ]; then
-    (sleep 0.6; pgrep -x picom >/dev/null 2>&1 || pgrep -x xcompmgr >/dev/null 2>&1 || (command -v picom >/dev/null 2>&1 && picom -b >/dev/null 2>&1) || (command -v xcompmgr >/dev/null 2>&1 && xcompmgr -c -f -n >/dev/null 2>&1 &)) &
+    (sleep 0.6; pgrep -u "$UID_VAL" -x picom >/dev/null 2>&1 || pgrep -u "$UID_VAL" -x xcompmgr >/dev/null 2>&1 || (command -v picom >/dev/null 2>&1 && picom -b >/dev/null 2>&1) || (command -v xcompmgr >/dev/null 2>&1 && xcompmgr -c -f -n >/dev/null 2>&1 &)) &
 fi
+
 while [ -n "$TPP_PID" ]; do
     wait "$TPP_PID" 2>/dev/null || true
-    sleep 0.25
+    sleep 0.35
     TPP_PID=$(pgrep -u "$UID_VAL" -f '(^|/)(thunarcpp|thunar-cpp)([[:space:]]|$).*(-d|--desktop)' | head -n 1)
 done
 exit 0

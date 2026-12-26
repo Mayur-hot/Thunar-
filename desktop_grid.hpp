@@ -64,6 +64,8 @@ struct Win7DesktopGrid {
 	guint resize_idle_id = 0;
 	GtkWidget* osd_win = nullptr;
 	guint osd_timer_id = 0;
+	guint hover_select_tid = 0;
+	std::string hover_target_path;
 
 	bool drop_active = false;
 	bool drop_into_folder = false;
@@ -835,7 +837,41 @@ inline void Win7DesktopGrid::reload() {
 		gtk_container_add(GTK_CONTAINER(ebox), vbox);
 
 		g_object_set_data_full(G_OBJECT(ebox), "item_path", g_strdup(it.path.c_str()), g_free);
-		gtk_widget_add_events(ebox, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
+		gtk_widget_add_events(ebox, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
+		g_signal_connect(ebox, "enter-notify-event", G_CALLBACK(+[](GtkWidget* w, GdkEventCrossing*, gpointer d) -> gboolean {
+			auto* grid = static_cast<Win7DesktopGrid*>(d);
+			if (!grid || !grid->app || !grid->app->config.single_click_to_open) return FALSE;
+			gtk_style_context_add_class(gtk_widget_get_style_context(w), "win7-desk-hover-link");
+			if (GdkWindow* gw = gtk_widget_get_window(w)) {
+				if (GdkCursor* cur = gdk_cursor_new_from_name(gdk_window_get_display(gw), "pointer")) { gdk_window_set_cursor(gw, cur); g_object_unref(cur); }
+			}
+			const char* pstr = static_cast<const char*>(g_object_get_data(G_OBJECT(w), "item_path"));
+			grid->hover_target_path = pstr ? pstr : "";
+			if (grid->hover_select_tid != 0) g_source_remove(grid->hover_select_tid);
+			grid->hover_select_tid = g_timeout_add(220, +[](gpointer ptr) -> gboolean {
+				auto* g = static_cast<Win7DesktopGrid*>(ptr);
+				g->hover_select_tid = 0;
+				if (!g->hover_target_path.empty() && g->app && g->app->config.single_click_to_open) {
+					GdkModifierType mods = static_cast<GdkModifierType>(0);
+					gtk_get_current_event_state(&mods);
+					if ((mods & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) == 0) {
+						g->selected.clear();
+						g->selected.insert(g->hover_target_path);
+						g->last_focused_path = g->hover_target_path;
+						g->update_selection_styles();
+					}
+				}
+				return G_SOURCE_REMOVE;
+			}, grid);
+			return FALSE;
+		}), this);
+		g_signal_connect(ebox, "leave-notify-event", G_CALLBACK(+[](GtkWidget* w, GdkEventCrossing*, gpointer d) -> gboolean {
+			auto* grid = static_cast<Win7DesktopGrid*>(d);
+			gtk_style_context_remove_class(gtk_widget_get_style_context(w), "win7-desk-hover-link");
+			if (GdkWindow* gw = gtk_widget_get_window(w)) gdk_window_set_cursor(gw, nullptr);
+			if (grid && grid->hover_select_tid != 0) { g_source_remove(grid->hover_select_tid); grid->hover_select_tid = 0; }
+			return FALSE;
+		}), this);
 
 		g_signal_connect(ebox, "button-press-event", G_CALLBACK((+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
 			auto* grid = static_cast<Win7DesktopGrid*>(d);
@@ -921,6 +957,11 @@ inline void Win7DesktopGrid::reload() {
 				g_object_set_data(G_OBJECT(w), "pending_single_sel", GINT_TO_POINTER(0));
 				const char* p = static_cast<const char*>(g_object_get_data(G_OBJECT(w), "item_path"));
 				if (p) { grid->selected.clear(); grid->selected.insert(p); grid->update_selection_styles(); }
+			}
+			if (ev->button == 1 && ((ev->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) == 0) &&
+			    grid->app && grid->app->config.single_click_to_open) {
+				grid->activate_selected();
+				return TRUE;
 			}
 			return FALSE;
 		})), this);
@@ -1406,6 +1447,7 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 		Win7DesktopGrid::flush_grid_coords_disk();
 		if (g->resize_idle_id != 0) { g_source_remove(g->resize_idle_id); g->resize_idle_id = 0; }
 		if (g->osd_timer_id != 0) { g_source_remove(g->osd_timer_id); g->osd_timer_id = 0; }
+		if (g->hover_select_tid != 0) { g_source_remove(g->hover_select_tid); g->hover_select_tid = 0; }
 		if (g->osd_win && GTK_IS_WIDGET(g->osd_win)) { gtk_widget_destroy(g->osd_win); g->osd_win = nullptr; }
 		for (auto& it : g->items) { if (it.pixbuf) { g_object_unref(it.pixbuf); it.pixbuf = nullptr; } }
 		clear_desk_ico_cache();

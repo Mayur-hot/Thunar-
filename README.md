@@ -115,3 +115,7 @@ sudo cmake --install build
 | **`Super+Left/Right/Up/Down`** | Aero Window Tiling / Snapping (when Aero Window Snapping is enabled) |
 | **`Arrow Keys` (Desktop Mode)** | Navigate Desktop Grid Icons (`Shift` extends selection, `Enter` opens) |
 | **`Type Any Characters`** | Type-Ahead Jump-to-File (`Esc` or 1.2s timeout resets) |
+
+### Recent Enhancements
+- **Click & Navigation Behavior Settings**: Toggle **Single-click to open files and folders** (with 220 ms hover-selection, pointer cursor, and Desktop hover-underline) and **Double-click empty area to go to parent folder** in *Settings → General* with live sync across all open windows and the Desktop.
+- **Cross-Distro Multi-WM Session & Terminal Handling**: Improved `thunarcpp-xsession` D-Bus/runtime initialization, Polkit agent detection, `.desktop` autostart fallback, and D-Bus-aware `xfce4-terminal` invocation across Ubuntu, Debian, Arch, Fedora, and minimal X11 environments.

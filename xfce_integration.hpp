@@ -415,10 +415,21 @@ inline bool xfce4_terminal_supports_disable_server() {
 	return cached == 1;
 }
 
+inline bool has_live_dbus_session() {
+	const char* addr = std::getenv("DBUS_SESSION_BUS_ADDRESS");
+	if (!addr || !*addr) return false;
+	if (std::strncmp(addr, "unix:path=", 10) == 0) {
+		std::string sock(addr + 10);
+		size_t comma = sock.find(',');
+		if (comma != std::string::npos) sock.resize(comma);
+		return !sock.empty() && g_file_test(sock.c_str(), G_FILE_TEST_EXISTS);
+	}
+	return true;
+}
+
 inline std::string xfce4_terminal_launch_prefix() {
-	const char* xdg = std::getenv("XDG_CURRENT_DESKTOP");
-	bool is_xfce = (!std::getenv("TPP_XSESSION") && xdg && std::strstr(xdg, "XFCE") != nullptr);
-	return (!is_xfce && xfce4_terminal_supports_disable_server()) ? "xfce4-terminal --disable-server" : "xfce4-terminal";
+	if (has_live_dbus_session()) return "xfce4-terminal";
+	return xfce4_terminal_supports_disable_server() ? "xfce4-terminal --disable-server" : "xfce4-terminal";
 }
 
 inline std::string& preferred_terminal_ref() {
@@ -461,7 +472,9 @@ inline std::string resolve_terminal_bin() {
 inline void open_terminal_in_dir(const std::string& dir) {
 	std::string wd = dir.empty() ? g_get_home_dir() : dir;
 	std::string tbin = resolve_terminal_bin();
-	std::string cmd = (tbin == "xfce4-terminal") ? xfce4_terminal_launch_prefix() : tbin;
+	std::string cmd = (tbin == "xfce4-terminal")
+		? (xfce4_terminal_launch_prefix() + " || x-terminal-emulator || xterm")
+		: tbin;
 	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 	g_spawn_async(wd.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 }
@@ -617,6 +630,8 @@ struct ThunarConfig {
 	bool col_show_created = false;
 	bool col_show_perms = false;
 	bool col_show_owner = false;
+	bool double_click_empty_go_up = true;
+	bool single_click_to_open = false;
 
 	static fs::path get_ini_path() {
 		const char* xdg = std::getenv("XDG_CONFIG_HOME");
@@ -703,6 +718,8 @@ struct ThunarConfig {
 			if (auto v = get_p("/misc-col-created"); !v.empty()) col_show_created = (v == "true");
 			if (auto v = get_p("/misc-col-perms"); !v.empty()) col_show_perms = (v == "true");
 			if (auto v = get_p("/misc-col-owner"); !v.empty()) col_show_owner = (v == "true");
+			if (auto v = get_p("/misc-double-click-empty-go-up"); !v.empty()) double_click_empty_go_up = (v == "true");
+			if (auto v = get_p("/misc-single-click-to-open"); !v.empty()) single_click_to_open = (v == "true");
 			if (auto v = get_p("/last-view"); !v.empty()) {
 				if (v == "ThunarDetailsView") view_mode = "details";
 				else if (v == "ThunarCompactView") view_mode = "compact";

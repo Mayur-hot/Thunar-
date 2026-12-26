@@ -302,7 +302,9 @@ public:
 				cmd.replace(0, 14, tbase);
 				if (!work_dir.empty() && cmd.find("--working-directory=") != std::string::npos && !fs::is_directory(paths[0], ec)) {
 					size_t wp = cmd.find("--working-directory=");
-					cmd.replace(wp, std::string::npos, "--working-directory=" + shell_quote_arg(work_dir));
+					size_t wend = cmd.find(' ', wp);
+					size_t wlen = (wend == std::string::npos) ? std::string::npos : (wend - wp);
+					cmd.replace(wp, wlen, "--working-directory=" + shell_quote_arg(work_dir));
 				}
 			} else {
 				bool hold = (cmd.find(" -H") != std::string::npos || cmd.find("--hold") != std::string::npos);
@@ -942,6 +944,28 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 			if (p->second) p->second();
 		})), dc_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
 		gtk_box_pack_start(GTK_BOX(desk_vbox), del_ctx_chk, FALSE, FALSE, 0);
+
+		GtkWidget* dbl_up_chk = gtk_check_button_new_with_label("Double-click empty area to go to parent folder");
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dbl_up_chk), tcfg->double_click_empty_go_up);
+		auto* du_pair = new std::pair<ThunarConfig*, std::function<void()>>(tcfg, on_cfg_changed);
+		g_signal_connect_data(dbl_up_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+			auto* p = static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d);
+			p->first->double_click_empty_go_up = gtk_toggle_button_get_active(b);
+			ThunarConfig::set_ini_bool("/misc-double-click-empty-go-up", p->first->double_click_empty_go_up);
+			if (p->second) p->second();
+		})), du_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
+		gtk_box_pack_start(GTK_BOX(desk_vbox), dbl_up_chk, FALSE, FALSE, 0);
+
+		GtkWidget* single_clk_chk = gtk_check_button_new_with_label("Single-click to open files and folders (unchecked = Double-click)");
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(single_clk_chk), tcfg->single_click_to_open);
+		auto* sc_pair = new std::pair<ThunarConfig*, std::function<void()>>(tcfg, on_cfg_changed);
+		g_signal_connect_data(single_clk_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+			auto* p = static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d);
+			p->first->single_click_to_open = gtk_toggle_button_get_active(b);
+			ThunarConfig::set_ini_bool("/misc-single-click-to-open", p->first->single_click_to_open);
+			if (p->second) p->second();
+		})), sc_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<ThunarConfig*, std::function<void()>>*>(d); }, static_cast<GConnectFlags>(0));
+		gtk_box_pack_start(GTK_BOX(desk_vbox), single_clk_chk, FALSE, FALSE, 0);
 
 		GtkWidget* cache_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 		GtkWidget* cache_lbl = gtk_label_new("Cached folder history limit (0 = off, max 50):");
