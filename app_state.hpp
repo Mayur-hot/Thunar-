@@ -112,6 +112,7 @@ struct AppState {
 	bool service_spotlight = false;
 	std::string service_spotlight_source = "local";
 	std::string service_spotlight_custom_url;
+	std::string service_spotlight_custom_url2;
 	int service_spotlight_cache_max = 10;
 	std::vector<std::string> spotlight_history;
 	int spotlight_hist_idx = -1;

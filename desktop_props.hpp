@@ -1548,11 +1548,10 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	GtkWidget* spot_cb = gtk_combo_box_text_new();
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Local Backgrounds");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Bing Daily Wallpaper (Online)");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Wikimedia Picture of the Day (Online)");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "NASA Astronomy Picture of the Day (Online)");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "All Online + Local Mix");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Custom URL...");
-	int sp_idx = (app->service_spotlight_source == "bing") ? 1 : (app->service_spotlight_source == "wikimedia" ? 2 : (app->service_spotlight_source == "nasa" ? 3 : (app->service_spotlight_source == "mix" ? 4 : (app->service_spotlight_source == "custom" ? 5 : 0))));
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Custom URL 1...");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Custom URL 2...");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "All Enabled + Local Mix");
+	int sp_idx = (app->service_spotlight_source == "bing") ? 1 : ((app->service_spotlight_source == "custom" || app->service_spotlight_source == "custom1") ? 2 : (app->service_spotlight_source == "custom2" ? 3 : (app->service_spotlight_source == "mix" ? 4 : 0)));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(spot_cb), sp_idx);
 	GtkWidget* spot_max_cb = gtk_combo_box_text_new();
 	const int spot_max_vals[] = {10, 20, 30, 40, 50};
@@ -1600,7 +1599,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (GtkWidget* mb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_max"))) gtk_widget_set_sensitive(mb, en);
 		if (GtkWidget* pb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_prev"))) gtk_widget_set_sensitive(pb, en && a->spotlight_hist_idx > 0);
 		if (GtkWidget* nb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_next"))) gtk_widget_set_sensitive(nb, en);
-		if (GtkWidget* ue = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_url"))) gtk_widget_set_sensitive(ue, en && a->service_spotlight_source == "custom");
+		if (GtkWidget* ue = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_url"))) gtk_widget_set_sensitive(ue, en && (a->service_spotlight_source == "custom" || a->service_spotlight_source == "custom1"));
+		if (GtkWidget* ue2 = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_url2"))) gtk_widget_set_sensitive(ue2, en && a->service_spotlight_source == "custom2");
 		if (en) {
 			if (a->desktop_wp_mode == "color" || a->desktop_wp_mode == "none") set_desktop_wallpaper_mode_live(a, "fit");
 			spotlight_next_wallpaper(a);
@@ -1609,25 +1609,41 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	})), app);
 	GtkWidget* spot_url_ent = gtk_entry_new();
 	gtk_widget_set_margin_start(spot_url_ent, 22);
-	gtk_entry_set_placeholder_text(GTK_ENTRY(spot_url_ent), "Enter direct image URL or JSON/XML feed URL...");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(spot_url_ent), "Custom URL 1: Enter direct image URL or JSON/XML feed URL...");
 	gtk_entry_set_text(GTK_ENTRY(spot_url_ent), app->service_spotlight_custom_url.c_str());
-	gtk_widget_set_sensitive(spot_url_ent, app->service_spotlight && sp_idx == 5);
-	gtk_widget_set_no_show_all(spot_url_ent, sp_idx != 5);
+	gtk_widget_set_sensitive(spot_url_ent, app->service_spotlight && sp_idx == 2);
+	gtk_widget_set_no_show_all(spot_url_ent, sp_idx != 2);
+	GtkWidget* spot_url_ent2 = gtk_entry_new();
+	gtk_widget_set_margin_start(spot_url_ent2, 22);
+	gtk_entry_set_placeholder_text(GTK_ENTRY(spot_url_ent2), "Custom URL 2: Enter direct image URL or JSON/XML feed URL...");
+	gtk_entry_set_text(GTK_ENTRY(spot_url_ent2), app->service_spotlight_custom_url2.c_str());
+	gtk_widget_set_sensitive(spot_url_ent2, app->service_spotlight && sp_idx == 3);
+	gtk_widget_set_no_show_all(spot_url_ent2, sp_idx != 3);
 	g_object_set_data(G_OBJECT(spot_chk), "spot_url", spot_url_ent);
+	g_object_set_data(G_OBJECT(spot_chk), "spot_url2", spot_url_ent2);
 	g_object_set_data(G_OBJECT(spot_cb), "spot_url", spot_url_ent);
+	g_object_set_data(G_OBJECT(spot_cb), "spot_url2", spot_url_ent2);
 	g_signal_connect(spot_url_ent, "changed", G_CALLBACK(+[](GtkEditable* ed, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_spotlight_custom_url = gtk_entry_get_text(GTK_ENTRY(ed));
 		persist_desktop_prefs_and_refresh(a);
 	}), app);
+	g_signal_connect(spot_url_ent2, "changed", G_CALLBACK(+[](GtkEditable* ed, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_spotlight_custom_url2 = gtk_entry_get_text(GTK_ENTRY(ed));
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
 	g_signal_connect(spot_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		int i = gtk_combo_box_get_active(cb);
-		a->service_spotlight_source = (i == 1) ? "bing" : (i == 2 ? "wikimedia" : (i == 3 ? "nasa" : (i == 4 ? "mix" : (i == 5 ? "custom" : "local"))));
+		a->service_spotlight_source = (i == 1) ? "bing" : (i == 2 ? "custom1" : (i == 3 ? "custom2" : (i == 4 ? "mix" : "local")));
 		if (GtkWidget* ue = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(cb), "spot_url"))) {
-			gtk_widget_set_no_show_all(ue, i != 5);
-			gtk_widget_set_visible(ue, i == 5);
-			gtk_widget_set_sensitive(ue, a->service_spotlight && i == 5);
+			gtk_widget_set_no_show_all(ue, i != 2); gtk_widget_set_visible(ue, i == 2);
+			gtk_widget_set_sensitive(ue, a->service_spotlight && i == 2);
+		}
+		if (GtkWidget* ue2 = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(cb), "spot_url2"))) {
+			gtk_widget_set_no_show_all(ue2, i != 3); gtk_widget_set_visible(ue2, i == 3);
+			gtk_widget_set_sensitive(ue2, a->service_spotlight && i == 3);
 		}
 		persist_desktop_prefs_and_refresh(a);
 	})), app);
@@ -1652,6 +1668,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_chk, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_row, FALSE, FALSE, 2);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_url_ent, FALSE, FALSE, 2);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_url_ent2, FALSE, FALSE, 2);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_desc, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 

@@ -34,7 +34,7 @@
 ### 4. Opt-In Modular Services (Disabled by Default)
 All 12 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and disabled by default:
 1. **Window Manager Switcher (`wm_switcher_service.hpp`)**: Live switching between `openbox`, `icewm`, and `fluxbox` via isolated configs in `~/.config/thunar-cpp/wm/` (`--config-file`, `ICEWM_PRIVCFG`, `-rc`) without modifying user WM configs.
-2. **Spotlight Wallpaper Service (`main.cpp` & `desktop_props.hpp`)**: Rotates wallpapers on login, on `GNetworkMonitor` online connect, or on demand from `local`, `bing`, `wikimedia` (POTD), `nasa` (APOD), `mix`, or `custom` (`service_spotlight_custom_url`) sources (`service_spotlight_cache_max`, default `10`, range `10–50`).
+2. **Spotlight Wallpaper Service (`main.cpp` & `desktop_props.hpp`)**: Rotates wallpapers on login, on `GNetworkMonitor` online connect, or on demand from `local`, `bing`, `custom1` (`service_spotlight_custom_url`), `custom2` (`service_spotlight_custom_url2`), or `mix` sources (`service_spotlight_cache_max`, default `10`, range `10–50`).
 3. **Window Compositor Service (`compositor_service.hpp`)**: Live `picom` / `xcompmgr` / custom compositor backend with visual presets.
 4. **Aero Window Snapping (`window_snap_service.hpp`)**: Edge/corner mouse drag snapping and `Super+Left/Right/Up/Down` tiling with translucent Cairo snap previews.
 5. **System Monitor (`desktop_panel.cpp` & `task_manager_service.hpp`)**, **Live DiskMon (`disk_monitor.hpp`)**, and **Live NetMon (`net_monitor.hpp`)**: Taskbar resource graphs, `pkexec` `fanotify` filesystem monitor (`--diskmon-helper`), and `/proc/net/{tcp,tcp6,udp,udp6}` socket monitor with async reverse DNS.

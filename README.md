@@ -30,7 +30,7 @@
   * Built-in **KDE-style Leave Session** confirmation dialog with 30-second countdown, active TTY warning, and **Lock Screen** (`PAM`/`su` password unlock).
 * **12 Opt-In Modular Services (Disabled by Default in *Desktop Properties -> Services*)**:
   1. **Window Manager Service**: Live switching between **Openbox**, **IceWM**, and **Fluxbox** using isolated configs under `~/.config/thunar-cpp/wm/` so user WM dotfiles are never modified.
-  2. **Spotlight Wallpaper Service**: Rotates desktop wallpapers on login, automatically when Wi-Fi/network connects after login, or via *Next/Previous Spotlight Wallpaper* from **Local Backgrounds**, **Bing Daily Wallpaper**, **Wikimedia Picture of the Day**, **NASA APOD**, **All Online + Local Mix**, or a **Custom URL...** (configurable cache size `10–50`).
+  2. **Spotlight Wallpaper Service**: Rotates desktop wallpapers on login, automatically when Wi-Fi/network connects after login, or via *Next/Previous Spotlight Wallpaper* from **Local Backgrounds**, **Bing Daily Wallpaper**, **Custom URL 1...**, **Custom URL 2...**, or **All Enabled + Local Mix** (configurable cache size `10–50`).
   3. **Window Compositor Service**: Live **picom** / **xcompmgr** / custom compositor management with presets (*Smooth Shadows & Fade*, *Transparent Windows & Menus*, *Low-Latency / Gaming*).
   4. **Aero Window Snapping**: Drag windows to screen edges/corners or use `Super+Left/Right/Up/Down` (`window_snap_service.hpp`).
   5. **System Monitor Service**: Taskbar CPU, RAM, Disk, and Network throughput monitors + live 4-trace Activity Graph, **Live Disk Activity Monitor (`DiskMon`, `fanotify`)**, and **Live Network Activity Monitor (`NetMon`)**.
