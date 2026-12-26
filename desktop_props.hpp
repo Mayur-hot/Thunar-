@@ -333,7 +333,7 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 		g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 	}
 	const char* hm = std::getenv("HOME");
-	fs::path fb_init = hm ? (fs::path(hm) / ".fluxbox/init") : fs::path();
+	fs::path fb_init = wm_switcher_service::fluxbox_isolated_dir() / "init";
 	std::error_code fec;
 	if (!fb_init.empty() && fs::is_regular_file(fb_init, fec)) {
 		std::vector<fs::path> fb_dirs = { fs::path(hm) / ".fluxbox/styles", "/usr/share/fluxbox/styles", "/usr/local/share/fluxbox/styles" };
@@ -363,7 +363,7 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 			g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
 		}
 	}
-	fs::path ic_dir = hm ? (fs::path(hm) / ".icewm") : fs::path();
+	fs::path ic_dir = wm_switcher_service::icewm_isolated_dir();
 	if (!ic_dir.empty() && fs::is_directory(ic_dir, fec)) {
 		std::vector<fs::path> ic_dirs = { ic_dir / "themes", "/usr/share/icewm/themes", "/usr/local/share/icewm/themes" };
 		const char* ic_cands[] = {
@@ -1407,10 +1407,10 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			}
 			std::sort(entries.begin(), entries.end(), [](const WmThemeEntry& x, const WmThemeEntry& y) { return g_ascii_strcasecmp(x.label.c_str(), y.label.c_str()) < 0; });
 			std::string cur_ic;
-			if (hm) { std::ifstream tin(fs::path(hm) / ".icewm/theme"); std::string ln; while (std::getline(tin, ln)) if (ln.rfind("Theme=\"", 0) == 0 && ln.size() > 8) cur_ic = ln.substr(7, ln.rfind('"') - 7); }
+			if (hm) { std::ifstream tin(wm_switcher_service::icewm_isolated_dir() / "theme"); std::string ln; while (std::getline(tin, ln)) if (ln.rfind("Theme=\"", 0) == 0 && ln.size() > 8) cur_ic = ln.substr(7, ln.rfind('"') - 7); }
 			show_wm_theme_gallery_dialog(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr, "IceWM Window Theme", std::move(entries), cur_ic, [hm](const WmThemeEntry& chosen) {
 				if (!hm) return;
-				atomic_write_file(fs::path(hm) / ".icewm/theme", "Theme=\"" + chosen.value + "\"\n");
+				atomic_write_file(wm_switcher_service::icewm_isolated_dir() / "theme", "Theme=\"" + chosen.value + "\"\n");
 				g_spawn_command_line_async("icewm --restart", nullptr);
 			});
 		})), nullptr);
@@ -1439,7 +1439,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			if (hm) { std::ifstream fin(fs::path(hm) / ".fluxbox/init"); std::string ln; while (std::getline(fin, ln)) if (ln.rfind("session.styleFile:", 0) == 0) { cur_fb = ln.substr(18); while (!cur_fb.empty() && (cur_fb.front() == ' ' || cur_fb.front() == '\t')) cur_fb.erase(0, 1); } }
 			show_wm_theme_gallery_dialog(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr, "Fluxbox Window Style", std::move(entries), cur_fb, [hm](const WmThemeEntry& chosen) {
 				if (!hm) return;
-				fs::path ini = fs::path(hm) / ".fluxbox/init"; std::error_code fec;
+				fs::path ini = wm_switcher_service::fluxbox_isolated_dir() / "init"; std::error_code fec;
 				std::ifstream in(ini); std::vector<std::string> lns; std::string ln; bool fnd = false;
 				while (std::getline(in, ln)) { if (ln.rfind("session.styleFile:", 0) == 0) { lns.push_back("session.styleFile:\t" + chosen.value); fnd = true; } else lns.push_back(ln); }
 				if (!fnd) lns.push_back("session.styleFile:\t" + chosen.value);
@@ -1521,18 +1521,11 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			p->app->service_window_manager = p->ids[idx];
 			if (p->app->service_window_manager == "auto") {
 				wm_switcher_service::selected_wm_ref() = "auto";
-				wm_switcher_service::restore_all_wm_backups();
+				
 			} else {
 				wm_switcher_service::switch_to_wm(p->app->service_window_manager, true);
 			}
-			GtkWidget* rb = p->rst_btn ? p->rst_btn : static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(cb), "rst_btn"));
-			if (GTK_IS_BUTTON(rb)) {
-				std::string wm = wm_switcher_service::active_wm_name();
-				gtk_button_set_label(GTK_BUTTON(rb),
-					wm == "icewm" ? "Restore Default IceWM Config (~/.icewm)"
-					: (wm == "fluxbox" ? "Restore Default Fluxbox Config (~/.fluxbox)"
-					                   : "Restore Default Openbox Config (/etc/xdg/openbox/rc.xml)"));
-			}
+
 			persist_desktop_prefs_and_refresh(p->app);
 		}
 	})), wm_ctx, [](gpointer d, GClosure*) { delete static_cast<WmSwitchCtx*>(d); }, static_cast<GConnectFlags>(0));
@@ -1555,24 +1548,27 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	GtkWidget* spot_cb = gtk_combo_box_text_new();
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Local Backgrounds");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Bing Daily Wallpaper (Online)");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Bing + Local Mix");
-	int sp_idx = (app->service_spotlight_source == "bing") ? 1 : (app->service_spotlight_source == "mix" ? 2 : 0);
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Wikimedia Picture of the Day (Online)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "NASA Astronomy Picture of the Day (Online)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "All Online + Local Mix");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Custom URL...");
+	int sp_idx = (app->service_spotlight_source == "bing") ? 1 : (app->service_spotlight_source == "wikimedia" ? 2 : (app->service_spotlight_source == "nasa" ? 3 : (app->service_spotlight_source == "mix" ? 4 : (app->service_spotlight_source == "custom" ? 5 : 0))));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(spot_cb), sp_idx);
 	GtkWidget* spot_max_cb = gtk_combo_box_text_new();
-	const int spot_max_vals[] = {10, 25, 50, 100, 200, 365};
+	const int spot_max_vals[] = {10, 20, 30, 40, 50};
 	int sel_smax = 0;
-	for (int i = 0; i < 6; ++i) {
+	for (int i = 0; i < 5; ++i) {
 		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_max_cb), std::to_string(spot_max_vals[i]).c_str());
 		if (app->service_spotlight_cache_max == spot_max_vals[i]) sel_smax = i;
 	}
 	gtk_combo_box_set_active(GTK_COMBO_BOX(spot_max_cb), sel_smax);
-	gtk_widget_set_tooltip_text(spot_max_cb, "Maximum number of downloaded Spotlight wallpapers kept in cache (up to 365)");
+	gtk_widget_set_tooltip_text(spot_max_cb, "Maximum number of downloaded Spotlight wallpapers kept in cache (max 50)");
 	gtk_widget_set_sensitive(spot_max_cb, app->service_spotlight);
 	g_signal_connect(spot_max_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
-		const int vals[] = {10, 25, 50, 100, 200, 365};
+		const int vals[] = {10, 20, 30, 40, 50};
 		int i = gtk_combo_box_get_active(cb);
-		if (i >= 0 && i < 6) {
+		if (i >= 0 && i < 5) {
 			a->service_spotlight_cache_max = vals[i];
 			persist_desktop_prefs_and_refresh(a);
 		}
@@ -1604,16 +1600,35 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (GtkWidget* mb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_max"))) gtk_widget_set_sensitive(mb, en);
 		if (GtkWidget* pb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_prev"))) gtk_widget_set_sensitive(pb, en && a->spotlight_hist_idx > 0);
 		if (GtkWidget* nb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_next"))) gtk_widget_set_sensitive(nb, en);
+		if (GtkWidget* ue = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_url"))) gtk_widget_set_sensitive(ue, en && a->service_spotlight_source == "custom");
 		if (en) {
 			if (a->desktop_wp_mode == "color" || a->desktop_wp_mode == "none") set_desktop_wallpaper_mode_live(a, "fit");
 			spotlight_next_wallpaper(a);
 		}
 		persist_desktop_prefs_and_refresh(a);
 	})), app);
+	GtkWidget* spot_url_ent = gtk_entry_new();
+	gtk_widget_set_margin_start(spot_url_ent, 22);
+	gtk_entry_set_placeholder_text(GTK_ENTRY(spot_url_ent), "Enter direct image URL or JSON/XML feed URL...");
+	gtk_entry_set_text(GTK_ENTRY(spot_url_ent), app->service_spotlight_custom_url.c_str());
+	gtk_widget_set_sensitive(spot_url_ent, app->service_spotlight && sp_idx == 5);
+	gtk_widget_set_no_show_all(spot_url_ent, sp_idx != 5);
+	g_object_set_data(G_OBJECT(spot_chk), "spot_url", spot_url_ent);
+	g_object_set_data(G_OBJECT(spot_cb), "spot_url", spot_url_ent);
+	g_signal_connect(spot_url_ent, "changed", G_CALLBACK(+[](GtkEditable* ed, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_spotlight_custom_url = gtk_entry_get_text(GTK_ENTRY(ed));
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
 	g_signal_connect(spot_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		int i = gtk_combo_box_get_active(cb);
-		a->service_spotlight_source = (i == 1) ? "bing" : (i == 2 ? "mix" : "local");
+		a->service_spotlight_source = (i == 1) ? "bing" : (i == 2 ? "wikimedia" : (i == 3 ? "nasa" : (i == 4 ? "mix" : (i == 5 ? "custom" : "local"))));
+		if (GtkWidget* ue = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(cb), "spot_url"))) {
+			gtk_widget_set_no_show_all(ue, i != 5);
+			gtk_widget_set_visible(ue, i == 5);
+			gtk_widget_set_sensitive(ue, a->service_spotlight && i == 5);
+		}
 		persist_desktop_prefs_and_refresh(a);
 	})), app);
 	g_object_set_data(G_OBJECT(spot_prev_btn), "next_btn", spot_next_btn);
@@ -1636,6 +1651,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_widget_set_opacity(spot_desc, 0.78);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_chk, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_row, FALSE, FALSE, 2);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_url_ent, FALSE, FALSE, 2);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_desc, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 
@@ -1764,28 +1780,6 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	}), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), snap_key_chk, FALSE, FALSE, 0);
 
-	auto wm_restore_label = []() -> const char* {
-		std::string wm = wm_switcher_service::active_wm_name();
-		if (wm == "icewm") return "Restore Default IceWM Config (~/.icewm)";
-		if (wm == "fluxbox") return "Restore Default Fluxbox Config (~/.fluxbox)";
-		return "Restore Default Openbox Config (/etc/xdg/openbox/rc.xml)";
-	};
-	GtkWidget* rst_ob_btn = gtk_button_new_with_label(wm_restore_label());
-	gtk_widget_set_halign(rst_ob_btn, GTK_ALIGN_START);
-	gtk_widget_set_margin_start(rst_ob_btn, 22);
-	auto* rst_pair = new std::pair<AppState*, GtkWidget*>(app, snap_chk);
-	g_signal_connect_data(rst_ob_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
-		auto* pr = static_cast<std::pair<AppState*, GtkWidget*>*>(d);
-		std::string wm = wm_switcher_service::active_wm_name();
-		if (wm == "icewm" || wm == "fluxbox") {
-			wm_switcher_service::restore_default_wm_config(wm);
-		} else if (window_snap_service::restore_default_openbox_rc()) {
-			if (GTK_IS_TOGGLE_BUTTON(pr->second))
-				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(pr->second), FALSE);
-		}
-	})), rst_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<AppState*, GtkWidget*>*>(d); }, static_cast<GConnectFlags>(0));
-	g_object_set_data(G_OBJECT(wm_cb), "rst_btn", rst_ob_btn);
-	gtk_box_pack_start(GTK_BOX(svc_vbox), rst_ob_btn, FALSE, FALSE, 4);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 
 	GtkWidget* tm_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -2071,6 +2065,10 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	}
 	GtkWidget* close_btn = gtk_button_new_with_label(tr("Close"));
 	g_signal_connect_swapped(close_btn, "clicked", G_CALLBACK(gtk_widget_destroy), win);
+	g_signal_connect(win, "key-press-event", G_CALLBACK(+[](GtkWidget* w, GdkEventKey* ev, gpointer) -> gboolean {
+		if (ev->keyval == GDK_KEY_Escape) { gtk_widget_destroy(w); return TRUE; }
+		return FALSE;
+	}), nullptr);
 	gtk_box_pack_end(GTK_BOX(btn_box), close_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(outer), btn_box, FALSE, FALSE, 0);
 

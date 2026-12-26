@@ -53,6 +53,7 @@ inline void write_picom_conf(const std::string& preset) {
 	    << "shadow-exclude = [\n"
 	    << "  \"role = 'thunarcpp-desktop'\",\n"
 	    << "  \"role = 'thunarcpp-logout-backdrop'\",\n"
+	    << "  \"role = 'thunarcpp-osd'\",\n"
 	    << "  \"window_type = 'dock'\",\n"
 	    << "  \"window_type = 'desktop'\",\n"
 	    << "  \"_GTK_FRAME_EXTENTS@:c\"\n"

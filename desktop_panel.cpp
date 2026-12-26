@@ -51,6 +51,8 @@ void open_new_window_select_file(const std::string& file_path);
 void show_desktop_osd(AppState* app, const std::string& msg);
 void show_desktop_properties_dialog(AppState* app);
 static void show_run_command_dialog();
+static void show_start_icon_chooser_dialog(GtkWindow* parent);
+static GtkWidget* build_start_icon_widget(const DesktopPanelConfig& cfg, int sz);
 static void show_edit_quick_app_dialog(const std::string& old_spec, const std::string& desktop_id = "", bool create_new = false);
 
 static std::string g_cached_root_pw;
@@ -278,6 +280,8 @@ void DesktopPanelConfig::load() {
 		else if (line.rfind("auto_sleep_mins=", 0) == 0) auto_sleep_mins = std::clamp(std::atoi(line.substr(16).c_str()), 5, 60);
 		else if (line.rfind("power_mode=", 0) == 0) { std::string pm = line.substr(11); if (pm == "power-saver" || pm == "balanced" || pm == "performance") power_mode = pm; }
 		else if (line.rfind("start_style=", 0) == 0) { std::string ss = line.substr(12); if (ss == "icon_text" || ss == "icon" || ss == "text") start_style = ss; }
+		else if (line.rfind("start_icon=", 0) == 0) start_icon = line.substr(11);
+		else if (line.rfind("start_icon_round=", 0) == 0) start_icon_round = (line.substr(17) == "1");
 		else if (line.rfind("quick_apps=", 0) == 0) { std::stringstream qs(line.substr(11)); std::string q; while (std::getline(qs, q, '|')) if (!q.empty()) { if (gchar* u = g_uri_unescape_string(q.c_str(), nullptr)) { quick_apps.emplace_back(u); g_free(u); } else quick_apps.push_back(q); } }
 		else if (line.rfind("favorite_apps=", 0) == 0) {
 			favorites_init = true;
@@ -395,6 +399,8 @@ void DesktopPanelConfig::save() const {
 	out << "auto_sleep_mins=" << std::clamp(auto_sleep_mins, 5, 60) << "\n";
 	out << "power_mode=" << power_mode << "\n";
 	out << "start_style=" << start_style << "\n";
+	out << "start_icon=" << start_icon << "\n";
+	out << "start_icon_round=" << (start_icon_round ? "1" : "0") << "\n";
 	out << "quick_apps="; for (size_t i=0;i<quick_apps.size();++i){ if(i) out<<"|"; gchar* e = g_uri_escape_string(quick_apps[i].c_str(), ";/", TRUE); out << (e ? e : quick_apps[i]); g_free(e); } out << "\n";
 	out << "favorites_init=" << (favorites_init ? "1" : "0") << "\n";
 	out << "favorite_apps="; for (size_t i=0;i<favorite_apps.size();++i){ if(i) out<<"|"; gchar* e = g_uri_escape_string(favorite_apps[i].c_str(), ";/", TRUE); out << (e ? e : favorite_apps[i]); g_free(e); } out << "\n";
@@ -2008,11 +2014,6 @@ static GtkWidget* make_panel_popup_window(GtkWidget* child) {
 	g_signal_connect(pw, "realize", G_CALLBACK((+[](GtkWidget* w, gpointer) {
 		if (GdkWindow* gw = gtk_widget_get_window(w)) {
 			gdk_window_set_decorations(gw, static_cast<GdkWMDecoration>(0));
-			if (GDK_IS_X11_WINDOW(gw)) {
-				XSetWindowAttributes xwa{};
-				xwa.backing_store = Always;
-				XChangeWindowAttributes(GDK_WINDOW_XDISPLAY(gw), GDK_WINDOW_XID(gw), CWBackingStore, &xwa);
-			}
 		}
 	})), nullptr);
 	gtk_style_context_add_class(gtk_widget_get_style_context(pw), "tpp-panel");
@@ -5212,17 +5213,27 @@ static GdkFilterReturn x11_tray_filter(GdkXEvent* xev, GdkEvent*, gpointer d) {
 }
 
 
+void get_desktop_panel_visible_insets(int* top, int* bottom, int* left, int* right) {
+	if (top) *top = 0;
+	if (bottom) *bottom = 0;
+	if (left) *left = 0;
+	if (right) *right = 0;
+	if (!g_panel || !g_panel->win) return;
+	if (g_panel->cfg.autohide && g_panel->hidden_now) return;
+	int sz = g_panel->cfg.size;
+	if (g_panel->cfg.position == "top" && top) *top = sz;
+	else if (g_panel->cfg.position == "left" && left) *left = sz;
+	else if (g_panel->cfg.position == "right" && right) *right = sz;
+	else if (bottom) *bottom = sz;
+}
+
 void get_desktop_panel_insets(int* top, int* bottom, int* left, int* right) {
 	if (top) *top = 0;
 	if (bottom) *bottom = 0;
 	if (left) *left = 0;
 	if (right) *right = 0;
 	if (!g_panel || !g_panel->win || g_panel->cfg.autohide) return;
-	int sz = g_panel->cfg.size;
-	if (g_panel->cfg.position == "top" && top) *top = sz;
-	else if (g_panel->cfg.position == "left" && left) *left = sz;
-	else if (g_panel->cfg.position == "right" && right) *right = sz;
-	else if (bottom) *bottom = sz;
+	get_desktop_panel_visible_insets(top, bottom, left, right);
 }
 
 static int g_panel_last_hide_state = -1;
@@ -5500,8 +5511,16 @@ void show_panel_preferences_dialog(AppState* app) {
 		p->cfg.start_style = (idx == 1) ? "icon" : (idx == 2) ? "text" : "icon_text";
 		p->cfg.save(); rebuild_panel_widgets(p);
 	})), pr);
+	GtkWidget* sico_btn = gtk_button_new_with_label("Choose Icon / Picture...");
+	g_signal_connect(sico_btn, "clicked", G_CALLBACK(+[](GtkButton* b, gpointer) {
+		GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
+		show_start_icon_chooser_dialog(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr);
+	}), nullptr);
+	GtkWidget* sbtn_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	gtk_box_pack_start(GTK_BOX(sbtn_row), sbtn_cb, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(sbtn_row), sico_btn, FALSE, FALSE, 0);
 	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Start Button:"), 0, 4, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), sbtn_cb, 1, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), sbtn_row, 1, 4, 1, 1);
 	GtkWidget* hid_sm_chk = gtk_check_button_new_with_label("Show hidden Start Menu items");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(hid_sm_chk), pr->cfg.show_hidden_apps);
 	g_signal_connect(hid_sm_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
@@ -5736,6 +5755,110 @@ static std::string show_system_icon_grid_picker(GtkWindow* parent) {
 	cached_theme.clear();
 	malloc_trim(0);
 	return picked;
+}
+
+static void show_start_icon_chooser_dialog(GtkWindow* parent) {
+	if (!g_panel) return;
+	GtkWidget* dlg = gtk_dialog_new_with_buttons("Start Menu Icon & User Picture", parent, GTK_DIALOG_MODAL,
+		"_Reset Default", 2, "_Cancel", GTK_RESPONSE_CANCEL, "_Apply", GTK_RESPONSE_ACCEPT, nullptr);
+	gtk_window_set_position(GTK_WINDOW(dlg), GTK_WIN_POS_CENTER);
+	gtk_window_set_keep_above(GTK_WINDOW(dlg), TRUE);
+	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
+
+	GtkWidget* vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+	gtk_container_set_border_width(GTK_CONTAINER(vb), 14);
+	GtkWidget* prev_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	GtkWidget* prev_holder = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_widget_set_size_request(prev_holder, 48, 48);
+	GtkWidget* ent = gtk_entry_new();
+	gtk_entry_set_text(GTK_ENTRY(ent), g_panel->cfg.start_icon.c_str());
+	gtk_entry_set_placeholder_text(GTK_ENTRY(ent), "Theme icon name or image path (e.g. ~/.face)");
+	gtk_widget_set_size_request(ent, 280, -1);
+	GtkWidget* rnd_chk = gtk_check_button_new_with_label("Circular avatar crop");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(rnd_chk), g_panel->cfg.start_icon_round);
+
+	struct SicoPrev { GtkWidget *holder, *ent, *rnd; };
+	auto* sp = new SicoPrev{prev_holder, ent, rnd_chk};
+	g_object_set_data_full(G_OBJECT(dlg), "sp", sp, [](gpointer d){ delete static_cast<SicoPrev*>(d); });
+	auto refresh_prev = +[](gpointer d) {
+		auto* x = static_cast<SicoPrev*>(d);
+		GList* ch = gtk_container_get_children(GTK_CONTAINER(x->holder));
+		for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
+		g_list_free(ch);
+		DesktopPanelConfig tmp;
+		tmp.start_icon = gtk_entry_get_text(GTK_ENTRY(x->ent));
+		tmp.start_icon_round = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(x->rnd));
+		gtk_box_pack_start(GTK_BOX(x->holder), build_start_icon_widget(tmp, 44), TRUE, TRUE, 0);
+		gtk_widget_show_all(x->holder);
+	};
+	refresh_prev(sp);
+	g_signal_connect_swapped(ent, "changed", G_CALLBACK(refresh_prev), sp);
+	g_signal_connect_swapped(rnd_chk, "toggled", G_CALLBACK(refresh_prev), sp);
+	gtk_box_pack_start(GTK_BOX(prev_box), prev_holder, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(prev_box), ent, TRUE, TRUE, 0);
+
+	GtkWidget* brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget* gal_b = gtk_button_new_with_label("Theme Icon Gallery...");
+	g_signal_connect(gal_b, "clicked", G_CALLBACK(+[](GtkButton* b, gpointer d) {
+		auto* x = static_cast<SicoPrev*>(d);
+		GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
+		std::string picked = show_system_icon_grid_picker(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr);
+		if (!picked.empty()) { gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(x->rnd), FALSE); gtk_entry_set_text(GTK_ENTRY(x->ent), picked.c_str()); }
+	}), sp);
+
+	GtkWidget* pic_b = gtk_button_new_with_label("Browse Picture...");
+	g_signal_connect(pic_b, "clicked", G_CALLBACK(+[](GtkButton* b, gpointer d) {
+		auto* x = static_cast<SicoPrev*>(d);
+		GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
+		GtkWidget* fc = gtk_file_chooser_dialog_new("Choose Start Menu Picture", GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr,
+			GTK_FILE_CHOOSER_ACTION_OPEN, "_Cancel", GTK_RESPONSE_CANCEL, "_Select", GTK_RESPONSE_ACCEPT, nullptr);
+		if (const char* hm = std::getenv("HOME")) gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(fc), hm);
+		GtkFileFilter* flt = gtk_file_filter_new();
+		gtk_file_filter_set_name(flt, "Images (PNG, JPG, SVG, WEBP)");
+		gtk_file_filter_add_pixbuf_formats(flt);
+		gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(fc), flt);
+		if (gtk_dialog_run(GTK_DIALOG(fc)) == GTK_RESPONSE_ACCEPT) {
+			if (gchar* fn = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc))) {
+				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(x->rnd), TRUE);
+				gtk_entry_set_text(GTK_ENTRY(x->ent), fn);
+				g_free(fn);
+			}
+		}
+		gtk_widget_destroy(fc);
+	}), sp);
+
+	GtkWidget* face_b = gtk_button_new_with_label("Use User Face (~/.face)");
+	{
+		const char* hm = std::getenv("HOME");
+		std::string fp = hm ? (std::string(hm) + "/.face") : "";
+		bool has_face = (!fp.empty() && g_file_test(fp.c_str(), G_FILE_TEST_EXISTS));
+		gtk_widget_set_sensitive(face_b, has_face);
+		if (!has_face) gtk_widget_set_tooltip_text(face_b, "No ~/.face image found in your home directory");
+	}
+	g_signal_connect(face_b, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+		auto* x = static_cast<SicoPrev*>(d);
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(x->rnd), TRUE);
+		gtk_entry_set_text(GTK_ENTRY(x->ent), "~/.face");
+	}), sp);
+
+	gtk_box_pack_start(GTK_BOX(brow), gal_b, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(brow), pic_b, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(brow), face_b, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(vb), prev_box, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(vb), brow, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(vb), rnd_chk, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), vb, TRUE, TRUE, 0);
+	gtk_widget_show_all(dlg);
+
+	gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
+	if (resp == 2 || resp == GTK_RESPONSE_ACCEPT) {
+		g_panel->cfg.start_icon = (resp == 2) ? "" : gtk_entry_get_text(GTK_ENTRY(ent));
+		g_panel->cfg.start_icon_round = (resp == 2) ? false : gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(rnd_chk));
+		if (g_panel->cfg.start_style == "text") g_panel->cfg.start_style = "icon_text";
+		g_panel->cfg.save();
+		rebuild_panel_widgets(g_panel);
+	}
+	gtk_widget_destroy(dlg);
 }
 
 static void show_edit_quick_app_dialog(const std::string& old_spec, const std::string& desktop_id, bool create_new) {
@@ -5981,6 +6104,54 @@ static void draw_7seg_percent(cairo_t* cr, double x, double y, double dh, const 
 }
 
 static void claim_system_tray(PanelRuntime* pr);
+static std::string show_system_icon_grid_picker(GtkWindow* parent);
+static void show_start_icon_chooser_dialog(GtkWindow* parent);
+
+static GdkPixbuf* make_circular_pixbuf(GdkPixbuf* src, int sz) {
+	if (!src || sz <= 0) return nullptr;
+	GdkPixbuf* sc = gdk_pixbuf_scale_simple(src, sz, sz, GDK_INTERP_BILINEAR);
+	if (!sc) return nullptr;
+	cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sz, sz);
+	cairo_t* cr = cairo_create(surf);
+	double r = sz * 0.5;
+	cairo_arc(cr, r, r, r - 0.5, 0, 6.2831853);
+	cairo_clip(cr);
+	gdk_cairo_set_source_pixbuf(cr, sc, 0, 0);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	g_object_unref(sc);
+	GdkPixbuf* out = gdk_pixbuf_get_from_surface(surf, 0, 0, sz, sz);
+	cairo_surface_destroy(surf);
+	return out;
+}
+
+static GtkWidget* build_start_icon_widget(const DesktopPanelConfig& cfg, int sz) {
+	std::string ic = cfg.start_icon;
+	if (ic == "~/.face") {
+		const char* hm = std::getenv("HOME");
+		ic = hm ? (std::string(hm) + "/.face") : "";
+	}
+	if (!ic.empty() && ic[0] == '/' && g_file_test(ic.c_str(), G_FILE_TEST_EXISTS)) {
+		GdkPixbuf* raw = gdk_pixbuf_new_from_file_at_scale(ic.c_str(), sz, sz, !cfg.start_icon_round, nullptr);
+		if (raw) {
+			GdkPixbuf* final_pb = cfg.start_icon_round ? make_circular_pixbuf(raw, sz) : raw;
+			if (final_pb != raw) g_object_unref(raw);
+			if (final_pb) { GtkWidget* im = gtk_image_new_from_pixbuf(final_pb); g_object_unref(final_pb); return im; }
+		}
+	}
+	GtkIconTheme* th = gtk_icon_theme_get_default();
+	const char* name = (!ic.empty() && ic[0] != '/' && th && gtk_icon_theme_has_icon(th, ic.c_str())) ? ic.c_str() : "view-app-grid-symbolic";
+	if (cfg.start_icon_round && th) {
+		if (GdkPixbuf* raw = gtk_icon_theme_load_icon(th, name, sz, GTK_ICON_LOOKUP_FORCE_SIZE, nullptr)) {
+			GdkPixbuf* circ = make_circular_pixbuf(raw, sz);
+			g_object_unref(raw);
+			if (circ) { GtkWidget* im = gtk_image_new_from_pixbuf(circ); g_object_unref(circ); return im; }
+		}
+	}
+	GtkWidget* im = gtk_image_new_from_icon_name(name, GTK_ICON_SIZE_LARGE_TOOLBAR);
+	gtk_image_set_pixel_size(GTK_IMAGE(im), sz);
+	return im;
+}
 static void rebuild_panel_widgets(PanelRuntime* pr) {
 	if (!pr || !pr->win) return;
 	close_active_panel_popup();
@@ -6017,10 +6188,21 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			GtkWidget* hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
 			bool show_ico = (pr->cfg.start_style != "text") || vert;
 			bool show_txt = (pr->cfg.start_style != "icon") && !vert;
-			if (show_ico) { GtkWidget* simg = gtk_image_new_from_icon_name("view-app-grid-symbolic", GTK_ICON_SIZE_LARGE_TOOLBAR); gtk_image_set_pixel_size(GTK_IMAGE(simg), std::clamp(pr->cfg.size - 12, 18, 32)); gtk_box_pack_start(GTK_BOX(hb), simg, FALSE, FALSE, 0); }
+			if (show_ico) { GtkWidget* simg = build_start_icon_widget(pr->cfg, std::clamp(pr->cfg.size - 10, 18, 36)); gtk_box_pack_start(GTK_BOX(hb), simg, FALSE, FALSE, 0); }
 			if (show_txt) { GtkWidget* slbl = gtk_label_new(nullptr); gtk_label_set_markup(GTK_LABEL(slbl), "<b>Start</b>"); gtk_box_pack_start(GTK_BOX(hb), slbl, FALSE, FALSE, 0); }
 			gtk_container_add(GTK_CONTAINER(mb), hb);
 			pr->start_btn = mb;
+			gtk_widget_set_tooltip_text(mb, "Start Menu (Right-click to change icon/picture)");
+			gtk_widget_add_events(mb, GDK_BUTTON_PRESS_MASK);
+			g_signal_connect(mb, "button-press-event", G_CALLBACK((+[](GtkWidget* w, GdkEventButton* ev, gpointer) -> gboolean {
+				if (ev->type == GDK_BUTTON_PRESS && ev->button == 3 && g_panel) {
+					close_active_panel_popup();
+					GtkWidget* top = gtk_widget_get_toplevel(w);
+					show_start_icon_chooser_dialog(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr);
+					return TRUE;
+				}
+				return FALSE;
+			})), nullptr);
 			g_signal_connect(mb, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
 				static guint64 last_st_us = 0;
 				guint64 now_us = g_get_monotonic_time();

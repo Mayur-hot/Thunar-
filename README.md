@@ -14,7 +14,7 @@
 * **In-Place Archive Browsing & Writable Archives (`archive://`)**:
   * Browse `.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.xz`, `.txz`, `.tar.bz2`, `.tbz2`, `.tar.zst`, `.tzst`, `.deb` (with built-in `apt` Package Installer), `.7z`, `.rar`, `.iso`, and `.squashfs`/`.sb` archives directly inside tabs with breadcrumb navigation, text/image previewing, Copy-to-Extract, and one-click **Extract All** (plus writable `.zip`, `.tar`, `.tar.gz`/`.tgz`).
 * **Titlebar-Mixed Tabs, Tab Pinning, Color Groups & Dual-Pane Split View**:
-  * Compact titlebar tabs with horizontal wheel scrolling, drag-to-reorder, middle-click close, file drop with hover-switch, right-click **Tab Pinning** & **Tab Color Groups** (*Blue*, *Green*, *Orange*, *Purple*, *Red*), `Ctrl+Shift+T` reopen closed tab, and startup session restore.
+  * Compact titlebar tabs with horizontal wheel scrolling, drag-to-reorder, middle-click close, file drop with hover-switch, right-click **Tab Pinning** & theme-proof **Tab Color Groups** (*Blue*, *Green*, *Orange*, *Purple*, *Red* with Cairo accent bars), `Ctrl+Shift+T` reopen closed tab, and startup session restore.
   * **Dual-Pane Split View (`F4` / `Alt+S`)** with `F5` Copy and `F6` Move between panes.
 * **Side Panel (`Places` & Lazy `Directory Tree`) & Preview Pane (`Ctrl+P`)**:
   * Switch between **Places/Bookmarks/Custom App Shortcuts/Devices** and an expandable **Directory Tree (`Ctrl+E`)**, toggle side pane visibility (`Ctrl+B`), or inspect images (with JPEG EXIF), audio/video tags, and text previews in the right-side **Preview Pane (`Ctrl+P`)**.
@@ -26,11 +26,11 @@
 * **Customizable Context Menus, Custom Actions (`uca.xml`) & `Thunarx-3` Plugins**:
   * Full compatibility with `~/.config/Thunar/uca.xml` custom actions, configurable **Send To** targets, and native `libthunarx-3` `.so` extensions.
 * **Full Desktop Mode (`thunarcpp -d`), Taskbar Panel & Multi-WM X11 Session**:
-  * Manages `~/Desktop` icons, wallpapers (*Center*, *Stretch*, *Fit*, *Solid Color*, *None*, *Spotlight*), Windows 7 / Windows 11 style bottom taskbar with pinned apps, window list (`Hide window title (icon only)` option), workspace switcher, audio/Bluetooth mixer, brightness/Night Light/power profiles, and live **Openbox / IceWM / Fluxbox** switching via `thunarcpp-xsession`.
+  * Manages `~/Desktop` icons, wallpapers (*Center*, *Stretch*, *Fit*, *Solid Color*, *None*, *Spotlight*), Windows 7 / Windows 11 style bottom taskbar with customizable Start Menu user picture (`~/.face` / custom image) & Linux icon theme chooser, pinned apps, window list (`Hide window title (icon only)` option), workspace switcher, audio/Bluetooth mixer, brightness/Night Light/power profiles, and live **Openbox / IceWM / Fluxbox** switching via `thunarcpp-xsession`.
   * Built-in **KDE-style Leave Session** confirmation dialog with 30-second countdown, active TTY warning, and **Lock Screen** (`PAM`/`su` password unlock).
 * **12 Opt-In Modular Services (Disabled by Default in *Desktop Properties -> Services*)**:
-  1. **Window Manager Service**: Live switching between **Openbox**, **IceWM**, and **Fluxbox** (including clean `WM_S0` handover with standalone **OxygenKWM**) with automatic config backups (`.thunarcpp`) restored cleanly on logout.
-  2. **Spotlight Wallpaper Service**: Rotates desktop wallpapers on login or via *Next/Previous Spotlight Wallpaper* from **Local Backgrounds**, **Bing Daily Wallpaper (Online)**, or **Bing + Local Mix** (configurable cache size `10–365`).
+  1. **Window Manager Service**: Live switching between **Openbox**, **IceWM**, and **Fluxbox** using isolated configs under `~/.config/thunar-cpp/wm/` so user WM dotfiles are never modified.
+  2. **Spotlight Wallpaper Service**: Rotates desktop wallpapers on login, automatically when Wi-Fi/network connects after login, or via *Next/Previous Spotlight Wallpaper* from **Local Backgrounds**, **Bing Daily Wallpaper**, **Wikimedia Picture of the Day**, **NASA APOD**, **All Online + Local Mix**, or a **Custom URL...** (configurable cache size `10–50`).
   3. **Window Compositor Service**: Live **picom** / **xcompmgr** / custom compositor management with presets (*Smooth Shadows & Fade*, *Transparent Windows & Menus*, *Low-Latency / Gaming*).
   4. **Aero Window Snapping**: Drag windows to screen edges/corners or use `Super+Left/Right/Up/Down` (`window_snap_service.hpp`).
   5. **System Monitor Service**: Taskbar CPU, RAM, Disk, and Network throughput monitors + live 4-trace Activity Graph, **Live Disk Activity Monitor (`DiskMon`, `fanotify`)**, and **Live Network Activity Monitor (`NetMon`)**.

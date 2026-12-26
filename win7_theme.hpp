@@ -121,6 +121,20 @@ inline void apply_win7_or_system_theme(const std::string& theme_id, bool = false
 		captured_orig = true;
 	}
 
+	static bool tab_grp_css_added = false;
+	if (!tab_grp_css_added) {
+		tab_grp_css_added = true;
+		GtkCssProvider* gprov = gtk_css_provider_new();
+		gtk_css_provider_load_from_data(gprov,
+			".chrome-tab.tab-grp-blue { border-top: 3px solid #3584e4; }"
+			".chrome-tab.tab-grp-green { border-top: 3px solid #2ec27e; }"
+			".chrome-tab.tab-grp-orange { border-top: 3px solid #ff7800; }"
+			".chrome-tab.tab-grp-purple { border-top: 3px solid #9141ac; }"
+			".chrome-tab.tab-grp-red { border-top: 3px solid #e01b24; }", -1, nullptr);
+		gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(gprov), GTK_STYLE_PROVIDER_PRIORITY_USER + 20);
+		g_object_unref(gprov);
+	}
+
 	if (theme_provider) {
 		gtk_style_context_remove_provider_for_screen(screen, GTK_STYLE_PROVIDER(theme_provider));
 		g_object_unref(theme_provider);

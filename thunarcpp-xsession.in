@@ -58,9 +58,6 @@ cleanup_wm_backups() {
         pkill -TERM -x "$proc" >/dev/null 2>&1 || true
     done
     rm -f "$RUNTIME_BASE/thunarcpp-active-wm-$UID_VAL" "$RUNTIME_BASE/thunarcpp-active-wm-$UID_VAL.switching" >/dev/null 2>&1 || true
-    for f in "$HOME/.config/openbox/rc.xml" "$HOME/.icewm/preferences" "$HOME/.icewm/keys" "$HOME/.fluxbox/init" "$HOME/.fluxbox/keys"; do
-        [ -f "$f.thunarcpp" ] && mv -f "$f.thunarcpp" "$f"
-    done
     exit 0
 }
 RUNTIME_BASE="${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}"
@@ -74,52 +71,60 @@ if [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ]; then
     CFG_WM=$(awk -F= '/^service_window_manager=/{print $2; exit}' "$INI_FILE")
     case "$CFG_WM" in openbox|icewm|fluxbox) printf '%s' "$CFG_WM" > "$WM_STATE_FILE" ;; esac
 fi
+TPP_WM_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/thunar-cpp/wm"
+launch_openbox() {
+    mkdir -p "$TPP_WM_DIR/openbox"
+    OB_RC="$TPP_WM_DIR/openbox/rc.xml"
+    if [ ! -f "$OB_RC" ]; then
+        for so in "${XDG_CONFIG_HOME:-$HOME/.config}/openbox/rc.xml" /etc/xdg/openbox/rc.xml /usr/share/openbox/rc.xml /usr/local/etc/xdg/openbox/rc.xml; do
+            [ -f "$so" ] && cp -f "$so" "$OB_RC" && break
+        done
+    fi
+    if [ -f "$OB_RC" ]; then openbox --config-file "$OB_RC" & else openbox & fi
+}
 launch_icewm() {
-    mkdir -p "$HOME/.icewm"
-    if [ ! -f "$HOME/.icewm/preferences" ]; then
-        for sp in /etc/X11/icewm/preferences /etc/icewm/preferences /usr/share/icewm/preferences /usr/local/share/icewm/preferences /etc/xdg/icewm/preferences; do
-            [ -f "$sp" ] && cp -f "$sp" "$HOME/.icewm/preferences" && break
+    IC_DIR="$TPP_WM_DIR/icewm"
+    mkdir -p "$IC_DIR"
+    if [ ! -f "$IC_DIR/preferences" ]; then
+        for sp in "$HOME/.icewm/preferences" /etc/X11/icewm/preferences /etc/icewm/preferences /usr/share/icewm/preferences /usr/local/share/icewm/preferences /etc/xdg/icewm/preferences; do
+            [ -f "$sp" ] && cp -f "$sp" "$IC_DIR/preferences" && break
         done
     fi
-    [ -f "$HOME/.icewm/preferences" ] && [ ! -f "$HOME/.icewm/preferences.thunarcpp" ] && cp -f "$HOME/.icewm/preferences" "$HOME/.icewm/preferences.thunarcpp"
-    touch "$HOME/.icewm/preferences"
-    grep -vE '^(ShowTaskBar|TaskBarShowWindows|EdgeSwitch|Win95Keys|KeySysWinMenu|DesktopBackgroundImage|DesktopBackgroundColor|UseThemeCursors)=' "$HOME/.icewm/preferences" > "$HOME/.icewm/preferences.tmp" || true
-    printf 'ShowTaskBar=0\nTaskBarShowWindows=0\nEdgeSwitch=0\nWin95Keys=0\nKeySysWinMenu=""\nDesktopBackgroundImage=""\nDesktopBackgroundColor="rgb:00/00/00"\nUseThemeCursors=0\n' >> "$HOME/.icewm/preferences.tmp"
-    mv -f "$HOME/.icewm/preferences.tmp" "$HOME/.icewm/preferences"
-    if [ ! -f "$HOME/.icewm/keys" ]; then
-        for sk in /etc/X11/icewm/keys /usr/share/icewm/keys /usr/local/share/icewm/keys /etc/xdg/icewm/keys; do
-            [ -f "$sk" ] && cp -f "$sk" "$HOME/.icewm/keys" && break
+    touch "$IC_DIR/preferences"
+    grep -vE '^(ShowTaskBar|TaskBarShowWindows|EdgeSwitch|Win95Keys|KeySysWinMenu|DesktopBackgroundImage|DesktopBackgroundColor|UseThemeCursors)=' "$IC_DIR/preferences" > "$IC_DIR/preferences.tmp" || true
+    printf 'ShowTaskBar=0\nTaskBarShowWindows=0\nEdgeSwitch=0\nWin95Keys=0\nKeySysWinMenu=""\nDesktopBackgroundImage=""\nDesktopBackgroundColor="rgb:00/00/00"\nUseThemeCursors=0\n' >> "$IC_DIR/preferences.tmp"
+    mv -f "$IC_DIR/preferences.tmp" "$IC_DIR/preferences"
+    if [ ! -f "$IC_DIR/keys" ]; then
+        for sk in "$HOME/.icewm/keys" /etc/X11/icewm/keys /usr/share/icewm/keys /usr/local/share/icewm/keys /etc/xdg/icewm/keys; do
+            [ -f "$sk" ] && cp -f "$sk" "$IC_DIR/keys" && break
         done
     fi
-    if [ -f "$HOME/.icewm/keys" ]; then
-        [ ! -f "$HOME/.icewm/keys.thunarcpp" ] && cp -f "$HOME/.icewm/keys" "$HOME/.icewm/keys.thunarcpp"
-        sed -E '/[Ss][Uu][Pp][Ee][Rr]\+[EeRrDd]|[Cc][Tt][Rr][Ll]\+[Aa][Ll][Tt]\+[Dd]|[Pp][Rr][Ii][Nn][Tt]/s/^/# /' "$HOME/.icewm/keys" > "$HOME/.icewm/keys.tmp" && mv -f "$HOME/.icewm/keys.tmp" "$HOME/.icewm/keys"
+    if [ -f "$IC_DIR/keys" ]; then
+        sed -E '/[Ss][Uu][Pp][Ee][Rr]\+[EeRrDd]|[Cc][Tt][Rr][Ll]\+[Aa][Ll][Tt]\+[Dd]|[Pp][Rr][Ii][Nn][Tt]/s/^/# /' "$IC_DIR/keys" > "$IC_DIR/keys.tmp" && mv -f "$IC_DIR/keys.tmp" "$IC_DIR/keys"
     fi
-    if command -v icewm-session >/dev/null 2>&1; then icewm-session -n & else icewm & fi
+    if command -v icewm-session >/dev/null 2>&1; then ICEWM_PRIVCFG="$IC_DIR" icewm-session -n & else ICEWM_PRIVCFG="$IC_DIR" icewm & fi
 }
 launch_fluxbox() {
-    mkdir -p "$HOME/.fluxbox"
-    if [ ! -f "$HOME/.fluxbox/init" ]; then
-        for si in /usr/share/fluxbox/init /usr/local/share/fluxbox/init /etc/X11/fluxbox/init /etc/xdg/fluxbox/init; do
-            [ -f "$si" ] && cp -f "$si" "$HOME/.fluxbox/init" && break
+    FB_DIR="$TPP_WM_DIR/fluxbox"
+    mkdir -p "$FB_DIR"
+    if [ ! -f "$FB_DIR/init" ]; then
+        for si in "$HOME/.fluxbox/init" /usr/share/fluxbox/init /usr/local/share/fluxbox/init /etc/X11/fluxbox/init /etc/xdg/fluxbox/init; do
+            [ -f "$si" ] && cp -f "$si" "$FB_DIR/init" && break
         done
     fi
-    [ -f "$HOME/.fluxbox/init" ] && [ ! -f "$HOME/.fluxbox/init.thunarcpp" ] && cp -f "$HOME/.fluxbox/init" "$HOME/.fluxbox/init.thunarcpp"
-    touch "$HOME/.fluxbox/init"
-    grep -vE '^session\.screen0\.(toolbar\.visible|edgeSnapThreshold|workspacewarping|rootCommand):' "$HOME/.fluxbox/init" > "$HOME/.fluxbox/init.tmp" || true
-    printf 'session.screen0.toolbar.visible:\tfalse\nsession.screen0.edgeSnapThreshold:\t0\nsession.screen0.workspacewarping:\tfalse\nsession.screen0.rootCommand:\txsetroot -solid "#000000"\n' >> "$HOME/.fluxbox/init.tmp"
-    grep -q '^session\.keyFile:' "$HOME/.fluxbox/init.tmp" || printf 'session.keyFile:\t%s/.fluxbox/keys\n' "$HOME" >> "$HOME/.fluxbox/init.tmp"
-    mv -f "$HOME/.fluxbox/init.tmp" "$HOME/.fluxbox/init"
-    if [ ! -f "$HOME/.fluxbox/keys" ]; then
-        for sk in /usr/share/fluxbox/keys /usr/local/share/fluxbox/keys /etc/X11/fluxbox/keys /etc/xdg/fluxbox/keys; do
-            [ -f "$sk" ] && cp -f "$sk" "$HOME/.fluxbox/keys" && break
+    touch "$FB_DIR/init"
+    grep -vE '^session\.(screen0\.(toolbar\.visible|edgeSnapThreshold|workspacewarping|rootCommand)|keyFile):' "$FB_DIR/init" > "$FB_DIR/init.tmp" || true
+    printf 'session.screen0.toolbar.visible:\tfalse\nsession.screen0.edgeSnapThreshold:\t0\nsession.screen0.workspacewarping:\tfalse\nsession.screen0.rootCommand:\txsetroot -solid "#000000"\nsession.keyFile:\t%s/keys\n' "$FB_DIR" >> "$FB_DIR/init.tmp"
+    mv -f "$FB_DIR/init.tmp" "$FB_DIR/init"
+    if [ ! -f "$FB_DIR/keys" ]; then
+        for sk in "$HOME/.fluxbox/keys" /usr/share/fluxbox/keys /usr/local/share/fluxbox/keys /etc/X11/fluxbox/keys /etc/xdg/fluxbox/keys; do
+            [ -f "$sk" ] && cp -f "$sk" "$FB_DIR/keys" && break
         done
     fi
-    if [ -f "$HOME/.fluxbox/keys" ]; then
-        [ ! -f "$HOME/.fluxbox/keys.thunarcpp" ] && cp -f "$HOME/.fluxbox/keys" "$HOME/.fluxbox/keys.thunarcpp"
-        sed -E '/[Mm][Oo][Dd]4 [EeRrDd]|[Cc][Oo][Nn][Tt][Rr][Oo][Ll] [Mm][Oo][Dd]1 [Dd]|[Pp][Rr][Ii][Nn][Tt]/s/^/! /' "$HOME/.fluxbox/keys" > "$HOME/.fluxbox/keys.tmp" && mv -f "$HOME/.fluxbox/keys.tmp" "$HOME/.fluxbox/keys"
+    if [ -f "$FB_DIR/keys" ]; then
+        sed -E '/[Mm][Oo][Dd]4 [EeRrDd]|[Cc][Oo][Nn][Tt][Rr][Oo][Ll] [Mm][Oo][Dd]1 [Dd]|[Pp][Rr][Ii][Nn][Tt]/s/^/! /' "$FB_DIR/keys" > "$FB_DIR/keys.tmp" && mv -f "$FB_DIR/keys.tmp" "$FB_DIR/keys"
     fi
-    if command -v startfluxbox >/dev/null 2>&1; then startfluxbox & else fluxbox & fi
+    if command -v startfluxbox >/dev/null 2>&1; then startfluxbox -rc "$FB_DIR/init" & else fluxbox -rc "$FB_DIR/init" & fi
 }
 run_xdg_autostart() {
     [ -n "$TPP_AUTOSTART_DONE" ] && return 0

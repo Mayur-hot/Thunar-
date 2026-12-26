@@ -15,11 +15,11 @@
 * **`win7_theme.hpp`**: Built-in Windows 7 Aero Light (`win7`), Windows 7 Aero Dark (`win7_dark`), and System Default (`system`) GTK3 CSS themes.
 
 ### 2. Desktop Shell, Panel & Multi-WM Session
-* **`desktop_grid.hpp`**: `Win7DesktopGrid` managing `~/Desktop` icons, virtual items (*Computer*, *Home*, *Trash*, mounted/unmounted drives), drag-and-drop placement, rubberband selection, arrow-key grid navigation, and OSD notifications.
-* **`desktop_panel.hpp` / `desktop_panel.cpp`**: Bottom taskbar panel (`auto`, `override`, `off` modes) supporting Windows 7 and Windows 11 layouts, Start Menu with live app search & pinned items, Quick Launch shortcuts, EWMH taskbar window list (with optional icon-only mode), workspace switcher, System Monitor widget + 4-trace Activity Graph, Audio/Bluetooth mixer, Brightness/Night Light/Power profile controls, and system tray.
+* **`desktop_grid.hpp`**: `Win7DesktopGrid` managing `~/Desktop` icons, virtual items (*Computer*, *Home*, *Trash*, mounted/unmounted drives), drag-and-drop placement, rubberband selection, arrow-key grid navigation, and shadow-excluded (`thunarcpp-osd`), panel-aware OSD notifications.
+* **`desktop_panel.hpp` / `desktop_panel.cpp`**: Bottom taskbar panel (`auto`, `override`, `off` modes) supporting Windows 7 and Windows 11 layouts, Start Menu with customizable user picture (`~/.face` or custom image with circular avatar crop) & Linux theme icon picker, live app search & pinned items, Quick Launch shortcuts, EWMH taskbar window list (with optional icon-only mode), workspace switcher, System Monitor widget + 4-trace Activity Graph, Audio/Bluetooth mixer, Brightness/Night Light/Power profile controls, and system tray.
 * **`desktop_props.hpp`**: *Desktop Properties* dialog (*Wallpaper & Icons*, *Appearance & Themes* with live GTK/Icon/Cursor/WM theme gallery & XRandR resolution/DPI controls, and *Services*).
 * **`session_dialogs.hpp`**: Full-screen Lock Screen (`forkpty` + `su` password verification, multi-monitor shield windows, Caps Lock warning) and KDE-style *Leave Session* dialog with 30-second auto-countdown and active TTY detection.
-* **`thunarcpp-xsession.in` & `thunarcpp-xsession.desktop.in`**: Standalone X11 session script launching `thunarcpp -d` alongside Openbox, IceWM, or Fluxbox, running `/etc/xdg/autostart` + `~/.config/autostart` entries, starting a PolicyKit agent, and restoring all `.thunarcpp` WM config backups on exit.
+* **`thunarcpp-xsession.in` & `thunarcpp-xsession.desktop.in`**: Standalone X11 session script launching `thunarcpp -d` alongside Openbox, IceWM, or Fluxbox, running `/etc/xdg/autostart` + `~/.config/autostart` entries, starting a PolicyKit agent, using isolated WM configs under `~/.config/thunar-cpp/wm/{openbox,icewm,fluxbox}` without modifying user WM dotfiles.
 
 ### 3. Virtual Filesystems, Drive View & File Operations
 * **`drive_view.hpp` / `drive_view.cpp`**: `computer:///` Windows 7 style drive & NTFS partition view with `statvfs` capacity bars and Cairo used/free pie chart in the Preview Pane.
@@ -33,8 +33,8 @@
 
 ### 4. Opt-In Modular Services (Disabled by Default)
 All 12 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and disabled by default:
-1. **Window Manager Switcher (`wm_switcher_service.hpp`)**: Live switching between `openbox`, `icewm`, and `fluxbox` (cleanly stopping any active `oxygenkwm` compositor-WM instance before launching the target WM) with `.thunarcpp` config backups and clean session teardown.
-2. **Spotlight Wallpaper Service (`main.cpp` & `desktop_props.hpp`)**: Rotates wallpapers on login or on demand from `local`, `bing` (16-wallpaper rotating cache in `~/.cache/thunar-cpp/spotlight/bing_<hsh>.jpg`), or `mix` sources (`service_spotlight_cache_max`, default `10`, range `10–365` in UI / `5–365` clamped).
+1. **Window Manager Switcher (`wm_switcher_service.hpp`)**: Live switching between `openbox`, `icewm`, and `fluxbox` via isolated configs in `~/.config/thunar-cpp/wm/` (`--config-file`, `ICEWM_PRIVCFG`, `-rc`) without modifying user WM configs.
+2. **Spotlight Wallpaper Service (`main.cpp` & `desktop_props.hpp`)**: Rotates wallpapers on login, on `GNetworkMonitor` online connect, or on demand from `local`, `bing`, `wikimedia` (POTD), `nasa` (APOD), `mix`, or `custom` (`service_spotlight_custom_url`) sources (`service_spotlight_cache_max`, default `10`, range `10–50`).
 3. **Window Compositor Service (`compositor_service.hpp`)**: Live `picom` / `xcompmgr` / custom compositor backend with visual presets.
 4. **Aero Window Snapping (`window_snap_service.hpp`)**: Edge/corner mouse drag snapping and `Super+Left/Right/Up/Down` tiling with translucent Cairo snap previews.
 5. **System Monitor (`desktop_panel.cpp` & `task_manager_service.hpp`)**, **Live DiskMon (`disk_monitor.hpp`)**, and **Live NetMon (`net_monitor.hpp`)**: Taskbar resource graphs, `pkexec` `fanotify` filesystem monitor (`--diskmon-helper`), and `/proc/net/{tcp,tcp6,udp,udp6}` socket monitor with async reverse DNS.

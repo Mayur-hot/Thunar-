@@ -21,6 +21,7 @@
 #include "folder_color_service.hpp"
 #include "archive_ui.hpp"
 void get_desktop_panel_insets(int* top, int* bottom, int* left, int* right);
+void get_desktop_panel_visible_insets(int* top, int* bottom, int* left, int* right);
 
 namespace fs = std::filesystem;
 
@@ -342,6 +343,7 @@ struct Win7DesktopGrid {
 			gtk_widget_destroy(osd_win); osd_win = nullptr;
 		}
 		osd_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+		gtk_window_set_role(GTK_WINDOW(osd_win), "thunarcpp-osd");
 		gtk_window_set_decorated(GTK_WINDOW(osd_win), FALSE);
 		gtk_window_set_skip_taskbar_hint(GTK_WINDOW(osd_win), TRUE);
 		gtk_window_set_skip_pager_hint(GTK_WINDOW(osd_win), TRUE);
@@ -388,8 +390,10 @@ struct Win7DesktopGrid {
 		gtk_widget_get_preferred_width(osd_win, nullptr, &nat_w);
 		gtk_widget_get_preferred_height(osd_win, nullptr, &nat_h);
 		GdkRectangle mg = get_primary_monitor_rect(false);
-		int pb = 0; get_desktop_panel_insets(nullptr, &pb, nullptr, nullptr);
-		int tx = mg.x + (mg.width - std::max(nat_w, 120)) / 2;
+		int pt = 0, pb = 0, pl = 0, pr = 0;
+		get_desktop_panel_visible_insets(&pt, &pb, &pl, &pr);
+		int uw = std::max(120, mg.width - pl - pr);
+		int tx = mg.x + pl + (uw - std::max(nat_w, 120)) / 2;
 		int ty = mg.y + mg.height - pb - std::max(nat_h, 36) - 24;
 		g_object_set_data(G_OBJECT(osd_win), "osd_tx", GINT_TO_POINTER(tx));
 		g_object_set_data(G_OBJECT(osd_win), "osd_ty", GINT_TO_POINTER(ty));

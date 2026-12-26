@@ -41,6 +41,8 @@ struct DesktopPanelConfig {
 	int auto_sleep_mins = 15;
 	std::string power_mode = "balanced";
 	std::string start_style = "icon"; // "icon_text", "icon", "text"
+	std::string start_icon;
+	bool start_icon_round = false;
 	std::vector<std::string> quick_apps;
 	std::vector<std::string> favorite_apps;
 	bool favorites_init = false;
@@ -57,6 +59,7 @@ bool is_external_panel_running();
 void init_desktop_panel(AppState* app, const std::string& cli_panel_mode = "", bool safe_mode = false);
 void destroy_desktop_panel();
 void get_desktop_panel_insets(int* top, int* bottom, int* left, int* right);
+void get_desktop_panel_visible_insets(int* top, int* bottom, int* left, int* right);
 void show_panel_preferences_dialog(AppState* app);
 void show_desktop_logout_dialog(GtkWindow* parent);
 void resync_desktop_panel_wm();
