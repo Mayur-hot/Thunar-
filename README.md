@@ -29,7 +29,7 @@
   * Manages `~/Desktop` icons, wallpapers (*Center*, *Stretch*, *Fit*, *Solid Color*, *None*, *Spotlight*), Windows 7 / Windows 11 style bottom taskbar with pinned apps, window list (`Hide window title (icon only)` option), workspace switcher, audio/Bluetooth mixer, brightness/Night Light/power profiles, and live **Openbox / IceWM / Fluxbox** switching via `thunarcpp-xsession`.
   * Built-in **KDE-style Leave Session** confirmation dialog with 30-second countdown, active TTY warning, and **Lock Screen** (`PAM`/`su` password unlock).
 * **12 Opt-In Modular Services (Disabled by Default in *Desktop Properties -> Services*)**:
-  1. **Window Manager Service**: Live switching between **Openbox**, **IceWM**, and **Fluxbox** with automatic config backups (`.thunarcpp`) restored cleanly on logout.
+  1. **Window Manager Service**: Live switching between **Openbox**, **IceWM**, and **Fluxbox** (including clean `WM_S0` handover with standalone **OxygenKWM**) with automatic config backups (`.thunarcpp`) restored cleanly on logout.
   2. **Spotlight Wallpaper Service**: Rotates desktop wallpapers on login or via *Next/Previous Spotlight Wallpaper* from **Local Backgrounds**, **Bing Daily Wallpaper (Online)**, or **Bing + Local Mix** (configurable cache size `10–365`).
   3. **Window Compositor Service**: Live **picom** / **xcompmgr** / custom compositor management with presets (*Smooth Shadows & Fade*, *Transparent Windows & Menus*, *Low-Latency / Gaming*).
   4. **Aero Window Snapping**: Drag windows to screen edges/corners or use `Super+Left/Right/Up/Down` (`window_snap_service.hpp`).

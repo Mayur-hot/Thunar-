@@ -33,7 +33,7 @@
 
 ### 4. Opt-In Modular Services (Disabled by Default)
 All 12 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and disabled by default:
-1. **Window Manager Switcher (`wm_switcher_service.hpp`)**: Live switching between `openbox`, `icewm`, and `fluxbox` with `.thunarcpp` config backups and clean session teardown.
+1. **Window Manager Switcher (`wm_switcher_service.hpp`)**: Live switching between `openbox`, `icewm`, and `fluxbox` (cleanly stopping any active `oxygenkwm` compositor-WM instance before launching the target WM) with `.thunarcpp` config backups and clean session teardown.
 2. **Spotlight Wallpaper Service (`main.cpp` & `desktop_props.hpp`)**: Rotates wallpapers on login or on demand from `local`, `bing` (16-wallpaper rotating cache in `~/.cache/thunar-cpp/spotlight/bing_<hsh>.jpg`), or `mix` sources (`service_spotlight_cache_max`, default `10`, range `10–365` in UI / `5–365` clamped).
 3. **Window Compositor Service (`compositor_service.hpp`)**: Live `picom` / `xcompmgr` / custom compositor backend with visual presets.
 4. **Aero Window Snapping (`window_snap_service.hpp`)**: Edge/corner mouse drag snapping and `Super+Left/Right/Up/Down` tiling with translucent Cairo snap previews.

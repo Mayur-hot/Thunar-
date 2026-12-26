@@ -367,13 +367,13 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 		"for w in openbox-session icewm-session startfluxbox; do pkill -u \"$UID_N\" -TERM -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 || true; done; "
 		"command -v openbox >/dev/null 2>&1 && pgrep -u \"$UID_N\" -x openbox >/dev/null 2>&1 && openbox --exit >/dev/null 2>&1 || true; "
 		"command -v fluxbox-remote >/dev/null 2>&1 && pgrep -u \"$UID_N\" -x fluxbox >/dev/null 2>&1 && fluxbox-remote exit >/dev/null 2>&1 || true; "
-		"for w in openbox icewm icewmtray icewmbg fluxbox; do pkill -u \"$UID_N\" -TERM -x \"$w\" >/dev/null 2>&1 || true; done; "
+		"for w in openbox icewm icewmtray icewmbg fluxbox oxygenkwm; do pkill -u \"$UID_N\" -TERM -x \"$w\" >/dev/null 2>&1 || true; done; "
 		"i=0; while [ $i -lt 24 ]; do "
 		"alive=0; for w in openbox-session icewm-session startfluxbox; do pgrep -u \"$UID_N\" -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 && alive=1; done; "
-		"for w in openbox icewm icewmtray icewmbg fluxbox; do pgrep -u \"$UID_N\" -x \"$w\" >/dev/null 2>&1 && alive=1; done; "
+		"for w in openbox icewm icewmtray icewmbg fluxbox oxygenkwm; do pgrep -u \"$UID_N\" -x \"$w\" >/dev/null 2>&1 && alive=1; done; "
 		"[ \"$alive\" -eq 0 ] && break; sleep 0.05; i=$((i+1)); done; "
 		"for w in openbox-session icewm-session startfluxbox; do pkill -u \"$UID_N\" -KILL -f \"(^|/)$w($|[[:space:]])\" >/dev/null 2>&1 || true; done; "
-		"for w in openbox icewm icewmtray icewmbg fluxbox; do pkill -u \"$UID_N\" -KILL -x \"$w\" >/dev/null 2>&1 || true; done; ";
+		"for w in openbox icewm icewmtray icewmbg fluxbox oxygenkwm; do pkill -u \"$UID_N\" -KILL -x \"$w\" >/dev/null 2>&1 || true; done; ";
 	std::string cmd;
 	if (target == "icewm" && has_program_in_path("icewm")) {
 		prepare_icewm_config();
