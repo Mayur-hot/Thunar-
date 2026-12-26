@@ -109,6 +109,7 @@ struct AppState {
 	bool service_sysmon_monitors = true;
 	bool service_compositor = false;
 	bool service_network = false;
+	bool service_thunarx = false;
 	bool service_spotlight = false;
 	std::string service_spotlight_source = "local";
 	std::string service_spotlight_custom_url;

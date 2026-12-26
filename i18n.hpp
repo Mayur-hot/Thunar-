@@ -12,7 +12,7 @@ namespace fs = std::filesystem;
 
 namespace i18n {
 
-inline constexpr const char* kLangVersion = "1.0.48";
+inline constexpr const char* kLangVersion = "1.0.49";
 
 inline std::unordered_map<std::string, std::string>& map_ref() {
 	static std::unordered_map<std::string, std::string> m;
@@ -197,7 +197,7 @@ inline const std::vector<std::string>& i18n::default_keys() {
 		"Automount", "Disable Automount", "Hide Drive", "Show hidden drives", "Hide Hidden Drives",
 		"Capture Selected Area (Region)",
 		"Audio Mixer...", "Audio Mixer", "Playback", "Output Devices", "Input Devices",
-		"Show CPU", "Show RAM", "Show Disk Activity", "Show Network Activity", "Disk Activity Monitor...", "Network Activity Monitor...",
+		"Show CPU", "Show RAM", "Show Disk Activity", "Show Network Activity", "Show GPU", "Disk Activity Monitor...", "Network Activity Monitor...",
 		// Bluetooth, Audio Mixer & Network
 		"Audio Mixer (PulseAudio / PipeWire)", "Bluetooth Radio", "Enabling Bluetooth...", "Disabling Bluetooth...",
 		"Live Network Activity Monitor (NetMon)", "Connect to Server...", "Network",
@@ -211,7 +211,8 @@ inline const std::vector<std::string>& i18n::default_keys() {
 		"Solid Color", "None", "Spotlight (Change on Login)", "Next Wallpaper",
 		"Enable Spotlight Wallpaper Service (Change Wallpaper on Login)",
 		"Wallpaper Source:", "Local Backgrounds", "Bing Daily Wallpaper (Online)", "Bing + Local Mix",
-		"Next Spotlight Wallpaper", "Previous Spotlight Wallpaper"
+		"Next Spotlight Wallpaper", "Previous Spotlight Wallpaper",
+		"Enable Thunarx-3 Plugins Service (Load .so Extensions & Settings Tab)"
 	};
 	return keys;
 }

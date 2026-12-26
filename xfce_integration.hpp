@@ -466,23 +466,6 @@ inline void open_terminal_in_dir(const std::string& dir) {
 	g_spawn_async(wd.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 }
 
-inline std::vector<std::pair<std::string, std::string>> installed_file_managers() {
-	std::vector<std::pair<std::string, std::string>> out = {{"Thunar++", "thunar-cpp.desktop"}};
-	const std::pair<const char*, std::pair<const char*, const char*>> cands[] = {
-		{"thunar", {"Thunar (XFCE)", "thunar.desktop"}},
-		{"nautilus", {"Files / Nautilus (GNOME)", "org.gnome.Nautilus.desktop"}},
-		{"dolphin", {"Dolphin (KDE)", "org.kde.dolphin.desktop"}},
-		{"nemo", {"Nemo (Cinnamon)", "nemo.desktop"}},
-		{"caja", {"Caja (MATE)", "caja-folder-handler.desktop"}},
-		{"pcmanfm", {"PCManFM (LXDE)", "pcmanfm.desktop"}},
-		{"pcmanfm-qt", {"PCManFM-Qt (LXQt)", "pcmanfm-qt.desktop"}}
-	};
-	for (const auto& c : cands) {
-		if (has_program_in_path(c.first)) out.emplace_back(c.second.first, c.second.second);
-	}
-	return out;
-}
-
 inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool hold = false, const std::string& title = "") {
 	std::string eff_sh = hold ? (shell_cmd + "; printf '\n[Process exited - press Enter to close]'; read -r _") : shell_cmd;
 	std::string q_sh = shell_quote_arg(eff_sh);

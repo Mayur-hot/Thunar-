@@ -1,25 +1,25 @@
-# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.48)
+# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.49)
 
 ## Overview
-**Thunar++** (`thunarcpp` / `thunar-cpp`) is a lightweight, high-performance **C++17 / GTK3 / GIO** file manager, desktop icon & wallpaper shell, taskbar panel, and multi-WM X11 session (`thunarcpp-xsession`) for Ubuntu/Debian and multi-distro X11 setups. It persists all configuration in plain-text INI/XML files under `~/.config/thunar-cpp/` and `~/.config/Thunar/`.
+**Thunar++** (`thunarcpp` / `thunar-cpp`) is a lightweight, high-performance **C++17 / GTK3 / GIO** file manager, desktop icon & wallpaper shell, taskbar panel, and multi-WM X11 session (`thunarcpp-xsession`) for Ubuntu/Debian and multi-distro X11 setups. It persists all configuration in plain-text INI/XML files under `~/.config/thunar-cpp/` without touching stock `~/.config/Thunar/` or XFCE configs.
 
 ---
 
 ## Core Architecture & Module Map
 
 ### 1. Application Core & Views
-* **`main.cpp`**: Entry point (`v1.0.48`), CLI flags (`-d`/`--desktop`, `-n`/`--new-window`, `-r`/`--reload`, `-driveview`, `-w`/`--wallpaper`, `-panel=<auto|override|off>`, `--safemode`, `--debug`, `--diskmon-helper`, `--notify-relogin`), single-instance `GApplication` routing, titlebar-mixed tab management, dual-pane split view (`F4`), viewport-lazy thumbnail decoding, and `dir_fd`-relative `statx` directory loading.
+* **`main.cpp`**: Entry point (`v1.0.49`), CLI flags (`-d`/`--desktop`, `-n`/`--new-window`, `-r`/`--reload`, `-driveview`, `-w`/`--wallpaper`, `-panel=<auto|override|off>`, `--safemode`, `--debug`, `--diskmon-helper`, `--notify-relogin`), single-instance `GApplication` routing, titlebar-mixed tab management, dual-pane split view (`F4`), viewport-lazy thumbnail decoding, and `dir_fd`-relative `statx` directory loading.
 * **`app_state.hpp`**: Central `AppState` and `TabContext` structs, list-store column enum (`COL_PIXBUF` through `COL_HAS_THUMB`), and LRU directory cache structures.
 * **`xfce_integration.hpp`**: Dependency-free `ThunarConfig` (`~/.config/thunar-cpp/settings.ini`), `DebouncedDiskFile` atomic persistence, `openbox_rc_path()` / `write_openbox_rc()` (with `xmllint` validation), terminal detection (`installed_terminals()`, `build_terminal_exec_cmd()`), and `scan_running_proc_comms()`.
-* **`i18n.hpp`**: Auto-generated plain-text dictionary (`~/.config/thunar-cpp/lang.ini`, `kLangVersion = "1.0.48"`) with automatic backup/upgrade migration and UTF-8 Hebrew/Arabic RTL script detection.
+* **`i18n.hpp`**: Auto-generated plain-text dictionary (`~/.config/thunar-cpp/lang.ini`, `kLangVersion = "1.0.49"`) with automatic backup/upgrade migration and UTF-8 Hebrew/Arabic RTL script detection.
 * **`win7_theme.hpp`**: Built-in Windows 7 Aero Light (`win7`), Windows 7 Aero Dark (`win7_dark`), and System Default (`system`) GTK3 CSS themes.
 
 ### 2. Desktop Shell, Panel & Multi-WM Session
 * **`desktop_grid.hpp`**: `Win7DesktopGrid` managing `~/Desktop` icons, virtual items (*Computer*, *Home*, *Trash*, mounted/unmounted drives), drag-and-drop placement, rubberband selection, arrow-key grid navigation, and shadow-excluded (`thunarcpp-osd`), panel-aware OSD notifications.
-* **`desktop_panel.hpp` / `desktop_panel.cpp`**: Bottom taskbar panel (`auto`, `override`, `off` modes) supporting Windows 7 and Windows 11 layouts, Start Menu with customizable user picture (`~/.face` or custom image with circular avatar crop) & Linux theme icon picker, live app search & pinned items, Quick Launch shortcuts, EWMH taskbar window list (with optional icon-only mode), workspace switcher, System Monitor widget + 4-trace Activity Graph, Audio/Bluetooth mixer, Brightness/Night Light/Power profile controls, and system tray.
+* **`desktop_panel.hpp` / `desktop_panel.cpp`**: Bottom taskbar panel (`auto`, `override`, `off` modes) supporting Windows 7 and Windows 11 layouts, Start Menu with customizable user picture (`~/.face` or custom image with circular avatar crop) & Linux theme icon picker, live app search & pinned items, Quick Launch shortcuts, EWMH taskbar window list (with optional icon-only mode), workspace switcher, System Monitor widget (CPU, RAM, auto-detected Intel `i915`/AMD/NVIDIA GPU, Disk, Network) + 5-trace Activity Graph, Audio/Bluetooth mixer, Brightness/Night Light/Power profile controls, and system tray.
 * **`desktop_props.hpp`**: *Desktop Properties* dialog (*Wallpaper & Icons*, *Appearance & Themes* with live GTK/Icon/Cursor/WM theme gallery & XRandR resolution/DPI controls, and *Services*).
 * **`session_dialogs.hpp`**: Full-screen Lock Screen (`forkpty` + `su` password verification, multi-monitor shield windows, Caps Lock warning) and KDE-style *Leave Session* dialog with 30-second auto-countdown and active TTY detection.
-* **`thunarcpp-xsession.in` & `thunarcpp-xsession.desktop.in`**: Standalone X11 session script launching `thunarcpp -d` alongside Openbox, IceWM, or Fluxbox, running `/etc/xdg/autostart` + `~/.config/autostart` entries, starting a PolicyKit agent, using isolated WM configs under `~/.config/thunar-cpp/wm/{openbox,icewm,fluxbox}` without modifying user WM dotfiles.
+* **`thunarcpp-xsession.in` & `thunarcpp-xsession.desktop.in`**: Standalone X11 session script launching `thunarcpp -d` alongside Openbox, IceWM, or Fluxbox, running `/etc/xdg/autostart` + `~/.config/autostart` entries, starting a PolicyKit agent, using a zero-polling `wait` supervisor loop, persistent Bluetooth tray autostart masking (`blueman.desktop`), delayed compositor startup, and isolated WM configs under `~/.config/thunar-cpp/wm/{openbox,icewm,fluxbox}`.
 
 ### 3. Virtual Filesystems, Drive View & File Operations
 * **`drive_view.hpp` / `drive_view.cpp`**: `computer:///` Windows 7 style drive & NTFS partition view with `statvfs` capacity bars and Cairo used/free pie chart in the Preview Pane.
@@ -29,10 +29,10 @@
 * **`bulk_rename.hpp`**: Atomic two-phase bulk renamer with rollback protection and `ThunarxRenamer` support.
 * **`recursive_search.hpp`**: Generation-counted async recursive file/folder search with `DevInoKey` cycle prevention and `statx` `MTIME`/`BTIME` date filtering.
 * **`properties.cpp` & `metadata.hpp`**: Single/multi-item Properties dialog with async `statx` directory sizing, `chmod` permissions editor, MD5/SHA-1/SHA-256 checksum verifier, and zero-dependency binary header parsers for PNG/BMP/JPEG/SVG dimensions, JPEG EXIF, WAV/MP3/FLAC audio tags, and AVI/MP4 video metadata.
-* **`context_menu.cpp`, `bookmarks_and_openwith.hpp`, `sendto.hpp`, `uca_and_plugins_ui.hpp`, `thunarx_host.hpp/.cpp`**: Context menus, GTK3 bookmarks, MIME Open-With chooser, Send To targets, `~/.config/Thunar/uca.xml` custom actions, and `dlopen` `libthunarx-3` plugin host.
+* **`context_menu.cpp`, `bookmarks_and_openwith.hpp`, `sendto.hpp`, `uca_and_plugins_ui.hpp`, `thunarx_host.hpp/.cpp`**: Context menus, GTK3 bookmarks, MIME Open-With chooser, Send To targets, isolated `~/.config/thunar-cpp/uca.xml` custom actions, and opt-in `dlopen` `libthunarx-3` plugin host (`service_thunarx`).
 
 ### 4. Opt-In Modular Services (Disabled by Default)
-All 12 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and disabled by default:
+All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and disabled by default:
 1. **Window Manager Switcher (`wm_switcher_service.hpp`)**: Live switching between `openbox`, `icewm`, and `fluxbox` via isolated configs in `~/.config/thunar-cpp/wm/` (`--config-file`, `ICEWM_PRIVCFG`, `-rc`) without modifying user WM configs.
 2. **Spotlight Wallpaper Service (`main.cpp` & `desktop_props.hpp`)**: Rotates wallpapers on login, on `GNetworkMonitor` online connect, or on demand from `local`, `bing`, `custom1` (`service_spotlight_custom_url`), `custom2` (`service_spotlight_custom_url2`), or `mix` sources (`service_spotlight_cache_max`, default `10`, range `10–50`).
 3. **Window Compositor Service (`compositor_service.hpp`)**: Live `picom` / `xcompmgr` / custom compositor backend with visual presets.
@@ -44,4 +44,5 @@ All 12 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 9. **Network Browsing (`network_service.hpp`)**: `network:///` GVfs discovery and *Connect to Server* mount helper.
 10. **`libunity` LauncherEntry (`unity_service.hpp` & `unity_shim.c`)**: Custom `libunity.so.9` shim + D-Bus listener rendering progress bars on taskbar buttons.
 11. **Clipboard History (`clipboard_service.hpp`)**: Taskbar clipboard history popup and persistence.
-12. **Equalizer & DSP (`eq_dsp_service.hpp`, `tpp_eq_ladspa.cpp`, `tpp_eq_shm.hpp`)**: Lock-free `/dev/shm/tpp_eq_<uid>.bin` shared-memory LADSPA plugin (`libtpp_eq.so`) running inside a dedicated PipeWire filter-chain instance with 10-band peaking EQ, `.vdc` biquad DDC, `.irs` FFT convolver, and STFT denoiser.
+12. **Equalizer & DSP (`eq_dsp_service.hpp`, `tpp_eq_ladspa.cpp`, `tpp_eq_shm.hpp`)**: Lock-free `/dev/shm/tpp_eq_<uid>.bin` shared-memory LADSPA plugin (`libtpp_eq.so`) running inside a dedicated 48 kHz PipeWire filter-chain instance with 10-band peaking EQ, `.vdc` biquad DDC, `.irs` FFT convolver, and STFT denoiser.
+13. **Thunarx-3 Plugins Service (`service_thunarx`, `thunarx_host.hpp/.cpp`)**: Opt-in loader for native `libthunarx-3` `.so` extensions and the *Thunarx Plugins* settings tab.

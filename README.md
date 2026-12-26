@@ -4,7 +4,7 @@
 
 ---
 
-### ✨ Core Features (Synced with `v1.0.48` Source)
+### ✨ Core Features (Synced with `v1.0.49` Source)
 
 * **Three Fast Views & Viewport-Lazy Thumbnails**:
   * **Icon View (`Ctrl+1`)**, **Details View (`Ctrl+2`)** with toggleable *Type*, *Date Created*, *Permissions*, and *Owner* columns, and **Compact List View (`Ctrl+3`)**.
@@ -23,24 +23,25 @@
 * **Threaded POSIX File Operations & Atomic Bulk Rename**:
   * `copy_file_range` + 128 KB POSIX sequential Copy/Move engine with conflict resolution (*Overwrite/Merge*, *Rename*, *Skip*, *Cancel*, *Apply to all*), live speed/ETA, job queue, and Pause/Resume/Cancel controls.
   * Two-phase atomic **Bulk Rename** with live preview, rollback safety, and native `ThunarxRenamer` plugin integration.
-* **Customizable Context Menus, Custom Actions (`uca.xml`) & `Thunarx-3` Plugins**:
-  * Full compatibility with `~/.config/Thunar/uca.xml` custom actions, configurable **Send To** targets, and native `libthunarx-3` `.so` extensions.
+* **Customizable Context Menus, Isolated Custom Actions (`uca.xml`) & Opt-In `Thunarx-3` Plugins**:
+  * Self-contained `~/.config/thunar-cpp/uca.xml` custom actions (never modifies stock Thunar or XFCE settings), configurable **Send To** targets, and opt-in `libthunarx-3` `.so` extensions.
 * **Full Desktop Mode (`thunarcpp -d`), Taskbar Panel & Multi-WM X11 Session**:
   * Manages `~/Desktop` icons, wallpapers (*Center*, *Stretch*, *Fit*, *Solid Color*, *None*, *Spotlight*), Windows 7 / Windows 11 style bottom taskbar with customizable Start Menu user picture (`~/.face` / custom image) & Linux icon theme chooser, pinned apps, window list (`Hide window title (icon only)` option), workspace switcher, audio/Bluetooth mixer, brightness/Night Light/power profiles, and live **Openbox / IceWM / Fluxbox** switching via `thunarcpp-xsession`.
   * Built-in **KDE-style Leave Session** confirmation dialog with 30-second countdown, active TTY warning, and **Lock Screen** (`PAM`/`su` password unlock).
-* **12 Opt-In Modular Services (Disabled by Default in *Desktop Properties -> Services*)**:
+* **13 Opt-In Modular Services (Disabled by Default in *Desktop Properties -> Services*)**:
   1. **Window Manager Service**: Live switching between **Openbox**, **IceWM**, and **Fluxbox** using isolated configs under `~/.config/thunar-cpp/wm/` so user WM dotfiles are never modified.
   2. **Spotlight Wallpaper Service**: Rotates desktop wallpapers on login, automatically when Wi-Fi/network connects after login, or via *Next/Previous Spotlight Wallpaper* from **Local Backgrounds**, **Bing Daily Wallpaper**, **Custom URL 1...**, **Custom URL 2...**, or **All Enabled + Local Mix** (configurable cache size `10–50`).
   3. **Window Compositor Service**: Live **picom** / **xcompmgr** / custom compositor management with presets (*Smooth Shadows & Fade*, *Transparent Windows & Menus*, *Low-Latency / Gaming*).
   4. **Aero Window Snapping**: Drag windows to screen edges/corners or use `Super+Left/Right/Up/Down` (`window_snap_service.hpp`).
-  5. **System Monitor Service**: Taskbar CPU, RAM, Disk, and Network throughput monitors + live 4-trace Activity Graph, **Live Disk Activity Monitor (`DiskMon`, `fanotify`)**, and **Live Network Activity Monitor (`NetMon`)**.
+  5. **System Monitor Service**: Taskbar CPU, RAM, auto-detected GPU (Intel `i915`, AMD, NVIDIA), Disk, and Network throughput monitors + live 5-trace Activity Graph, **Live Disk Activity Monitor (`DiskMon`, `fanotify`)**, and **Live Network Activity Monitor (`NetMon`)**.
   6. **Folder Color Tags**: Right-click folders to tint icons (*Blue*, *Green*, *Orange*, *Purple*, *Red*).
   7. **Media Preview Player**: Inline audio/video playback in the Preview Pane via `mpv` or `vlc` with tray minimization, Picture-in-Picture (PiP), and global media keys (`XF86AudioPlay`, `Next`, `Prev`, `Stop`).
   8. **Browser "Show in Folder" (`org.freedesktop.FileManager1`)**: D-Bus service that opens and highlights downloaded files from Firefox, Chrome, Brave, etc.
   9. **Network Browsing (`network:///`)**: GVfs SMB/SFTP/FTP/NFS/WebDAV share discovery and *Connect to Server* dialog.
   10. **`libunity` LauncherEntry Service**: Live download/transfer progress bars drawn directly on taskbar buttons.
   11. **Clipboard History Service**: Taskbar clipboard manager storing recent copied text snippets.
-  12. **Equalizer & DSP Service (`libtpp_eq.so`)**: Real-time 10-band PipeWire LADSPA equalizer with JamesDSP preset import, `.vdc` DDC parametric filters, `.irs` FFT stereo/true-stereo convolver, STFT noise reduction, L/R gain/swap/mute, and mono downmix.
+  12. **Equalizer & DSP Service (`libtpp_eq.so`)**: Real-time 10-band 48 kHz PipeWire LADSPA equalizer with JamesDSP preset import, `.vdc` DDC parametric filters, `.irs` FFT stereo/true-stereo convolver, STFT noise reduction, L/R gain/swap/mute, and mono downmix.
+  13. **Thunarx-3 Plugins Service**: Opt-in native `libthunarx-3` `.so` plugin loader and settings tab.
 * **Plain-Text Translation & RTL Support (`lang.ini`)**:
   * Auto-generates `~/.config/thunar-cpp/lang.ini` on first launch and preserves custom translations across version upgrades.
   * Supports Right-to-Left (RTL) layouts automatically or via `layout=rtl` on line 1 (`# version=1.0.48 keys=... layout=rtl`).
@@ -74,7 +75,7 @@ sudo cmake --install build
 | **`--safemode`** | Load Desktop Mode with clean default settings (ignores user configs & autostart) |
 | **`--debug`** | Show all GTK/GLib theme parsing warnings and `libunity` IPC debug logs |
 | **`--notify-relogin`** | Show an update notification prompt offering to reload `thunarcpp` immediately |
-| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.48`) and exit |
+| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.49`) and exit |
 | **`-h`**, **`--help`** | Display CLI usage help and exit |
 
 ---

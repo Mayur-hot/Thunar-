@@ -253,6 +253,7 @@ void DesktopPanelConfig::load() {
 		else if (line.rfind("sysmon_ram=", 0) == 0) sysmon_ram = (line.substr(11) != "0");
 		else if (line.rfind("sysmon_disk=", 0) == 0) sysmon_disk = (line.substr(12) != "0");
 		else if (line.rfind("sysmon_net=", 0) == 0) sysmon_net = (line.substr(11) != "0");
+		else if (line.rfind("sysmon_gpu=", 0) == 0) sysmon_gpu = (line.substr(11) != "0");
 		else if (line.rfind("sysmon_graph=", 0) == 0) sysmon_graph = (line.substr(13) == "1");
 		else if (line.rfind("win11_style=", 0) == 0) win11_style = (line.substr(12) == "1");
 		else if (line.rfind("hide_window_titles=", 0) == 0) hide_window_titles = (line.substr(19) == "1");
@@ -363,6 +364,7 @@ void DesktopPanelConfig::save() const {
 	out << "sysmon_ram=" << (sysmon_ram ? 1 : 0) << "\n";
 	out << "sysmon_disk=" << (sysmon_disk ? 1 : 0) << "\n";
 	out << "sysmon_net=" << (sysmon_net ? 1 : 0) << "\n";
+	out << "sysmon_gpu=" << (sysmon_gpu ? 1 : 0) << "\n";
 	out << "sysmon_graph=" << (sysmon_graph ? 1 : 0) << "\n";
 	out << "position=" << position << "\n";
 	out << "size=" << size << "\n";
@@ -626,7 +628,7 @@ struct PanelRuntime {
 	GtkWidget* sysmon_lbl = nullptr;
 	GtkWidget* sysmon_graph_win = nullptr;
 	GtkWidget* sysmon_graph_da = nullptr;
-	std::vector<double> hist_cpu, hist_ram, hist_dsk, hist_net;
+	std::vector<double> hist_cpu, hist_ram, hist_dsk, hist_net, hist_gpu;
 	uint64_t prev_cpu_tot = 0, prev_cpu_idle = 0;
 	bool hidden_now = false;
 	guint hide_timer = 0;
@@ -2204,6 +2206,12 @@ static bool query_bluetooth_radio_enabled() {
 }
 
 static void set_bluetooth_radio_enabled_async(bool enable, std::function<void()> on_done = nullptr) {
+	{
+		std::error_code bec;
+		fs::path bm_auto = fs::path(g_get_user_config_dir()) / "autostart/blueman.desktop";
+		if (!enable) atomic_write_file(bm_auto, "[Desktop Entry]\nType=Application\nName=Blueman Applet\nHidden=true\n");
+		else fs::remove(bm_auto, bec);
+	}
 	if (g_panel && g_panel->app) {
 		g_panel->app->bluetooth_enabled = enable;
 		void save_desktop_prefs_only(AppState*);
@@ -3538,6 +3546,7 @@ static void stop_audio_event_watcher() {
 }
 
 static void start_audio_event_watcher() {
+	if (g_pactl_sub_active.load() && g_pactl_sub_pid > 0 && kill(g_pactl_sub_pid, 0) == 0) return;
 	stop_audio_event_watcher();
 	if (!has_program_in_path("pactl")) return;
 	gchar* av[] = { const_cast<gchar*>("pactl"), const_cast<gchar*>("subscribe"), nullptr };
@@ -3676,23 +3685,34 @@ static void set_volume_percent(int pct, bool persist = true) {
 	g_cached_vol_pct.store(pct);
 	g_vol_cache_ts.store(g_get_monotonic_time());
 	if (persist) queue_panel_volume_save(pct, g_cached_vol_muted.load());
-	char wp_vol[16]; std::snprintf(wp_vol, sizeof(wp_vol), "%.2f", pct / 100.0);
-	std::string hw_s = eq_dsp_service::target_hw_sink(); gchar* qhw = hw_s.empty() ? nullptr : g_shell_quote(hw_s.c_str());
-	std::string cmd = std::string("pactl set-sink-volume ") + (qhw ? qhw : "@DEFAULT_SINK@") + " " + std::to_string(pct) + "% >/dev/null 2>&1 || wpctl set-volume @DEFAULT_AUDIO_SINK@ " + wp_vol + " >/dev/null 2>&1 || amixer -q sset Master " + std::to_string(pct) + "% >/dev/null 2>&1"; g_free(qhw);
-	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
-	g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+	std::string hw_s = eq_dsp_service::target_hw_sink();
+	if (has_program_in_path("pactl")) {
+		std::string sink = hw_s.empty() ? "@DEFAULT_SINK@" : hw_s;
+		std::string pct_s = std::to_string(pct) + "%";
+		gchar* argv[] = { const_cast<gchar*>("pactl"), const_cast<gchar*>("set-sink-volume"), const_cast<gchar*>(sink.c_str()), const_cast<gchar*>(pct_s.c_str()), nullptr };
+		g_spawn_async(nullptr, argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr);
+	} else {
+		char wp_vol[16]; std::snprintf(wp_vol, sizeof(wp_vol), "%.2f", pct / 100.0);
+		std::string cmd = std::string("wpctl set-volume @DEFAULT_AUDIO_SINK@ ") + wp_vol + " >/dev/null 2>&1 || amixer -q sset Master " + std::to_string(pct) + "% >/dev/null 2>&1";
+		gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
+		g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+	}
 }
 
 static void apply_volume_mute_cmd(int state) {
 	const char* wp_a = (state < 0) ? "toggle" : (state ? "1" : "0");
 	const char* pa_a = (state < 0) ? "toggle" : (state ? "1" : "0");
 	const char* am_a = (state < 0) ? "toggle" : (state ? "mute" : "unmute");
-	std::string hw_s = eq_dsp_service::target_hw_sink(); gchar* qhw = hw_s.empty() ? nullptr : g_shell_quote(hw_s.c_str());
-	std::string cmd = std::string("pactl set-sink-mute ") + (qhw ? qhw : "@DEFAULT_SINK@") + " " + pa_a +
-	                  " >/dev/null 2>&1 || wpctl set-mute @DEFAULT_AUDIO_SINK@ " + wp_a +
-	                  " >/dev/null 2>&1 || amixer -q sset Master " + am_a + " >/dev/null 2>&1"; g_free(qhw);
-	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
-	g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+	std::string hw_s = eq_dsp_service::target_hw_sink();
+	if (has_program_in_path("pactl")) {
+		std::string sink = hw_s.empty() ? "@DEFAULT_SINK@" : hw_s;
+		gchar* argv[] = { const_cast<gchar*>("pactl"), const_cast<gchar*>("set-sink-mute"), const_cast<gchar*>(sink.c_str()), const_cast<gchar*>(pa_a), nullptr };
+		g_spawn_async(nullptr, argv, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr);
+	} else {
+		std::string cmd = std::string("wpctl set-mute @DEFAULT_AUDIO_SINK@ ") + wp_a + " >/dev/null 2>&1 || amixer -q sset Master " + am_a + " >/dev/null 2>&1";
+		gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
+		g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+	}
 }
 
 static void toggle_volume_mute() {
@@ -3782,6 +3802,7 @@ static void toggle_sysmon_graph_window(PanelRuntime* pr, bool show) {
 		pr->hist_ram.clear(); pr->hist_ram.shrink_to_fit();
 		pr->hist_dsk.clear(); pr->hist_dsk.shrink_to_fit();
 		pr->hist_net.clear(); pr->hist_net.shrink_to_fit();
+		pr->hist_gpu.clear(); pr->hist_gpu.shrink_to_fit();
 		return;
 	}
 	if (!pr->sysmon_btn) return;
@@ -3851,6 +3872,7 @@ static void toggle_sysmon_graph_window(PanelRuntime* pr, bool show) {
 		if (rt->cfg.sysmon_ram) draw_series(rt->hist_ram, 0.20, 0.85, 0.48);
 		if (rt->cfg.sysmon_disk) draw_series(rt->hist_dsk, 0.98, 0.65, 0.16);
 		if (rt->cfg.sysmon_net) draw_series(rt->hist_net, 0.78, 0.42, 0.98);
+		if (rt->cfg.sysmon_gpu && !rt->hist_gpu.empty()) draw_series(rt->hist_gpu, 0.95, 0.30, 0.55);
 		double lx = 6.0;
 		cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
 		cairo_set_font_size(cr, 9.5);
@@ -3865,6 +3887,7 @@ static void toggle_sysmon_graph_window(PanelRuntime* pr, bool show) {
 		draw_leg(rt->cfg.sysmon_ram, "RAM", 0.20, 0.85, 0.48);
 		draw_leg(rt->cfg.sysmon_disk, "DSK", 0.98, 0.65, 0.16);
 		draw_leg(rt->cfg.sysmon_net, "NET", 0.78, 0.42, 0.98);
+		draw_leg(rt->cfg.sysmon_gpu && !rt->hist_gpu.empty(), "GPU", 0.95, 0.30, 0.55);
 		cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.24);
 		cairo_rectangle(cr, 0.5, 0.5, aw - 1.0, ah - 1.0); cairo_stroke(cr);
 		return FALSE;
@@ -3879,6 +3902,84 @@ static void toggle_sysmon_graph_window(PanelRuntime* pr, bool show) {
 	}), pr);
 	gtk_widget_show_all(win);
 	position_sysmon_graph_win(pr);
+}
+
+static int query_gpu_usage_percent(bool* out_available = nullptr) {
+	static int mode = -1; // -1=unprobed, 0=none, 1=drm_busy, 2=i915_rc6, 3=i915_freq, 4=nvidia_smi
+	static std::string p_act, p_min, p_max;
+	static int min_mhz = 0, max_mhz = 0;
+	auto read_sys_u64 = [](const std::string& path) -> int64_t {
+		int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+		if (fd < 0) return -1;
+		char buf[48]{}; ssize_t r = read(fd, buf, sizeof(buf) - 1); close(fd);
+		return (r > 0) ? static_cast<int64_t>(std::strtoll(buf, nullptr, 10)) : -1;
+	};
+	if (mode == -1) {
+		mode = 0;
+		std::error_code ec;
+		fs::path drm("/sys/class/drm");
+		if (fs::is_directory(drm, ec)) {
+			for (const auto& de : fs::directory_iterator(drm, ec)) {
+				std::string fn = de.path().filename().string();
+				if (fn.rfind("card", 0) != 0 || fn.find('-') != std::string::npos) continue;
+				if (fs::is_regular_file(de.path() / "device/gpu_busy_percent", ec)) {
+					p_act = (de.path() / "device/gpu_busy_percent").string(); mode = 1; break;
+				}
+				for (const char* rc6 : {"gt/gt0/rc6_residency_ms", "power/rc6_residency_ms"}) {
+					if (fs::is_regular_file(de.path() / rc6, ec)) { p_act = (de.path() / rc6).string(); mode = 2; break; }
+				}
+				if (mode != 0) break;
+				for (const auto& sub : {std::make_tuple("gt_act_freq_mhz", "gt_RPn_freq_mhz", "gt_RP0_freq_mhz"), std::make_tuple("gt/gt0/rps_act_freq_mhz", "gt/gt0/rps_RPn_freq_mhz", "gt/gt0/rps_RP0_freq_mhz")}) {
+					if (fs::is_regular_file(de.path() / std::get<0>(sub), ec)) {
+						p_act = (de.path() / std::get<0>(sub)).string();
+						p_min = (de.path() / std::get<1>(sub)).string();
+						p_max = (de.path() / std::get<2>(sub)).string();
+						min_mhz = static_cast<int>(read_sys_u64(p_min));
+						max_mhz = static_cast<int>(read_sys_u64(p_max));
+						mode = 3; break;
+					}
+				}
+				if (mode != 0) break;
+			}
+		}
+		if (mode == 0 && (fs::exists("/dev/nvidia0", ec) || fs::is_directory("/sys/bus/pci/drivers/nvidia", ec)) && has_program_in_path("nvidia-smi"))
+			mode = 4;
+	}
+	if (out_available) *out_available = (mode != 0);
+	if (mode == 1) {
+		int64_t v = read_sys_u64(p_act);
+		return (v >= 0) ? std::clamp(static_cast<int>(v), 0, 100) : 0;
+	} else if (mode == 2) {
+		static int64_t prev_rc6 = -1, prev_ms = 0;
+		int64_t cur_rc6 = read_sys_u64(p_act);
+		int64_t now_ms = g_get_monotonic_time() / 1000;
+		int busy = 0;
+		if (cur_rc6 >= 0 && prev_rc6 >= 0 && now_ms > prev_ms && cur_rc6 >= prev_rc6) {
+			int64_t dt = now_ms - prev_ms, drc6 = cur_rc6 - prev_rc6;
+			busy = std::clamp(static_cast<int>(100 - (drc6 * 100) / dt), 0, 100);
+		}
+		if (cur_rc6 >= 0) { prev_rc6 = cur_rc6; prev_ms = now_ms; }
+		return busy;
+	} else if (mode == 3) {
+		int cur = static_cast<int>(read_sys_u64(p_act));
+		int lo = std::max(0, min_mhz), hi = (max_mhz > lo) ? max_mhz : static_cast<int>(read_sys_u64(p_max));
+		return (cur > lo && hi > lo) ? std::clamp(((cur - lo) * 100) / (hi - lo), 0, 100) : 0;
+	} else if (mode == 4) {
+		static std::atomic<int> nv_pct{0};
+		static std::atomic<bool> nv_busy{false};
+		if (!nv_busy.exchange(true)) {
+			std::thread([]() {
+				gchar* out = nullptr;
+				gchar* av[] = { const_cast<gchar*>("nvidia-smi"), const_cast<gchar*>("--query-gpu=utilization.gpu"), const_cast<gchar*>("--format=csv,noheader,nounits"), nullptr };
+				if (g_spawn_sync(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &out, nullptr, nullptr, nullptr) && out)
+					nv_pct.store(std::clamp(std::atoi(out), 0, 100));
+				g_free(out);
+				nv_busy.store(false);
+			}).detach();
+		}
+		return nv_pct.load();
+	}
+	return 0;
 }
 
 static void update_sysmon_label(PanelRuntime* pr) {
@@ -3963,10 +4064,14 @@ static void update_sysmon_label(PanelRuntime* pr) {
 	char net_str[24];
 	if (net_tot_kbps >= 1024.0) std::snprintf(net_str, sizeof(net_str), "%.1fM/s", net_tot_kbps / 1024.0);
 	else std::snprintf(net_str, sizeof(net_str), "%.0fK/s", net_tot_kbps);
+	bool has_gpu = false;
+	int gpu_pct = (pr->cfg.sysmon_gpu || need_graph) ? query_gpu_usage_percent(&has_gpu) : 0;
+	if (!pr->cfg.sysmon_gpu && !need_graph) (void)query_gpu_usage_percent(&has_gpu);
 	bool vert = (pr->cfg.position == "left" || pr->cfg.position == "right");
 	std::vector<std::string> parts;
 	if (pr->cfg.sysmon_cpu) parts.push_back("CPU " + std::to_string(cpu_pct) + "%");
 	if (pr->cfg.sysmon_ram) parts.push_back("RAM " + std::to_string(ram_pct) + "%");
+	if (pr->cfg.sysmon_gpu && has_gpu) parts.push_back("GPU " + std::to_string(gpu_pct) + "%");
 	if (pr->cfg.sysmon_disk) parts.push_back(std::string("DSK ") + dsk_str);
 	if (pr->cfg.sysmon_net) parts.push_back(std::string("NET ") + net_str);
 	if (parts.empty()) parts.push_back("CPU " + std::to_string(cpu_pct) + "%");
@@ -3980,6 +4085,7 @@ static void update_sysmon_label(PanelRuntime* pr) {
 	std::string row1;
 	if (pr->cfg.sysmon_cpu) row1 += "CPU: " + std::to_string(cpu_pct) + "%";
 	if (pr->cfg.sysmon_ram) { if (!row1.empty()) row1 += "   "; row1 += "RAM: " + std::to_string(ram_pct) + "%"; }
+	if (pr->cfg.sysmon_gpu && has_gpu) { if (!row1.empty()) row1 += "   "; row1 += "GPU: " + std::to_string(gpu_pct) + "%"; }
 	if (!row1.empty()) tip_lines.push_back(std::move(row1));
 	if (pr->cfg.sysmon_disk) {
 		char dbuf[96]; std::snprintf(dbuf, sizeof(dbuf), "Disk Read: %.1f KB/s   Write: %.1f KB/s", rd_kbps, wr_kbps);
@@ -3999,6 +4105,8 @@ static void update_sysmon_label(PanelRuntime* pr) {
 		push_hist(pr->hist_ram, static_cast<double>(ram_pct));
 		push_hist(pr->hist_dsk, std::clamp((tot_kbps / 10240.0) * 100.0, 0.0, 100.0));
 		push_hist(pr->hist_net, std::clamp((net_tot_kbps / 5120.0) * 100.0, 0.0, 100.0));
+		if (has_gpu) push_hist(pr->hist_gpu, static_cast<double>(gpu_pct));
+		else pr->hist_gpu.clear();
 		gtk_widget_queue_draw(pr->sysmon_graph_da);
 	}
 }
@@ -7064,14 +7172,17 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 							else if (w == 2) c.sysmon_ram = act;
 							else if (w == 3) c.sysmon_disk = act;
 							else if (w == 4) c.sysmon_net = act;
-							if (!c.sysmon_cpu && !c.sysmon_ram && !c.sysmon_disk && !c.sysmon_net) c.sysmon_cpu = true;
+							else if (w == 5) c.sysmon_gpu = act;
+							if (!c.sysmon_cpu && !c.sysmon_ram && !c.sysmon_disk && !c.sysmon_net && !c.sysmon_gpu) c.sysmon_cpu = true;
 							c.save();
 							update_sysmon_label(g_panel);
 						})), GINT_TO_POINTER(which));
 						gtk_menu_shell_append(GTK_MENU_SHELL(m), ci);
 					};
+					bool gpu_avail = false; (void)query_gpu_usage_percent(&gpu_avail);
 					add_chk(tr("Show CPU"), g_panel->cfg.sysmon_cpu, 1);
 					add_chk(tr("Show RAM"), g_panel->cfg.sysmon_ram, 2);
+					if (gpu_avail) add_chk(tr("Show GPU"), g_panel->cfg.sysmon_gpu, 5);
 					add_chk(tr("Show Disk Activity"), g_panel->cfg.sysmon_disk, 3);
 					add_chk(tr("Show Network Activity"), g_panel->cfg.sysmon_net, 4);
 					gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());

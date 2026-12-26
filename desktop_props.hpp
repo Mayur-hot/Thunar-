@@ -617,51 +617,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_box_pack_start(GTK_BOX(term_row), term_cb, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(gen_vbox), term_row, FALSE, FALSE, 0);
 
-	GtkWidget* fm_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-	gtk_box_pack_start(GTK_BOX(fm_row), gtk_label_new("Default File Manager:"), FALSE, FALSE, 0);
-	GtkWidget* fm_cb = gtk_combo_box_text_new();
-	for (const auto& fm : installed_file_managers())
-		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(fm_cb), fm.second.c_str(), fm.first.c_str());
-	gchar* cur_fm = nullptr;
-	g_spawn_command_line_sync("xdg-mime query default inode/directory", &cur_fm, nullptr, nullptr, nullptr);
-	std::string cur_fm_s = cur_fm ? cur_fm : ""; g_free(cur_fm);
-	while (!cur_fm_s.empty() && (cur_fm_s.back() == '\n' || cur_fm_s.back() == '\r')) cur_fm_s.pop_back();
-	gtk_combo_box_set_active_id(GTK_COMBO_BOX(fm_cb), cur_fm_s.empty() ? "thunar-cpp.desktop" : cur_fm_s.c_str());
-	if (gtk_combo_box_get_active(GTK_COMBO_BOX(fm_cb)) < 0) gtk_combo_box_set_active(GTK_COMBO_BOX(fm_cb), 0);
-	g_signal_connect(fm_cb, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
-		const char* desk = gtk_combo_box_get_active_id(cb);
-		if (!desk) return;
-		std::string dstr(desk);
-		if (dstr == "thunar-cpp.desktop") {
-			fs::path uapp = fs::path(g_get_user_data_dir()) / "applications/thunar-cpp.desktop";
-			std::error_code ec;
-			if (!fs::exists("/usr/share/applications/thunar-cpp.desktop", ec) && !fs::exists(uapp, ec)) {
-				atomic_write_file(uapp, "[Desktop Entry]\nName=Thunar++\nExec=" + get_self_exe_path() + " %F\nIcon=system-file-manager\nTerminal=false\nType=Application\nCategories=System;FileTools;FileManager;\nMimeType=inode/directory;\n");
-			}
-		}
-		std::string xfce_fm = (dstr == "thunar-cpp.desktop") ? "Thunar++" : (dstr == "thunar.desktop" ? "Thunar" : "");
-		if (!xfce_fm.empty()) {
-			fs::path hrc = fs::path(g_get_user_config_dir()) / "xfce4/helpers.rc";
-			std::vector<std::string> lns; bool found = false;
-			if (std::ifstream in{hrc}) {
-				std::string ln;
-				while (std::getline(in, ln)) {
-					while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
-					if (ln.rfind("FileManager=", 0) == 0) { lns.push_back("FileManager=" + xfce_fm); found = true; }
-					else if (!ln.empty()) lns.push_back(ln);
-				}
-			}
-			if (!found) lns.push_back("FileManager=" + xfce_fm);
-			std::ostringstream out; for (const auto& l : lns) out << l << "\n";
-			atomic_write_file(hrc, out.str());
-		}
-		gchar* qd = g_shell_quote(desk);
-		std::string cmd = std::string("xdg-mime default ") + qd + " inode/directory 2>/dev/null; gio mime inode/directory " + qd + " 2>/dev/null || true";
-		g_free(qd);
-		g_spawn_command_line_async(cmd.c_str(), nullptr);
-	}), nullptr);
-	gtk_box_pack_start(GTK_BOX(fm_row), fm_cb, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(gen_vbox), fm_row, FALSE, FALSE, 0);
+
 
 
 
@@ -1982,6 +1938,24 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_widget_set_margin_start(net_desc, 22);
 	gtk_widget_set_opacity(net_desc, 0.78);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), net_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* thx_chk = gtk_check_button_new_with_label(tr("Enable Thunarx-3 Plugins Service (Load .so Extensions & Settings Tab)"));
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(thx_chk), app->service_thunarx);
+	g_signal_connect(thx_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		a->service_thunarx = gtk_toggle_button_get_active(b);
+		if (a->service_thunarx) a->thunarx_host.load_directory(detect_thunarx_extensions_dir(), a->plugin_cfg.disabled_plugins);
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), thx_chk, FALSE, FALSE, 0);
+
+	GtkWidget* thx_desc = gtk_label_new("Loads native libthunarx-3 (.so) plugins (e.g. git, media-tags, archive) and shows the Thunarx Plugins tab in Thunar++ Settings.");
+	gtk_label_set_line_wrap(GTK_LABEL(thx_desc), TRUE);
+	gtk_widget_set_halign(thx_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(thx_desc, 22);
+	gtk_widget_set_opacity(thx_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), thx_desc, FALSE, FALSE, 0);
 
 	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 	{

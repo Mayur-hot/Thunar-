@@ -3794,7 +3794,7 @@ static void update_selection_statusbar(AppState* app, TabContext* tab) {
 	}
 	gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
 	std::ostringstream oss;
-	oss << count << " items selected  |  Total Size: " << (total_bytes / 1024) << " KB";
+	oss << count << " items selected  |  Total Size: " << format_compact_file_size(total_bytes);
 	gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, oss.str().c_str());
 }
 
@@ -4235,18 +4235,19 @@ static gboolean on_tree_button_press(GtkWidget* widget, GdkEventButton* event, g
 	}
 	if (event->type == GDK_BUTTON_PRESS && event->button == 3) {
 		cancel_slow_rename(pair->first);
-		int bx = 0, by = 0;
-		gtk_tree_view_convert_widget_to_bin_window_coords(GTK_TREE_VIEW(widget), static_cast<gint>(event->x), static_cast<gint>(event->y), &bx, &by);
-		if (by < 0) {
+		GtkTreeView* tv = GTK_TREE_VIEW(widget);
+		GdkWindow* bin_win = gtk_tree_view_get_bin_window(tv);
+		if (event->window != bin_win) {
 			show_column_chooser_menu(pair->first, pair->second, event);
 			return TRUE;
 		}
 		GtkTreePath* tp = nullptr;
-		if (gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(widget), bx, by, &tp, nullptr, nullptr, nullptr)) {
-			GtkTreeSelection* sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(widget));
+		if (gtk_tree_view_get_path_at_pos(tv, static_cast<gint>(event->x), static_cast<gint>(event->y), &tp, nullptr, nullptr, nullptr)) {
+			GtkTreeSelection* sel = gtk_tree_view_get_selection(tv);
 			if (!gtk_tree_selection_path_is_selected(sel, tp)) {
 				gtk_tree_selection_unselect_all(sel);
 				gtk_tree_selection_select_path(sel, tp);
+				gtk_tree_view_set_cursor(tv, tp, nullptr, FALSE);
 			}
 			gtk_tree_path_free(tp);
 			auto paths = get_selected_paths(pair->second);
@@ -5038,6 +5039,7 @@ static void save_desktop_prefs(AppState* app) {
 	    << "service_compositor_preset=" << app->service_compositor_preset << "\n"
 	    << "service_compositor_cmd=" << app->service_compositor_cmd << "\n"
 	    << "service_network=" << (app->service_network ? "true" : "false") << "\n"
+	    << "service_thunarx=" << (app->service_thunarx ? "true" : "false") << "\n"
 	    << "service_spotlight=" << (app->service_spotlight ? "true" : "false") << "\n"
 	    << "service_spotlight_source=" << app->service_spotlight_source << "\n"
 	    << "service_spotlight_custom_url=" << app->service_spotlight_custom_url << "\n"
@@ -5129,6 +5131,8 @@ void load_desktop_prefs(AppState* app) {
 			app->service_compositor_cmd = line.substr(23);
 		} else if (line.rfind("service_network=", 0) == 0) {
 			app->service_network = (line.substr(16) == "true");
+		} else if (line.rfind("service_thunarx=", 0) == 0) {
+			app->service_thunarx = (line.substr(16) == "true");
 		} else if (line.rfind("service_spotlight=", 0) == 0) {
 			app->service_spotlight = (line.substr(18) == "true");
 		} else if (line.rfind("service_spotlight_source=", 0) == 0) {
@@ -6454,7 +6458,7 @@ static void spawn_inproc_fm_window(AppState* base_app, const std::string& target
 		TabContext* t2 = get_tab_for_notebook(GTK_NOTEBOOK(fm->secondary_notebook));
 		if (t2) { invalidate_dir_cache_for_path(fm, t2->current_path); populate_directory(fm, t2, t2->current_path); }
 	};
-	if (!is_safe) fm->thunarx_host.load_directory(detect_thunarx_extensions_dir(), fm->plugin_cfg.disabled_plugins);
+	if (!is_safe && fm->service_thunarx) fm->thunarx_host.load_directory(detect_thunarx_extensions_dir(), fm->plugin_cfg.disabled_plugins);
 	create_new_tab(fm, target_dir);
 	if (!select_file.empty()) { if (TabContext* t = get_active_tab(fm)) restore_selected_paths(fm, t, {select_file}); }
 	gtk_widget_show_all(fm->window);
@@ -7904,7 +7908,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.48"
+#define THUNAR_CPP_VERSION "1.0.49"
 
 void sync_desktop_props_ui(AppState* app) {
 	if (!app || !app->window) return;
@@ -9268,7 +9272,7 @@ int main(int argc, char* argv[]) {
 			if (!targets.empty()) usleep(20000);
 		}
 		for (pid_t pid : targets) { kill(pid, SIGKILL); usleep(10000); }
-		bool want_desk = seen_desk_cmd || desktop_mode || is_xfce_default_desktop() || xsession_running ||
+		bool want_desk = seen_desk_cmd || desktop_mode || xsession_running ||
 		                 (std::getenv("DESKTOP_SESSION") && std::string(std::getenv("DESKTOP_SESSION")).find("thunarcpp") != std::string::npos);
 		if (!seen_desk_cmd && want_desk) {
 			std::vector<std::string> dcmd = {self_bin.string(), "-d"};
@@ -9360,14 +9364,28 @@ int main(int argc, char* argv[]) {
 	task_manager_service::monitors_enabled_ref() = app.service_sysmon_monitors;
 	compositor_service::enabled_ref() = app.service_compositor;
 	network_service::enabled_ref() = app.service_network;
-	if (!app.bluetooth_enabled) {
-		g_spawn_command_line_async("sh -c 'command -v bluetoothctl >/dev/null 2>&1 && bluetoothctl power off >/dev/null 2>&1; command -v rfkill >/dev/null 2>&1 && rfkill block bluetooth >/dev/null 2>&1'", nullptr);
+	{
+		std::error_code bec;
+		fs::path bm_auto = fs::path(g_get_user_config_dir()) / "autostart/blueman.desktop";
+		if (!app.bluetooth_enabled) {
+			atomic_write_file(bm_auto, "[Desktop Entry]\nType=Application\nName=Blueman Applet\nHidden=true\n");
+			g_spawn_command_line_async("sh -c 'pkill -TERM -x blueman-applet >/dev/null 2>&1 || true; command -v bluetoothctl >/dev/null 2>&1 && bluetoothctl power off >/dev/null 2>&1; command -v rfkill >/dev/null 2>&1 && rfkill block bluetooth >/dev/null 2>&1'", nullptr);
+		} else {
+			fs::remove(bm_auto, bec);
+		}
 	}
 	compositor_service::backend_ref() = app.service_compositor_backend;
 	compositor_service::preset_ref() = app.service_compositor_preset;
 	compositor_service::custom_cmd_ref() = app.service_compositor_cmd;
 	compositor_service::on_osd_ref() = [](const std::string& msg) { if (g_primary_app) show_desktop_osd(g_primary_app, msg); };
-	if (app.service_compositor) compositor_service::apply();
+	if (app.service_compositor) {
+		compositor_service::apply();
+		g_timeout_add(500, +[](gpointer d) -> gboolean {
+			auto* a = static_cast<AppState*>(d);
+			if (a && a->window && a->service_compositor) compositor_service::apply();
+			return G_SOURCE_REMOVE;
+		}, &app);
+	}
 		const char* want_xdg = app.service_libunity ? "Unity" : "XFCE";
 		if (!xdg_cur || !*xdg_cur || std::strcmp(xdg_cur, "XFCE") == 0 || std::strcmp(xdg_cur, "Unity") == 0) {
 			setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
@@ -9408,13 +9426,12 @@ int main(int argc, char* argv[]) {
 			if (TabContext* t = get_active_tab(a)) sync_sidebar_selection(a, t->current_path);
 		}
 		if (!g_object_get_data(G_OBJECT(a->window), "tpp_safe_mode")) {
-			a->thunarx_host.load_directory(detect_thunarx_extensions_dir(), a->plugin_cfg.disabled_plugins);
+			if (a->service_thunarx) a->thunarx_host.load_directory(detect_thunarx_extensions_dir(), a->plugin_cfg.disabled_plugins);
 			trigger_lazy_automount_volumes(a->volume_monitor);
 		}
 		return G_SOURCE_REMOVE;
 	}, idle_pair, [](gpointer d) { delete static_cast<std::pair<AppState*, guint*>*>(d); });
 
-	if (desktop_mode && is_desktop_launcher_installed()) install_desktop_launcher();
 	build_fm_window_ui(app);
 
 	const char* home = std::getenv("HOME");

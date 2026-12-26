@@ -238,8 +238,8 @@ inline void sync_backend(bool bump_dsp = false) {
 	     << "  { name = libpipewire-module-client-device }\n  { name = libpipewire-module-adapter }\n  { name = libpipewire-module-metadata }\n  { name = libpipewire-module-session-manager }\n"
 	     << "  { name = libpipewire-module-filter-chain args = { node.description = \"Thunar++ Equalizer\" media.name = \"Thunar++ Equalizer\"\n"
 	     << "      filter.graph = { nodes = [ { type = ladspa name = eq plugin = \"" << plugin_path << "\" label = tpp_eq } ] }\n"
-	     << "      capture.props = { node.name = \"tpp_eq_sink\" media.class = Audio/Sink audio.channels = 2 audio.position = [ FL FR ] node.always-process = true node.pause-on-idle = false session.suspend-timeout-seconds = 0 }\n"
-	     << "      playback.props = { node.name = \"tpp_eq_out\" node.passive = false node.always-process = true node.pause-on-idle = false session.suspend-timeout-seconds = 0 audio.channels = 2 audio.position = [ FL FR ]"
+	     << "      capture.props = { node.name = \"tpp_eq_sink\" media.class = Audio/Sink audio.rate = 48000 audio.channels = 2 audio.position = [ FL FR ] node.always-process = true node.pause-on-idle = false session.suspend-timeout-seconds = 0 }\n"
+	     << "      playback.props = { node.name = \"tpp_eq_out\" node.passive = true node.always-process = true node.pause-on-idle = false session.suspend-timeout-seconds = 0 audio.rate = 48000 audio.channels = 2 audio.position = [ FL FR ]"
 	     << (hw_sink_ref().empty() ? "" : (" node.target = \"" + hw_sink_ref() + "\" target.object = \"" + hw_sink_ref() + "\"")) << " } } }\n]\n";
 	atomic_write_file(cfg_dir / "tpp-eq-client.conf", conf.str());
 	std::string cdir_s = cfg_dir.string();
