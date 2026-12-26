@@ -981,12 +981,16 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	GtkWidget* next_sp_btn = gtk_button_new_with_label("Next Wallpaper");
 	gtk_widget_set_tooltip_text(next_sp_btn, "Pick another random Spotlight wallpaper now");
 	gtk_widget_set_no_show_all(next_sp_btn, m_idx != 5);
-	g_signal_connect(next_sp_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+	g_signal_connect(next_sp_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		if (!a) return;
-		std::string nw = pick_random_spotlight_wallpaper(a->desktop_wallpaper);
-		if (!nw.empty()) set_desktop_wallpaper_live(a, nw);
-	})), app);
+		spotlight_next_wallpaper(a);
+		if (!a->desktop_wallpaper.empty()) {
+			if (auto* pw = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(a->window), "tpp_props_win")))
+				if (auto* fc = static_cast<GtkFileChooser*>(g_object_get_data(G_OBJECT(pw), "wp_fc_ref")))
+					gtk_file_chooser_set_filename(fc, a->desktop_wallpaper.c_str());
+		}
+	}), app);
 	g_object_set_data(G_OBJECT(mode_combo), "col_btn", col_btn);
 	g_object_set_data(G_OBJECT(mode_combo), "next_sp_btn", next_sp_btn);
 	g_object_set_data(G_OBJECT(col_btn), "mode_cb", mode_combo);

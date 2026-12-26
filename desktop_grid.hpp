@@ -378,7 +378,6 @@ struct Win7DesktopGrid {
 			cairo_set_source_rgba(cr, 0.45, 0.72, 1.0, 0.75); cairo_set_line_width(cr, 1.2); cairo_stroke(cr);
 			return FALSE;
 		})), nullptr);
-		gtk_window_set_type_hint(GTK_WINDOW(osd_win), GDK_WINDOW_TYPE_HINT_NOTIFICATION);
 		gtk_window_stick(GTK_WINDOW(osd_win));
 		gtk_window_set_gravity(GTK_WINDOW(osd_win), GDK_GRAVITY_STATIC);
 		g_signal_connect(osd_win, "realize", G_CALLBACK(+[](GtkWidget* w, gpointer) {

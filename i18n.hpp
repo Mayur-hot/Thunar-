@@ -12,7 +12,7 @@ namespace fs = std::filesystem;
 
 namespace i18n {
 
-inline constexpr const char* kLangVersion = "1.0.47";
+inline constexpr const char* kLangVersion = "1.0.48";
 
 inline std::unordered_map<std::string, std::string>& map_ref() {
 	static std::unordered_map<std::string, std::string> m;
@@ -206,7 +206,7 @@ inline const std::vector<std::string>& i18n::default_keys() {
 		"DDC (.vdc):", "Convolver (.irs):", "Select file...", "Select DSP File",
 		"STFT Denoiser (Background Noise Reduction)", "Mono Downmix (L+R)",
 		"Enable Equalizer & DSP Service (10-Band EQ, DDC, Convolver, STFT Denoiser)",
-		// Taskbar Hide Title, Spotlight Wallpaper Service & Solid/None Backgrounds (v1.0.47)
+		// Taskbar Hide Title, Spotlight Wallpaper Service & Solid/None Backgrounds (v1.0.48)
 		"Hide window title (icon only)",
 		"Solid Color", "None", "Spotlight (Change on Login)", "Next Wallpaper",
 		"Enable Spotlight Wallpaper Service (Change Wallpaper on Login)",

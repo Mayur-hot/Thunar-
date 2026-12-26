@@ -2627,7 +2627,8 @@ END{flush_a()}'
 				gtk_box_pack_start(GTK_BOX(c->out), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 			}
 			if (app_cnt == 0) gtk_box_pack_start(GTK_BOX(c->pb), gtk_label_new("No application is currently playing audio."), FALSE, FALSE, 12);
-			bool has_bt_ctl = has_program_in_path("bluetoothctl") || has_program_in_path("rfkill") || fs::exists("/sys/class/rfkill");
+			std::error_code rf_ec;
+		bool has_bt_ctl = has_program_in_path("bluetoothctl") || has_program_in_path("rfkill") || fs::exists("/sys/class/rfkill", rf_ec);
 			if (has_bt_ctl) {
 				GtkWidget* bt_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
 				GtkWidget* bt_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -4325,7 +4326,8 @@ static bool apply_power_mode(const std::string& mode, bool interactive_auth = tr
 	}
 	const char* acpi_p = (mode == "power-saver") ? "low-power" : (mode == "performance" ? "performance" : "balanced");
 	bool sys_ok = false, need_root = false;
-	if (fs::exists("/sys/firmware/acpi/platform_profile")) {
+	std::error_code pec;
+	if (fs::exists("/sys/firmware/acpi/platform_profile", pec)) {
 		if (std::ofstream fa{"/sys/firmware/acpi/platform_profile"}; fa << acpi_p) sys_ok = true;
 		else need_root = true;
 	}

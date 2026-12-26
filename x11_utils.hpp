@@ -194,8 +194,11 @@ inline void x11_clear_icon_cache() {
 
 inline Window x11_get_active_window(Display* dpy) {
 	Window aw = None;
+	static Display* cached_dpy = nullptr;
+	static Atom a_act = None;
+	if (cached_dpy != dpy) { cached_dpy = dpy; a_act = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False); }
 	Atom act; int fmt; unsigned long n, af; unsigned char* dt = nullptr;
-	if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False), 0, 1, False, XA_WINDOW, &act, &fmt, &n, &af, &dt) == Success && dt) {
+	if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), a_act, 0, 1, False, XA_WINDOW, &act, &fmt, &n, &af, &dt) == Success && dt) {
 		if (n > 0) aw = *reinterpret_cast<Window*>(dt);
 		XFree(dt);
 	}
@@ -204,8 +207,13 @@ inline Window x11_get_active_window(Display* dpy) {
 
 inline bool x11_get_frame_extents(Display* dpy, Window w, const char* prop_name, long& l, long& r, long& t, long& b) {
 	l = r = t = b = 0;
+	static Display* cached_dpy = nullptr;
+	static std::unordered_map<std::string, Atom> atom_cache;
+	if (cached_dpy != dpy) { cached_dpy = dpy; atom_cache.clear(); }
+	auto ait = atom_cache.find(prop_name);
+	Atom prop = (ait != atom_cache.end()) ? ait->second : (atom_cache[prop_name] = XInternAtom(dpy, prop_name, False));
 	Atom act; int fmt; unsigned long n, af; unsigned char* dt = nullptr;
-	if (XGetWindowProperty(dpy, w, XInternAtom(dpy, prop_name, False), 0, 4, False, XA_CARDINAL, &act, &fmt, &n, &af, &dt) == Success && dt) {
+	if (XGetWindowProperty(dpy, w, prop, 0, 4, False, XA_CARDINAL, &act, &fmt, &n, &af, &dt) == Success && dt) {
 		bool ok = (n >= 4);
 		if (ok) { long* e = reinterpret_cast<long*>(dt); l = e[0]; r = e[1]; t = e[2]; b = e[3]; }
 		XFree(dt);

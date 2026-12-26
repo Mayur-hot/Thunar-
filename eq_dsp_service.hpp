@@ -78,7 +78,8 @@ inline bool import_jamesdsp_defaults() {
 
 inline void save_cfg();
 inline void load_cfg() {
-	if (!std::filesystem::exists(ini_path())) { import_jamesdsp_defaults(); save_cfg(); return; }
+	std::error_code ec;
+	if (!std::filesystem::exists(ini_path(), ec)) { import_jamesdsp_defaults(); save_cfg(); return; }
 	Config& c = cfg_ref();
 	std::ifstream in(ini_path());
 	std::string ln;

@@ -5244,14 +5244,22 @@ void spotlight_next_wallpaper(AppState* app) {
 	std::string src = app->service_spotlight_source;
 	if (src == "bing" || src == "mix") {
 		show_desktop_osd(app, "Fetching Bing Wallpaper...");
-		std::thread([app, src]() {
-			std::string bcmd = "mkdir -p \"$HOME/.cache/thunar-cpp/spotlight\" && j1=$(curl -fsSL -A \"Mozilla/5.0\" --max-time 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN\" 2>/dev/null || wget -qO- -T 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN\" 2>/dev/null); j2=$(curl -fsSL -A \"Mozilla/5.0\" --max-time 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN\" 2>/dev/null || wget -qO- -T 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN\" 2>/dev/null); pairs=$(printf \"%s\\n%s\" \"$j1\" \"$j2\" | grep -o '\"url\":\"[^\"]*\"[^}]*\"hsh\":\"[^\"]*\"' | sed -E 's/.*\"url\":\"([^\"]*)\".*\"hsh\":\"([^\"]*)\".*/\\2|\\1/'); pick=\"\"; for item in $(printf \"%s\\n\" \"$pairs\" | shuf); do   h=\"${item%%|*}\"; u=\"${item#*|}\";   [ -n \"$h\" ] && [ -n \"$u\" ] && [ ! -s \"$HOME/.cache/thunar-cpp/spotlight/bing_${h}.jpg\" ] && pick=\"$item\" && break; done; if [ -n \"$pick\" ]; then   h=\"${pick%%|*}\"; u=\"${pick#*|}\"; out=\"$HOME/.cache/thunar-cpp/spotlight/bing_${h}.jpg\";   (curl -fsSL -A \"Mozilla/5.0\" --max-time 12 \"https://www.bing.com$u\" -o \"$out\" 2>/dev/null || wget -q -T 12 \"https://www.bing.com$u\" -O \"$out\" 2>/dev/null);   [ ! -s \"$out\" ] && rm -f \"$out\"; fi; ls -1t \"$HOME/.cache/thunar-cpp/spotlight\"/bing_*.jpg 2>/dev/null | tail -n +" + std::to_string(std::clamp(app->service_spotlight_cache_max, 5, 365) + 1) + " | xargs -r rm -f";
+		struct BingFetchRes { AppState* app; GtkWidget* win; std::string src; };
+		auto* res = new BingFetchRes{app, app->window, src};
+		if (res->win) g_object_add_weak_pointer(G_OBJECT(res->win), reinterpret_cast<gpointer*>(&res->win));
+		int cache_max = app->service_spotlight_cache_max;
+		std::thread([res, cache_max]() {
+			std::string bcmd = "mkdir -p \"$HOME/.cache/thunar-cpp/spotlight\" && j1=$(curl -fsSL -A \"Mozilla/5.0\" --max-time 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN\" 2>/dev/null || wget -qO- -T 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN\" 2>/dev/null); j2=$(curl -fsSL -A \"Mozilla/5.0\" --max-time 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN\" 2>/dev/null || wget -qO- -T 8 \"https://www.bing.com/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN\" 2>/dev/null); pairs=$(printf \"%s\\n%s\" \"$j1\" \"$j2\" | grep -o '\"url\":\"[^\"]*\"[^}]*\"hsh\":\"[^\"]*\"' | sed -E 's/.*\"url\":\"([^\"]*)\".*\"hsh\":\"([^\"]*)\".*/\\2|\\1/'); pick=\"\"; for item in $(printf \"%s\\n\" \"$pairs\" | shuf); do   h=\"${item%%|*}\"; u=\"${item#*|}\";   [ -n \"$h\" ] && [ -n \"$u\" ] && [ ! -s \"$HOME/.cache/thunar-cpp/spotlight/bing_${h}.jpg\" ] && pick=\"$item\" && break; done; if [ -n \"$pick\" ]; then   h=\"${pick%%|*}\"; u=\"${pick#*|}\"; out=\"$HOME/.cache/thunar-cpp/spotlight/bing_${h}.jpg\";   (curl -fsSL -A \"Mozilla/5.0\" --max-time 12 \"https://www.bing.com$u\" -o \"$out\" 2>/dev/null || wget -q -T 12 \"https://www.bing.com$u\" -O \"$out\" 2>/dev/null);   [ ! -s \"$out\" ] && rm -f \"$out\"; fi; ls -1t \"$HOME/.cache/thunar-cpp/spotlight\"/bing_*.jpg 2>/dev/null | tail -n +" + std::to_string(std::clamp(cache_max, 5, 365) + 1) + " | xargs -r rm -f";
 			g_spawn_command_line_sync(("/bin/sh -c " + shell_quote_arg(bcmd)).c_str(), nullptr, nullptr, nullptr, nullptr);
-			auto* res = new std::pair<AppState*, std::string>(app, src);
 			g_idle_add(+[](gpointer d) -> gboolean {
-				std::unique_ptr<std::pair<AppState*, std::string>> h(static_cast<std::pair<AppState*, std::string>*>(d));
-				std::string nw = pick_random_spotlight_wallpaper(h->first->desktop_wallpaper, h->second);
-				spotlight_push_and_apply(h->first, nw, true);
+				std::unique_ptr<BingFetchRes> h(static_cast<BingFetchRes*>(d));
+				if (h->win) {
+					g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win));
+					if (h->app && h->app->window == h->win) {
+						std::string nw = pick_random_spotlight_wallpaper(h->app->desktop_wallpaper, h->src);
+						spotlight_push_and_apply(h->app, nw, true);
+					}
+				}
 				return G_SOURCE_REMOVE;
 			}, res);
 		}).detach();
@@ -7842,7 +7850,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.47"
+#define THUNAR_CPP_VERSION "1.0.48"
 
 void sync_desktop_props_ui(AppState* app) {
 	if (!app || !app->window) return;
@@ -8611,15 +8619,16 @@ static void build_fm_window_ui(AppState& app) {
 	g_signal_connect(monitor, "mount-added", G_CALLBACK(on_vol_changed), &app);
 	g_signal_connect(monitor, "mount-removed", G_CALLBACK(on_vol_changed), &app);
 	g_signal_connect(monitor, "volume-added", G_CALLBACK(on_vol_changed), &app);
-	g_signal_connect(monitor, "volume-added", G_CALLBACK(+[](GVolumeMonitor*, GVolume*, gpointer) {
+	g_signal_connect(monitor, "volume-added", G_CALLBACK(+[](GVolumeMonitor*, GVolume*, gpointer d) {
 		static guint am_tid = 0;
 		if (am_tid != 0) g_source_remove(am_tid);
-		am_tid = g_timeout_add(300, +[](gpointer) -> gboolean {
+		am_tid = g_timeout_add(300, +[](gpointer ptr) -> gboolean {
 			am_tid = 0;
-			trigger_lazy_automount_volumes(nullptr, false);
+			auto* ap = static_cast<AppState*>(ptr);
+			trigger_lazy_automount_volumes((ap && ap->window) ? ap->volume_monitor : nullptr, false);
 			return G_SOURCE_REMOVE;
-		}, nullptr);
-	}), nullptr);
+		}, d);
+	}), &app);
 	g_signal_connect(monitor, "volume-removed", G_CALLBACK(on_vol_changed), &app);
 
 	{
