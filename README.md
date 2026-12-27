@@ -4,7 +4,7 @@
 
 ---
 
-### ✨ Core Features (Synced with `v1.0.51` Source)
+### ✨ Core Features (Synced with `v1.0.52` Source)
 
 * **Three Fast Views & Viewport-Lazy Thumbnails**:
   * **Icon View (`Ctrl+1`)**, **Details View (`Ctrl+2`)** with toggleable *Type*, *Date Created*, *Permissions*, and *Owner* columns, and **Compact List View (`Ctrl+3`)**.
@@ -30,7 +30,7 @@
   * Built-in **KDE-style Leave Session** confirmation dialog with 30-second countdown, active TTY warning, and **Lock Screen** (`PAM`/`su` password unlock).
 * **13 Opt-In Modular Services (Disabled by Default in *Desktop Properties -> Services*)**:
   1. **Window Manager Service**: Live switching between **Openbox**, **IceWM**, and **Fluxbox** using isolated configs under `~/.config/thunar-cpp/wm/` so user WM dotfiles are never modified.
-  2. **Spotlight Wallpaper Service**: Rotates desktop wallpapers on login, automatically when Wi-Fi/network connects after login, or via *Next/Previous Spotlight Wallpaper* from **Local Backgrounds**, **Bing Daily Wallpaper**, **Custom URL 1...**, **Custom URL 2...**, or **All Enabled + Local Mix** (configurable cache size `10–50`).
+  2. **Spotlight Wallpaper Service**: Rotates desktop wallpapers on login, automatically when Wi-Fi/network connects after login, with automatic validation & cleanup of broken cached images from **Local Backgrounds**, **Bing Daily Wallpaper**, **Custom URL 1...**, **Custom URL 2...**, or **All Enabled + Local Mix** (configurable cache size `10–50`).
   3. **Window Compositor Service**: Live **picom** / **xcompmgr** / custom compositor management with presets (*Smooth Shadows & Fade*, *Transparent Windows & Menus*, *Low-Latency / Gaming*).
   4. **Aero Window Snapping**: Drag windows to screen edges/corners or use `Super+Left/Right/Up/Down` (`window_snap_service.hpp`).
   5. **System Monitor Service**: Taskbar CPU, RAM, auto-detected GPU (Intel `i915`, AMD, NVIDIA), Disk, and Network throughput monitors + live 5-trace Activity Graph, **Live Disk Activity Monitor (`DiskMon`, `fanotify`)**, and **Live Network Activity Monitor (`NetMon`)**.
@@ -75,7 +75,7 @@ sudo cmake --install build
 | **`--safemode`** | Load Desktop Mode with clean default settings (ignores user configs & autostart) |
 | **`--debug`** | Show all GTK/GLib theme parsing warnings and `libunity` IPC debug logs |
 | **`--notify-relogin`** | Show an update notification prompt offering to reload `thunarcpp` immediately |
-| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.50`) and exit |
+| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.52`) and exit |
 | **`-h`**, **`--help`** | Display CLI usage help and exit |
 
 ---
@@ -125,10 +125,12 @@ sudo cmake --install build
 - **Session Startup Tab**: Manage **Our Own Desktop**, **GNOME Services**, **KDE Services**, and **`~/.config/autostart`** entries with search, category filters, and custom startup app creation.
 - **Overlay Scrollbar Toggle & Persistent Services**: Toggle GTK3 auto-hide overlay scrollbars and persist all desktop services (including Aero Window Snapping) across logins.
 
-## What's New in v1.0.51
+## What's New in v1.0.52
 - **Improved Multi-Distro X11 Session & Terminal Support:** Seamless `xfce4-terminal` working-directory launching and fallback on Ubuntu 24.04+ and other distributions, plus cleaner IceWM/Fluxbox/Polkit initialization in `thunarcpp-xsession`.
 - **Windows 7 Aero Light Desktop Labels:** Crisp dark text with white shadow/glow for desktop icons under the Aero Light theme.
 - **Custom Action Templates:** One-click `Templates...` dropdown in *Settings -> Custom Actions* with auto-detected terminal and media player (Play / Enqueue) presets.
 - **Upgraded Archive Creation & Send To Zip:** Choose compression level (`Store` to `Ultra`), password encryption (`AES-256` / `ZipCrypto`), and filename encryption (`-mhe=on`), with overwrite conflict prompts and one-click *Send To -> Compressed (zipped) folder*.
 - **Aero Peek & Battery Options:** Hover over the Show Desktop strip to peek at the desktop (toggleable in *Desktop Properties* or strip right-click), slim LED clock digits, and *Hide percentage when full* in the battery menu.
 - **Built-in SNTP Sync & Multi-WM Resolution Sync:** Automatic `pool.ntp.org` SNTP fallback with status hint when `systemd-timesyncd` is masked/stopped, plus automatic window and WM workarea clamping on resolution changes.
+
+- **Desktop & Panel Fixes:** Validated/auto-cleaned broken Spotlight cached wallpapers, removed Spotlight right-click menu entries, fixed *Desktop Properties* window stacking, restored GTK3 `_` menu mnemonics, improved Desktop Grid arrow-key selection & auto-scroll, fixed NTP *Sync Now* clock refresh, and preserved `ICEWM_PRIVCFG` on live IceWM theme changes.

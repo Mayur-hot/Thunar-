@@ -1,4 +1,4 @@
-# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.51)
+# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.52)
 
 ## Overview
 **Thunar++** (`thunarcpp` / `thunar-cpp`) is a lightweight, high-performance **C++17 / GTK3 / GIO** file manager, desktop icon & wallpaper shell, taskbar panel, and multi-WM X11 session (`thunarcpp-xsession`) for Ubuntu/Debian and multi-distro X11 setups. It persists all configuration in plain-text INI/XML files under `~/.config/thunar-cpp/` without touching stock `~/.config/Thunar/` or XFCE configs.
@@ -8,7 +8,7 @@
 ## Core Architecture & Module Map
 
 ### 1. Application Core & Views
-* **`main.cpp`**: Entry point (`v1.0.51`), CLI flags (`-d`/`--desktop`, `-n`/`--new-window`, `-r`/`--reload`, `-driveview`, `-w`/`--wallpaper`, `-panel=<auto|override|off>`, `--safemode`, `--debug`, `--diskmon-helper`, `--notify-relogin`), single-instance `GApplication` routing, titlebar-mixed tab management, dual-pane split view (`F4`), viewport-lazy thumbnail decoding, and `dir_fd`-relative `statx` directory loading.
+* **`main.cpp`**: Entry point (`v1.0.52`), CLI flags (`-d`/`--desktop`, `-n`/`--new-window`, `-r`/`--reload`, `-driveview`, `-w`/`--wallpaper`, `-panel=<auto|override|off>`, `--safemode`, `--debug`, `--diskmon-helper`, `--notify-relogin`), single-instance `GApplication` routing, titlebar-mixed tab management, dual-pane split view (`F4`), viewport-lazy thumbnail decoding, and `dir_fd`-relative `statx` directory loading.
 * **`app_state.hpp`**: Central `AppState` and `TabContext` structs, list-store column enum (`COL_PIXBUF` through `COL_HAS_THUMB`), and LRU directory cache structures.
 * **`xfce_integration.hpp`**: Dependency-free `ThunarConfig` (`~/.config/thunar-cpp/settings.ini`), `DebouncedDiskFile` atomic persistence, `openbox_rc_path()` / `write_openbox_rc()` (with `xmllint` validation), terminal detection (`installed_terminals()`, `build_terminal_exec_cmd()`), and `scan_running_proc_comms()`.
 * **`i18n.hpp`**: Auto-generated plain-text dictionary (`~/.config/thunar-cpp/lang.ini`, `kLangVersion = "1.0.50"`) with automatic backup/upgrade migration and UTF-8 Hebrew/Arabic RTL script detection.
@@ -52,7 +52,7 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 - **Details View (`main.cpp`, `app_state.hpp`, `xfce_integration.hpp`)**: Added `SortField::PERMS` and `SortField::OWNER`, persisted column widths (`/misc-col-w-*`), dedicated per-column `GtkCellRendererText` with cut-row dimming, fixed `GtkTreeView` rubber-band multi-selection and `bin_window` header coordinate conversion.
 - **Multi-WM Session (`thunarcpp-xsession.in`) & Terminal (`xfce_integration.hpp`, `uca_and_plugins_ui.hpp`, `wm_switcher_service.hpp`)**: Added `XDG_RUNTIME_DIR` fallback, `GDK_BACKEND=x11`, D-Bus session socket detection before passing `--disable-server` to `xfce4-terminal`, `gio` autostart fallback, and safe `--working-directory=` argument replacement.
 
-### v1.0.51 Updates
+### v1.0.52 Updates
 - **Cross-Distro Multi-WM & Terminal Fixes**: Forced `xfce4-terminal --disable-server` inside `TPP_XSESSION` / non-XFCE sessions (`xfce_integration.hpp`) and preserved Ubuntu/Snap `XDG_DATA_DIRS` + `NO_AT_BRIDGE=1` in `thunarcpp-xsession.in`.
 - **i18n `=` Escaping & Deduplication**: Escaped `=` in `lang.ini` keys/values (`i18n.hpp`) and removed raw `=` from the single-click setting label (`uca_and_plugins_ui.hpp`) to prevent duplicate key upgrades on login.
 - **Computer View (`computer:///`) Single-Click & Hover Sync**: Synced `build_win7_drive_view()` (`drive_view.cpp`) with `single_click_to_open` including pointer cursor and 220ms hover-to-select.
@@ -65,3 +65,8 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 - **Resolution Sync, Statusbar Readability & Session Fixes (`main.cpp`, `win7_theme.hpp`, `wm_switcher_service.hpp`, `drive_view.cpp`):** Clamped floating file manager windows and reconfigured Openbox/IceWM/Fluxbox on RandR resolution changes, freed `Ctrl+Esc` from IceWM via `prefoverride` (`KeySysMenu=""`), added `--no-autostart` CLI flag (used automatically by `--reload` to skip `~/.config/autostart` entries), normalized `10pt` statusbar font across system themes, and synced the preview pane when opening drives via `Enter`.
 - **Session Lifecycle & Login/Logout Hardening (`thunarcpp-xsession.in`, `session_dialogs.hpp`):** Flushed pending `DebouncedDiskFile` INI writes before logout/suspend/reboot/shutdown, tracked and terminated XDG autostart/Polkit background PIDs cleanly on logout, ordered cursor theme exports before D-Bus activation sync, and released lock-screen seat grabs when invoking external logout dialogs.
 - **Context Menu Keyboard Mnemonics & Underlines (`main.cpp`, `desktop_panel.cpp`, `xfce_integration.hpp`):** Added conflict-free per-menu mnemonic assignment (`assign_menu_mnemonic()` / `make_panel_mnem_item()`) with Windows/Thunar preferred shortcut keys (`_Open`, `Cu_t`, `_Copy`, `_Paste`, `_Rename...`, `_Delete`, `P_roperties...`), literal underscore escaping, and Pango `<u>` markup rendering so shortcut underlines display immediately on mouse right-click across all GTK3 themes.
+
+## Recent Maintenance Notes
+- `main.cpp` / `context_menu.cpp`: Spotlight right-click actions removed; `pick_random_spotlight_wallpaper()` validates cached images with `gdk_pixbuf_get_file_info()` and deletes corrupt files; `add_menu_item()` uses `gtk_label_set_markup_with_mnemonic()`.
+- `desktop_props.hpp` / `wm_switcher_service.hpp`: Desktop Properties uses `GDK_WINDOW_TYPE_HINT_NORMAL` (`keep_above = FALSE`); IceWM theme restarts pass `ICEWM_PRIVCFG` and strip `Theme=` from isolated `preferences`.
+- `desktop_panel.cpp` / `desktop_grid.hpp`: Date & Time *Sync Now* steps `chronyc`/`systemd-timesyncd`/SNTP and refreshes UI clocks; `Win7DesktopGrid::navigate_arrow()` prioritizes same-row/col items and scrolls horizontally.

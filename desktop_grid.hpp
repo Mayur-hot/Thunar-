@@ -452,7 +452,7 @@ struct Win7DesktopGrid {
 			if (dy > 0 && vy <= 10) continue;
 			int primary = (dx != 0) ? std::abs(vx) : std::abs(vy);
 			int cross = (dx != 0) ? std::abs(vy) : std::abs(vx);
-			int score = primary + cross * 3;
+			int score = primary + cross * 4 + (cross > 10 ? 500 : 0);
 			if (score < best_score) {
 				best_score = score;
 				best_idx = static_cast<int>(i);
@@ -463,6 +463,14 @@ struct Win7DesktopGrid {
 			selected.insert(items[best_idx].path);
 			last_focused_path = items[best_idx].path;
 			update_selection_styles();
+			if (scroll && GTK_IS_SCROLLED_WINDOW(scroll)) {
+				auto [nx, ny] = cell_to_pixel(items[best_idx].col, items[best_idx].row);
+				if (GtkAdjustment* ha = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(scroll))) {
+					double v = gtk_adjustment_get_value(ha), pg = gtk_adjustment_get_page_size(ha);
+					if (nx < v) gtk_adjustment_set_value(ha, nx);
+					else if (nx + cell_w > v + pg) gtk_adjustment_set_value(ha, nx + cell_w - pg);
+				}
+			}
 		}
 	}
 
@@ -1059,6 +1067,7 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 
 	grid->fixed = gtk_fixed_new();
 	gtk_widget_set_has_window(grid->fixed, TRUE);
+	g_signal_connect(grid->fixed, "map-event", G_CALLBACK(+[](GtkWidget* w, GdkEvent*, gpointer) -> gboolean { gtk_widget_grab_focus(w); return FALSE; }), nullptr);
 	g_signal_connect(grid->fixed, "realize", G_CALLBACK(+[](GtkWidget* w, gpointer) {
 		if (GdkWindow* gw = gtk_widget_get_window(w)) {
 			if (GdkCursor* cur = gdk_cursor_new_from_name(gdk_window_get_display(gw), "left_ptr")) {
@@ -1226,6 +1235,7 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 		if (ev->type == GDK_BUTTON_PRESS && ev->button == 1) {
 			gtk_widget_grab_focus(w);
 			g->selected.clear();
+			g->last_focused_path.clear();
 			g->update_selection_styles();
 			g->rb_active = true;
 			g->rb_x0 = g->rb_x1 = ev->x;

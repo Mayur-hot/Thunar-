@@ -364,9 +364,10 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 			g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
 		}
 	}
-	fs::path ic_dir = wm_switcher_service::icewm_isolated_dir();
+	fs::path ic_dir = wm_switcher_service::prepare_icewm_config();
 	if (!ic_dir.empty() && fs::is_directory(ic_dir, fec)) {
 		std::vector<fs::path> ic_dirs = { ic_dir / "themes", "/usr/share/icewm/themes", "/usr/local/share/icewm/themes" };
+		if (hm) ic_dirs.insert(ic_dirs.begin(), fs::path(hm) / ".icewm/themes");
 		const char* ic_cands[] = {
 			dark_fallback ? "icedesert/default.theme" : "metal2/default.theme",
 			dark_fallback ? "infadel2/default.theme" : "motif/default.theme",
@@ -377,7 +378,9 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 			for (const auto& d : ic_dirs) if (fs::is_regular_file(d / cand, fec)) { hit = true; break; }
 			if (hit) {
 				atomic_write_file(ic_dir / "theme", std::string("Theme=\"") + cand + "\"\n");
-				g_spawn_command_line_async("/bin/sh -c 'pgrep -x icewm >/dev/null 2>&1 && icewm --restart'", nullptr);
+				std::string rcmd = "pgrep -x icewm >/dev/null 2>&1 && ICEWM_PRIVCFG=" + shell_quote_arg(ic_dir.string()) + " icewm --restart >/dev/null 2>&1 &";
+				gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(rcmd.c_str()), nullptr };
+				g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
 				break;
 			}
 		}
@@ -1423,8 +1426,11 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			if (hm) { std::ifstream tin(wm_switcher_service::icewm_isolated_dir() / "theme"); std::string ln; while (std::getline(tin, ln)) if (ln.rfind("Theme=\"", 0) == 0 && ln.size() > 8) cur_ic = ln.substr(7, ln.rfind('"') - 7); }
 			show_wm_theme_gallery_dialog(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr, "IceWM Window Theme", std::move(entries), cur_ic, [hm](const WmThemeEntry& chosen) {
 				if (!hm) return;
-				atomic_write_file(wm_switcher_service::icewm_isolated_dir() / "theme", "Theme=\"" + chosen.value + "\"\n");
-				g_spawn_command_line_async("icewm --restart", nullptr);
+				fs::path icd = wm_switcher_service::prepare_icewm_config();
+				atomic_write_file(icd / "theme", "Theme=\"" + chosen.value + "\"\n");
+				std::string rcmd = "ICEWM_PRIVCFG=" + shell_quote_arg(icd.string()) + " icewm --restart >/dev/null 2>&1 &";
+				gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(rcmd.c_str()), nullptr };
+				g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
 			});
 		})), nullptr);
 		gtk_grid_attach(GTK_GRID(app_grid), ic_btn, 1, wm_slot_row, 1, 1);

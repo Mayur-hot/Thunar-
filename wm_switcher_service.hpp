@@ -67,7 +67,7 @@ inline fs::path prepare_icewm_config() {
 			if (ln.rfind("ShowTaskBar=", 0) == 0 || ln.rfind("TaskBarShowWindows=", 0) == 0 ||
 			    ln.rfind("EdgeSwitch=", 0) == 0 || ln.rfind("DesktopBackgroundImage=", 0) == 0 ||
 			    ln.rfind("DesktopBackgroundColor=", 0) == 0 || ln.rfind("Win95Keys=", 0) == 0 ||
-			    ln.rfind("KeySysWinMenu", 0) == 0 || ln.rfind("KeySysMenu", 0) == 0 || ln.rfind("UseThemeCursors=", 0) == 0) continue;
+			    ln.rfind("KeySysWinMenu", 0) == 0 || ln.rfind("KeySysMenu", 0) == 0 || ln.rfind("UseThemeCursors=", 0) == 0 || ln.rfind("Theme=", 0) == 0) continue;
 			lines.push_back(ln);
 		}
 	}
