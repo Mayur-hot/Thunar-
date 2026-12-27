@@ -129,3 +129,6 @@ sudo cmake --install build
 - **Improved Multi-Distro X11 Session & Terminal Support:** Seamless `xfce4-terminal` working-directory launching and fallback on Ubuntu 24.04+ and other distributions, plus cleaner IceWM/Fluxbox/Polkit initialization in `thunarcpp-xsession`.
 - **Windows 7 Aero Light Desktop Labels:** Crisp dark text with white shadow/glow for desktop icons under the Aero Light theme.
 - **Custom Action Templates:** One-click `Templates...` dropdown in *Settings -> Custom Actions* with auto-detected terminal and media player (Play / Enqueue) presets.
+- **Upgraded Archive Creation & Send To Zip:** Choose compression level (`Store` to `Ultra`), password encryption (`AES-256` / `ZipCrypto`), and filename encryption (`-mhe=on`), with overwrite conflict prompts and one-click *Send To -> Compressed (zipped) folder*.
+- **Aero Peek & Battery Options:** Hover over the Show Desktop strip to peek at the desktop (toggleable in *Desktop Properties* or strip right-click), slim LED clock digits, and *Hide percentage when full* in the battery menu.
+- **Built-in SNTP Sync & Multi-WM Resolution Sync:** Automatic `pool.ntp.org` SNTP fallback with status hint when `systemd-timesyncd` is masked/stopped, plus automatic window and WM workarea clamping on resolution changes.

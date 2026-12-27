@@ -64,6 +64,20 @@ inline void stamp_x11_launch_uri(GtkWidget* win, const char* uri, int len = -1) 
 	                reinterpret_cast<const unsigned char*>(uri), n);
 }
 
+inline bool x11_is_showing_desktop() {
+	GdkDisplay* gd = gdk_display_get_default();
+	if (!GDK_IS_X11_DISPLAY(gd)) return false;
+	Display* dpy = gdk_x11_display_get_xdisplay(gd);
+	Atom actual; int fmt; unsigned long n, after; unsigned char* data = nullptr;
+	bool showing = false;
+	if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), XInternAtom(dpy, "_NET_SHOWING_DESKTOP", False),
+	                       0, 1, False, XA_CARDINAL, &actual, &fmt, &n, &after, &data) == Success && data) {
+		if (n > 0) showing = (*reinterpret_cast<long*>(data) != 0);
+		XFree(data);
+	}
+	return showing;
+}
+
 inline void x11_toggle_show_desktop() {
 	GdkDisplay* gd = gdk_display_get_default();
 	if (!GDK_IS_X11_DISPLAY(gd)) return;

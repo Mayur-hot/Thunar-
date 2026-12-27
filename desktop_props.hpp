@@ -589,6 +589,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (GTK_IS_WIDGET(win)) {
 			if (GtkWidget* pb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(win), "spot_prev_btn")))
 				gtk_widget_set_sensitive(pb, app->service_spotlight && app->spotlight_hist_idx > 0);
+			if (GtkWidget* pkc = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(win), "peek_chk_ref")))
+				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(pkc), get_panel_peek_hover());
 			if (GtkWidget* sc = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(win), "spot_chk_ref"))) {
 				g_object_set_data(G_OBJECT(sc), "syncing", GINT_TO_POINTER(1));
 				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sc), app->service_spotlight);
@@ -615,6 +617,13 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	if (app->window) g_object_set_data(G_OBJECT(app->window), "tpp_props_win", win);
 	gtk_box_pack_start(GTK_BOX(ico_sz_row), isz_cb, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(gen_vbox), ico_sz_row, FALSE, FALSE, 0);
+	GtkWidget* peek_chk = gtk_check_button_new_with_label(tr("Peek at Desktop on mouse hover (Show Desktop edge strip)"));
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(peek_chk), get_panel_peek_hover());
+	g_signal_connect(peek_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
+		set_panel_peek_hover(gtk_toggle_button_get_active(b));
+	}), nullptr);
+	gtk_box_pack_start(GTK_BOX(gen_vbox), peek_chk, FALSE, FALSE, 0);
+	g_object_set_data(G_OBJECT(win), "peek_chk_ref", peek_chk);
 	gtk_box_pack_start(GTK_BOX(gen_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 	GtkWidget* def_hdr = gtk_label_new(nullptr);
 	gtk_label_set_markup(GTK_LABEL(def_hdr), "<b>Default Applications</b>");

@@ -67,15 +67,16 @@ inline fs::path prepare_icewm_config() {
 			if (ln.rfind("ShowTaskBar=", 0) == 0 || ln.rfind("TaskBarShowWindows=", 0) == 0 ||
 			    ln.rfind("EdgeSwitch=", 0) == 0 || ln.rfind("DesktopBackgroundImage=", 0) == 0 ||
 			    ln.rfind("DesktopBackgroundColor=", 0) == 0 || ln.rfind("Win95Keys=", 0) == 0 ||
-			    ln.rfind("KeySysWinMenu", 0) == 0 || ln.rfind("UseThemeCursors=", 0) == 0) continue;
+			    ln.rfind("KeySysWinMenu", 0) == 0 || ln.rfind("KeySysMenu", 0) == 0 || ln.rfind("UseThemeCursors=", 0) == 0) continue;
 			lines.push_back(ln);
 		}
 	}
-	for (const char* kv : {"ShowTaskBar=0", "TaskBarShowWindows=0", "EdgeSwitch=0", "Win95Keys=0", "KeySysWinMenu=\"\"", "DesktopBackgroundImage=\"\"", "DesktopBackgroundColor=\"rgb:00/00/00\"", "UseThemeCursors=0"})
+	for (const char* kv : {"ShowTaskBar=0", "TaskBarShowWindows=0", "EdgeSwitch=0", "Win95Keys=0", "KeySysWinMenu=\"\"", "KeySysMenu=\"\"", "DesktopBackgroundImage=\"\"", "DesktopBackgroundColor=\"rgb:00/00/00\"", "UseThemeCursors=0"})
 		lines.push_back(kv);
 	std::ostringstream out;
 	for (const auto& l : lines) out << l << "\n";
 	atomic_write_file(pref, out.str());
+	atomic_write_file(dir / "prefoverride", "ShowTaskBar=0\nTaskBarShowWindows=0\nEdgeSwitch=0\nWin95Keys=0\nKeySysWinMenu=\"\"\nKeySysMenu=\"\"\nUseThemeCursors=0\n");
 
 	fs::path keys = dir / "keys";
 	if (!fs::is_regular_file(keys, ec)) {
@@ -166,6 +167,23 @@ inline void update_session_wm_icon(const std::string& target) {
 	for (const auto& nm : names) { for (const auto& sd : search_dirs) { for (const char* ext : {".png", ".svg", ".xpm"}) if (fs::is_regular_file(sd / (nm + ext), ec)) { found = sd / (nm + ext); break; } if (!found.empty()) break; } if (!found.empty()) break; }
 	if (!found.empty()) for (const auto& d : dst_dirs) fs::copy_file(found, d / ("thunarcpp-xsession" + found.extension().string()), fs::copy_options::overwrite_existing, ec);
 	if (has_program_in_path("gtk-update-icon-cache")) g_spawn_command_line_async(("gtk-update-icon-cache -f -t " + shell_quote_arg((h / ".local/share/icons/hicolor").string())).c_str(), nullptr);
+}
+
+inline void notify_wm_randr_changed() {
+	std::string wm = detect_running_wm();
+	std::string uid_s = std::to_string(getuid());
+	if (wm == "openbox") {
+		reconfigure_openbox();
+	} else if (wm == "icewm") {
+		std::string qic = shell_quote_arg(prepare_icewm_config().string());
+		std::string cmd = "ICEWM_PRIVCFG=" + qic + " pkill -u " + uid_s + " -HUP -x icewm >/dev/null 2>&1 || true";
+		gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
+		g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+	} else if (wm == "fluxbox") {
+		std::string cmd = "pkill -u " + uid_s + " -USR1 -x fluxbox >/dev/null 2>&1 || true";
+		gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
+		g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+	}
 }
 
 inline void switch_to_wm(const std::string& target, bool force_launch = true) {

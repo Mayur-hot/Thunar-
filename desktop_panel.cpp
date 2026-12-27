@@ -247,8 +247,10 @@ void DesktopPanelConfig::load() {
 		else if (line.rfind("size=", 0) == 0) size = std::clamp(std::atoi(line.substr(5).c_str()), 24, 64);
 		else if (line.rfind("clock_24h=", 0) == 0) clock_24h = (line.substr(10) == "1");
 		else if (line.rfind("autohide=", 0) == 0) autohide = (line.substr(9) == "1");
+		else if (line.rfind("peek_desktop_hover=", 0) == 0) peek_desktop_hover = (line.substr(19) == "1");
 		else if (line.rfind("show_date=", 0) == 0) show_date = (line.substr(10) == "1");
 		else if (line.rfind("show_battery_pct=", 0) == 0) show_battery_pct = (line.substr(17) == "1");
+		else if (line.rfind("hide_battery_pct_when_full=", 0) == 0) hide_battery_pct_when_full = (line.substr(27) == "1");
 		else if (line.rfind("sysmon_cpu=", 0) == 0) sysmon_cpu = (line.substr(11) != "0");
 		else if (line.rfind("sysmon_ram=", 0) == 0) sysmon_ram = (line.substr(11) != "0");
 		else if (line.rfind("sysmon_disk=", 0) == 0) sysmon_disk = (line.substr(12) != "0");
@@ -373,8 +375,10 @@ void DesktopPanelConfig::save() const {
 	out << "size=" << size << "\n";
 	out << "clock_24h=" << (clock_24h ? "1" : "0") << "\n";
 	out << "autohide=" << (autohide ? "1" : "0") << "\n";
+	out << "peek_desktop_hover=" << (peek_desktop_hover ? "1" : "0") << "\n";
 	out << "show_date=" << (show_date ? "1" : "0") << "\n";
 	out << "show_battery_pct=" << (show_battery_pct ? "1" : "0") << "\n";
+	out << "hide_battery_pct_when_full=" << (hide_battery_pct_when_full ? "1" : "0") << "\n";
 	out << "win11_style=" << (win11_style ? "1" : "0") << "\n";
 	out << "hide_window_titles=" << (hide_window_titles ? "1" : "0") << "\n";
 	out << "window_grouping=" << window_grouping << "\n";
@@ -2804,6 +2808,10 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 	GtkWidget* ntp_chk = gtk_check_button_new_with_label("Automatic Date & Time (NTP Sync)");
 	bool ntp_on = false;
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ntp_chk), FALSE);
+	GtkWidget* ntp_hint = gtk_label_new("");
+	gtk_widget_set_halign(ntp_hint, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(ntp_hint, 22);
+	gtk_widget_set_no_show_all(ntp_hint, TRUE);
 
 	GtkWidget* cal = gtk_calendar_new();
 	time_t now = time(nullptr); struct tm tb{}; localtime_r(&now, &tb);
@@ -2842,18 +2850,32 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 	gtk_widget_set_app_paintable(aclk, TRUE);
 	gtk_widget_set_size_request(aclk, 136, 136);
 	gtk_widget_set_valign(aclk, GTK_ALIGN_CENTER);
-	struct DtW { GtkWidget *cal, *h, *m, *s, *prev, *ntp, *cb, *aclk; void (*upd)(gpointer) = nullptr; std::atomic<bool> alive{true}; guint tick_id = 0; };
-	std::shared_ptr<DtW> dtw_sp(new DtW{cal, h_sp, m_sp, s_sp, prev_lbl, ntp_chk, clk_cb, aclk});
+	struct DtW { GtkWidget *cal, *h, *m, *s, *prev, *ntp, *hint, *cb, *aclk; void (*upd)(gpointer) = nullptr; std::atomic<bool> alive{true}; guint tick_id = 0; };
+	std::shared_ptr<DtW> dtw_sp(new DtW{cal, h_sp, m_sp, s_sp, prev_lbl, ntp_chk, ntp_hint, clk_cb, aclk});
 	auto* dtw = dtw_sp.get();
 	std::thread([dtw_sp]() {
-		gchar* out = nullptr;
+		gchar *out = nullptr, *st_out = nullptr, *act_out = nullptr;
 		bool is_yes = (g_spawn_command_line_sync("timedatectl show -p NTP --value", &out, nullptr, nullptr, nullptr) && out && std::strncmp(out, "yes", 3) == 0);
-		g_free(out);
-		auto* h = new std::pair<std::shared_ptr<DtW>, bool>(dtw_sp, is_yes);
+		bool masked = (g_spawn_command_line_sync("systemctl is-enabled systemd-timesyncd", &st_out, nullptr, nullptr, nullptr) && st_out && std::strstr(st_out, "masked") != nullptr);
+		bool running = (g_spawn_command_line_sync("systemctl is-active systemd-timesyncd chronyd ntpd openntpd", &act_out, nullptr, nullptr, nullptr) && act_out && std::strstr(act_out, "active") != nullptr);
+		g_free(out); g_free(st_out); g_free(act_out);
+		int mode = masked ? 2 : (!running ? 1 : 0);
+		auto* h = new std::tuple<std::shared_ptr<DtW>, bool, int>(dtw_sp, is_yes, mode);
 		g_main_context_invoke(nullptr, +[](gpointer p) -> gboolean {
-			std::unique_ptr<std::pair<std::shared_ptr<DtW>, bool>> res(static_cast<std::pair<std::shared_ptr<DtW>, bool>*>(p));
-			if (res->first->alive.load() && GTK_IS_TOGGLE_BUTTON(res->first->ntp))
-				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(res->first->ntp), res->second);
+			std::unique_ptr<std::tuple<std::shared_ptr<DtW>, bool, int>> res(static_cast<std::tuple<std::shared_ptr<DtW>, bool, int>*>(p));
+			auto& w = std::get<0>(*res);
+			int m = std::get<2>(*res);
+			if (w->alive.load() && GTK_IS_TOGGLE_BUTTON(w->ntp)) {
+				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->ntp), std::get<1>(*res));
+				if (m > 0 && GTK_IS_LABEL(w->hint)) {
+					const char* msg = (m == 2)
+						? "<span foreground='#f59e0b' size='small'>ℹ Hint: systemd-timesyncd is masked — using built-in SNTP sync (pool.ntp.org)</span>"
+						: "<span foreground='#f59e0b' size='small'>ℹ Hint: System NTP service is not running — using built-in SNTP sync (pool.ntp.org)</span>";
+					gtk_label_set_markup(GTK_LABEL(w->hint), msg);
+					gtk_widget_set_no_show_all(w->hint, FALSE);
+					gtk_widget_show(w->hint);
+				}
+			}
 			return G_SOURCE_REMOVE;
 		}, h);
 	}).detach();
@@ -2952,12 +2974,18 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 	})), dtw);
 	g_signal_connect(sync_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer) {
 		GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
-		show_root_auth_and_run("/bin/sh -c 'timedatectl set-ntp true; systemctl restart systemd-timesyncd 2>/dev/null || chronyc makestep 2>/dev/null || ntpdate -u pool.ntp.org 2>/dev/null || true'", GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr);
+		std::string self_q = shell_quote_arg(get_self_exe_path());
+		std::string sh_cmd = "(systemctl is-enabled systemd-timesyncd 2>/dev/null | grep -vq masked && timedatectl set-ntp true 2>/dev/null && systemctl restart systemd-timesyncd 2>/dev/null) || chronyc makestep 2>/dev/null || ntpdate -u pool.ntp.org 2>/dev/null || " + self_q + " --sntp-sync";
+		gchar* q_sh = g_shell_quote(sh_cmd.c_str());
+		show_root_auth_and_run(std::string("/bin/sh -c ") + q_sh, GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr);
+		g_free(q_sh);
+		g_timeout_add(600, +[](gpointer) -> gboolean { if (g_panel && g_panel->clock_lbl) { g_panel->last_clock_min = -1; gtk_widget_queue_draw(g_panel->clock_lbl); } return G_SOURCE_REMOVE; }, nullptr);
 	})), nullptr);
 
 	gtk_box_pack_start(GTK_BOX(box), fmt_row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 	gtk_box_pack_start(GTK_BOX(box), ntp_chk, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), ntp_hint, FALSE, FALSE, 0);
 	GtkWidget* cal_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
 	gtk_box_pack_start(GTK_BOX(cal_row), cal, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(cal_row), aclk, FALSE, FALSE, 4);
@@ -4599,7 +4627,8 @@ static void update_battery_button(PanelRuntime* pr) {
 		gtk_image_set_from_icon_name(GTK_IMAGE(bimg), ico_str.c_str(), GTK_ICON_SIZE_MENU);
 		gtk_image_set_pixel_size(GTK_IMAGE(bimg), isz);
 	}
-	bool show_led = pr->cfg.show_battery_pct && cap >= 0;
+	bool is_full = (full_ac || cap >= 99);
+	bool show_led = pr->cfg.show_battery_pct && cap >= 0 && !(pr->cfg.hide_battery_pct_when_full && is_full);
 	gtk_widget_set_visible(bled, show_led);
 	if (show_led) {
 		double dh = std::clamp((pr->cfg.size - 10) * 0.62, 13.0, 30.0);
@@ -6206,8 +6235,9 @@ static void show_edit_quick_app_dialog(const std::string& old_spec, const std::s
 }
 
 static void draw_7seg_digit(cairo_t* cr, double x, double y, double dw, double dh, int val, const GdkRGBA& fg, bool blank = false) {
+	if (blank || val < 0 || val >= 12) return;
 	static constexpr uint8_t kSegs[12] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F, 0x77, 0x73};
-	uint8_t m = (blank || val < 0 || val >= 12) ? 0 : kSegs[val];
+	uint8_t m = kSegs[val];
 	double t = std::max(1.6, dh * 0.115), h2 = dh * 0.5;
 	double r[7][4] = {
 		{x + t, y, dw - 2 * t, t},
@@ -6568,10 +6598,39 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_box_pack_start(GTK_BOX(pr->box), qb, FALSE, FALSE, 2);
 		} else if (item.id == "show_desktop") {
 			GtkWidget* b = gtk_button_new();
-			gtk_widget_set_size_request(b, vert ? -1 : 4, vert ? 4 : -1);
+			gtk_widget_set_size_request(b, vert ? -1 : 6, vert ? 6 : -1);
 			gtk_style_context_add_class(gtk_widget_get_style_context(b), "tpp-show-desk");
-			gtk_widget_set_tooltip_text(b, tr("Show Desktop"));
+			gtk_widget_set_tooltip_text(b, tr("Show Desktop (Right-click for Peek option)"));
+			gtk_widget_add_events(b, GDK_BUTTON_PRESS_MASK);
+			g_signal_connect(b, "button-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventButton* ev, gpointer) -> gboolean {
+				if (ev->type == GDK_BUTTON_PRESS && ev->button == 3 && g_panel) {
+					if (auto fn = reinterpret_cast<void(*)(GtkWidget*, double, double, PanelRuntime*)>(g_object_get_data(G_OBJECT(g_panel->win), "edge_peek_fn")))
+						fn(g_panel->win, -100.0, -100.0, g_panel);
+					GtkWidget* m = create_self_unreffing_menu();
+					GtkWidget* chk = gtk_check_menu_item_new_with_label(tr("Peek at desktop on hover"));
+					gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(chk), g_panel->cfg.peek_desktop_hover);
+					g_signal_connect(chk, "toggled", G_CALLBACK(+[](GtkCheckMenuItem* ci, gpointer) {
+						if (!g_panel) return;
+						g_panel->cfg.peek_desktop_hover = gtk_check_menu_item_get_active(ci);
+						g_panel->cfg.save();
+						void sync_desktop_props_ui(AppState*);
+						if (g_panel->app) sync_desktop_props_ui(g_panel->app);
+					}), nullptr);
+					gtk_menu_shell_append(GTK_MENU_SHELL(m), chk);
+					gtk_widget_show_all(m);
+					safe_popup_menu_at_pointer(m, ev);
+					return TRUE;
+				}
+				return FALSE;
+			})), nullptr);
 			g_signal_connect(b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
+				if (g_panel && g_panel->win) {
+					struct EP { guint tid; bool peeking; };
+					if (auto* c = static_cast<EP*>(g_object_get_data(G_OBJECT(g_panel->win), "edge_peek"))) {
+						if (c->tid != 0) { g_source_remove(c->tid); c->tid = 0; }
+						if (c->peeking) { c->peeking = false; return; }
+					}
+				}
 				static guint64 last_sd_us = 0;
 				guint64 now_us = g_get_monotonic_time();
 				if (now_us - last_sd_us < 300000ULL) return;
@@ -7328,13 +7387,26 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_box_pack_start(GTK_BOX(pvb), nl_sc, FALSE, FALSE, 2);
 			GtkWidget* bp_chk = gtk_check_button_new_with_label(tr("Show Battery Percentage"));
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bp_chk), pr->cfg.show_battery_pct);
-			g_signal_connect(bp_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer) {
+			GtkWidget* bp_full_chk = gtk_check_button_new_with_label(tr("Hide percentage when full"));
+			gtk_widget_set_margin_start(bp_full_chk, 18);
+			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bp_full_chk), pr->cfg.hide_battery_pct_when_full);
+			gtk_widget_set_sensitive(bp_full_chk, pr->cfg.show_battery_pct);
+			g_signal_connect(bp_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 				if (!g_panel) return;
-				g_panel->cfg.show_battery_pct = gtk_toggle_button_get_active(b);
+				bool on = gtk_toggle_button_get_active(b);
+				g_panel->cfg.show_battery_pct = on;
+				gtk_widget_set_sensitive(GTK_WIDGET(d), on);
+				g_panel->cfg.save();
+				update_battery_button(g_panel);
+			})), bp_full_chk);
+			g_signal_connect(bp_full_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer) {
+				if (!g_panel) return;
+				g_panel->cfg.hide_battery_pct_when_full = gtk_toggle_button_get_active(b);
 				g_panel->cfg.save();
 				update_battery_button(g_panel);
 			})), nullptr);
 			gtk_box_pack_start(GTK_BOX(pvb), bp_chk, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(pvb), bp_full_chk, FALSE, FALSE, 0);
 			GtkWidget* tp_chk = gtk_check_button_new_with_label("Enable Touchpad");
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tp_chk), pr->cfg.touchpad_enabled);
 			g_signal_connect(tp_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer) {
@@ -7695,22 +7767,18 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					double dh = std::clamp(static_cast<double>(psz - 6), 16.0, 46.0), dw = static_cast<int>(dh * 0.56 + 0.5), gap = std::max(3.0, dw * 0.28);
 					oy = std::max(1.0, (ah - dh) * 0.5);
 					double x = ox;
-					if (!is24 && d[0] == 1) {
-						x += draw_7seg_slim_one(cr, x, oy, dh, fg) + gap;
-					} else if (is24) {
-						draw_7seg_digit(cr, x, oy, dw, dh, d[0], fg, false); x += dw + gap;
-					}
-					draw_7seg_digit(cr, x, oy, dw, dh, d[1], fg); x += dw + gap * 1.1;
+					auto put_dig = [&](int dv, double g_after) {
+						if (dv == 1) x += draw_7seg_slim_one(cr, x, oy, dh, fg) + g_after;
+						else { draw_7seg_digit(cr, x, oy, dw, dh, dv, fg); x += dw + g_after; }
+					};
+					if (is24 || d[0] != 0) put_dig(d[0], gap);
+					put_dig(d[1], gap * 1.1);
 					cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, 0.95);
 					cairo_arc(cr, x + 1.0, oy + dh * 0.32, std::max(1.4, dh * 0.075), 0, 6.283);
 					cairo_arc(cr, x + 1.0, oy + dh * 0.68, std::max(1.4, dh * 0.075), 0, 6.283); cairo_fill(cr);
 					x += gap * 1.4;
-					if (d[2] == 1) {
-						x += draw_7seg_slim_one(cr, x, oy, dh, fg) + gap;
-					} else {
-						draw_7seg_digit(cr, x, oy, dw, dh, d[2], fg); x += dw + gap;
-					}
-					draw_7seg_digit(cr, x, oy, dw, dh, d[3], fg); x += dw + gap * 1.5;
+					put_dig(d[2], gap);
+					put_dig(d[3], gap * 1.5);
 					double text_x = x;
 					if (!is24) {
 						draw_7seg_digit(cr, x, oy, dw, dh, (tb.tm_hour >= 12) ? 11 : 10, fg);
@@ -7943,14 +8011,60 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 	}
 	gtk_widget_add_events(pr->win, GDK_BUTTON_PRESS_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
 	pr->hidden_now = pr->cfg.autohide;
-	g_signal_connect(pr->win, "enter-notify-event", G_CALLBACK((+[](GtkWidget*, GdkEventCrossing*, gpointer d) -> gboolean {
+	gtk_widget_add_events(pr->win, GDK_POINTER_MOTION_MASK);
+	struct PanelEdgePeek { guint tid = 0; bool peeking = false; };
+	auto* edge_pk = new PanelEdgePeek();
+	g_object_set_data_full(G_OBJECT(pr->win), "edge_peek", edge_pk, [](gpointer d) {
+		auto* c = static_cast<PanelEdgePeek*>(d);
+		if (c->tid != 0) g_source_remove(c->tid);
+		delete c;
+	});
+	auto check_edge_peek = +[](GtkWidget* w, double ex, double ey, PanelRuntime* p) {
+		auto* c = static_cast<PanelEdgePeek*>(g_object_get_data(G_OBJECT(w), "edge_peek"));
+		if (!c || !p) return;
+		bool has_sd = false;
+		for (const auto& it : p->cfg.plugins) if (it.id == "show_desktop" && it.enabled) { has_sd = true; break; }
+		int aw = gtk_widget_get_allocated_width(w), ah = gtk_widget_get_allocated_height(w);
+		bool vert = (p->cfg.position == "left" || p->cfg.position == "right");
+		bool in_zone = has_sd && p->cfg.peek_desktop_hover &&
+		               (vert ? (ey >= ah - 10 && ey <= ah + 2) : (ex >= aw - 10 && ex <= aw + 2));
+		if (in_zone) {
+			if (!c->peeking && c->tid == 0) {
+				c->tid = g_timeout_add(450, +[](gpointer ptr) -> gboolean {
+					auto* x = static_cast<PanelEdgePeek*>(ptr);
+					x->tid = 0;
+					if (g_panel && g_panel->cfg.peek_desktop_hover && !x->peeking && !x11_is_showing_desktop()) {
+						x->peeking = true;
+						x11_toggle_show_desktop();
+					}
+					return G_SOURCE_REMOVE;
+				}, c);
+			}
+		} else {
+			if (c->tid != 0) { g_source_remove(c->tid); c->tid = 0; }
+			if (c->peeking) { c->peeking = false; if (x11_is_showing_desktop()) x11_toggle_show_desktop(); }
+		}
+	};
+	g_object_set_data(G_OBJECT(pr->win), "edge_peek_fn", reinterpret_cast<gpointer>(+check_edge_peek));
+	g_signal_connect(pr->win, "motion-notify-event", G_CALLBACK((+[](GtkWidget* w, GdkEventMotion* ev, gpointer d) -> gboolean {
+		auto fn = reinterpret_cast<void(*)(GtkWidget*, double, double, PanelRuntime*)>(g_object_get_data(G_OBJECT(w), "edge_peek_fn"));
+		if (fn) fn(w, ev->x, ev->y, static_cast<PanelRuntime*>(d));
+		return FALSE;
+	})), pr);
+	g_signal_connect(pr->win, "enter-notify-event", G_CALLBACK((+[](GtkWidget* w, GdkEventCrossing* ev, gpointer d) -> gboolean {
 		auto* p = static_cast<PanelRuntime*>(d);
 		if (p->hide_timer) { g_source_remove(p->hide_timer); p->hide_timer = 0; }
 		if (p->cfg.autohide && p->hidden_now) { p->hidden_now = false; apply_panel_geometry(p); }
+		auto fn = reinterpret_cast<void(*)(GtkWidget*, double, double, PanelRuntime*)>(g_object_get_data(G_OBJECT(w), "edge_peek_fn"));
+		if (fn) fn(w, ev->x, ev->y, p);
 		return FALSE;
 	})), pr);
 	g_signal_connect(pr->win, "leave-notify-event", G_CALLBACK((+[](GtkWidget* w, GdkEventCrossing* ev, gpointer d) -> gboolean {
 		auto* p = static_cast<PanelRuntime*>(d);
+		if (ev->detail != GDK_NOTIFY_INFERIOR) {
+			auto fn = reinterpret_cast<void(*)(GtkWidget*, double, double, PanelRuntime*)>(g_object_get_data(G_OBJECT(w), "edge_peek_fn"));
+			if (fn) fn(w, -100.0, -100.0, p);
+		}
 		if (!p->cfg.autohide || ev->detail == GDK_NOTIFY_INFERIOR) return FALSE;
 		int alloc_w = gtk_widget_get_allocated_width(w), alloc_h = gtk_widget_get_allocated_height(w);
 		if (ev->x >= 0 && ev->y >= 0 && ev->x < alloc_w && ev->y < alloc_h) return FALSE;
@@ -8084,9 +8198,11 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 	if (GdkScreen* scr = gdk_screen_get_default()) {
 		auto sched_geom = +[](GdkScreen*, gpointer d) {
 			auto* rt = static_cast<PanelRuntime*>(d);
+			window_snap_service::saved_geoms().clear();
+			window_snap_service::last_zones().clear();
 			apply_panel_geometry(rt);
 			refresh_window_buttons(rt, true);
-			for (guint delay : {120U, 420U}) {
+			for (guint delay : {180U, 450U}) {
 				g_timeout_add(delay, +[](gpointer p) -> gboolean {
 					if (g_panel && g_panel == p && g_panel->win) {
 						apply_panel_geometry(g_panel);
@@ -8096,6 +8212,10 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 					return G_SOURCE_REMOVE;
 				}, rt);
 			}
+			g_timeout_add(200, +[](gpointer) -> gboolean {
+				wm_switcher_service::notify_wm_randr_changed();
+				return G_SOURCE_REMOVE;
+			}, nullptr);
 		};
 		g_signal_connect(scr, "size-changed", G_CALLBACK(sched_geom), pr);
 		g_signal_connect(scr, "monitors-changed", G_CALLBACK(sched_geom), pr);
@@ -8296,6 +8416,9 @@ void destroy_desktop_panel() {
 void show_desktop_logout_dialog(GtkWindow* parent) {
 	show_kde_session_dialog(parent, 1);
 }
+
+bool get_panel_peek_hover() { return g_panel ? g_panel->cfg.peek_desktop_hover : false; }
+void set_panel_peek_hover(bool enable) { if (g_panel) { g_panel->cfg.peek_desktop_hover = enable; g_panel->cfg.save(); } }
 
 void resync_desktop_panel_wm() {
 	if (!g_panel || !g_panel->win) return;

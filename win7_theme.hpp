@@ -78,9 +78,9 @@ inline std::string build_win7_css(const Win7Palette& p) {
 		"menu > menuitem label, .menu > menuitem label, menuitem label { color: @3; }"
 		"menu > menuitem:hover, .menu > menuitem:hover, menuitem:hover { background-image: @9; color: @B; }"
 		"menu > menuitem:hover label, .menu > menuitem:hover label, menuitem:hover label { color: @B; }"
-		"statusbar { background-image: @F; color: @3; border-top: 1px solid @4; padding: 1px 6px; }"
+		"statusbar { background-image: @F; color: @3; border-top: 1px solid @4; padding: 2px 8px; min-height: 24px; }"
 		"statusbar frame, statusbar frame > border { background-color: transparent; background-image: none; border: none; border-radius: 0; box-shadow: none; padding: 0; }"
-		"statusbar label { color: @3; }"
+		"statusbar label, statusbar * { color: @3; font-size: 10pt; }"
 		"tooltip, tooltip.background, .tooltip, tooltip > decoration { background-image: @F; background-color: @2; color: @3; border: 1px solid @4; border-radius: 3px; box-shadow: 0 2px 6px rgba(0,0,0,0.28); }"
 		"tooltip box, tooltip label, .tooltip label { background-color: transparent; color: @3; text-shadow: none; }"
 		"scrollbar { background-color: @0; border: none; }"
@@ -187,9 +187,10 @@ inline void apply_win7_or_system_theme(const std::string& theme_id, bool = false
 		std::string low_t = thm_s;
 		for (char& ch : low_t) if (ch >= 'A' && ch <= 'Z') ch += ('a' - 'A');
 		bool is_dark_sys = (cur_dark != FALSE) || (low_t.find("dark") != std::string::npos) || (low_t.find("noir") != std::string::npos) || (low_t.find("black") != std::string::npos);
-		css = is_dark_sys
+		std::string sb_css = "statusbar { padding: 2px 8px; min-height: 24px; } statusbar label, statusbar * { font-size: 10pt; } ";
+		css = sb_css + (is_dark_sys
 			? ".tpp-panel { background-image: none; background-color: #1b222c; color: #e6edf5; border-top: 1px solid rgba(255,255,255,0.14); border-bottom: 1px solid rgba(255,255,255,0.14); } .tpp-panel label, .tpp-panel button { color: #e6edf5; } .tpp-panel frame > border { background-color: #1e2631; border: 1px solid rgba(255,255,255,0.18); } .tpp-panel entry { background-color: #141920; color: #e6edf5; border: 1px solid rgba(255,255,255,0.20); } iconview.view:selected, treeview.view:selected { border-radius: 10px; } .tpp-panel list > row:hover, .tpp-panel list > row.tpp-row-hover { background-color: rgba(53, 132, 228, 0.30); border-radius: 4px; }"
-			: ".tpp-panel { background-image: none; background-color: #e9eef5; color: #16202c; border-top: 1px solid rgba(0,0,0,0.16); border-bottom: 1px solid rgba(0,0,0,0.16); } .tpp-panel label, .tpp-panel button { color: #16202c; } .tpp-panel frame > border { background-color: #f4f7fb; border: 1px solid rgba(0,0,0,0.18); } .tpp-panel entry { background-color: #ffffff; color: #16202c; border: 1px solid rgba(0,0,0,0.22); } iconview.view:selected, treeview.view:selected { border-radius: 10px; } .tpp-panel list > row:hover, .tpp-panel list > row.tpp-row-hover { background-color: rgba(53, 132, 228, 0.22); border-radius: 4px; }";
+			: ".tpp-panel { background-image: none; background-color: #e9eef5; color: #16202c; border-top: 1px solid rgba(0,0,0,0.16); border-bottom: 1px solid rgba(0,0,0,0.16); } .tpp-panel label, .tpp-panel button { color: #16202c; } .tpp-panel frame > border { background-color: #f4f7fb; border: 1px solid rgba(0,0,0,0.18); } .tpp-panel entry { background-color: #ffffff; color: #16202c; border: 1px solid rgba(0,0,0,0.22); } iconview.view:selected, treeview.view:selected { border-radius: 10px; } .tpp-panel list > row:hover, .tpp-panel list > row.tpp-row-hover { background-color: rgba(53, 132, 228, 0.22); border-radius: 4px; }");
 		theme_provider = gtk_css_provider_new();
 		gtk_css_provider_load_from_data(theme_provider, css.c_str(), -1, nullptr);
 		gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(theme_provider), GTK_STYLE_PROVIDER_PRIORITY_USER);

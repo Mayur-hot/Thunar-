@@ -577,7 +577,7 @@ static void refresh_sendto_store(SettingsDialogCtx* ctx) {
 			: ((it.kind == "bookmark") ? "Side Pane Bookmark"
 			: ((it.kind == "bluetooth") ? "Bluetooth"
 			: ((it.kind == "mail") ? "Mail"
-			: ((it.kind == "folder") ? "Folder" : "Command"))));
+			: ((it.kind == "zip") ? "Compressed (zip)" : ((it.kind == "folder") ? "Folder" : "Command")))));
 		std::string dlbl = it.target.empty() ? "(Built-in)" : it.target;
 		GtkTreeIter iter;
 		gtk_list_store_append(ctx->sendto_store, &iter);
@@ -606,7 +606,8 @@ static void show_sendto_edit_dialog(SettingsDialogCtx* ctx, int edit_idx) {
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind_combo), "Side Pane (Create Bookmark)");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind_combo), "Bluetooth Device");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind_combo), "Mail Recipient");
-	int k_idx = (cur.kind == "command") ? 1 : (cur.kind == "desktop_link") ? 2 : (cur.kind == "bookmark") ? 3 : (cur.kind == "bluetooth") ? 4 : (cur.kind == "mail") ? 5 : 0;
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind_combo), "Compressed (zipped) folder");
+	int k_idx = (cur.kind == "command") ? 1 : (cur.kind == "desktop_link") ? 2 : (cur.kind == "bookmark") ? 3 : (cur.kind == "bluetooth") ? 4 : (cur.kind == "mail") ? 5 : (cur.kind == "zip") ? 6 : 0;
 	gtk_combo_box_set_active(GTK_COMBO_BOX(kind_combo), k_idx);
 
 	GtkWidget* e_target = gtk_entry_new();
@@ -629,6 +630,12 @@ static void show_sendto_edit_dialog(SettingsDialogCtx* ctx, int edit_idx) {
 	GtkWidget* tbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	gtk_box_pack_start(GTK_BOX(tbox), e_target, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(tbox), browse_btn, FALSE, FALSE, 0);
+	auto sync_kind = +[](GtkComboBox* cb, gpointer d) {
+		int act = gtk_combo_box_get_active(cb);
+		gtk_widget_set_sensitive(GTK_WIDGET(d), act == 0 || act == 1);
+	};
+	sync_kind(GTK_COMBO_BOX(kind_combo), tbox);
+	g_signal_connect(kind_combo, "changed", G_CALLBACK(sync_kind), tbox);
 
 	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Menu Label:"), 0, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), e_name, 1, 0, 1, 1);
@@ -647,7 +654,7 @@ static void show_sendto_edit_dialog(SettingsDialogCtx* ctx, int edit_idx) {
 		next.icon = gtk_entry_get_text(GTK_ENTRY(e_icon));
 		next.target = gtk_entry_get_text(GTK_ENTRY(e_target));
 		int sk = gtk_combo_box_get_active(GTK_COMBO_BOX(kind_combo));
-		next.kind = (sk == 1) ? "command" : (sk == 2) ? "desktop_link" : (sk == 3) ? "bookmark" : (sk == 4) ? "bluetooth" : (sk == 5) ? "mail" : "folder";
+		next.kind = (sk == 1) ? "command" : (sk == 2) ? "desktop_link" : (sk == 3) ? "bookmark" : (sk == 4) ? "bluetooth" : (sk == 5) ? "mail" : (sk == 6) ? "zip" : "folder";
 		if (next.name.empty() && next.kind == "folder" && !next.target.empty()) next.name = fs::path(next.target).filename().string();
 		if (!next.name.empty()) {
 			if (is_edit) ctx->sendto->items[edit_idx] = std::move(next);

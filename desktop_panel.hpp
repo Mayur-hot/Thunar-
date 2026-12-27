@@ -18,8 +18,10 @@ struct DesktopPanelConfig {
 	int size = 34;
 	bool clock_24h = false;
 	bool autohide = false;
+	bool peek_desktop_hover = false;
 	bool show_date = false;
 	bool show_battery_pct = false;
+	bool hide_battery_pct_when_full = false;
 	bool sysmon_cpu = true, sysmon_ram = true, sysmon_disk = true, sysmon_net = true, sysmon_gpu = true, sysmon_graph = false;
 	bool win11_style = false;
 	bool hide_window_titles = false;
@@ -63,3 +65,5 @@ void get_desktop_panel_visible_insets(int* top, int* bottom, int* left, int* rig
 void show_panel_preferences_dialog(AppState* app);
 void show_desktop_logout_dialog(GtkWindow* parent);
 void resync_desktop_panel_wm();
+bool get_panel_peek_hover();
+void set_panel_peek_hover(bool enable);

@@ -23,6 +23,7 @@ public:
 
 	static std::vector<SendToTarget> get_defaults() {
 		return {
+			{"Compressed (zipped) folder", "package-x-generic-symbolic", "zip", ""},
 			{"Desktop (Create Link)", "user-desktop-symbolic", "desktop_link", ""},
 			{"Side Pane (Create Bookmark)", "bookmark-new-symbolic", "bookmark", ""},
 			{"Bluetooth Device", "bluetooth-symbolic", "bluetooth", ""},

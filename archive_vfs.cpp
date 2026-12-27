@@ -838,7 +838,7 @@ size_t extract_uris_to_dir(
 
 bool is_writable_archive(const std::string& arc_path) {
 	std::string low = lower_fname(arc_path);
-	if (str_ends(low, ".zip")) return has_cli("zip");
+	if (str_ends(low, ".zip")) return has_cli("zip") && get_archive_password(arc_path).empty();
 	if (str_ends(low, ".tar")) return has_cli("tar");
 	if (str_ends(low, ".tar.gz") || str_ends(low, ".tgz")) return has_cli("tar") && (has_cli("gzip") || has_cli("gunzip"));
 	return false;

@@ -1875,9 +1875,13 @@ static void render_archive_entries(AppState* app, TabContext* tab, const std::st
 	for (auto& kv : arc_ico_cache) { if (kv.second.first) g_object_unref(kv.second.first); if (kv.second.second) g_object_unref(kv.second.second); }
 	update_tree_sort_indicators(app, tab);
 	update_empty_folder_overlay(app, tab);
+	bool locked_hdr = items.empty() && archive_vfs::get_archive_password(arc_file).empty() &&
+	                  (str_ends_with(to_lower(arc_file), ".7z") || str_ends_with(to_lower(arc_file), ".rar"));
+	if (locked_hdr && app->arc_banner_lbl)
+		gtk_label_set_text(GTK_LABEL(app->arc_banner_lbl), ("Encrypted Archive (Header Locked): " + fs::path(arc_file).filename().string() + " — Click Password...").c_str());
 	if (tab == get_active_tab(app) && app->statusbar) {
 		gtk_statusbar_pop(GTK_STATUSBAR(app->statusbar), app->status_ctx);
-		std::string smsg = std::to_string(items.size()) + " archive item(s)";
+		std::string smsg = locked_hdr ? "Archive file names are encrypted — click 'Password...' above to unlock" : (std::to_string(items.size()) + " archive item(s)");
 		gtk_statusbar_push(GTK_STATUSBAR(app->statusbar), app->status_ctx, smsg.c_str());
 	}
 	rebuild_titlebar_tabs(app);
@@ -2086,6 +2090,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 			const char* cur_v1 = gtk_stack_get_visible_child_name(GTK_STACK(tab->stack)); auto sc_it = tab->last_scroll_by_path.find(path + "|" + (cur_v1 ? cur_v1 : "icon"));
 			bool has_saved_scroll = (sc_it != tab->last_scroll_by_path.end());
 			if (!prev_sel.empty()) restore_selected_paths(app, tab, prev_sel, !has_saved_scroll);
+			else if (tab == get_active_tab(app)) update_preview_pane(app, "");
 			if (has_saved_scroll) schedule_scroll_restore(app, tab->id, "", sc_it->second);
 			update_empty_folder_overlay(app, tab);
 	if (tab == get_active_tab(app) && app->statusbar) {
@@ -2454,6 +2459,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	const char* cur_v2 = gtk_stack_get_visible_child_name(GTK_STACK(tab->stack)); auto fresh_sc_it = tab->last_scroll_by_path.find(path + "|" + (cur_v2 ? cur_v2 : "icon"));
 	bool has_fresh_scroll = (fresh_sc_it != tab->last_scroll_by_path.end());
 	if (!prev_sel.empty()) restore_selected_paths(app, tab, prev_sel, !has_fresh_scroll);
+	else if (tab == get_active_tab(app)) update_preview_pane(app, "");
 	if (has_fresh_scroll) schedule_scroll_restore(app, tab->id, "", fresh_sc_it->second);
 	put_cached_dir_store(app, cache_key, path, tab->store);
 	update_empty_folder_overlay(app, tab);
@@ -8248,9 +8254,40 @@ static void build_fm_window_ui(AppState& app) {
 			g_signal_connect(scr, "monitors-changed", G_CALLBACK(sync_desk_geom), &app);
 		}
 	} else {
-		gtk_window_set_default_size(GTK_WINDOW(app.window), app.config.window_width, app.config.window_height);
-		if (app.config.window_maximized) {
-			gtk_window_maximize(GTK_WINDOW(app.window));
+		GdkRectangle init_wa = get_primary_monitor_rect(true);
+		int iw = std::min(app.config.window_width, std::max(400, init_wa.width - 16));
+		int ih = std::min(app.config.window_height, std::max(300, init_wa.height - 36));
+		gtk_window_set_default_size(GTK_WINDOW(app.window), iw, ih);
+		if (app.config.window_maximized) gtk_window_maximize(GTK_WINDOW(app.window));
+		if (GdkScreen* scr = gdk_screen_get_default()) {
+			auto clamp_fm = +[](GdkScreen*, gpointer d) {
+				auto** wp = new GtkWidget*(GTK_WIDGET(d));
+				g_object_add_weak_pointer(G_OBJECT(*wp), reinterpret_cast<gpointer*>(wp));
+				g_timeout_add_full(G_PRIORITY_DEFAULT, 160, +[](gpointer p) -> gboolean {
+					GtkWidget* w = *static_cast<GtkWidget**>(p);
+					if (!w || !GTK_IS_WINDOW(w) || !gtk_widget_get_mapped(w) || gtk_window_is_maximized(GTK_WINDOW(w))) return G_SOURCE_REMOVE;
+					GdkRectangle r = get_primary_monitor_rect(true);
+					if (GdkDisplay* gd = gtk_widget_get_display(w); gd && gtk_widget_get_window(w))
+						if (GdkMonitor* mn = gdk_display_get_monitor_at_window(gd, gtk_widget_get_window(w)))
+							gdk_monitor_get_workarea(mn, &r);
+					int cw = 0, ch = 0, cx = 0, cy = 0;
+					gtk_window_get_size(GTK_WINDOW(w), &cw, &ch);
+					gtk_window_get_position(GTK_WINDOW(w), &cx, &cy);
+					int nw = std::min(cw, std::max(360, r.width - 12));
+					int nh = std::min(ch, std::max(260, r.height - 32));
+					if (nw != cw || nh != ch) gtk_window_resize(GTK_WINDOW(w), nw, nh);
+					int nx = std::clamp(cx, r.x, std::max(r.x, r.x + r.width - nw));
+					int ny = std::clamp(cy, r.y, std::max(r.y, r.y + r.height - nh));
+					if (nx != cx || ny != cy) gtk_window_move(GTK_WINDOW(w), nx, ny);
+					return G_SOURCE_REMOVE;
+				}, wp, [](gpointer p) {
+					auto** ptr = static_cast<GtkWidget**>(p);
+					if (*ptr) g_object_remove_weak_pointer(G_OBJECT(*ptr), reinterpret_cast<gpointer*>(ptr));
+					delete ptr;
+				});
+			};
+			g_signal_connect_object(scr, "size-changed", G_CALLBACK(clamp_fm), app.window, static_cast<GConnectFlags>(0));
+			g_signal_connect_object(scr, "monitors-changed", G_CALLBACK(clamp_fm), app.window, static_cast<GConnectFlags>(0));
 		}
 	}
 	gtk_window_set_title(GTK_WINDOW(app.window), app.desktop_mode ? "Desktop" : "Thunar++");
@@ -9337,7 +9374,49 @@ static void build_fm_window_ui(AppState& app) {
 
 }
 
+#include <sys/socket.h>
+#include <netdb.h>
+#include <sys/time.h>
+
+static int run_builtin_sntp_sync() {
+	struct addrinfo hints{}, *res = nullptr;
+	hints.ai_family = AF_UNSPEC;
+	hints.ai_socktype = SOCK_DGRAM;
+	if (getaddrinfo("pool.ntp.org", "123", &hints, &res) != 0 || !res) return 1;
+	int ok = 1;
+	for (struct addrinfo* rp = res; rp != nullptr; rp = rp->ai_next) {
+		int fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+		if (fd < 0) continue;
+		struct timeval tv{3, 0};
+		setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+		setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+		uint8_t pkt[48] = {0x1B};
+		if (sendto(fd, pkt, sizeof(pkt), 0, rp->ai_addr, rp->ai_addrlen) == 48 &&
+		    recv(fd, pkt, sizeof(pkt), 0) >= 48) {
+			uint32_t sec = (uint32_t(pkt[40]) << 24) | (uint32_t(pkt[41]) << 16) | (uint32_t(pkt[42]) << 8) | uint32_t(pkt[43]);
+			uint32_t frac = (uint32_t(pkt[44]) << 24) | (uint32_t(pkt[45]) << 16) | (uint32_t(pkt[46]) << 8) | uint32_t(pkt[47]);
+			if (sec > 2208988800U) {
+				struct timespec ts{};
+				ts.tv_sec = static_cast<time_t>(sec - 2208988800U);
+				ts.tv_nsec = static_cast<long>((uint64_t(frac) * 1000000000ULL) >> 32);
+				if (clock_settime(CLOCK_REALTIME, &ts) == 0) {
+					int hw_rc = std::system("hwclock -w >/dev/null 2>&1 || true");
+					(void)hw_rc;
+					ok = 0;
+				}
+			}
+		}
+		close(fd);
+		if (ok == 0) break;
+	}
+	freeaddrinfo(res);
+	return ok;
+}
+
 int main(int argc, char* argv[]) {
+	if (argc >= 2 && std::strcmp(argv[1], "--sntp-sync") == 0) {
+		return run_builtin_sntp_sync();
+	}
 	if (argc >= 2 && std::strcmp(argv[1], "--diskmon-helper") == 0) {
 		return run_diskmon_root_helper();
 	}
@@ -9351,6 +9430,7 @@ int main(int argc, char* argv[]) {
 	bool reload_mode = false;
 	bool debug_mode = false;
 	bool safe_mode = false;
+	bool no_autostart = false;
 	std::string cli_wallpaper;
 	std::string cli_panel_mode;
 	bool parse_opts = true;
@@ -9400,6 +9480,7 @@ int main(int argc, char* argv[]) {
 			            "  -V, --version     Show version\n", argv[0]);
 			return 0;
 		}
+		if (parse_opts && a == "--no-autostart") { no_autostart = true; continue; }
 		if (parse_opts && (a == "--safemode" || a == "-safemode")) { safe_mode = true; desktop_mode = true; new_window = true; i18n::safe_mode_ref() = true; ThunarConfig::safe_mode_ref() = true; continue; }
 		if (parse_opts && a == "--debug") {
 			debug_mode = true;
@@ -9493,7 +9574,11 @@ int main(int argc, char* argv[]) {
 					sig += '\x1f' + args[k];
 				}
 				if (is_desk) {
-					if (!seen_desk_cmd) { seen_desk_cmd = true; relaunch_cmds.insert(relaunch_cmds.begin(), std::move(args)); }
+					if (!seen_desk_cmd) {
+						seen_desk_cmd = true;
+						if (std::find(args.begin(), args.end(), "--no-autostart") == args.end()) args.push_back("--no-autostart");
+						relaunch_cmds.insert(relaunch_cmds.begin(), std::move(args));
+					}
 				} else if (seen_cmds.insert(sig).second) {
 					relaunch_cmds.push_back(std::move(args));
 				}
@@ -9509,7 +9594,7 @@ int main(int argc, char* argv[]) {
 		bool want_desk = seen_desk_cmd || desktop_mode || xsession_running ||
 		                 (std::getenv("DESKTOP_SESSION") && std::string(std::getenv("DESKTOP_SESSION")).find("thunarcpp") != std::string::npos);
 		if (!seen_desk_cmd && want_desk) {
-			std::vector<std::string> dcmd = {self_bin.string(), "-d"};
+			std::vector<std::string> dcmd = {self_bin.string(), "-d", "--no-autostart"};
 			if (debug_mode) dcmd.push_back("--debug");
 			if (!cli_wallpaper.empty()) dcmd.push_back("--wallpaper=" + cli_wallpaper);
 			if (!cli_panel_mode.empty()) dcmd.push_back("-panel=" + cli_panel_mode);
@@ -9916,7 +10001,7 @@ int main(int argc, char* argv[]) {
 		gtk_widget_show_all(desk_widget);
 
 		if (safe_mode && app.window) g_object_set_data(G_OBJECT(app.window), "tpp_safe_mode", GINT_TO_POINTER(1));
-		if (!safe_mode && std::getenv("TPP_XSESSION")) {
+		if (!safe_mode && !no_autostart && std::getenv("TPP_XSESSION")) {
 			std::error_code aec;
 			fs::path adir = fs::path(g_get_user_config_dir()) / "autostart";
 			if (fs::is_directory(adir, aec)) {

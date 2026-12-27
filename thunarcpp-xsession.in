@@ -128,8 +128,9 @@ launch_icewm() {
         done
     fi
     touch "$IC_DIR/preferences"
-    grep -vE '^(ShowTaskBar|TaskBarShowWindows|EdgeSwitch|Win95Keys|KeySysWinMenu|DesktopBackgroundImage|DesktopBackgroundColor|UseThemeCursors)=' "$IC_DIR/preferences" > "$IC_DIR/preferences.tmp" || true
-    printf 'ShowTaskBar=0\nTaskBarShowWindows=0\nEdgeSwitch=0\nWin95Keys=0\nKeySysWinMenu=""\nDesktopBackgroundImage=""\nDesktopBackgroundColor="rgb:00/00/00"\nUseThemeCursors=0\n' >> "$IC_DIR/preferences.tmp"
+    grep -vE '^(ShowTaskBar|TaskBarShowWindows|EdgeSwitch|Win95Keys|KeySysWinMenu|KeySysMenu|DesktopBackgroundImage|DesktopBackgroundColor|UseThemeCursors)=' "$IC_DIR/preferences" > "$IC_DIR/preferences.tmp" || true
+    printf 'ShowTaskBar=0\nTaskBarShowWindows=0\nEdgeSwitch=0\nWin95Keys=0\nKeySysWinMenu=""\nKeySysMenu=""\nUseThemeCursors=0\n' > "$IC_DIR/prefoverride"
+    printf 'ShowTaskBar=0\nTaskBarShowWindows=0\nEdgeSwitch=0\nWin95Keys=0\nKeySysWinMenu=""\nKeySysMenu=""\nDesktopBackgroundImage=""\nDesktopBackgroundColor="rgb:00/00/00"\nUseThemeCursors=0\n' >> "$IC_DIR/preferences.tmp"
     mv -f "$IC_DIR/preferences.tmp" "$IC_DIR/preferences"
     if [ ! -f "$IC_DIR/keys" ]; then
         for sk in "$HOME/.icewm/keys" /etc/X11/icewm/keys /usr/share/icewm/keys /usr/local/share/icewm/keys /etc/xdg/icewm/keys; do

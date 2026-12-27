@@ -608,8 +608,10 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		g_signal_connect(ebox, "button-press-event", G_CALLBACK(+[](GtkWidget* w, GdkEventButton* ev, gpointer p) -> gboolean {
 			auto* c = static_cast<TileClickCtx*>(p);
 			if (GtkWidget* par = gtk_widget_get_parent(w); par && GTK_IS_FLOW_BOX_CHILD(par)) {
-				if (GtkWidget* fb = gtk_widget_get_parent(par); fb && GTK_IS_FLOW_BOX(fb))
+				if (GtkWidget* fb = gtk_widget_get_parent(par); fb && GTK_IS_FLOW_BOX(fb)) {
 					gtk_flow_box_select_child(GTK_FLOW_BOX(fb), GTK_FLOW_BOX_CHILD(par));
+					gtk_widget_grab_focus(par);
+				}
 			}
 			if (ev->type == GDK_2BUTTON_PRESS && ev->button == 1) {
 				return FALSE;
