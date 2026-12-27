@@ -997,6 +997,9 @@ inline void show_desktop_properties_dialog(AppState* app) {
 				a->service_spotlight = true;
 				spotlight_next_wallpaper(a);
 				persist_desktop_prefs_and_refresh(a);
+			} else if (idx >= 0 && idx < 5 && a && a->service_spotlight) {
+				a->service_spotlight = false;
+				persist_desktop_prefs_and_refresh(a);
 			}
 		}
 		if (GtkWidget* cbtn = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(cb), "col_btn")))
@@ -1605,6 +1608,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (en) {
 			if (a->desktop_wp_mode == "color" || a->desktop_wp_mode == "none") set_desktop_wallpaper_mode_live(a, "fit");
 			spotlight_next_wallpaper(a);
+		} else if (a->desktop_wp_mode == "spotlight") {
+			set_desktop_wallpaper_mode_live(a, "fit");
 		}
 		persist_desktop_prefs_and_refresh(a);
 	})), app);
