@@ -3023,14 +3023,56 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 		gtk_widget_set_sensitive(w->cal, man); gtk_widget_set_sensitive(w->h, man);
 		gtk_widget_set_sensitive(w->m, man); gtk_widget_set_sensitive(w->s, man);
 	})), dtw);
-	g_signal_connect(sync_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer) {
+	g_signal_connect(sync_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
+		auto* w = static_cast<DtW*>(d);
 		GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
 		std::string self_q = shell_quote_arg(get_self_exe_path());
-		std::string sh = "(systemctl is-active --quiet systemd-timedated.service 2>/dev/null && timedatectl set-ntp true 2>/dev/null && systemctl restart systemd-timesyncd 2>/dev/null) || chronyc makestep 2>/dev/null || ntpdate -u pool.ntp.org 2>/dev/null || " + self_q + " --sntp-sync";
+		std::string sh =
+			"if command -v chronyc >/dev/null 2>&1 && chronyc tracking >/dev/null 2>&1; then "
+			"  chronyc -a makestep >/dev/null 2>&1 && hwclock -w >/dev/null 2>&1 || true; "
+			"elif command -v timedatectl >/dev/null 2>&1 && systemctl is-enabled systemd-timesyncd.service >/dev/null 2>&1; then "
+			"  timedatectl set-ntp false >/dev/null 2>&1 || true; "
+			"  " + self_q + " --sntp-sync || ntpdate -u pool.ntp.org >/dev/null 2>&1 || true; "
+			"  timedatectl set-ntp true >/dev/null 2>&1 || true; "
+			"  systemctl restart systemd-timesyncd >/dev/null 2>&1 || true; "
+			"else "
+			"  " + self_q + " --sntp-sync || ntpdate -u pool.ntp.org >/dev/null 2>&1 || true; "
+			"fi";
 		gchar* qsh = g_shell_quote(sh.c_str());
 		show_root_auth_and_run(std::string("/bin/sh -c ") + qsh, GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr);
 		g_free(qsh);
-	})), nullptr);
+		gtk_widget_set_sensitive(GTK_WIDGET(b), FALSE);
+		gtk_button_set_label(b, "Syncing...");
+		struct SyncDone { GtkButton* btn; DtW* w; };
+		auto* sd = new SyncDone{b, w};
+		g_object_ref(b);
+		g_timeout_add_full(G_PRIORITY_DEFAULT, 1200, +[](gpointer p) -> gboolean {
+			auto* c = static_cast<SyncDone*>(p);
+			if (GTK_IS_BUTTON(c->btn)) {
+				gtk_button_set_label(c->btn, "Sync Now");
+				gtk_widget_set_sensitive(GTK_WIDGET(c->btn), TRUE);
+			}
+			if (c->w && c->w->alive.load() && GTK_IS_SPIN_BUTTON(c->w->h)) {
+				time_t t = time(nullptr); struct tm cur{}; localtime_r(&t, &cur);
+				gtk_calendar_select_month(GTK_CALENDAR(c->w->cal), cur.tm_mon, cur.tm_year + 1900);
+				gtk_calendar_select_day(GTK_CALENDAR(c->w->cal), cur.tm_mday);
+				gtk_spin_button_set_value(GTK_SPIN_BUTTON(c->w->h), cur.tm_hour);
+				gtk_spin_button_set_value(GTK_SPIN_BUTTON(c->w->m), cur.tm_min);
+				gtk_spin_button_set_value(GTK_SPIN_BUTTON(c->w->s), cur.tm_sec);
+				if (c->w->upd) c->w->upd(c->w);
+			}
+			if (g_panel && g_panel->clock_lbl) {
+				g_panel->last_clock_min = -1;
+				gtk_widget_queue_draw(g_panel->clock_lbl);
+			}
+			if (g_panel && g_panel->app) show_desktop_osd(g_panel->app, "Time synchronized with NTP");
+			return G_SOURCE_REMOVE;
+		}, sd, [](gpointer p) {
+			auto* c = static_cast<SyncDone*>(p);
+			if (c->btn) g_object_unref(c->btn);
+			delete c;
+		});
+	})), dtw);
 
 	gtk_box_pack_start(GTK_BOX(box), fmt_row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);

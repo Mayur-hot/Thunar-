@@ -521,8 +521,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 
 	GtkWidget* win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	active_win = win;
-	gtk_window_set_type_hint(GTK_WINDOW(win), GDK_WINDOW_TYPE_HINT_DIALOG);
-	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
+	gtk_window_set_type_hint(GTK_WINDOW(win), GDK_WINDOW_TYPE_HINT_NORMAL);
+	gtk_window_set_keep_above(GTK_WINDOW(win), FALSE);
 	gtk_window_set_title(GTK_WINDOW(win), tr("Desktop Properties"));
 	gtk_window_set_icon_name(GTK_WINDOW(win), "preferences-desktop-wallpaper");
 	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);

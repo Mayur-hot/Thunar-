@@ -3141,25 +3141,11 @@ GtkWidget* add_menu_item(GtkWidget* menu, const char* label, GCallback cb, gpoin
 		gtk_box_pack_start(GTK_BOX(hbox), img, FALSE, FALSE, 0);
 	}
 	std::string mnem = assign_menu_mnemonic(menu, label);
-	GtkWidget* lbl = gtk_label_new_with_mnemonic(mnem.c_str());
+	GtkWidget* lbl = gtk_label_new(nullptr);
 	gtk_label_set_mnemonic_widget(GTK_LABEL(lbl), item);
-	std::string mk;
-	for (size_t i = 0; i < mnem.size(); ++i) {
-		if (mnem[i] == '_' && i + 1 < mnem.size()) {
-			if (mnem[i + 1] == '_') { mk += '_'; ++i; }
-			else {
-				gchar* esc_ch = g_markup_escape_text(&mnem[i + 1], 1);
-				mk += std::string("<u>") + esc_ch + "</u>";
-				g_free(esc_ch);
-				++i;
-			}
-		} else {
-			gchar* esc_ch = g_markup_escape_text(&mnem[i], 1);
-			mk += esc_ch;
-			g_free(esc_ch);
-		}
-	}
-	gtk_label_set_markup(GTK_LABEL(lbl), mk.c_str());
+	gchar* mk = g_markup_escape_text(mnem.c_str(), -1);
+	gtk_label_set_markup_with_mnemonic(GTK_LABEL(lbl), mk);
+	g_free(mk);
 	gtk_widget_set_halign(lbl, GTK_ALIGN_START);
 	gtk_box_pack_start(GTK_BOX(hbox), lbl, TRUE, TRUE, 0);
 	gtk_container_add(GTK_CONTAINER(item), hbox);
@@ -5388,8 +5374,13 @@ std::string pick_random_spotlight_wallpaper(const std::string& exclude_path, con
 	if (fs::is_directory(bcache, ec)) {
 		std::vector<std::string> all_c;
 		for (const auto& de : fs::directory_iterator(bcache, ec)) {
-			if (!de.is_regular_file(ec) || de.file_size(ec) <= 4096) continue;
+			if (!de.is_regular_file(ec)) continue;
 			std::string fp = de.path().string(), fn = de.path().filename().string();
+			gint iw = 0, ih = 0;
+			if (de.file_size(ec) <= 4096 || !gdk_pixbuf_get_file_info(fp.c_str(), &iw, &ih) || iw <= 0 || ih <= 0) {
+				fs::remove(de.path(), ec);
+				continue;
+			}
 			all_c.push_back(fp);
 			if ((source == "bing" && fn.rfind("bing_", 0) == 0) || ((source == "custom" || source == "custom1") && fn.rfind("cust1_", 0) == 0) || (source == "custom2" && fn.rfind("cust2_", 0) == 0))
 				bing_pool.push_back(fp);
@@ -9435,11 +9426,12 @@ static void build_fm_window_ui(AppState& app) {
 #include <sys/time.h>
 
 static int run_builtin_sntp_sync() {
-	struct addrinfo hints{}, *res = nullptr;
-	hints.ai_family = AF_UNSPEC;
-	hints.ai_socktype = SOCK_DGRAM;
-	if (getaddrinfo("pool.ntp.org", "123", &hints, &res) != 0 || !res) return 1;
 	int ok = 1;
+	for (const char* host : {"pool.ntp.org", "https://google.com", "https://cloudflare.com"}) {
+	struct addrinfo hints{}, *res = nullptr;
+	hints.ai_family = AF_INET;
+	hints.ai_socktype = SOCK_DGRAM;
+	if (getaddrinfo(host, "123", &hints, &res) != 0 || !res) continue;
 	for (struct addrinfo* rp = res; rp != nullptr; rp = rp->ai_next) {
 		int fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
 		if (fd < 0) continue;
@@ -9466,6 +9458,8 @@ static int run_builtin_sntp_sync() {
 		if (ok == 0) break;
 	}
 	freeaddrinfo(res);
+	if (ok == 0) break;
+	}
 	return ok;
 }
 
