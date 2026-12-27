@@ -4532,43 +4532,70 @@ static void update_battery_button(PanelRuntime* pr) {
 			}
 		}
 	}
-	int cap = -1; bool charging = false;
+	int cap = -1; bool charging = false, full_ac = false;
 	if (!bat_path.empty()) {
-		char bbuf[64];
-		int cfd = open((bat_path / "capacity").c_str(), O_RDONLY | O_CLOEXEC);
-		if (cfd >= 0) {
-			ssize_t nr = read(cfd, bbuf, sizeof(bbuf) - 1); close(cfd);
-			if (nr > 0) { bbuf[nr] = '\0'; cap = std::clamp(std::atoi(bbuf), 0, 100); }
+		auto read_sys_ll = [&](const char* name, long long& out) -> bool {
+			char b[64]; int fd = open((bat_path / name).c_str(), O_RDONLY | O_CLOEXEC);
+			if (fd < 0) return false;
+			ssize_t nr = read(fd, b, sizeof(b) - 1); close(fd);
+			if (nr <= 0) return false;
+			b[nr] = '\0'; out = std::atoll(b); return true;
+		};
+		long long raw_cap = -1, now_v = 0, full_v = 0;
+		if (read_sys_ll("capacity", raw_cap) && raw_cap >= 0) {
+			cap = std::clamp(static_cast<int>(raw_cap), 0, 100);
+		} else if ((read_sys_ll("energy_now", now_v) && read_sys_ll("energy_full", full_v) && full_v > 0) ||
+		           (read_sys_ll("charge_now", now_v) && read_sys_ll("charge_full", full_v) && full_v > 0)) {
+			cap = std::clamp(static_cast<int>((now_v * 100LL + full_v / 2) / full_v), 0, 100);
 		}
+		char sbuf[64];
 		int sfd = open((bat_path / "status").c_str(), O_RDONLY | O_CLOEXEC);
 		if (sfd >= 0) {
-			ssize_t nr = read(sfd, bbuf, sizeof(bbuf) - 1); close(sfd);
-			if (nr > 0) { bbuf[nr] = '\0'; if (std::strstr(bbuf, "Charging") != nullptr) charging = true; }
+			ssize_t nr = read(sfd, sbuf, sizeof(sbuf) - 1); close(sfd);
+			if (nr > 0) {
+				sbuf[nr] = '\0';
+				if (std::strncmp(sbuf, "Charging", 8) == 0) charging = true;
+				else if (std::strncmp(sbuf, "Full", 4) == 0 || std::strncmp(sbuf, "Not charging", 12) == 0) full_ac = true;
+			}
 		}
 	}
 	GtkWidget* bimg = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(pr->bat_btn), "bat_img"));
 	GtkWidget* bled = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(pr->bat_btn), "bat_led"));
 	if (!bimg || !bled) return;
 	int isz = std::clamp(pr->cfg.size - 14, 16, 40);
-	const char* ico = (cap < 0) ? "ac-adapter-symbolic" : (charging ? "battery-full-charging-symbolic"
-		: (cap >= 80 ? "battery-full-symbolic" : (cap >= 40 ? "battery-good-symbolic" : (cap >= 15 ? "battery-low-symbolic" : "battery-caution-symbolic"))));
-	if (g_strcmp0(static_cast<const char*>(g_object_get_data(G_OBJECT(bimg), "last_ico")), ico) != 0) {
-		g_object_set_data(G_OBJECT(bimg), "last_ico", const_cast<char*>(ico));
-		gtk_image_set_from_icon_name(GTK_IMAGE(bimg), ico, GTK_ICON_SIZE_MENU);
+	std::string ico_str = "ac-adapter-symbolic";
+	if (cap >= 0) {
+		GtkIconTheme* th = gtk_icon_theme_get_default();
+		int step = std::clamp(((cap + 5) / 10) * 10, 0, 100);
+		std::string lvl = "battery-level-" + std::to_string(step) + (charging ? "-charging-symbolic" : (full_ac && step == 100 ? "-charged-symbolic" : "-symbolic"));
+		if (th && gtk_icon_theme_has_icon(th, lvl.c_str())) {
+			ico_str = std::move(lvl);
+		} else if (charging) {
+			ico_str = (cap >= 80) ? "battery-full-charging-symbolic" : (cap >= 40 ? "battery-good-charging-symbolic" : (cap >= 15 ? "battery-low-charging-symbolic" : "battery-caution-charging-symbolic"));
+		} else if (full_ac && cap >= 95) {
+			ico_str = (th && gtk_icon_theme_has_icon(th, "battery-full-charged-symbolic")) ? "battery-full-charged-symbolic" : "battery-full-symbolic";
+		} else {
+			ico_str = (cap >= 80) ? "battery-full-symbolic" : (cap >= 40 ? "battery-good-symbolic" : (cap >= 15 ? "battery-low-symbolic" : "battery-caution-symbolic"));
+		}
+	}
+	const char* last_ico = static_cast<const char*>(g_object_get_data(G_OBJECT(bimg), "last_ico"));
+	if (!last_ico || ico_str != last_ico) {
+		g_object_set_data_full(G_OBJECT(bimg), "last_ico", g_strdup(ico_str.c_str()), g_free);
+		gtk_image_set_from_icon_name(GTK_IMAGE(bimg), ico_str.c_str(), GTK_ICON_SIZE_MENU);
 		gtk_image_set_pixel_size(GTK_IMAGE(bimg), isz);
 	}
-	bool show_led = pr->cfg.show_battery_pct && cap >= 0 && cap < 100;
+	bool show_led = pr->cfg.show_battery_pct && cap >= 0;
 	gtk_widget_set_visible(bled, show_led);
 	if (show_led) {
 		double dh = std::clamp((pr->cfg.size - 10) * 0.62, 13.0, 30.0);
 		double dw = std::max(7.0, static_cast<double>(static_cast<int>(dh * 0.54 + 0.5))), gap = std::max(2.5, dw * 0.28);
-		int digs = (cap < 0) ? 2 : (cap >= 100 ? 3 : (cap >= 10 ? 2 : 1));
-		int need_w = static_cast<int>(4.0 + digs * (dw + gap) + (cap < 0 ? 0.0 : dh * 0.52));
+		int digs = (cap >= 100) ? 3 : ((cap >= 10) ? 2 : 1);
+		int need_w = static_cast<int>(4.0 + digs * (dw + gap) + dh * 0.52);
 		gtk_widget_set_size_request(bled, need_w, std::max(16, pr->cfg.size - 6));
 		g_object_set_data(G_OBJECT(bled), "bat_cap", GINT_TO_POINTER(cap));
 		gtk_widget_queue_draw(bled);
 	}
-	std::string tip = (cap < 0) ? "Power: AC / Desktop" : ("Battery: " + std::to_string(cap) + "%" + (charging ? " (Charging)" : ""));
+	std::string tip = (cap < 0) ? "Power: AC / Desktop" : ("Battery: " + std::to_string(cap) + "%" + (charging ? " (Charging)" : (full_ac ? " (Plugged In)" : "")));
 	gtk_widget_set_tooltip_text(pr->bat_btn, tip.c_str());
 }
 
