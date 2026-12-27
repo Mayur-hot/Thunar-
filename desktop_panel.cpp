@@ -991,23 +991,9 @@ static GtkWidget* make_panel_mnem_item(GtkWidget* menu, const char* raw_lbl) {
 	}
 	GtkWidget* item = gtk_menu_item_new_with_mnemonic(s.c_str());
 	if (GtkWidget* lbl = gtk_bin_get_child(GTK_BIN(item)); GTK_IS_LABEL(lbl)) {
-		std::string mk;
-		for (size_t i = 0; i < s.size(); ++i) {
-			if (s[i] == '_' && i + 1 < s.size()) {
-				if (s[i + 1] == '_') { mk += '_'; ++i; }
-				else {
-					gchar* esc = g_markup_escape_text(&s[i + 1], 1);
-					mk += std::string("<u>") + esc + "</u>";
-					g_free(esc);
-					++i;
-				}
-			} else {
-				gchar* esc = g_markup_escape_text(&s[i], 1);
-				mk += esc;
-				g_free(esc);
-			}
-		}
-		gtk_label_set_markup(GTK_LABEL(lbl), mk.c_str());
+		gchar* mk = g_markup_escape_text(s.c_str(), -1);
+		gtk_label_set_markup_with_mnemonic(GTK_LABEL(lbl), mk);
+		g_free(mk);
 	}
 	return item;
 }
@@ -3023,8 +3009,7 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 		gtk_widget_set_sensitive(w->cal, man); gtk_widget_set_sensitive(w->h, man);
 		gtk_widget_set_sensitive(w->m, man); gtk_widget_set_sensitive(w->s, man);
 	})), dtw);
-	g_signal_connect(sync_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
-		auto* w = static_cast<DtW*>(d);
+	g_signal_connect_data(sync_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
 		GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
 		std::string self_q = shell_quote_arg(get_self_exe_path());
 		std::string sh =
@@ -3043,8 +3028,8 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 		g_free(qsh);
 		gtk_widget_set_sensitive(GTK_WIDGET(b), FALSE);
 		gtk_button_set_label(b, "Syncing...");
-		struct SyncDone { GtkButton* btn; DtW* w; };
-		auto* sd = new SyncDone{b, w};
+		struct SyncDone { GtkButton* btn; std::shared_ptr<DtW> w; };
+		auto* sd = new SyncDone{b, *static_cast<std::shared_ptr<DtW>*>(d)};
 		g_object_ref(b);
 		g_timeout_add_full(G_PRIORITY_DEFAULT, 1200, +[](gpointer p) -> gboolean {
 			auto* c = static_cast<SyncDone*>(p);
@@ -3059,7 +3044,7 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 				gtk_spin_button_set_value(GTK_SPIN_BUTTON(c->w->h), cur.tm_hour);
 				gtk_spin_button_set_value(GTK_SPIN_BUTTON(c->w->m), cur.tm_min);
 				gtk_spin_button_set_value(GTK_SPIN_BUTTON(c->w->s), cur.tm_sec);
-				if (c->w->upd) c->w->upd(c->w);
+				if (c->w->upd) c->w->upd(c->w.get());
 			}
 			if (g_panel && g_panel->clock_lbl) {
 				g_panel->last_clock_min = -1;
@@ -3072,7 +3057,7 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 			if (c->btn) g_object_unref(c->btn);
 			delete c;
 		});
-	})), dtw);
+	})), new std::shared_ptr<DtW>(dtw_sp), [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<DtW>*>(d); }, static_cast<GConnectFlags>(0));
 
 	gtk_box_pack_start(GTK_BOX(box), fmt_row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
@@ -8092,38 +8077,6 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 	}
 	gtk_widget_add_events(pr->win, GDK_BUTTON_PRESS_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
 	gtk_widget_add_events(pr->win, GDK_POINTER_MOTION_MASK);
-	struct EdgePeek { guint tid = 0; int ms = 0; bool peeking = false; };
-	auto* epk = new EdgePeek();
-	g_object_set_data_full(G_OBJECT(pr->win), "edge_peek", epk, [](gpointer d){ auto* c = static_cast<EdgePeek*>(d); if (c->tid) g_source_remove(c->tid); delete c; });
-	auto start_peek_poll = +[](GtkWidget*, GdkEvent*, gpointer d) -> gboolean {
-		auto* rt = static_cast<PanelRuntime*>(d);
-		if (!rt || !rt->win || !rt->cfg.peek_desktop_hover) return FALSE;
-		auto* c = static_cast<EdgePeek*>(g_object_get_data(G_OBJECT(rt->win), "edge_peek"));
-		if (!c || c->tid != 0) return FALSE;
-		c->tid = g_timeout_add(110, +[](gpointer ptr) -> gboolean {
-			auto* p = static_cast<PanelRuntime*>(ptr);
-			if (!p || !p->win) return G_SOURCE_REMOVE;
-			auto* st = static_cast<EdgePeek*>(g_object_get_data(G_OBJECT(p->win), "edge_peek"));
-			if (!st) return G_SOURCE_REMOVE;
-			GdkDisplay* gd = gdk_display_get_default();
-			Display* dpy = (gd && GDK_IS_X11_DISPLAY(gd)) ? gdk_x11_display_get_xdisplay(gd) : nullptr;
-			if (!dpy) { st->tid = 0; return G_SOURCE_REMOVE; }
-			Window rr = None, cr = None; int rx = 0, ry = 0, wx = 0, wy = 0; unsigned int mask = 0;
-			XQueryPointer(dpy, DefaultRootWindow(dpy), &rr, &cr, &rx, &ry, &wx, &wy, &mask);
-			GdkRectangle mg = get_primary_monitor_rect(false);
-			int psz = p->cfg.size;
-			bool vert = (p->cfg.position == "left" || p->cfg.position == "right");
-			bool in_z = p->cfg.peek_desktop_hover && (vert ? (ry >= mg.y + mg.height - 10 && rx >= mg.x && rx <= mg.x + mg.width) : (rx >= mg.x + mg.width - 10 && ry >= mg.y && ry <= mg.y + mg.height)) &&
-			            (p->cfg.position == "top" ? (ry <= mg.y + psz) : (p->cfg.position == "left" ? (rx <= mg.x + psz) : (p->cfg.position == "right" ? (rx >= mg.x + mg.width - psz) : (ry >= mg.y + mg.height - psz))));
-			if (st->peeking && !x11_is_showing_desktop()) st->peeking = false;
-			if (!in_z) { st->ms = 0; st->tid = 0; if (st->peeking) { st->peeking = false; if (x11_is_showing_desktop()) x11_toggle_show_desktop(); } return G_SOURCE_REMOVE; }
-			if (!st->peeking) { st->ms += 110; if (st->ms >= 440 && !x11_is_showing_desktop()) { st->peeking = true; x11_toggle_show_desktop(); } }
-			return G_SOURCE_CONTINUE;
-		}, rt);
-		return FALSE;
-	};
-	g_signal_connect(pr->win, "motion-notify-event", G_CALLBACK(start_peek_poll), pr);
-	g_signal_connect(pr->win, "enter-notify-event", G_CALLBACK(start_peek_poll), pr);
 	pr->hidden_now = pr->cfg.autohide;
 	gtk_widget_add_events(pr->win, GDK_POINTER_MOTION_MASK);
 	struct PanelEdgePeek { guint tid = 0; bool peeking = false; };

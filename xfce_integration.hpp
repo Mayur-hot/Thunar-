@@ -508,6 +508,14 @@ inline void open_terminal_in_dir(const std::string& dir) {
 		if (pfx.find("--disable-server") != std::string::npos)
 			cmd += " || xfce4-terminal --working-directory=" + qwd;
 		cmd += " || x-terminal-emulator || xterm";
+	} else if (tbin == "gnome-terminal" || tbin == "ptyxis" || tbin == "kgx" || tbin == "mate-terminal" || tbin == "tilix" || tbin == "terminator" || tbin == "lxterminal" || tbin == "sakura") {
+		cmd = tbin + " --working-directory=" + qwd;
+	} else if (tbin == "konsole" || tbin == "qterminal") {
+		cmd = tbin + " --workdir " + qwd;
+	} else if (tbin == "kitty" || tbin == "alacritty") {
+		cmd = tbin + " --working-directory " + qwd;
+	} else if (tbin == "wezterm") {
+		cmd = "wezterm start --cwd " + qwd;
 	} else {
 		cmd = tbin;
 	}

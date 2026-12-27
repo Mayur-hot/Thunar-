@@ -502,7 +502,7 @@ inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std:
 	                 + "if [ -f \"$HOME/.Xresources\" ]; then sed -i '/^Xcursor\\.theme:/d' \"$HOME/.Xresources\"; fi; "
 	                 + "printf 'Xcursor.theme: %s\\n' " + qc + " >> \"$HOME/.Xresources\"; "
 	                 + "XCURSOR_THEME=" + std::string(qc) + " xsetroot -cursor_name left_ptr 2>/dev/null; "
-	                 + "if pgrep -x icewm >/dev/null 2>&1; then XCURSOR_THEME=" + std::string(qc) + " icewm --restart >/dev/null 2>&1 & fi; "
+	                 + "if pgrep -x icewm >/dev/null 2>&1; then ICEWM_PRIVCFG=" + shell_quote_arg(wm_switcher_service::icewm_isolated_dir().string()) + " XCURSOR_THEME=" + std::string(qc) + " icewm --restart >/dev/null 2>&1 & fi; "
 	                 + "pgrep -x openbox >/dev/null 2>&1 && openbox --reconfigure 2>/dev/null || true";
 	g_free(qg); g_free(qi); g_free(qc);
 	gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(xcmd.c_str()), nullptr };
