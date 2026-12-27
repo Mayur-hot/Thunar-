@@ -27,13 +27,6 @@ inline std::string detect_running_wm() {
 	return "";
 }
 
-inline std::string active_wm_name() {
-	std::string sel = selected_wm_ref();
-	if (sel == "openbox" || sel == "icewm" || sel == "fluxbox") return sel;
-	std::string det = detect_running_wm();
-	return det.empty() ? "openbox" : det;
-}
-
 inline fs::path prepare_openbox_config() {
 	fs::path rc = openbox_isolated_rc();
 	std::error_code ec;

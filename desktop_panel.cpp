@@ -3859,7 +3859,6 @@ static int query_mic_percent(bool* out_muted = nullptr) {
 	return g_cached_mic_pct.load();
 }
 
-extern std::atomic<guint64> g_vol_cache_ts;
 static void show_audio_mixer_dialog();
 
 static void update_volume_button(PanelRuntime* pr, bool notify_osd) {
@@ -6364,24 +6363,6 @@ static void claim_system_tray(PanelRuntime* pr);
 static std::string show_system_icon_grid_picker(GtkWindow* parent);
 static void show_start_icon_chooser_dialog(GtkWindow* parent);
 
-static GdkPixbuf* make_circular_pixbuf(GdkPixbuf* src, int sz) {
-	if (!src || sz <= 0) return nullptr;
-	GdkPixbuf* sc = gdk_pixbuf_scale_simple(src, sz, sz, GDK_INTERP_BILINEAR);
-	if (!sc) return nullptr;
-	cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sz, sz);
-	cairo_t* cr = cairo_create(surf);
-	double r = sz * 0.5;
-	cairo_arc(cr, r, r, r - 0.5, 0, 6.2831853);
-	cairo_clip(cr);
-	gdk_cairo_set_source_pixbuf(cr, sc, 0, 0);
-	cairo_paint(cr);
-	cairo_destroy(cr);
-	g_object_unref(sc);
-	GdkPixbuf* out = gdk_pixbuf_get_from_surface(surf, 0, 0, sz, sz);
-	cairo_surface_destroy(surf);
-	return out;
-}
-
 static GtkWidget* build_start_icon_widget(const DesktopPanelConfig& cfg, int sz) {
 	std::string ic = cfg.start_icon;
 	if (ic == "~/.face") {
@@ -7205,7 +7186,6 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 											is_mic_now = (act_p.find("headset") != std::string::npos || act_p.find("handsfree") != std::string::npos || act_p.find("hfp") != std::string::npos || act_p.find("hsp") != std::string::npos);
 										}
 									}
-									if (!is_mic_now && g_panel->cfg.bt_preferred_codec == "headset") is_mic_now = false;
 									GtkWidget* pbtn = gtk_button_new_with_label(is_mic_now ? "Mic" : "AAC");
 									gtk_widget_set_tooltip_text(pbtn, "Toggle Bluetooth Profile: AAC (Music) / Mic (Calling)");
 									g_object_set_data_full(G_OBJECT(pbtn), "bt_mac", g_strdup(bd.mac.c_str()), g_free);

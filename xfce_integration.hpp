@@ -50,12 +50,20 @@ inline std::unordered_set<std::string> scan_running_proc_comms() {
 
 inline void force_menu_mnemonics_visible(GtkWidget* menu) {
 	if (!menu || !GTK_IS_WIDGET(menu)) return;
-	auto show_mnem = +[](GtkWidget* m, gpointer) {
-		if (GtkWidget* top = gtk_widget_get_toplevel(m); GTK_IS_WINDOW(top))
-			gtk_window_set_mnemonics_visible(GTK_WINDOW(top), TRUE);
+	if (g_object_get_data(G_OBJECT(menu), "tpp_alt_mnem_hooked")) return;
+	g_object_set_data(G_OBJECT(menu), "tpp_alt_mnem_hooked", GINT_TO_POINTER(1));
+	auto reveal_on_alt = +[](GtkWidget* m, GdkEventKey* ev, gpointer) -> gboolean {
+		if (ev->keyval == GDK_KEY_Alt_L || ev->keyval == GDK_KEY_Alt_R ||
+		    ev->keyval == GDK_KEY_Meta_L || ev->keyval == GDK_KEY_Meta_R) {
+			if (GtkWidget* top = gtk_widget_get_toplevel(m); GTK_IS_WINDOW(top)) {
+				gboolean cur = gtk_window_get_mnemonics_visible(GTK_WINDOW(top));
+				gtk_window_set_mnemonics_visible(GTK_WINDOW(top), !cur);
+			}
+			return TRUE;
+		}
+		return FALSE;
 	};
-	show_mnem(menu, nullptr);
-	g_signal_connect(menu, "map", G_CALLBACK(show_mnem), nullptr);
+	g_signal_connect(menu, "key-press-event", G_CALLBACK(reveal_on_alt), nullptr);
 }
 
 inline void safe_popup_menu_at_pointer(GtkWidget* menu, GdkEventButton* ev) {
@@ -362,6 +370,24 @@ inline fs::path make_unique_renamed_path(const fs::path& dst, bool force_dir = f
 		candidate = dir / (stem + " (" + std::to_string(idx++) + ")" + ext);
 	}
 	return candidate;
+}
+
+inline GdkPixbuf* make_circular_pixbuf(GdkPixbuf* src, int sz) {
+	if (!src || sz <= 0) return nullptr;
+	GdkPixbuf* sc = gdk_pixbuf_scale_simple(src, sz, sz, GDK_INTERP_BILINEAR);
+	if (!sc) return nullptr;
+	cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sz, sz);
+	cairo_t* cr = cairo_create(surf);
+	double r = sz * 0.5;
+	cairo_arc(cr, r, r, r - 0.5, 0, 6.2831853);
+	cairo_clip(cr);
+	gdk_cairo_set_source_pixbuf(cr, sc, 0, 0);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	g_object_unref(sc);
+	GdkPixbuf* out = gdk_pixbuf_get_from_surface(surf, 0, 0, sz, sz);
+	cairo_surface_destroy(surf);
+	return out;
 }
 
 inline GdkPixbuf* composite_icon_emblem(GdkPixbuf* base, const char* emblem_name, double scale = 0.45) {

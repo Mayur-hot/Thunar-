@@ -474,6 +474,23 @@ struct Win7DesktopGrid {
 		}
 	}
 
+	void navigate_edge(bool to_end, bool extend_sel) {
+		if (items.empty()) return;
+		size_t idx = to_end ? (items.size() - 1) : 0;
+		if (!extend_sel) selected.clear();
+		selected.insert(items[idx].path);
+		last_focused_path = items[idx].path;
+		update_selection_styles();
+		if (scroll && GTK_IS_SCROLLED_WINDOW(scroll)) {
+			auto [nx, ny] = cell_to_pixel(items[idx].col, items[idx].row);
+			if (GtkAdjustment* ha = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(scroll))) {
+				double v = gtk_adjustment_get_value(ha), pg = gtk_adjustment_get_page_size(ha);
+				if (nx < v) gtk_adjustment_set_value(ha, nx);
+				else if (nx + cell_w > v + pg) gtk_adjustment_set_value(ha, nx + cell_w - pg);
+			}
+		}
+	}
+
 	void activate_selected() {
 		if (selected.empty()) return;
 		std::vector<std::string> to_open;

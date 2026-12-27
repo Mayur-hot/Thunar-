@@ -39,7 +39,6 @@
 namespace fs = std::filesystem;
 
 std::string get_freedesktop_thumb_path(const std::string& filepath, bool large);
-struct AppState;
 void set_desktop_wallpaper_live(AppState* app, const std::string& img_path);
 void set_desktop_wallpaper_mode_live(AppState* app, const std::string& mode);
 void set_desktop_bg_color_live(AppState* app, const std::string& hex_col);
@@ -685,6 +684,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_icon_view_set_text_column(GTK_ICON_VIEW(bg_icon_view), 1);
 	gtk_icon_view_set_item_width(GTK_ICON_VIEW(bg_icon_view), 130);
 	gtk_icon_view_set_selection_mode(GTK_ICON_VIEW(bg_icon_view), GTK_SELECTION_SINGLE);
+	gtk_icon_view_set_tooltip_column(GTK_ICON_VIEW(bg_icon_view), 1);
 
 	GdkPixbuf* placeholder_pb = gtk_icon_theme_load_icon(
 		gtk_icon_theme_get_default(), "image-x-generic", 48, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
@@ -1531,8 +1531,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	int sel_wm = 0;
 	for (size_t i = 0; i < wm_ids.size(); ++i) if (app->service_window_manager == wm_ids[i]) { sel_wm = static_cast<int>(i); break; }
 	gtk_combo_box_set_active(GTK_COMBO_BOX(wm_cb), sel_wm);
-	struct WmSwitchCtx { AppState* app; std::vector<std::string> ids; GtkWidget* rst_btn; };
-	auto* wm_ctx = new WmSwitchCtx{app, std::move(wm_ids), nullptr};
+	struct WmSwitchCtx { AppState* app; std::vector<std::string> ids; };
+	auto* wm_ctx = new WmSwitchCtx{app, std::move(wm_ids)};
 	g_signal_connect_data(wm_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* p = static_cast<WmSwitchCtx*>(d);
 		int idx = gtk_combo_box_get_active(cb);
@@ -2317,10 +2317,6 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	g_signal_connect_data(win, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer d) {
 		auto* wc = static_cast<WinCleanupCtx*>(d);
 		if (wc->disp) wc->disp->alive = false;
-		if (active_win) {
-			auto* fn = static_cast<std::function<void()>*>(g_object_get_data(G_OBJECT(active_win), "sync_gen_fn"));
-			(void)fn;
-		}
 		active_win = nullptr;
 		wc->bg->alive.store(false);
 		wc->bg->cv.notify_all();
