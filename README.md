@@ -4,7 +4,7 @@
 
 ---
 
-### ✨ Core Features (Synced with `v1.0.50` Source)
+### ✨ Core Features (Synced with `v1.0.51` Source)
 
 * **Three Fast Views & Viewport-Lazy Thumbnails**:
   * **Icon View (`Ctrl+1`)**, **Details View (`Ctrl+2`)** with toggleable *Type*, *Date Created*, *Permissions*, and *Owner* columns, and **Compact List View (`Ctrl+3`)**.
@@ -124,3 +124,8 @@ sudo cmake --install build
 ### Session Startup & Appearance Controls
 - **Session Startup Tab**: Manage **Our Own Desktop**, **GNOME Services**, **KDE Services**, and **`~/.config/autostart`** entries with search, category filters, and custom startup app creation.
 - **Overlay Scrollbar Toggle & Persistent Services**: Toggle GTK3 auto-hide overlay scrollbars and persist all desktop services (including Aero Window Snapping) across logins.
+
+## What's New in v1.0.51
+- **Improved Multi-Distro X11 Session & Terminal Support:** Seamless `xfce4-terminal` working-directory launching and fallback on Ubuntu 24.04+ and other distributions, plus cleaner IceWM/Fluxbox/Polkit initialization in `thunarcpp-xsession`.
+- **Windows 7 Aero Light Desktop Labels:** Crisp dark text with white shadow/glow for desktop icons under the Aero Light theme.
+- **Custom Action Templates:** One-click `Templates...` dropdown in *Settings -> Custom Actions* with auto-detected terminal and media player (Play / Enqueue) presets.

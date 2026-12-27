@@ -445,7 +445,7 @@ inline bool has_live_dbus_session() {
 inline std::string xfce4_terminal_launch_prefix() {
 	bool in_tpp_sess = (std::getenv("TPP_XSESSION") != nullptr);
 	bool has_xfce_sess = has_live_dbus_session() && !in_tpp_sess && scan_running_proc_comms().count("xfce4-session");
-	if (has_xfce_sess) return "xfce4-terminal";
+	if (has_xfce_sess || !in_tpp_sess) return "xfce4-terminal";
 	return xfce4_terminal_supports_disable_server() ? "xfce4-terminal --disable-server" : "xfce4-terminal";
 }
 
@@ -488,10 +488,18 @@ inline std::string resolve_terminal_bin() {
 
 inline void open_terminal_in_dir(const std::string& dir) {
 	std::string wd = dir.empty() ? g_get_home_dir() : dir;
+	std::string qwd = shell_quote_arg(wd);
 	std::string tbin = resolve_terminal_bin();
-	std::string cmd = (tbin == "xfce4-terminal")
-		? (xfce4_terminal_launch_prefix() + " || x-terminal-emulator || xterm")
-		: tbin;
+	std::string cmd;
+	if (tbin == "xfce4-terminal") {
+		std::string pfx = xfce4_terminal_launch_prefix();
+		cmd = pfx + " --working-directory=" + qwd;
+		if (pfx.find("--disable-server") != std::string::npos)
+			cmd += " || xfce4-terminal --working-directory=" + qwd;
+		cmd += " || x-terminal-emulator || xterm";
+	} else {
+		cmd = tbin;
+	}
 	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 	g_spawn_async(wd.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 }

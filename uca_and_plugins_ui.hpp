@@ -294,8 +294,10 @@ public:
 			std::string cd_cmd = work_dir.empty() ? sh_exec : ("cd " + shell_quote_arg(work_dir) + " && " + sh_exec);
 			cmd = build_terminal_exec_cmd(cd_cmd, false);
 		} else if (cmd.rfind("xfce4-terminal", 0) == 0) {
-			if (has_program_in_path("xfce4-terminal")) {
-				std::string tbase = detect_default_terminal_cmd();
+			std::string pref_t = preferred_terminal_ref();
+			bool want_xfce = (pref_t == "auto" || pref_t == "xfce4-terminal") && has_program_in_path("xfce4-terminal");
+			if (want_xfce) {
+				std::string tbase = xfce4_terminal_launch_prefix();
 				const std::string ds_flag = " --disable-server";
 				size_t dsp = cmd.find(ds_flag);
 				if (dsp != std::string::npos) cmd.erase(dsp, ds_flag.size());
@@ -305,6 +307,12 @@ public:
 					size_t wend = cmd.find(' ', wp);
 					size_t wlen = (wend == std::string::npos) ? std::string::npos : (wend - wp);
 					cmd.replace(wp, wlen, "--working-directory=" + shell_quote_arg(work_dir));
+				}
+				if (tbase.find("--disable-server") != std::string::npos) {
+					std::string fb = cmd;
+					size_t fpos = fb.find(ds_flag);
+					if (fpos != std::string::npos) fb.erase(fpos, ds_flag.size());
+					cmd = "(" + cmd + ") || (" + fb + ")";
 				}
 			} else {
 				bool hold = (cmd.find(" -H") != std::string::npos || cmd.find("--hold") != std::string::npos);
@@ -391,7 +399,7 @@ static void show_uca_edit_dialog(SettingsDialogCtx* ctx, int edit_idx) {
 	}
 
 	GtkWidget* dlg = gtk_dialog_new_with_buttons(
-		is_edit ? "Edit Custom Action (uca.xml)" : "Add Custom Action (uca.xml)",
+		is_edit ? "Edit Custom Action" : "Add Custom Action",
 		ctx->parent_win,
 		GTK_DIALOG_MODAL, "_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_ACCEPT, nullptr);
 	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
@@ -478,6 +486,54 @@ static void show_uca_edit_dialog(SettingsDialogCtx* ctx, int edit_idx) {
 		}
 	}
 	gtk_widget_destroy(dlg);
+}
+
+static std::vector<UcaAction> get_available_uca_templates() {
+	std::vector<UcaAction> t;
+	auto add = [&](const char* icon, const char* name, const char* cmd, const char* desc,
+	               const char* pat, bool dir, bool aud, bool img, bool oth, bool txt, bool vid) {
+		UcaAction a;
+		a.icon = icon; a.name = name; a.command = cmd; a.description = desc;
+		a.patterns = pat; a.directories = dir; a.audio_files = aud;
+		a.image_files = img; a.other_files = oth; a.text_files = txt; a.video_files = vid;
+		a.unique_id = std::to_string(g_get_real_time()) + "_" + std::to_string(t.size());
+		t.push_back(std::move(a));
+	};
+	std::string term = detect_default_terminal_cmd();
+	std::string t_name = term.substr(0, term.find(' '));
+	add("utilities-terminal", ("Open Terminal Here (" + t_name + ")").c_str(),
+	    build_terminal_exec_cmd("cd %f && exec ${SHELL:-/bin/sh}", false).c_str(),
+	    "Open terminal in selected folder", "*", true, false, false, false, false, false);
+	for (const auto& tb : installed_terminals()) {
+		if (tb == t_name) continue;
+		add("utilities-terminal", ("Open in " + tb).c_str(),
+		    (tb + " -e /bin/sh -c 'cd \"$1\" && exec ${SHELL:-/bin/sh}' _ %f").c_str(),
+		    "Open folder in this terminal", "*", true, false, false, false, false, false);
+	}
+	if (has_program_in_path("vlc")) {
+		add("vlc", "Play in VLC", "vlc %F", "Play selected media in VLC", "*", false, true, false, false, false, true);
+		add("vlc", "Enqueue in VLC", "vlc --started-from-file --playlist-enqueue %F",
+		    "Add selected tracks to VLC playlist", "*", false, true, false, false, false, true);
+	}
+	if (has_program_in_path("mpv")) {
+		add("mpv", "Play in mpv", "mpv %F", "Play selected media in mpv", "*", false, true, false, false, false, true);
+	}
+	if (has_program_in_path("audacious")) {
+		add("audacious", "Play in Audacious", "audacious %F", "Play songs in Audacious", "*", false, true, false, false, false, false);
+		add("audacious", "Enqueue in Audacious", "audacious -e %F", "Enqueue songs in Audacious", "*", false, true, false, false, false, false);
+	}
+	if (has_program_in_path("rhythmbox")) {
+		add("rhythmbox", "Enqueue in Rhythmbox", "rhythmbox-client --enqueue %F",
+		    "Add songs to Rhythmbox queue", "*", false, true, false, false, false, false);
+	}
+	if (has_program_in_path("code")) {
+		add("com.visualstudio.code", "Open in VS Code", "code %F",
+		    "Open folder or file in Visual Studio Code", "*", true, false, false, true, true, false);
+	}
+	if (has_program_in_path("gimp")) {
+		add("gimp", "Edit with GIMP", "gimp %F", "Open image in GIMP", "*", false, false, true, false, false, false);
+	}
+	return t;
 }
 
 static void on_add_uca_clicked(GtkButton*, gpointer d) {
@@ -662,7 +718,7 @@ inline GtkWidget* build_help_tab_widget() {
 	gtk_text_view_set_top_margin(GTK_TEXT_VIEW(ft), 10);
 	gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(ft), 10);
 	gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(ft)),
-		"Thunar++ (thunar-cpp v1.0.50) — Fast C++17 / GTK3 / GIO File & Desktop Manager\n\n"
+		"Thunar++ (thunar-cpp v1.0.51) — Fast C++17 / GTK3 / GIO File & Desktop Manager\n\n"
 		"• Views & Viewport-Lazy Thumbnails:\n"
 		"  Icon View, Details View (with toggleable Type, Date Created, Permissions & Owner columns), and Compact List View with unified zoom and D-Bus tumblerd thumbnail batching.\n\n"
 		"• Windows 7 Drive & NTFS Partition View (-driveview / computer:///):\n"
@@ -685,7 +741,7 @@ inline GtkWidget* build_help_tab_widget() {
 	GtkWidget* ab = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
 	gtk_container_set_border_width(GTK_CONTAINER(ab), 24);
 	GtkWidget* tl = gtk_label_new(nullptr);
-	gtk_label_set_markup(GTK_LABEL(tl), "<span size='xx-large' weight='bold'>Thunar++ (v1.0.50)</span>");
+	gtk_label_set_markup(GTK_LABEL(tl), "<span size='xx-large' weight='bold'>Thunar++ (v1.0.51)</span>");
 	GtkWidget* sub = gtk_label_new("Lightweight C++17 / GTK3 / GIO File Manager & Desktop Icon Manager for XFCE4");
 	gtk_label_set_line_wrap(GTK_LABEL(sub), TRUE);
 	GtkWidget* au = gtk_label_new(nullptr);
@@ -814,17 +870,35 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 
 	GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	GtkWidget* add_btn = gtk_button_new_with_label("Add Custom Action...");
+	GtkWidget* tpl_btn = gtk_menu_button_new();
+	gtk_button_set_label(GTK_BUTTON(tpl_btn), "Templates...");
+	GtkWidget* tpl_menu = gtk_menu_new();
+	for (const auto& tmpl : get_available_uca_templates()) {
+		GtkWidget* mi = gtk_menu_item_new_with_label(tmpl.name.c_str());
+		struct TplPick { SettingsDialogCtx* ctx; UcaAction act; };
+		auto* tp = new TplPick{sctx, tmpl};
+		g_signal_connect_data(mi, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer d) {
+			auto* x = static_cast<TplPick*>(d);
+			x->ctx->uca->actions.push_back(x->act);
+			x->ctx->uca->save();
+			refresh_uca_store(x->ctx);
+		}), tp, [](gpointer d, GClosure*) { delete static_cast<TplPick*>(d); }, static_cast<GConnectFlags>(0));
+		gtk_menu_shell_append(GTK_MENU_SHELL(tpl_menu), mi);
+	}
+	gtk_widget_show_all(tpl_menu);
+	gtk_menu_button_set_popup(GTK_MENU_BUTTON(tpl_btn), tpl_menu);
 	GtkWidget* edit_btn = gtk_button_new_with_label("Edit Selected...");
 	GtkWidget* del_btn = gtk_button_new_with_label("Delete Selected");
 	g_signal_connect(add_btn, "clicked", G_CALLBACK(on_add_uca_clicked), sctx);
 	g_signal_connect(edit_btn, "clicked", G_CALLBACK(on_edit_uca_clicked), sctx);
 	g_signal_connect(del_btn, "clicked", G_CALLBACK(on_del_uca_clicked), sctx);
 	gtk_box_pack_start(GTK_BOX(btn_box), add_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(btn_box), tpl_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(btn_box), edit_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(btn_box), del_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(uca_vbox), btn_box, FALSE, FALSE, 0);
 
-	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), uca_vbox, gtk_label_new("Custom Actions (uca.xml)"));
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), uca_vbox, gtk_label_new("Custom Actions"));
 
 	if (sendto) {
 		GtkWidget* st_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);

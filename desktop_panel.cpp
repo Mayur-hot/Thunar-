@@ -340,8 +340,11 @@ void DesktopPanelConfig::load() {
 				size_t c2 = qa.rfind(';');
 				std::string cur_tbin = (c2 != std::string::npos) ? qa.substr(c2 + 1) : "";
 				std::string bin_only = cur_tbin.substr(0, cur_tbin.find(' '));
-				if (cur_tbin == "xfce4-terminal" || cur_tbin == "xfce4-terminal --disable-server")
-					qa = "Terminal;utilities-terminal;" + detect_default_terminal_cmd();
+				if (cur_tbin == "xfce4-terminal" || cur_tbin == "xfce4-terminal --disable-server") {
+					std::string tc = detect_default_terminal_cmd();
+					if (tc == "xfce4-terminal --disable-server") tc = "xfce4-terminal --disable-server || xfce4-terminal";
+					qa = "Terminal;utilities-terminal;" + tc;
+				}
 				else if (cur_tbin.rfind("exo-open", 0) == 0 || (!bin_only.empty() && !has_program_in_path(bin_only.c_str())))
 					qa = "Terminal;utilities-terminal;" + detect_default_terminal_cmd();
 			}
@@ -1685,8 +1688,11 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 						std::string launch_cmd = (best_ap && !best_ap->new_win_exec.empty()) ? best_ap->new_win_exec : "";
 						for (const char* tb : {"xfce4-terminal","ptyxis","konsole","gnome-terminal","kgx","mate-terminal","qterminal","sakura","kitty","alacritty","wezterm","lxterminal","tilix","terminator","foot","urxvt","xterm"}) {
 							if (t->wm_class.find(tb) != std::string::npos) {
-								if (std::strcmp(tb, "xfce4-terminal") == 0 && has_program_in_path("xfce4-terminal"))
+								if (std::strcmp(tb, "xfce4-terminal") == 0 && has_program_in_path("xfce4-terminal")) {
 									launch_cmd = detect_default_terminal_cmd();
+									if (launch_cmd == "xfce4-terminal --disable-server")
+										launch_cmd = "xfce4-terminal --disable-server || xfce4-terminal";
+								}
 								else
 									launch_cmd = has_program_in_path(tb) ? std::string(tb) : detect_default_terminal_cmd();
 								break;

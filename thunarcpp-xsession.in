@@ -9,8 +9,9 @@ case ":${XDG_DATA_DIRS}:" in
     *":/usr/share:"*) export XDG_DATA_DIRS="$XDG_DATA_DIRS:/var/lib/snapd/desktop" ;;
     *) export XDG_DATA_DIRS="${XDG_DATA_DIRS:+$XDG_DATA_DIRS:}$BASE_DATA_DIRS" ;;
 esac
-export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-XFCE}"
-export XDG_SESSION_DESKTOP="${XDG_SESSION_DESKTOP:-thunarcpp}"
+export XDG_CURRENT_DESKTOP="XFCE"
+export XDG_SESSION_DESKTOP="thunarcpp"
+export XDG_SESSION_TYPE="x11"
 export GDK_BACKEND=x11
 export NO_AT_BRIDGE=1
 export TPP_XSESSION=1
@@ -36,8 +37,8 @@ if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
 fi
 
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment DISPLAY XAUTHORITY ICEAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP GDK_BACKEND NO_AT_BRIDGE >/dev/null 2>&1 || true
-    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY ICEAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP GDK_BACKEND NO_AT_BRIDGE >/dev/null 2>&1 || true
+    dbus-update-activation-environment --all >/dev/null 2>&1 || dbus-update-activation-environment DISPLAY XAUTHORITY ICEAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE >/dev/null 2>&1 || true
+    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY ICEAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE >/dev/null 2>&1 || true
 fi
 
 INI_FILE="$XDG_CONFIG_HOME/thunar-cpp/desktop.ini"
@@ -138,7 +139,7 @@ launch_icewm() {
     if [ -f "$IC_DIR/keys" ]; then
         sed -E '/[Ss][Uu][Pp][Ee][Rr]\+[EeRrDd]|[Cc][Tt][Rr][Ll]\+[Aa][Ll][Tt]\+[Dd]|[Pp][Rr][Ii][Nn][Tt]/s/^/# /' "$IC_DIR/keys" > "$IC_DIR/keys.tmp" && mv -f "$IC_DIR/keys.tmp" "$IC_DIR/keys"
     fi
-    if command -v icewm-session >/dev/null 2>&1; then ICEWM_PRIVCFG="$IC_DIR" icewm-session -n & else ICEWM_PRIVCFG="$IC_DIR" icewm & fi
+    ICEWM_PRIVCFG="$IC_DIR" icewm &
 }
 
 launch_fluxbox() {
@@ -161,7 +162,7 @@ launch_fluxbox() {
     if [ -f "$FB_DIR/keys" ]; then
         sed -E '/[Mm][Oo][Dd]4 [EeRrDd]|[Cc][Oo][Nn][Tt][Rr][Oo][Ll] [Mm][Oo][Dd]1 [Dd]|[Pp][Rr][Ii][Nn][Tt]/s/^/! /' "$FB_DIR/keys" > "$FB_DIR/keys.tmp" && mv -f "$FB_DIR/keys.tmp" "$FB_DIR/keys"
     fi
-    if command -v startfluxbox >/dev/null 2>&1; then startfluxbox -rc "$FB_DIR/init" & else fluxbox -rc "$FB_DIR/init" & fi
+    fluxbox -rc "$FB_DIR/init" &
 }
 
 run_xdg_autostart() {
@@ -169,8 +170,8 @@ run_xdg_autostart() {
     export TPP_AUTOSTART_DONE=1
     POLKIT_ON="true"
     [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ] && [ "$(awk -F= '/^our_desktop_polkit=/{print $2; exit}' "$INI_FILE")" = "false" ] && POLKIT_ON="false"
-    if [ "$POLKIT_ON" = "true" ]; then
-        for pa in /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/lib/x86_64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1 /usr/libexec/polkit-mate-authentication-agent-1 /usr/bin/lxpolkit /usr/libexec/xfce-polkit /usr/bin/lxqt-policykit-agent; do
+    if [ "$POLKIT_ON" = "true" ] && ! pgrep -u "$UID_VAL" -f 'polkit.*agent|lxpolkit|xfce-polkit' >/dev/null 2>&1; then
+        for pa in /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/lib/x86_64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1 /usr/lib/aarch64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1 /usr/libexec/polkit-mate-authentication-agent-1 /usr/bin/lxpolkit /usr/libexec/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent; do
             [ -x "$pa" ] && "$pa" >/dev/null 2>&1 & break
         done
     fi

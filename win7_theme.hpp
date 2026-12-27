@@ -165,7 +165,9 @@ inline void apply_win7_or_system_theme(const std::string& theme_id, bool = false
 	std::string css;
 	bool want_dark = false;
 	if (theme_id == "win7") {
-		css = build_win7_css(kLight);
+		css = build_win7_css(kLight) +
+			".win7-desk-item label { color: #0f253d; background-color: rgba(240, 247, 255, 0.62); text-shadow: 0 1px 2px rgba(255, 255, 255, 1.0), 0 0 5px rgba(255, 255, 255, 0.95), 1px 1px 3px rgba(255, 255, 255, 0.9); }"
+			".win7-desk-item.win7-desk-selected label { background-color: transparent; color: #ffffff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95); }";
 	} else if (theme_id == "win7_dark") {
 		want_dark = true;
 		css = build_win7_css(kDark) +

@@ -8123,7 +8123,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.50"
+#define THUNAR_CPP_VERSION "1.0.51"
 
 void sync_desktop_props_ui(AppState* app) {
 	if (!app || !app->window) return;
@@ -9890,7 +9890,10 @@ int main(int argc, char* argv[]) {
 			".win7-desk-item.win7-desk-selected { background-color: rgba(52, 132, 228, 0.45); border-color: rgba(110, 180, 255, 0.85); }"
 			".win7-desk-item.win7-desk-cut { opacity: 0.48; }"
 			".win7-desk-item.win7-desk-hover-link label { text-decoration: underline; }"
-			".win7-desk-item image { -gtk-icon-shadow: 0 2px 4px rgba(0, 0, 0, 0.75); } "".win7-desk-item label { color: #ffffff; background-color: rgba(12, 16, 24, 0.38); border-radius: 4px; padding: 1px 4px; text-shadow: 0 1px 2px rgba(0, 0, 0, 1.0), 0 0 4px rgba(0, 0, 0, 0.95), 1px 1px 3px rgba(0, 0, 0, 0.9); } "".win7-desk-item.win7-desk-selected label { background-color: transparent; }",
+			".win7-desk-item image { -gtk-icon-shadow: 0 2px 4px rgba(0, 0, 0, 0.75); } "
+			".win7-desk-item label { color: #ffffff; background-color: rgba(12, 16, 24, 0.38); border-radius: 4px; padding: 1px 4px; text-shadow: 0 1px 2px rgba(0, 0, 0, 1.0), 0 0 4px rgba(0, 0, 0, 0.95), 1px 1px 3px rgba(0, 0, 0, 0.9); } "
+			".tpp-aero-light .win7-desk-item label { color: #0f253d; background-color: rgba(240, 247, 255, 0.62); text-shadow: 0 1px 2px rgba(255, 255, 255, 1.0), 0 0 5px rgba(255, 255, 255, 0.95), 1px 1px 3px rgba(255, 255, 255, 0.9); } "
+			".win7-desk-item.win7-desk-selected label { background-color: transparent; color: #ffffff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95); }",
 			-1, nullptr);
 		gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
 			GTK_STYLE_PROVIDER(dcss), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
