@@ -4,7 +4,7 @@
 
 ---
 
-### ✨ Core Features (Synced with `v1.0.49` Source)
+### ✨ Core Features (Synced with `v1.0.50` Source)
 
 * **Three Fast Views & Viewport-Lazy Thumbnails**:
   * **Icon View (`Ctrl+1`)**, **Details View (`Ctrl+2`)** with toggleable *Type*, *Date Created*, *Permissions*, and *Owner* columns, and **Compact List View (`Ctrl+3`)**.
@@ -75,7 +75,7 @@ sudo cmake --install build
 | **`--safemode`** | Load Desktop Mode with clean default settings (ignores user configs & autostart) |
 | **`--debug`** | Show all GTK/GLib theme parsing warnings and `libunity` IPC debug logs |
 | **`--notify-relogin`** | Show an update notification prompt offering to reload `thunarcpp` immediately |
-| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.49`) and exit |
+| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.50`) and exit |
 | **`-h`**, **`--help`** | Display CLI usage help and exit |
 
 ---

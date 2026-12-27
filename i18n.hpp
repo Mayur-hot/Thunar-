@@ -12,7 +12,7 @@ namespace fs = std::filesystem;
 
 namespace i18n {
 
-inline constexpr const char* kLangVersion = "1.0.49";
+inline constexpr const char* kLangVersion = "1.0.50";
 
 inline std::unordered_map<std::string, std::string>& map_ref() {
 	static std::unordered_map<std::string, std::string> m;
@@ -38,6 +38,7 @@ inline std::string escape_val(const std::string& s) {
 	std::string out; out.reserve(s.size());
 	for (char c : s) {
 		if (c == '\n') out += "\\n";
+		else if (c == '=') out += "\\=";
 		else if (c == '\r') continue;
 		else out += c;
 	}
@@ -47,10 +48,21 @@ inline std::string escape_val(const std::string& s) {
 inline std::string unescape_val(const std::string& s) {
 	std::string out; out.reserve(s.size());
 	for (size_t i = 0; i < s.size(); ++i) {
-		if (s[i] == '\\' && i + 1 < s.size() && s[i + 1] == 'n') { out += '\n'; ++i; }
-		else out += s[i];
+		if (s[i] == '\\' && i + 1 < s.size()) {
+			if (s[i + 1] == 'n') { out += '\n'; ++i; continue; }
+			if (s[i + 1] == '=') { out += '='; ++i; continue; }
+		}
+		out += s[i];
 	}
 	return out;
+}
+
+inline size_t find_unescaped_eq(const std::string& s) {
+	for (size_t i = 0; i < s.size(); ++i) {
+		if (s[i] == '\\') { ++i; continue; }
+		if (s[i] == '=') return i;
+	}
+	return std::string::npos;
 }
 
 inline const std::vector<std::string>& default_keys();
@@ -109,25 +121,32 @@ inline void init() {
 		while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
 		raw_lines.push_back(line);
 	}
+	std::vector<std::string> clean_lines;
+	clean_lines.reserve(raw_lines.size());
 	for (const auto& ln : raw_lines) {
-		if (ln.empty() || ln[0] == '#' || ln[0] == ';') continue;
-		size_t eq = ln.find('=');
+		if (ln.empty() || ln[0] == '#' || ln[0] == ';') {
+			clean_lines.push_back(ln);
+			continue;
+		}
+		size_t eq = find_unescaped_eq(ln);
 		if (eq == std::string::npos || eq == 0) continue;
 		std::string k = unescape_val(ln.substr(0, eq));
 		std::string v = unescape_val(ln.substr(eq + 1));
-		seen_keys.insert(k);
+		if (k == "Single-click to open files and folders (unchecked ") continue;
+		if (!seen_keys.insert(k).second) continue;
 		dict[k] = v.empty() ? k : v;
+		clean_lines.push_back(escape_val(k) + "=" + escape_val(dict[k]));
 	}
 
 	std::vector<std::string> missing;
 	for (const auto& k : defs) if (!seen_keys.count(k)) missing.push_back(k);
 
-	if (file_ver != kLangVersion || file_keys_hdr < defs.size() || !missing.empty()) {
+	if (file_ver != kLangVersion || file_keys_hdr != defs.size() || !missing.empty() || clean_lines.size() != raw_lines.size()) {
 		std::string bak_tag = file_ver.empty() ? "old" : file_ver;
 		fs::copy_file(p, p.string() + ".bak." + bak_tag, fs::copy_options::overwrite_existing, ec);
 		std::ostringstream out;
 		out << "# version=" << kLangVersion << " keys=" << defs.size() << " layout=" << layout_mode_ref() << "\n";
-		for (const auto& ln : raw_lines) out << ln << "\n";
+		for (const auto& ln : clean_lines) out << ln << "\n";
 		if (!missing.empty()) {
 			out << "\n# Added in v" << kLangVersion << "\n";
 			for (const auto& mk : missing) {
@@ -214,7 +233,7 @@ inline const std::vector<std::string>& i18n::default_keys() {
 		"Next Spotlight Wallpaper", "Previous Spotlight Wallpaper",
 		"Enable Thunarx-3 Plugins Service (Load .so Extensions & Settings Tab)",
 		"Double-click empty area to go to parent folder",
-		"Single-click to open files and folders (unchecked = Double-click)"
+		"Single-click to open files and folders (unchecked for Double-click)"
 	};
 	return keys;
 }

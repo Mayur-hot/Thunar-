@@ -4,10 +4,15 @@ export HOME="${HOME:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6)}"
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
-export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+BASE_DATA_DIRS="/usr/local/share:/usr/share:/var/lib/snapd/desktop"
+case ":${XDG_DATA_DIRS}:" in
+    *":/usr/share:"*) export XDG_DATA_DIRS="$XDG_DATA_DIRS:/var/lib/snapd/desktop" ;;
+    *) export XDG_DATA_DIRS="${XDG_DATA_DIRS:+$XDG_DATA_DIRS:}$BASE_DATA_DIRS" ;;
+esac
 export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-XFCE}"
 export XDG_SESSION_DESKTOP="${XDG_SESSION_DESKTOP:-thunarcpp}"
 export GDK_BACKEND=x11
+export NO_AT_BRIDGE=1
 export TPP_XSESSION=1
 
 UID_VAL="${UID:-$(id -u)}"
@@ -31,8 +36,8 @@ if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
 fi
 
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment DISPLAY XAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP GDK_BACKEND >/dev/null 2>&1 || true
-    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP GDK_BACKEND >/dev/null 2>&1 || true
+    dbus-update-activation-environment DISPLAY XAUTHORITY ICEAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP GDK_BACKEND NO_AT_BRIDGE >/dev/null 2>&1 || true
+    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY ICEAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP GDK_BACKEND NO_AT_BRIDGE >/dev/null 2>&1 || true
 fi
 
 INI_FILE="$XDG_CONFIG_HOME/thunar-cpp/desktop.ini"

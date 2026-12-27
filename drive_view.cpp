@@ -452,7 +452,7 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 	}
 
 	GtkWidget* flow = gtk_flow_box_new();
-	gtk_flow_box_set_activate_on_single_click(GTK_FLOW_BOX(flow), FALSE);
+	gtk_flow_box_set_activate_on_single_click(GTK_FLOW_BOX(flow), app && app->config.single_click_to_open);
 	gtk_widget_set_valign(flow, GTK_ALIGN_START);
 	gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(flow), 6);
 	gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(flow), 12);
@@ -567,7 +567,44 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 			if (c->vol) g_object_unref(c->vol);
 			delete c;
 		});
-		gtk_widget_add_events(ebox, GDK_BUTTON_PRESS_MASK);
+		gtk_widget_add_events(ebox, GDK_BUTTON_PRESS_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
+		if (app && app->config.single_click_to_open) {
+			g_signal_connect(ebox, "realize", G_CALLBACK(+[](GtkWidget* w, gpointer) {
+				if (GdkWindow* gw = gtk_widget_get_window(w)) {
+					GdkCursor* c = gdk_cursor_new_from_name(gdk_window_get_display(gw), "pointer");
+					gdk_window_set_cursor(gw, c); if (c) g_object_unref(c);
+				}
+			}), nullptr);
+			g_signal_connect(ebox, "enter-notify-event", G_CALLBACK((+[](GtkWidget* w, GdkEventCrossing*, gpointer) -> gboolean {
+				GtkWidget* par = gtk_widget_get_parent(w);
+				GtkWidget* fb = par ? gtk_widget_get_parent(par) : nullptr;
+				if (!fb || !GTK_IS_FLOW_BOX(fb) || !GTK_IS_FLOW_BOX_CHILD(par)) return FALSE;
+				g_object_set_data(G_OBJECT(fb), "hover_child", par);
+				struct HD { GtkWidget* fb; GtkWidget* ch; };
+				auto* hd = new HD{fb, par};
+				g_object_add_weak_pointer(G_OBJECT(fb), (gpointer*)&hd->fb);
+				g_object_add_weak_pointer(G_OBJECT(par), (gpointer*)&hd->ch);
+				g_timeout_add_full(G_PRIORITY_DEFAULT, 220, +[](gpointer d) -> gboolean {
+					auto* h = static_cast<HD*>(d);
+					if (h->fb && h->ch && GTK_IS_FLOW_BOX(h->fb) && g_object_get_data(G_OBJECT(h->fb), "hover_child") == h->ch)
+						gtk_flow_box_select_child(GTK_FLOW_BOX(h->fb), GTK_FLOW_BOX_CHILD(h->ch));
+					return G_SOURCE_REMOVE;
+				}, hd, [](gpointer d) {
+					auto* h = static_cast<HD*>(d);
+					if (h->fb) g_object_remove_weak_pointer(G_OBJECT(h->fb), (gpointer*)&h->fb);
+					if (h->ch) g_object_remove_weak_pointer(G_OBJECT(h->ch), (gpointer*)&h->ch);
+					delete h;
+				});
+				return FALSE;
+			})), nullptr);
+			g_signal_connect(ebox, "leave-notify-event", G_CALLBACK(+[](GtkWidget* w, GdkEventCrossing*, gpointer) -> gboolean {
+				GtkWidget* par = gtk_widget_get_parent(w);
+				GtkWidget* fb = par ? gtk_widget_get_parent(par) : nullptr;
+				if (fb && GTK_IS_FLOW_BOX(fb) && g_object_get_data(G_OBJECT(fb), "hover_child") == par)
+					g_object_set_data(G_OBJECT(fb), "hover_child", nullptr);
+				return FALSE;
+			}), nullptr);
+		}
 		g_signal_connect(ebox, "button-press-event", G_CALLBACK(+[](GtkWidget* w, GdkEventButton* ev, gpointer p) -> gboolean {
 			auto* c = static_cast<TileClickCtx*>(p);
 			if (GtkWidget* par = gtk_widget_get_parent(w); par && GTK_IS_FLOW_BOX_CHILD(par)) {

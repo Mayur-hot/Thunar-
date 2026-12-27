@@ -1,4 +1,4 @@
-# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.49)
+# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.50)
 
 ## Overview
 **Thunar++** (`thunarcpp` / `thunar-cpp`) is a lightweight, high-performance **C++17 / GTK3 / GIO** file manager, desktop icon & wallpaper shell, taskbar panel, and multi-WM X11 session (`thunarcpp-xsession`) for Ubuntu/Debian and multi-distro X11 setups. It persists all configuration in plain-text INI/XML files under `~/.config/thunar-cpp/` without touching stock `~/.config/Thunar/` or XFCE configs.
@@ -8,10 +8,10 @@
 ## Core Architecture & Module Map
 
 ### 1. Application Core & Views
-* **`main.cpp`**: Entry point (`v1.0.49`), CLI flags (`-d`/`--desktop`, `-n`/`--new-window`, `-r`/`--reload`, `-driveview`, `-w`/`--wallpaper`, `-panel=<auto|override|off>`, `--safemode`, `--debug`, `--diskmon-helper`, `--notify-relogin`), single-instance `GApplication` routing, titlebar-mixed tab management, dual-pane split view (`F4`), viewport-lazy thumbnail decoding, and `dir_fd`-relative `statx` directory loading.
+* **`main.cpp`**: Entry point (`v1.0.50`), CLI flags (`-d`/`--desktop`, `-n`/`--new-window`, `-r`/`--reload`, `-driveview`, `-w`/`--wallpaper`, `-panel=<auto|override|off>`, `--safemode`, `--debug`, `--diskmon-helper`, `--notify-relogin`), single-instance `GApplication` routing, titlebar-mixed tab management, dual-pane split view (`F4`), viewport-lazy thumbnail decoding, and `dir_fd`-relative `statx` directory loading.
 * **`app_state.hpp`**: Central `AppState` and `TabContext` structs, list-store column enum (`COL_PIXBUF` through `COL_HAS_THUMB`), and LRU directory cache structures.
 * **`xfce_integration.hpp`**: Dependency-free `ThunarConfig` (`~/.config/thunar-cpp/settings.ini`), `DebouncedDiskFile` atomic persistence, `openbox_rc_path()` / `write_openbox_rc()` (with `xmllint` validation), terminal detection (`installed_terminals()`, `build_terminal_exec_cmd()`), and `scan_running_proc_comms()`.
-* **`i18n.hpp`**: Auto-generated plain-text dictionary (`~/.config/thunar-cpp/lang.ini`, `kLangVersion = "1.0.49"`) with automatic backup/upgrade migration and UTF-8 Hebrew/Arabic RTL script detection.
+* **`i18n.hpp`**: Auto-generated plain-text dictionary (`~/.config/thunar-cpp/lang.ini`, `kLangVersion = "1.0.50"`) with automatic backup/upgrade migration and UTF-8 Hebrew/Arabic RTL script detection.
 * **`win7_theme.hpp`**: Built-in Windows 7 Aero Light (`win7`), Windows 7 Aero Dark (`win7_dark`), and System Default (`system`) GTK3 CSS themes.
 
 ### 2. Desktop Shell, Panel & Multi-WM Session
@@ -51,3 +51,8 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 - **Settings → General & i18n (`ThunarConfig`, `i18n.hpp`, `uca_and_plugins_ui.hpp`)**: Added `/misc-single-click-to-open` (default `false`) and `/misc-double-click-empty-go-up` (default `true`) with `tr(...)` keys in `i18n::default_keys()`, live-synced across `main.cpp` views (`IconView`, `CompactView`, `TreeView`) and `desktop_grid.hpp` (`Win7DesktopGrid`).
 - **Details View (`main.cpp`, `app_state.hpp`, `xfce_integration.hpp`)**: Added `SortField::PERMS` and `SortField::OWNER`, persisted column widths (`/misc-col-w-*`), dedicated per-column `GtkCellRendererText` with cut-row dimming, fixed `GtkTreeView` rubber-band multi-selection and `bin_window` header coordinate conversion.
 - **Multi-WM Session (`thunarcpp-xsession.in`) & Terminal (`xfce_integration.hpp`, `uca_and_plugins_ui.hpp`, `wm_switcher_service.hpp`)**: Added `XDG_RUNTIME_DIR` fallback, `GDK_BACKEND=x11`, D-Bus session socket detection before passing `--disable-server` to `xfce4-terminal`, `gio` autostart fallback, and safe `--working-directory=` argument replacement.
+
+### v1.0.50 Updates
+- **Cross-Distro Multi-WM & Terminal Fixes**: Forced `xfce4-terminal --disable-server` inside `TPP_XSESSION` / non-XFCE sessions (`xfce_integration.hpp`) and preserved Ubuntu/Snap `XDG_DATA_DIRS` + `NO_AT_BRIDGE=1` in `thunarcpp-xsession.in`.
+- **i18n `=` Escaping & Deduplication**: Escaped `=` in `lang.ini` keys/values (`i18n.hpp`) and removed raw `=` from the single-click setting label (`uca_and_plugins_ui.hpp`) to prevent duplicate key upgrades on login.
+- **Computer View (`computer:///`) Single-Click & Hover Sync**: Synced `build_win7_drive_view()` (`drive_view.cpp`) with `single_click_to_open` including pointer cursor and 220ms hover-to-select.
