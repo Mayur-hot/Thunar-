@@ -249,7 +249,9 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 	g_signal_connect_swapped(unl_b, "clicked", G_CALLBACK(try_unlock), lc);
 	g_signal_connect(lo_b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto* c = static_cast<LockCtx*>(d);
-		if (c->run_cmd) c->run_cmd(detect_session_logout_cmd());
+		std::string cmd = detect_session_logout_cmd();
+		if (cmd.find("-logout") != std::string::npos) destroy_lock_window();
+		if (c->run_cmd) c->run_cmd(cmd);
 	})), lc);
 	g_signal_connect(win, "delete-event", G_CALLBACK((+[](GtkWidget*, GdkEvent*, gpointer) -> gboolean { return TRUE; })), nullptr);
 	auto* lc_holder = new std::shared_ptr<LockCtx>(lc_sp);
@@ -425,6 +427,7 @@ inline void show_kde_session_dialog(GtkWindow* parent, int default_resp,
 	gtk_widget_destroy(dlg);
 	if (backdrop && GTK_IS_WIDGET(backdrop)) gtk_widget_destroy(backdrop);
 	delete bd_alpha;
+	if (resp == 1 || resp == 2 || resp == 3 || resp == 4) DebouncedDiskFile::flush_all();
 	if (resp == 5 && on_lock) on_lock();
 	else if (resp == 1 && run_cmd) run_cmd(detect_session_logout_cmd());
 	else if (resp == 2) {

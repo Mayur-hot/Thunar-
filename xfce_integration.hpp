@@ -48,8 +48,19 @@ inline std::unordered_set<std::string> scan_running_proc_comms() {
 	return procs;
 }
 
+inline void force_menu_mnemonics_visible(GtkWidget* menu) {
+	if (!menu || !GTK_IS_WIDGET(menu)) return;
+	auto show_mnem = +[](GtkWidget* m, gpointer) {
+		if (GtkWidget* top = gtk_widget_get_toplevel(m); GTK_IS_WINDOW(top))
+			gtk_window_set_mnemonics_visible(GTK_WINDOW(top), TRUE);
+	};
+	show_mnem(menu, nullptr);
+	g_signal_connect(menu, "map", G_CALLBACK(show_mnem), nullptr);
+}
+
 inline void safe_popup_menu_at_pointer(GtkWidget* menu, GdkEventButton* ev) {
 	if (!menu || !GTK_IS_MENU(menu)) return;
+	force_menu_mnemonics_visible(menu);
 	if (ev && ev->window && GDK_IS_WINDOW(ev->window)) {
 		gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent*>(ev));
 		return;

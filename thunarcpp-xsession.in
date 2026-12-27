@@ -36,10 +36,7 @@ if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
     fi
 fi
 
-if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment --all >/dev/null 2>&1 || dbus-update-activation-environment DISPLAY XAUTHORITY ICEAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE >/dev/null 2>&1 || true
-    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY ICEAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE >/dev/null 2>&1 || true
-fi
+
 
 INI_FILE="$XDG_CONFIG_HOME/thunar-cpp/desktop.ini"
 TPP_SAFE=0
@@ -64,10 +61,7 @@ apply_session_cursor() {
         printf '[Icon Theme]\nInherits=%s\n' "$CUR_THM" > "$HOME/.icons/default/index.theme"
         command -v xrdb >/dev/null 2>&1 && printf 'Xcursor.theme: %s\nXcursor.size: %s\n' "$CUR_THM" "$XCURSOR_SIZE" | xrdb -merge >/dev/null 2>&1 || true
     fi
-    if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-        dbus-update-activation-environment XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
-        [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
-    fi
+
     command -v xsetroot >/dev/null 2>&1 && xsetroot -solid '#000000' -cursor_name left_ptr >/dev/null 2>&1 || true
 }
 
@@ -75,15 +69,19 @@ RUNTIME_BASE="${XDG_RUNTIME_DIR:-$XDG_CACHE_HOME}"
 mkdir -p "$RUNTIME_BASE" >/dev/null 2>&1 || RUNTIME_BASE="/tmp"
 WM_STATE_FILE="$RUNTIME_BASE/thunarcpp-active-wm-$UID_VAL"
 
+BG_PIDS=""
 cleanup_wm_backups() {
     trap - EXIT INT TERM HUP
-    apply_session_cursor
+    for bpid in $BG_PIDS; do
+        kill -TERM "$bpid" >/dev/null 2>&1 || true
+    done
     for proc in openbox-session icewm-session startfluxbox; do
         pkill -u "$UID_VAL" -TERM -f "(^|/)$proc($|[[:space:]])" >/dev/null 2>&1 || true
     done
     for proc in thunarcpp thunar-cpp openbox icewm icewmtray icewmbg fluxbox picom xcompmgr; do
         pkill -u "$UID_VAL" -TERM -x "$proc" >/dev/null 2>&1 || true
     done
+    sleep 0.15
     rm -f "$WM_STATE_FILE" "${WM_STATE_FILE}.switching" >/dev/null 2>&1 || true
     exit 0
 }
@@ -173,7 +171,7 @@ run_xdg_autostart() {
     [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ] && [ "$(awk -F= '/^our_desktop_polkit=/{print $2; exit}' "$INI_FILE")" = "false" ] && POLKIT_ON="false"
     if [ "$POLKIT_ON" = "true" ] && ! pgrep -u "$UID_VAL" -f 'polkit.*agent|lxpolkit|xfce-polkit' >/dev/null 2>&1; then
         for pa in /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/lib/x86_64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1 /usr/lib/aarch64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1 /usr/libexec/polkit-mate-authentication-agent-1 /usr/bin/lxpolkit /usr/libexec/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent; do
-            [ -x "$pa" ] && "$pa" >/dev/null 2>&1 & break
+            [ -x "$pa" ] && { "$pa" >/dev/null 2>&1 & BG_PIDS="$BG_PIDS $!"; break; }
         done
     fi
     USER_AS="$XDG_CONFIG_HOME/autostart"
@@ -198,7 +196,7 @@ run_xdg_autostart() {
             not_in=$(awk -F= '/^NotShowIn=/{print $2; exit}' "$f")
             case ";$not_in;" in *";XFCE;"*|*";OPENBOX;"*) continue ;; esac
             if command -v gio >/dev/null 2>&1; then
-                gio launch "$f" >/dev/null 2>&1 &
+                gio launch "$f" >/dev/null 2>&1 & BG_PIDS="$BG_PIDS $!"
             else
                 cmd=$(awk -F= '/^Exec=/{sub(/^Exec=/,""); gsub(/%[fFuUdDnNickvm]/,""); print; exit}' "$f")
                 [ -n "$cmd" ] && /bin/sh -c "$cmd" >/dev/null 2>&1 &
@@ -224,7 +222,11 @@ start_default_wm() {
     fi
 }
 
-apply_session_cursor
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment --all >/dev/null 2>&1 || dbus-update-activation-environment DISPLAY XAUTHORITY ICEAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
+    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY ICEAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
+fi
+
 TPP_BIN=$(command -v thunarcpp 2>/dev/null || command -v thunar-cpp 2>/dev/null || true)
 [ -z "$TPP_BIN" ] && exit 1
 "$TPP_BIN" -d "$@" &

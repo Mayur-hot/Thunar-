@@ -3096,6 +3096,43 @@ bool should_show_menu_icons() {
 	return cached == 1;
 }
 
+static std::string assign_menu_mnemonic(GtkWidget* menu, const char* raw_lbl) {
+	std::string raw = raw_lbl ? raw_lbl : "";
+	if (raw.empty()) return raw;
+	std::string s;
+	for (char c : raw) { if (c == '_') s += "__"; else s += c; }
+	auto* used = static_cast<std::unordered_set<char>*>(g_object_get_data(G_OBJECT(menu), "used_mnem"));
+	if (!used) {
+		used = new std::unordered_set<char>();
+		g_object_set_data_full(G_OBJECT(menu), "used_mnem", used, [](gpointer d) { delete static_cast<std::unordered_set<char>*>(d); });
+	}
+	auto try_pos = [&](size_t idx) -> bool {
+		if (idx >= s.size() || !g_ascii_isalnum(s[idx])) return false;
+		char key = static_cast<char>(g_ascii_tolower(s[idx]));
+		if (used->count(key)) return false;
+		used->insert(key);
+		s.insert(idx, 1, '_');
+		return true;
+	};
+	// Classic Windows / Thunar preferred keys
+	if (s == "Cut" && try_pos(2)) return s;
+	if (s.rfind("Properties", 0) == 0 && try_pos(1)) return s;
+	if (s == "Open in New Tab" && try_pos(12)) return s;
+	if (s == "Open in New Window" && try_pos(12)) return s;
+	if (s == "Open Terminal Here" && try_pos(5)) return s;
+	if (s == "Extract Here" && try_pos(8)) return s;
+	if (s == "Extract To..." && try_pos(0)) return s;
+	if (s == "Create Archive..." && try_pos(7)) return s;
+	if (s == "Move to Trash" && try_pos(8)) return s;
+	// Pass 1: word-initial letters
+	for (size_t i = 0; i < s.size(); ++i)
+		if ((i == 0 || s[i - 1] == ' ') && try_pos(i)) return s;
+	// Pass 2: any unused alphanumeric letter
+	for (size_t i = 0; i < s.size(); ++i)
+		if (try_pos(i)) return s;
+	return s;
+}
+
 GtkWidget* add_menu_item(GtkWidget* menu, const char* label, GCallback cb, gpointer data, const char* icon_name = nullptr) {
 	GtkWidget* item = gtk_menu_item_new();
 	GtkWidget* hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -3103,7 +3140,26 @@ GtkWidget* add_menu_item(GtkWidget* menu, const char* label, GCallback cb, gpoin
 		GtkWidget* img = gtk_image_new_from_icon_name(icon_name, GTK_ICON_SIZE_MENU);
 		gtk_box_pack_start(GTK_BOX(hbox), img, FALSE, FALSE, 0);
 	}
-	GtkWidget* lbl = gtk_label_new(label);
+	std::string mnem = assign_menu_mnemonic(menu, label);
+	GtkWidget* lbl = gtk_label_new_with_mnemonic(mnem.c_str());
+	gtk_label_set_mnemonic_widget(GTK_LABEL(lbl), item);
+	std::string mk;
+	for (size_t i = 0; i < mnem.size(); ++i) {
+		if (mnem[i] == '_' && i + 1 < mnem.size()) {
+			if (mnem[i + 1] == '_') { mk += '_'; ++i; }
+			else {
+				gchar* esc_ch = g_markup_escape_text(&mnem[i + 1], 1);
+				mk += std::string("<u>") + esc_ch + "</u>";
+				g_free(esc_ch);
+				++i;
+			}
+		} else {
+			gchar* esc_ch = g_markup_escape_text(&mnem[i], 1);
+			mk += esc_ch;
+			g_free(esc_ch);
+		}
+	}
+	gtk_label_set_markup(GTK_LABEL(lbl), mk.c_str());
 	gtk_widget_set_halign(lbl, GTK_ALIGN_START);
 	gtk_box_pack_start(GTK_BOX(hbox), lbl, TRUE, TRUE, 0);
 	gtk_container_add(GTK_CONTAINER(item), hbox);
@@ -9623,6 +9679,7 @@ int main(int argc, char* argv[]) {
 	char* gtk_argv_buf[] = { argv[0], nullptr };
 	char** gtk_argv = gtk_argv_buf;
 	gtk_init(&gtk_argc, &gtk_argv);
+	if (GtkSettings* gs = gtk_settings_get_default()) { g_object_set(gs, "gtk-enable-mnemonics", TRUE, "gtk-auto-mnemonics", FALSE, nullptr); }
 	gtk_widget_set_default_direction(i18n::is_rtl_ref() ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR);
 	if (!debug_mode) g_log_set_writer_func(+[](GLogLevelFlags level, const GLogField* fields, gsize n_fields, gpointer) -> GLogWriterOutput {
 		const char* dom = nullptr;
