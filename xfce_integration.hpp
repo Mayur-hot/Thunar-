@@ -80,6 +80,11 @@ inline GtkWidget* create_self_unreffing_menu() {
 	return m;
 }
 
+inline bool wm_switcher_service_active_check() {
+	std::error_code ec;
+	return fs::is_regular_file(fs::path(g_get_user_config_dir()) / "thunar-cpp/wm/openbox/rc.xml", ec);
+}
+
 inline fs::path openbox_rc_path() {
 	std::error_code ec;
 	if (DIR* dp = opendir("/proc")) {
@@ -113,6 +118,16 @@ inline fs::path openbox_rc_path() {
 			}
 		}
 		closedir(dp);
+	}
+	if (std::getenv("TPP_XSESSION") || wm_switcher_service_active_check()) {
+		fs::path iso = fs::path(g_get_user_config_dir()) / "thunar-cpp/wm/openbox/rc.xml";
+		if (!fs::is_regular_file(iso, ec)) {
+			fs::create_directories(iso.parent_path(), ec);
+			for (const char* src : {"/etc/xdg/openbox/rc.xml", "/usr/share/openbox/rc.xml", "/usr/local/etc/xdg/openbox/rc.xml"}) {
+				if (fs::is_regular_file(src, ec)) { fs::copy_file(src, iso, ec); break; }
+			}
+		}
+		return iso;
 	}
 	fs::path rc = fs::path(g_get_user_config_dir()) / "openbox/rc.xml";
 	if (fs::is_symlink(rc, ec)) {

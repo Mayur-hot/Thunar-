@@ -34,6 +34,7 @@
 #include "wm_theme_gallery.hpp"
 #include "disk_monitor.hpp"
 #include "net_monitor.hpp"
+#include "session_startup.hpp"
 
 namespace fs = std::filesystem;
 
@@ -409,6 +410,28 @@ inline std::string resolve_paired_icon_theme(
 			if (auto m = find_ic(stem + s); !m.empty()) return m;
 	}
 	return base_ico;
+}
+
+inline void apply_overlay_scrollbars_setting(bool enable) {
+	if (GtkSettings* gs = gtk_settings_get_default())
+		g_object_set(gs, "gtk-overlay-scrolling", enable ? TRUE : FALSE, nullptr);
+	setenv("GTK_OVERLAY_SCROLLING", enable ? "1" : "0", 1);
+	fs::path ini = fs::path(g_get_user_config_dir()) / "gtk-3.0/settings.ini";
+	std::error_code ec; fs::create_directories(ini.parent_path(), ec);
+	std::vector<std::string> lines;
+	if (std::ifstream in{ini}) {
+		std::string ln;
+		while (std::getline(in, ln)) {
+			while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+			if (ln == "[Settings]" || ln.rfind("gtk-overlay-scrolling=", 0) == 0 || ln.empty()) continue;
+			lines.push_back(ln);
+		}
+	}
+	std::ostringstream out;
+	out << "[Settings]\ngtk-overlay-scrolling=" << (enable ? "1" : "0") << "\n";
+	for (const auto& l : lines) out << l << "\n";
+	atomic_write_file(ini, out.str());
+	g_spawn_command_line_async("dbus-update-activation-environment GTK_OVERLAY_SCROLLING 2>/dev/null; [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd GTK_OVERLAY_SCROLLING 2>/dev/null || true", nullptr);
 }
 
 inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std::string& ico_thm, const std::string& cur_thm, bool dark_pref) {
@@ -896,6 +919,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	}), app);
 
 	GtkWidget* bg_scroll = gtk_scrolled_window_new(nullptr, nullptr);
+	gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(bg_scroll), app->desktop_overlay_scrollbars);
 	gtk_container_add(GTK_CONTAINER(bg_scroll), bg_icon_view);
 
 	struct ScrollWrap {
@@ -1294,9 +1318,30 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_grid_attach(GTK_GRID(app_grid), gtk_label_new("Mouse Cursor Theme:"), 0, 4, 1, 1);
 	gtk_grid_attach(GTK_GRID(app_grid), cur_cb, 1, 4, 1, 1);
 	gtk_grid_attach(GTK_GRID(app_grid), dark_chk, 1, 5, 1, 1);
+	GtkWidget* ov_scroll_chk = gtk_check_button_new_with_label("Auto-Hide Scrollbars (Overlay Scrolling)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ov_scroll_chk), app->desktop_overlay_scrollbars);
+	g_signal_connect(ov_scroll_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		bool en = gtk_toggle_button_get_active(b);
+		a->desktop_overlay_scrollbars = en;
+		apply_overlay_scrollbars_setting(en);
+		GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
+		if (GTK_IS_CONTAINER(top)) {
+			auto upd_sw = +[](GtkWidget* w, gpointer d) {
+				bool on = (GPOINTER_TO_INT(d) != 0);
+				if (GTK_IS_SCROLLED_WINDOW(w) && !g_object_get_data(G_OBJECT(w), "fixed_scroll")) gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(w), on);
+				else if (GTK_IS_CONTAINER(w)) gtk_container_forall(GTK_CONTAINER(w), +[](GtkWidget* ch, gpointer p) {
+					if (GTK_IS_SCROLLED_WINDOW(ch) && !g_object_get_data(G_OBJECT(ch), "fixed_scroll")) gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(ch), GPOINTER_TO_INT(p) != 0);
+				}, d);
+			};
+			gtk_container_forall(GTK_CONTAINER(top), upd_sw, GINT_TO_POINTER(en ? 1 : 0));
+		}
+		persist_desktop_prefs_and_refresh(a);
+	}), app);
+	gtk_grid_attach(GTK_GRID(app_grid), ov_scroll_chk, 1, 6, 1, 1);
 	auto procs = scan_running_proc_comms();
 	bool is_xfce = procs.count("xfce4-session") || procs.count("xfwm4");
-	int wm_row = 6;
+	int wm_row = 7;
 	if (is_xfce) {
 		if (gchar* xf_bin = g_find_program_in_path("xfwm4-settings")) {
 			g_free(xf_bin);
@@ -1392,7 +1437,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			}
 			std::sort(entries.begin(), entries.end(), [](const WmThemeEntry& x, const WmThemeEntry& y) { return g_ascii_strcasecmp(x.label.c_str(), y.label.c_str()) < 0; });
 			std::string cur_fb;
-			if (hm) { std::ifstream fin(fs::path(hm) / ".fluxbox/init"); std::string ln; while (std::getline(fin, ln)) if (ln.rfind("session.styleFile:", 0) == 0) { cur_fb = ln.substr(18); while (!cur_fb.empty() && (cur_fb.front() == ' ' || cur_fb.front() == '\t')) cur_fb.erase(0, 1); } }
+			if (hm) { std::ifstream fin(wm_switcher_service::fluxbox_isolated_dir() / "init"); std::string ln; while (std::getline(fin, ln)) if (ln.rfind("session.styleFile:", 0) == 0) { cur_fb = ln.substr(18); while (!cur_fb.empty() && (cur_fb.front() == ' ' || cur_fb.front() == '\t')) cur_fb.erase(0, 1); } }
 			show_wm_theme_gallery_dialog(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr, "Fluxbox Window Style", std::move(entries), cur_fb, [hm](const WmThemeEntry& chosen) {
 				if (!hm) return;
 				fs::path ini = wm_switcher_service::fluxbox_isolated_dir() / "init"; std::error_code fec;
@@ -1727,10 +1772,11 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 
 	GtkWidget* snap_chk = gtk_check_button_new_with_label("Enable Aero Window Snapping (Mouse Drag-to-Edge Half / Quarter Tiling)");
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(snap_chk), window_snap_service::is_active_on_disk());
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(snap_chk), app->service_window_snap || window_snap_service::is_active_on_disk());
 	g_signal_connect(snap_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
-		window_snap_service::set_enabled(gtk_toggle_button_get_active(b));
+		a->service_window_snap = gtk_toggle_button_get_active(b);
+		window_snap_service::set_enabled(a->service_window_snap);
 		persist_desktop_prefs_and_refresh(a);
 	}), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), snap_chk, FALSE, FALSE, 0);
@@ -2045,6 +2091,186 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		}
 	}), &saved_svc_scroll);
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), svc_scroll, gtk_label_new(tr("Services")));
+
+	// Tab 6: Session Startup
+	GtkWidget* st_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(st_vbox), 12);
+	GtkWidget* st_top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget* st_cat_cb = gtk_combo_box_text_new();
+	for (const char* cat : {"All Categories", "Our Own Desktop", "GNOME Services", "KDE Services", "User Startup"})
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(st_cat_cb), cat);
+	gtk_combo_box_set_active(GTK_COMBO_BOX(st_cat_cb), 0);
+	GtkWidget* st_search = gtk_search_entry_new();
+	gtk_entry_set_placeholder_text(GTK_ENTRY(st_search), "Filter startup services...");
+	GtkWidget* st_add_btn = gtk_button_new_with_label("+ Add App...");
+	GtkWidget* st_ref_btn = gtk_button_new_from_icon_name("view-refresh-symbolic", GTK_ICON_SIZE_BUTTON);
+	gtk_box_pack_start(GTK_BOX(st_top), st_cat_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(st_top), st_search, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(st_top), st_add_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(st_top), st_ref_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(st_vbox), st_top, FALSE, FALSE, 0);
+	GtkWidget* st_list = gtk_list_box_new();
+	gtk_list_box_set_selection_mode(GTK_LIST_BOX(st_list), GTK_SELECTION_NONE);
+	GtkWidget* st_scroll = gtk_scrolled_window_new(nullptr, nullptr);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(st_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(st_scroll), FALSE);
+	g_object_set_data(G_OBJECT(st_scroll), "fixed_scroll", GINT_TO_POINTER(1));
+	gtk_container_add(GTK_CONTAINER(st_scroll), st_list);
+	gtk_box_pack_start(GTK_BOX(st_vbox), st_scroll, TRUE, TRUE, 0);
+
+	struct StartupTabCtx {
+		AppState* app; GtkWidget *list, *cat_cb, *search;
+		std::vector<StartupEntryItem> xdg_items;
+	};
+	auto* st_ctx = new StartupTabCtx{app, st_list, st_cat_cb, st_search, scan_xdg_autostart_entries()};
+	g_object_set_data_full(G_OBJECT(st_vbox), "st_ctx", st_ctx, [](gpointer d) { delete static_cast<StartupTabCtx*>(d); });
+
+	auto rebuild_startup_list = +[](StartupTabCtx* c) {
+		if (!c || !c->list || !GTK_IS_LIST_BOX(c->list)) return;
+		GList* ch = gtk_container_get_children(GTK_CONTAINER(c->list));
+		for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
+		g_list_free(ch);
+		int cat_idx = gtk_combo_box_get_active(GTK_COMBO_BOX(c->cat_cb));
+		std::string q = to_lower(gtk_entry_get_text(GTK_ENTRY(c->search)));
+		auto match_q = [&](const std::string& n, const std::string& d, const std::string& cmd) {
+			return q.empty() || to_lower(n).find(q) != std::string::npos || to_lower(d).find(q) != std::string::npos || to_lower(cmd).find(q) != std::string::npos;
+		};
+		auto add_sec_hdr = [&](const char* title, const char* sub) {
+			GtkWidget* r = gtk_list_box_row_new();
+			gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(r), FALSE);
+			GtkWidget* bx = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+			gtk_container_set_border_width(GTK_CONTAINER(bx), 6);
+			GtkWidget* l1 = gtk_label_new(nullptr);
+			gchar *et = g_markup_escape_text(title, -1), *es = g_markup_escape_text(sub, -1);
+			gchar* mk = g_strdup_printf("<span size='large' weight='bold'>%s</span>  <span alpha='70%%' size='small'>(%s)</span>", et, es);
+			gtk_label_set_markup(GTK_LABEL(l1), mk); g_free(et); g_free(es); g_free(mk);
+			gtk_widget_set_halign(l1, GTK_ALIGN_START);
+			gtk_box_pack_start(GTK_BOX(bx), l1, FALSE, FALSE, 0);
+			gtk_container_add(GTK_CONTAINER(r), bx);
+			gtk_list_box_insert(GTK_LIST_BOX(c->list), r, -1);
+		};
+		if (cat_idx == 0 || cat_idx == 1) {
+			struct OwnSvc { const char* name; const char* desc; const char* ico; bool* flag; std::function<void(AppState*, bool)> on_set; };
+			std::vector<OwnSvc> own_list = {
+				{"Polkit Authentication Agent", "Privilege elevation agent for mounting drives & package installs", "dialog-password-symbolic", &c->app->our_desktop_polkit, nullptr},
+				{"Spotlight Wallpaper Rotation", "Rotate desktop wallpaper automatically on login", "preferences-desktop-wallpaper-symbolic", &c->app->service_spotlight, nullptr},
+				{"Window Compositor Service", "Shadows, fading & RGBA transparency (picom / xcompmgr)", "preferences-system-windows-symbolic", &c->app->service_compositor, [](AppState*, bool on){ compositor_service::enabled_ref() = on; compositor_service::apply(); }},
+				{"Clipboard History Manager", "Keep last 20 copied text items in panel", "edit-paste-symbolic", &c->app->service_clipboard, [](AppState*, bool on){ clipboard_service::set_enabled(on); }},
+				{"Equalizer & DSP Service", "PipeWire 10-band EQ & JamesDSP audio effects", "multimedia-volume-control-symbolic", &c->app->service_equalizer, [](AppState*, bool on){ eq_dsp_service::set_enabled(on); }},
+				{"FileManager1 D-Bus Host", "Handle browser Show in Folder requests", "system-file-manager-symbolic", &c->app->service_filemanager1, [](AppState*, bool on){ filemanager1_service::set_enabled(on); }},
+				{"Network & GVFS Shares", "SMB / SFTP / WebDAV network browsing", "network-workgroup-symbolic", &c->app->service_network, [](AppState* a, bool on){ network_service::enabled_ref() = on; if (a->sidebar_list) refresh_sidebar(a); }},
+				{"Thunarx-3 Extensions Host", "Load native .so file manager plugins", "application-x-addon-symbolic", &c->app->service_thunarx, [](AppState* a, bool on){ if (on) a->thunarx_host.load_directory(detect_thunarx_extensions_dir(), a->plugin_cfg.disabled_plugins); }}
+			};
+			bool hdr_added = false;
+			for (const auto& os : own_list) {
+				if (!match_q(os.name, os.desc, "thunarcpp")) continue;
+				if (!hdr_added) { add_sec_hdr("Our Own Desktop", "Thunar++ Built-in Session Services"); hdr_added = true; }
+				GtkWidget *row = gtk_list_box_row_new(), *hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+				gtk_container_set_border_width(GTK_CONTAINER(hb), 6);
+				GtkWidget* sw = gtk_switch_new(); gtk_widget_set_valign(sw, GTK_ALIGN_CENTER); gtk_switch_set_active(GTK_SWITCH(sw), *os.flag);
+				GtkWidget *vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2), *nl = gtk_label_new(nullptr);
+				gchar* en = g_markup_escape_text(os.name, -1); gchar* mk = g_strdup_printf("<b>%s</b>", en); gtk_label_set_markup(GTK_LABEL(nl), mk); g_free(en); g_free(mk); gtk_widget_set_halign(nl, GTK_ALIGN_START);
+				GtkWidget* dl = gtk_label_new(os.desc); gtk_widget_set_halign(dl, GTK_ALIGN_START); gtk_widget_set_opacity(dl, 0.75); gtk_label_set_ellipsize(GTK_LABEL(dl), PANGO_ELLIPSIZE_END);
+				gtk_box_pack_start(GTK_BOX(vb), nl, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(vb), dl, FALSE, FALSE, 0);
+				gtk_box_pack_start(GTK_BOX(hb), gtk_image_new_from_icon_name(os.ico, GTK_ICON_SIZE_LARGE_TOOLBAR), FALSE, FALSE, 0);
+				gtk_box_pack_start(GTK_BOX(hb), vb, TRUE, TRUE, 0); gtk_box_pack_end(GTK_BOX(hb), sw, FALSE, FALSE, 0);
+				gtk_container_add(GTK_CONTAINER(row), hb);
+				struct OwnCb { AppState* app; bool* flag; std::function<void(AppState*, bool)> fn; };
+				auto* ocb = new OwnCb{c->app, os.flag, os.on_set};
+				g_signal_connect_data(sw, "notify::active", G_CALLBACK((+[](GObject* obj, GParamSpec*, gpointer d) {
+					auto* x = static_cast<OwnCb*>(d); bool act = gtk_switch_get_active(GTK_SWITCH(obj));
+					*x->flag = act; if (x->fn) x->fn(x->app, act); persist_desktop_prefs_and_refresh(x->app);
+				})), ocb, [](gpointer d, GClosure*){ delete static_cast<OwnCb*>(d); }, static_cast<GConnectFlags>(0));
+				gtk_list_box_insert(GTK_LIST_BOX(c->list), row, -1);
+			}
+		}
+		const std::pair<const char*, int> xdg_cats[3] = {{"GNOME Services", 2}, {"KDE Services", 3}, {"User Startup", 4}};
+		for (const auto& xc : xdg_cats) {
+			if (cat_idx != 0 && cat_idx != xc.second) continue;
+			bool hdr_added = false;
+			for (size_t i = 0; i < c->xdg_items.size(); ++i) {
+				const auto& it = c->xdg_items[i];
+				if (it.category != xc.first || !match_q(it.name, it.comment, it.exec)) continue;
+				if (!hdr_added) {
+					add_sec_hdr(xc.first, (xc.second == 4) ? "~/.config/autostart & General XDG" : "/etc/xdg/autostart & ~/.config/autostart");
+					hdr_added = true;
+				}
+				GtkWidget *row = gtk_list_box_row_new(), *hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+				gtk_container_set_border_width(GTK_CONTAINER(hb), 6);
+				GtkWidget* sw = gtk_switch_new(); gtk_widget_set_valign(sw, GTK_ALIGN_CENTER); gtk_switch_set_active(GTK_SWITCH(sw), it.enabled);
+				GtkWidget *vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2), *nl = gtk_label_new(nullptr);
+				gchar* esc_n = g_markup_escape_text(it.name.c_str(), -1);
+				gchar* mk = g_strdup_printf("<b>%s</b>  <span alpha='60%%' size='small'>[%s]</span>", esc_n, it.id.c_str());
+				gtk_label_set_markup(GTK_LABEL(nl), mk); g_free(esc_n); g_free(mk); gtk_widget_set_halign(nl, GTK_ALIGN_START);
+				std::string sub_txt = it.comment.empty() ? it.exec : (it.comment + "  •  " + it.exec);
+				GtkWidget* dl = gtk_label_new(sub_txt.c_str()); gtk_widget_set_halign(dl, GTK_ALIGN_START); gtk_widget_set_opacity(dl, 0.75); gtk_label_set_ellipsize(GTK_LABEL(dl), PANGO_ELLIPSIZE_END);
+				gtk_box_pack_start(GTK_BOX(vb), nl, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(vb), dl, FALSE, FALSE, 0);
+				gtk_box_pack_start(GTK_BOX(hb), gtk_image_new_from_icon_name(it.icon.c_str(), GTK_ICON_SIZE_LARGE_TOOLBAR), FALSE, FALSE, 0);
+				gtk_box_pack_start(GTK_BOX(hb), vb, TRUE, TRUE, 0);
+				if (it.is_user_only) {
+					GtkWidget* del_b = gtk_button_new_from_icon_name("user-trash-symbolic", GTK_ICON_SIZE_MENU);
+					gtk_button_set_relief(GTK_BUTTON(del_b), GTK_RELIEF_NONE);
+					struct DelCtx { StartupTabCtx* c; fs::path ufile; };
+					auto* dc = new DelCtx{c, it.user_file};
+					g_signal_connect_data(del_b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+						auto* x = static_cast<DelCtx*>(d); std::error_code ec; fs::remove(x->ufile, ec);
+						gtk_button_clicked(GTK_BUTTON(g_object_get_data(G_OBJECT(x->c->list), "ref_proxy")));
+					})), dc, [](gpointer d, GClosure*){ delete static_cast<DelCtx*>(d); }, static_cast<GConnectFlags>(0));
+					gtk_box_pack_end(GTK_BOX(hb), del_b, FALSE, FALSE, 0);
+				}
+				gtk_box_pack_end(GTK_BOX(hb), sw, FALSE, FALSE, 0);
+				gtk_container_add(GTK_CONTAINER(row), hb);
+				struct XdgToggleCtx { StartupTabCtx* c; size_t idx; };
+				auto* xtc = new XdgToggleCtx{c, i};
+				g_signal_connect_data(sw, "notify::active", G_CALLBACK((+[](GObject* obj, GParamSpec*, gpointer d) {
+					auto* x = static_cast<XdgToggleCtx*>(d);
+					if (x->idx < x->c->xdg_items.size()) {
+						bool act = gtk_switch_get_active(GTK_SWITCH(obj));
+						x->c->xdg_items[x->idx].enabled = act; set_xdg_autostart_enabled(x->c->xdg_items[x->idx], act);
+					}
+				})), xtc, [](gpointer d, GClosure*){ delete static_cast<XdgToggleCtx*>(d); }, static_cast<GConnectFlags>(0));
+				gtk_list_box_insert(GTK_LIST_BOX(c->list), row, -1);
+			}
+		}
+		gtk_widget_show_all(c->list);
+	};
+	g_object_set_data(G_OBJECT(st_list), "ref_proxy", st_ref_btn);
+	rebuild_startup_list(st_ctx);
+	g_signal_connect_swapped(st_cat_cb, "changed", G_CALLBACK(rebuild_startup_list), st_ctx);
+	g_signal_connect_swapped(st_search, "search-changed", G_CALLBACK(rebuild_startup_list), st_ctx);
+	auto* st_ref_fn = new std::function<void()>([st_ctx, rebuild_startup_list]() {
+		st_ctx->xdg_items = scan_xdg_autostart_entries();
+		rebuild_startup_list(st_ctx);
+	});
+	g_object_set_data_full(G_OBJECT(st_vbox), "st_ref_fn", st_ref_fn, [](gpointer d){ delete static_cast<std::function<void()>*>(d); });
+	g_signal_connect(st_ref_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) { (*static_cast<std::function<void()>*>(d))(); }), st_ref_fn);
+	g_signal_connect(st_add_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
+		auto* ref_fn = static_cast<std::function<void()>*>(d);
+		GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
+		GtkWidget* dlg = gtk_dialog_new_with_buttons("Add Startup Application (~/.config/autostart)",
+			GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr, GTK_DIALOG_MODAL, "_Cancel", GTK_RESPONSE_CANCEL, "_Add", GTK_RESPONSE_ACCEPT, nullptr);
+		GtkWidget* gr = gtk_grid_new();
+		gtk_grid_set_row_spacing(GTK_GRID(gr), 8); gtk_grid_set_column_spacing(GTK_GRID(gr), 10); gtk_container_set_border_width(GTK_CONTAINER(gr), 12);
+		GtkWidget* en = gtk_entry_new(); gtk_entry_set_placeholder_text(GTK_ENTRY(en), "Name (e.g. Flameshot)");
+		GtkWidget* ec = gtk_entry_new(); gtk_entry_set_placeholder_text(GTK_ENTRY(ec), "Command (e.g. flameshot)");
+		GtkWidget* ed = gtk_entry_new(); gtk_entry_set_placeholder_text(GTK_ENTRY(ed), "Description (optional)");
+		gtk_widget_set_size_request(ec, 280, -1);
+		gtk_grid_attach(GTK_GRID(gr), gtk_label_new("Name:"), 0, 0, 1, 1); gtk_grid_attach(GTK_GRID(gr), en, 1, 0, 1, 1);
+		gtk_grid_attach(GTK_GRID(gr), gtk_label_new("Command:"), 0, 1, 1, 1); gtk_grid_attach(GTK_GRID(gr), ec, 1, 1, 1, 1);
+		gtk_grid_attach(GTK_GRID(gr), gtk_label_new("Comment:"), 0, 2, 1, 1); gtk_grid_attach(GTK_GRID(gr), ed, 1, 2, 1, 1);
+		gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), gr);
+		gtk_widget_show_all(dlg);
+		if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT &&
+		    add_user_autostart_entry(gtk_entry_get_text(GTK_ENTRY(en)), gtk_entry_get_text(GTK_ENTRY(ec)), gtk_entry_get_text(GTK_ENTRY(ed)))) {
+			(*ref_fn)();
+		}
+		gtk_widget_destroy(dlg);
+	})), st_ref_fn);
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), st_vbox, gtk_label_new("Session Startup"));
+
+
+
+
 
 	// Bottom Close button
 	GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);

@@ -289,12 +289,12 @@ inline void set_enabled(bool en) {
 	std::error_code ec;
 	if (!en) {
 		stop_runtime();
-		// isolated rc.xml
+		fs::remove(bak, ec);
 		return;
 	}
 	enabled_ref() = true;
 	if (std::string xml = read_openbox_rc(); is_valid_openbox_xml(xml)) {
-		// isolated rc.xml
+		atomic_write_file(bak, "1\n");
 		size_t p1 = xml.find("<screenEdgeWarpTime>");
 		size_t p2 = (p1 != std::string::npos) ? xml.find("</screenEdgeWarpTime>", p1) : std::string::npos;
 		if (p2 != std::string::npos && xml.substr(p1 + 20, p2 - (p1 + 20)) != "0") {

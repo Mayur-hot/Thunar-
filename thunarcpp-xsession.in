@@ -98,6 +98,8 @@ if [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ]; then
     [ "$BT_VAL" = "false" ] && BT_ENABLED="false"
     AERO_VAL=$(awk -F= '/^service_compositor=/{print $2; exit}' "$INI_FILE")
     [ "$AERO_VAL" = "true" ] && AERO_ENABLED="true"
+    OV_VAL=$(awk -F= '/^overlay_scrollbars=/{print $2; exit}' "$INI_FILE")
+    [ "$OV_VAL" = "false" ] && export GTK_OVERLAY_SCROLLING=0 || export GTK_OVERLAY_SCROLLING=1
 fi
 if [ "$BT_ENABLED" = "false" ]; then
     mkdir -p "$XDG_CONFIG_HOME/autostart"
@@ -165,9 +167,13 @@ launch_fluxbox() {
 run_xdg_autostart() {
     [ -n "$TPP_AUTOSTART_DONE" ] && return 0
     export TPP_AUTOSTART_DONE=1
-    for pa in /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/lib/x86_64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1 /usr/libexec/polkit-mate-authentication-agent-1 /usr/bin/lxpolkit /usr/libexec/xfce-polkit /usr/bin/lxqt-policykit-agent; do
-        [ -x "$pa" ] && "$pa" >/dev/null 2>&1 & break
-    done
+    POLKIT_ON="true"
+    [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ] && [ "$(awk -F= '/^our_desktop_polkit=/{print $2; exit}' "$INI_FILE")" = "false" ] && POLKIT_ON="false"
+    if [ "$POLKIT_ON" = "true" ]; then
+        for pa in /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/lib/x86_64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1 /usr/libexec/polkit-mate-authentication-agent-1 /usr/bin/lxpolkit /usr/libexec/xfce-polkit /usr/bin/lxqt-policykit-agent; do
+            [ -x "$pa" ] && "$pa" >/dev/null 2>&1 & break
+        done
+    fi
     USER_AS="$XDG_CONFIG_HOME/autostart"
     SEEN_AS="|"
     for dir in "$USER_AS" /etc/xdg/autostart; do

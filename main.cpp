@@ -5129,7 +5129,8 @@ static void save_desktop_prefs(AppState* app) {
 	    << "bg_color=" << app->desktop_bg_color << "\n"
 	    << "align=" << app->desktop_align << "\n"
 	    << "theme=" << app->desktop_theme << "\n"
-	    << "prefer_dark=" << (app->desktop_prefer_dark ? "true" : "false") << "\n";
+	    << "prefer_dark=" << (app->desktop_prefer_dark ? "true" : "false") << "\n"
+	    << "overlay_scrollbars=" << (app->desktop_overlay_scrollbars ? "true" : "false") << "\n";
 	if (!app->desktop_cursor_theme.empty()) out << "cursor_theme=" << app->desktop_cursor_theme << "\n";
 	if (!app->desktop_ob_theme.empty()) out << "openbox_theme=" << app->desktop_ob_theme << "\n";
 	if (!app->desktop_gtk_theme.empty()) out << "gtk_theme=" << app->desktop_gtk_theme << "\n";
@@ -5140,6 +5141,7 @@ static void save_desktop_prefs(AppState* app) {
 	    << "show_mounted=" << (app->desktop_show_mounted ? "true" : "false") << "\n"
 	    << "show_unmounted=" << (app->desktop_show_unmounted ? "true" : "false") << "\n";
 	out << "service_libunity=" << (app->service_libunity ? "true" : "false") << "\n"
+	    << "service_window_snap=" << (app->service_window_snap ? "true" : "false") << "\n"
 	    << "service_window_snap_keys=" << (app->service_window_snap_keys ? "true" : "false") << "\n"
 	    << "service_folder_colors=" << (app->service_folder_colors ? "true" : "false") << "\n";
 	out << "service_clipboard=" << (app->service_clipboard ? "true" : "false") << "\n"
@@ -5159,6 +5161,7 @@ static void save_desktop_prefs(AppState* app) {
 	    << "service_network=" << (app->service_network ? "true" : "false") << "\n"
 	    << "service_thunarx=" << (app->service_thunarx ? "true" : "false") << "\n"
 	    << "service_spotlight=" << (app->service_spotlight ? "true" : "false") << "\n"
+	    << "our_desktop_polkit=" << (app->our_desktop_polkit ? "true" : "false") << "\n"
 	    << "service_spotlight_source=" << app->service_spotlight_source << "\n"
 	    << "service_spotlight_custom_url=" << app->service_spotlight_custom_url << "\n"
 	    << "service_spotlight_custom_url2=" << app->service_spotlight_custom_url2 << "\n"
@@ -5202,6 +5205,8 @@ void load_desktop_prefs(AppState* app) {
 			if (th == "win7" || th == "win7_dark" || th == "system") app->desktop_theme = th;
 		} else if (line.rfind("prefer_dark=", 0) == 0) {
 			app->desktop_prefer_dark = (line.substr(12) == "true");
+		} else if (line.rfind("overlay_scrollbars=", 0) == 0) {
+			app->desktop_overlay_scrollbars = (line.substr(19) == "true");
 		} else if (line.rfind("show_computer=", 0) == 0) {
 			app->desktop_show_computer = (line.substr(14) == "true");
 		} else if (line.rfind("show_user=", 0) == 0) {
@@ -5214,6 +5219,8 @@ void load_desktop_prefs(AppState* app) {
 			app->desktop_show_unmounted = (line.substr(15) == "true");
 		} else if (line.rfind("service_libunity=", 0) == 0) {
 			app->service_libunity = (line.substr(17) == "true");
+		} else if (line.rfind("service_window_snap=", 0) == 0) {
+			app->service_window_snap = (line.substr(20) == "true");
 		} else if (line.rfind("service_window_snap_keys=", 0) == 0) {
 			app->service_window_snap_keys = (line.substr(25) == "true");
 		} else if (line.rfind("service_folder_colors=", 0) == 0) {
@@ -5253,6 +5260,8 @@ void load_desktop_prefs(AppState* app) {
 			app->service_thunarx = (line.substr(16) == "true");
 		} else if (line.rfind("service_spotlight=", 0) == 0) {
 			app->service_spotlight = (line.substr(18) == "true");
+		} else if (line.rfind("our_desktop_polkit=", 0) == 0) {
+			app->our_desktop_polkit = (line.substr(19) == "true");
 		} else if (line.rfind("service_spotlight_source=", 0) == 0) {
 			std::string ss = line.substr(25);
 			if (ss == "local" || ss == "bing" || ss == "custom" || ss == "custom1" || ss == "custom2" || ss == "mix") app->service_spotlight_source = ss;
@@ -6639,6 +6648,7 @@ static void spawn_inproc_fm_window(AppState* base_app, const std::string& target
 	media_preview_service::enabled_ref() = fm->service_media_preview;
 	network_service::enabled_ref() = fm->service_network;
 	media_preview_service::backend_ref() = fm->service_media_backend;
+	fm->service_media_keys = base_app->service_media_keys;
 	fm->desktop_theme = base_app->desktop_theme;
 	fm->desktop_prefer_dark = base_app->desktop_prefer_dark;
 	fm->transfer_mgr.debug_throttle_kbps = fm->config.debug_copy_throttle ? fm->config.debug_copy_kbps : 0;
@@ -9558,7 +9568,7 @@ int main(int argc, char* argv[]) {
 		load_desktop_prefs(&app);
 		unity_service::set_enabled(app.service_libunity);
 		window_snap_service::key_enabled_ref() = app.service_window_snap_keys;
-		window_snap_service::set_enabled(window_snap_service::is_active_on_disk());
+		window_snap_service::set_enabled(app.service_window_snap || window_snap_service::is_active_on_disk());
 		folder_color_service::set_enabled(app.service_folder_colors);
 		clipboard_service::set_enabled(app.service_clipboard);
 		eq_dsp_service::set_enabled(app.service_equalizer);
@@ -9842,6 +9852,7 @@ int main(int argc, char* argv[]) {
 				g_free(cur_g); g_free(cur_i); g_free(cur_c);
 			}
 		}
+		g_object_set(gs, "gtk-overlay-scrolling", app.desktop_overlay_scrollbars ? TRUE : FALSE, nullptr);
 		if (app.desktop_mode && !app.desktop_cursor_theme.empty()) {
 			g_object_set(gs, "gtk-cursor-theme-name", app.desktop_cursor_theme == "Default" ? "" : app.desktop_cursor_theme.c_str(), nullptr);
 		}

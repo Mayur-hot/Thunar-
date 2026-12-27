@@ -75,6 +75,7 @@ struct AppState {
 	std::string desktop_align = "left";
 	std::string desktop_theme = "system";
 	bool desktop_prefer_dark = false;
+	bool desktop_overlay_scrollbars = true;
 	std::string desktop_cursor_theme;
 	std::string desktop_ob_theme;
 	std::string desktop_gtk_theme;
@@ -89,6 +90,7 @@ struct AppState {
 	bool desktop_show_mounted = true;
 	bool desktop_show_unmounted = false;
 	bool service_libunity = false;
+	bool service_window_snap = false;
 	bool service_window_snap_keys = false;
 	bool service_folder_colors = false;
 	bool service_clipboard = false;
@@ -105,6 +107,7 @@ struct AppState {
 	bool service_network = false;
 	bool service_thunarx = false;
 	bool service_spotlight = false;
+	bool our_desktop_polkit = true;
 	std::string service_spotlight_source = "local";
 	std::string service_spotlight_custom_url;
 	std::string service_spotlight_custom_url2;
