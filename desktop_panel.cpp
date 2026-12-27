@@ -3766,6 +3766,15 @@ static void update_volume_button(PanelRuntime* pr, bool notify_osd) {
 		gtk_image_set_pixel_size(GTK_IMAGE(img), std::clamp(pr->cfg.size - 14, 16, 40));
 		gtk_button_set_image(GTK_BUTTON(pr->vol_btn), img);
 	}
+	if (GtkWidget* vp = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(pr->vol_btn), "vpop")); vp && gtk_widget_get_visible(vp)) {
+		if (GtkWidget* scw = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(vp), "vol_scale"))) {
+			g_signal_handlers_block_matched(scw, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, pr);
+			gtk_range_set_value(GTK_RANGE(scw), pct);
+			g_signal_handlers_unblock_matched(scw, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, pr);
+		}
+		if (GtkWidget* mb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(vp), "vol_mbtn")))
+			gtk_button_set_image(GTK_BUTTON(mb), gtk_image_new_from_icon_name(muted ? "audio-volume-muted-symbolic" : "audio-volume-high-symbolic", GTK_ICON_SIZE_MENU));
+	}
 	std::string prefix = is_hp ? "Headphones: " : "Speakers: ";
 	std::string tip = muted ? (prefix + "Muted") : (prefix + std::to_string(pct) + "%");
 	gtk_widget_set_tooltip_text(pr->vol_btn, tip.c_str());
@@ -7648,36 +7657,6 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			})), nullptr);
 			gtk_box_pack_start(GTK_BOX(pr->box), sb, FALSE, FALSE, 0);
 		} else if (item.id == "clock") {
-			GtkWidget* cb_btn = gtk_button_new();
-			gtk_button_set_relief(GTK_BUTTON(cb_btn), GTK_RELIEF_NONE);
-			GtkWidget* cb_ico = gtk_image_new_from_icon_name("edit-paste-symbolic", GTK_ICON_SIZE_MENU);
-			gtk_image_set_pixel_size(GTK_IMAGE(cb_ico), std::clamp(pr->cfg.size - 14, 16, 40));
-			gtk_widget_show(cb_ico);
-			gtk_container_add(GTK_CONTAINER(cb_btn), cb_ico);
-			gtk_widget_set_tooltip_text(cb_btn, "Clipboard History");
-			g_signal_connect(cb_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer) {
-				clipboard_service::show_popup_menu(GTK_WIDGET(b), nullptr);
-			})), nullptr);
-			clipboard_service::attach_panel_button(cb_btn);
-			gtk_box_pack_start(GTK_BOX(pr->box), cb_btn, FALSE, FALSE, 0);
-			GtkWidget* eq_btn = gtk_button_new();
-			gtk_button_set_relief(GTK_BUTTON(eq_btn), GTK_RELIEF_NONE);
-			const char* eq_icon_name = "multimedia-volume-control";
-			if (GtkIconTheme* it = gtk_icon_theme_get_default()) {
-				for (const char* cand : {"multimedia-equalizer-symbolic", "multimedia-equalizer", "multimedia-volume-control-symbolic", "multimedia-volume-control", "audio-card-symbolic", "preferences-desktop-sound"}) {
-					if (gtk_icon_theme_has_icon(it, cand)) { eq_icon_name = cand; break; }
-				}
-			}
-			GtkWidget* eq_ico = gtk_image_new_from_icon_name(eq_icon_name, GTK_ICON_SIZE_MENU);
-			gtk_image_set_pixel_size(GTK_IMAGE(eq_ico), std::clamp(pr->cfg.size - 14, 16, 40));
-			gtk_widget_show(eq_ico);
-			gtk_container_add(GTK_CONTAINER(eq_btn), eq_ico);
-			gtk_widget_set_tooltip_text(eq_btn, tr("Equalizer & DSP"));
-			gtk_widget_set_no_show_all(eq_btn, TRUE);
-			gtk_widget_set_visible(eq_btn, eq_dsp_service::enabled_ref());
-			g_signal_connect(eq_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { eq_dsp_service::show_dialog(); }), nullptr);
-			eq_dsp_service::attach_panel_button(eq_btn);
-			gtk_box_pack_start(GTK_BOX(pr->box), eq_btn, FALSE, FALSE, 0);
 			GtkWidget* cb = gtk_button_new();
 			pr->clock_btn = cb;
 			gtk_button_set_relief(GTK_BUTTON(cb), GTK_RELIEF_NONE);
@@ -7787,6 +7766,39 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			})), nullptr);
 			gtk_box_pack_start(GTK_BOX(pr->box), cb, FALSE, FALSE, 2);
 		}
+	}
+	{
+		GtkWidget* cb_btn = gtk_button_new();
+		gtk_button_set_relief(GTK_BUTTON(cb_btn), GTK_RELIEF_NONE);
+		GtkWidget* cb_ico = gtk_image_new_from_icon_name("edit-paste-symbolic", GTK_ICON_SIZE_MENU);
+		gtk_image_set_pixel_size(GTK_IMAGE(cb_ico), std::clamp(pr->cfg.size - 14, 16, 40));
+		gtk_widget_show(cb_ico);
+		gtk_container_add(GTK_CONTAINER(cb_btn), cb_ico);
+		gtk_widget_set_tooltip_text(cb_btn, "Clipboard History");
+		g_signal_connect(cb_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer) {
+			clipboard_service::show_popup_menu(GTK_WIDGET(b), nullptr);
+		})), nullptr);
+		clipboard_service::attach_panel_button(cb_btn);
+		gtk_box_pack_start(GTK_BOX(pr->box), cb_btn, FALSE, FALSE, 0);
+
+		GtkWidget* eq_btn = gtk_button_new();
+		gtk_button_set_relief(GTK_BUTTON(eq_btn), GTK_RELIEF_NONE);
+		const char* eq_icon_name = "multimedia-volume-control";
+		if (GtkIconTheme* it = gtk_icon_theme_get_default()) {
+			for (const char* cand : {"multimedia-equalizer-symbolic", "multimedia-equalizer", "multimedia-volume-control-symbolic", "multimedia-volume-control", "audio-card-symbolic", "preferences-desktop-sound"}) {
+				if (gtk_icon_theme_has_icon(it, cand)) { eq_icon_name = cand; break; }
+			}
+		}
+		GtkWidget* eq_ico = gtk_image_new_from_icon_name(eq_icon_name, GTK_ICON_SIZE_MENU);
+		gtk_image_set_pixel_size(GTK_IMAGE(eq_ico), std::clamp(pr->cfg.size - 14, 16, 40));
+		gtk_widget_show(eq_ico);
+		gtk_container_add(GTK_CONTAINER(eq_btn), eq_ico);
+		gtk_widget_set_tooltip_text(eq_btn, tr("Equalizer & DSP"));
+		gtk_widget_set_no_show_all(eq_btn, TRUE);
+		gtk_widget_set_visible(eq_btn, eq_dsp_service::enabled_ref());
+		g_signal_connect(eq_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { eq_dsp_service::show_dialog(); }), nullptr);
+		eq_dsp_service::attach_panel_button(eq_btn);
+		gtk_box_pack_start(GTK_BOX(pr->box), eq_btn, FALSE, FALSE, 0);
 	}
 	if (pr->cfg.win11_style && !vert) {
 		gtk_box_pack_start(GTK_BOX(pr->box), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), TRUE, TRUE, 0);
@@ -8073,6 +8085,7 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 					if (g_panel && g_panel == p && g_panel->win) {
 						apply_panel_geometry(g_panel);
 						refresh_window_buttons(g_panel, true);
+						if (g_panel->cfg.night_light_pct < 100) apply_night_light_pct(g_panel->cfg.night_light_pct);
 					}
 					return G_SOURCE_REMOVE;
 				}, rt);
