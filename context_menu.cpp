@@ -1041,7 +1041,10 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			auto* m = static_cast<MenuActionData*>(d);
 			do_paste(m->app);
 		})), act, "edit-paste-symbolic");
-		gtk_widget_set_sensitive(paste_item, TRUE);
+		GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+		bool has_clip = !app->clipboard_paths.empty() || gtk_clipboard_wait_is_uris_available(cb) ||
+		                gtk_clipboard_wait_is_target_available(cb, gdk_atom_intern_static_string("x-special/gnome-copied-files"));
+		gtk_widget_set_sensitive(paste_item, has_clip);
 
 
 		add_menu_item(menu, "Select by Pattern... (Ctrl+S)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
@@ -1064,7 +1067,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
 			GtkWidget* view_sub = gtk_menu_new();
-			GtkWidget* view_root = gtk_menu_item_new_with_label("View Settings");
+			GtkWidget* view_root = add_menu_item(menu, "View Settings", nullptr, nullptr, "view-grid-symbolic");
 			gtk_menu_item_set_submenu(GTK_MENU_ITEM(view_root), view_sub);
 
 			std::string cur_vmode = app->config.view_mode;
@@ -1089,11 +1092,10 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			add_ctx_view_radio("Details View", "details");
 			add_ctx_view_radio("Compact List View", "compact");
 
-			gtk_menu_shell_append(GTK_MENU_SHELL(menu), view_root);
 		}
 
 		GtkWidget* sort_sub = gtk_menu_new();
-		GtkWidget* sort_root = gtk_menu_item_new_with_label("Sort By");
+		GtkWidget* sort_root = add_menu_item(menu, "Sort By", nullptr, nullptr, "view-sort-ascending-symbolic");
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(sort_root), sort_sub);
 
 		bool is_manual_desk = (app->desktop_mode && app->desktop_manual_sort);
@@ -1134,7 +1136,6 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			if (a->sort_ascending != want_asc) set_sort_mode(a, a->sort_field, true);
 		})), app);
 
-		gtk_menu_shell_append(GTK_MENU_SHELL(menu), sort_root);
 		if (app->desktop_mode) {
 			add_menu_item(menu, "Refresh (F5)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 				auto* m = static_cast<MenuActionData*>(d);
@@ -1143,7 +1144,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			})), act, "view-refresh-symbolic");
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 			GtkWidget* d_sub = gtk_menu_new();
-			GtkWidget* d_root = gtk_menu_item_new_with_label("Desktop Icons");
+			GtkWidget* d_root = add_menu_item(menu, "Desktop Icons", nullptr, nullptr, "user-desktop-symbolic");
 			gtk_menu_item_set_submenu(GTK_MENU_ITEM(d_root), d_sub);
 
 			GSList* dgrp = nullptr;
@@ -1182,7 +1183,6 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			add_d_vis("Show Mounted Volumes", &app->desktop_show_mounted);
 			add_d_vis("Show Unmounted Volumes", &app->desktop_show_unmounted);
 
-			gtk_menu_shell_append(GTK_MENU_SHELL(menu), d_root);
 		}
 	}
 
@@ -1237,9 +1237,6 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
 	if (is_background && app->desktop_mode) {
-		if (app->service_spotlight) {
-			gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-		}
 		add_menu_item(menu, tr("Desktop Properties..."), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
 			auto* wp = new std::pair<AppState*, GtkWidget*>(m->app, m->app ? m->app->window : nullptr);

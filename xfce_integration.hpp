@@ -64,6 +64,12 @@ inline void force_menu_mnemonics_visible(GtkWidget* menu) {
 		return FALSE;
 	};
 	g_signal_connect(menu, "key-press-event", G_CALLBACK(reveal_on_alt), nullptr);
+	gtk_container_foreach(GTK_CONTAINER(menu), +[](GtkWidget* child, gpointer) {
+		if (GTK_IS_MENU_ITEM(child)) {
+			if (GtkWidget* sub = gtk_menu_item_get_submenu(GTK_MENU_ITEM(child)); sub && GTK_IS_MENU(sub))
+				force_menu_mnemonics_visible(sub);
+		}
+	}, nullptr);
 }
 
 inline void safe_popup_menu_at_pointer(GtkWidget* menu, GdkEventButton* ev) {

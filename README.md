@@ -134,3 +134,4 @@ sudo cmake --install build
 - **Built-in SNTP Sync & Multi-WM Resolution Sync:** Automatic `pool.ntp.org` SNTP fallback with status hint when `systemd-timesyncd` is masked/stopped, plus automatic window and WM workarea clamping on resolution changes.
 
 - **Desktop & Panel Fixes:** Validated/auto-cleaned broken Spotlight cached wallpapers, removed Spotlight right-click menu entries, fixed *Desktop Properties* window stacking, restored GTK3 `_` menu mnemonics, improved Desktop Grid arrow-key selection & auto-scroll, fixed NTP *Sync Now* clock refresh, and preserved `ICEWM_PRIVCFG` on live IceWM theme changes.
+- **Windows Spotlight & Wallpaper Context Menu:** Added **Windows Spotlight (Online)** as a wallpaper source, added right-click actions on wallpaper thumbnails (including Spotlight-only *Remove Wallpaper*), and added `Alt`-key mnemonic toggling across context menus and submenus.
