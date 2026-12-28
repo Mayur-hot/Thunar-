@@ -1,4 +1,3 @@
-#include "pty_auth.hpp"
 #include <pty.h>
 #include <poll.h>
 #include <sys/wait.h>
