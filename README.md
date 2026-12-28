@@ -139,8 +139,6 @@ sudo cmake --install build
 - **About PC Tab in Desktop Properties:** Added an on-demand **About PC** tab displaying categorized system specs (*Overview & OS*, *CPU & Memory*, *Graphics & Display*, *Storage*, *Battery & Power* with battery health %, Wh capacity, cycle count & power draw, and *Network & Audio*) with one-click **Copy Specs** and **Refresh** actions.
 - **Multi-WM Session Cursor & Terminal Hardening:** Applied session cursor themes prior to D-Bus environment export in `thunarcpp-xsession`, tracked fallback autostart PIDs for clean logout cleanup, and handled `/usr/bin/xfce4-terminal` with `--disable-server` fallback in taskbar actions.
 
-- **Seamless Xorg & Cursor Handoff**: Keeps `Xorg` alive across greeter login with `left_ptr` pointer initialization and zero TTY flicker.
 - **Cross-Distro Session Stability**: Sets `XDG_SEAT`, `XDG_VTNR`, `XDG_RUNTIME_DIR`, and `dbus-run-session` environment variables with automatic desktop crash recovery so browsers and `xfce4-terminal` run reliably on Ubuntu, Debian, Arch, and Fedora.
 
 - **Universal Multi-Distro Support**: Works across systemd (Ubuntu, Debian, Fedora, Arch, openSUSE), OpenRC (Alpine, Artix, Gentoo), and runit (Void, Artix) with dynamic `libpam` session registration and automatic Xorg path detection.
-- **Dynamic Per-User Greeter Wallpaper & Polish**: Loads the selected user's `desktop.ini` wallpaper and `~/.face` avatar on the login screen, displays the system hostname, shakes the login card on wrong passwords, and warns before reboot/shutdown if active TTY sessions are present.

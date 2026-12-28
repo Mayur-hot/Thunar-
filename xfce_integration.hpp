@@ -1,6 +1,3 @@
-#include <pty.h>
-#include <poll.h>
-#include <sys/wait.h>
 #pragma once
 #include <string>
 #include <mutex>
