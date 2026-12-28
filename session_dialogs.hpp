@@ -80,6 +80,23 @@ inline std::string detect_session_logout_cmd() {
 	return "openbox --exit 2>/dev/null || xfce4-session-logout --logout 2>/dev/null || loginctl terminate-session \"${XDG_SESSION_ID:-}\" 2>/dev/null || loginctl terminate-user \"${USER:-$(id -un)}\"";
 }
 
+
+inline void shake_lock_card_widget(GtkWidget* card) {
+	if (!card || !GTK_IS_WIDGET(card)) return;
+	struct ShakeCtx { GtkWidget* w; int step = 0; };
+	auto* sc = new ShakeCtx{GTK_WIDGET(g_object_ref(card)), 0};
+	g_timeout_add_full(G_PRIORITY_DEFAULT, 28, +[](gpointer d) -> gboolean {
+		auto* c = static_cast<ShakeCtx*>(d);
+		if (!GTK_IS_WIDGET(c->w)) return G_SOURCE_REMOVE;
+		static const int offsets[] = {-12, 12, -9, 9, -6, 6, -3, 3, 0};
+		if (c->step >= 9) { gtk_widget_set_margin_start(c->w, 0); gtk_widget_set_margin_end(c->w, 0); return G_SOURCE_REMOVE; }
+		int off = offsets[c->step++];
+		gtk_widget_set_margin_start(c->w, off > 0 ? off * 2 : 0);
+		gtk_widget_set_margin_end(c->w, off < 0 ? -off * 2 : 0);
+		return G_SOURCE_CONTINUE;
+	}, sc, [](gpointer d) { auto* c = static_cast<ShakeCtx*>(d); g_object_unref(c->w); delete c; });
+}
+
 inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<void()>& on_before_open, const std::function<void(const std::string&)>& run_cmd, bool clock_24h = false, bool greeter_mode = false) {
 	if (on_before_open) on_before_open();
 	if (lock_win_ref() && GTK_IS_WIDGET(lock_win_ref())) {
@@ -132,6 +149,18 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 	gtk_widget_set_halign(card, GTK_ALIGN_CENTER);
 	gtk_widget_set_valign(card, GTK_ALIGN_CENTER);
 	gtk_widget_set_size_request(card, 380, -1);
+	GtkWidget* host_lbl = gtk_label_new(nullptr);
+	if (greeter_mode) {
+		gchar* hesc = g_markup_escape_text(g_get_host_name(), -1);
+		gchar* hmk = g_strdup_printf("<span size='small' foreground='#94a3b8'>%s</span>", hesc);
+		gtk_label_set_markup(GTK_LABEL(host_lbl), hmk);
+		g_free(hesc); g_free(hmk);
+		gtk_widget_set_halign(host_lbl, GTK_ALIGN_END);
+		gtk_widget_set_valign(host_lbl, GTK_ALIGN_START);
+		gtk_widget_set_margin_top(host_lbl, 14);
+		gtk_widget_set_margin_end(host_lbl, 18);
+		gtk_overlay_add_overlay(GTK_OVERLAY(ov), host_lbl);
+	}
 	GtkWidget* clk = gtk_label_new(nullptr);
 	gtk_widget_set_margin_top(clk, 14);
 	GtkWidget* av = gtk_drawing_area_new();
@@ -217,14 +246,31 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 		if (std::ifstream lf("/var/lib/thunarcpp-dm/last-login"); lf) { std::getline(lf, last_u); std::getline(lf, last_s); }
 		gtk_combo_box_set_active(GTK_COMBO_BOX(usr_cb), 0);
 		if (!last_u.empty()) gtk_combo_box_set_active_id(GTK_COMBO_BOX(usr_cb), last_u.c_str());
+		g_object_set_data(G_OBJECT(av), "bg_da", bg);
 		auto sync_avatar = +[](GtkComboBoxText* cb, gpointer d) {
 			gchar* u = gtk_combo_box_text_get_active_text(cb);
-			std::string fp = u ? (std::string("/home/") + u + "/.face") : "";
+			std::string uname = u ? u : "";
 			g_free(u);
+			std::string fp = !uname.empty() ? ("/home/" + uname + "/.face") : "";
 			GdkPixbuf* pb = (!fp.empty() && g_file_test(fp.c_str(), G_FILE_TEST_EXISTS)) ? gdk_pixbuf_new_from_file_at_scale(fp.c_str(), 80, 80, FALSE, nullptr) : nullptr;
 			if (!pb) pb = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "avatar-default-symbolic", 52, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
 			g_object_set_data_full(G_OBJECT(d), "face_pb", pb, [](gpointer x){ if (x) g_object_unref(x); });
 			gtk_widget_queue_draw(GTK_WIDGET(d));
+			GtkWidget* bg_w = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "bg_da"));
+			if (bg_w && !uname.empty()) {
+				std::ifstream din("/home/" + uname + "/.config/thunar-cpp/desktop.ini");
+				std::string ln, wp_path;
+				while (std::getline(din, ln)) {
+					if (ln.rfind("wallpaper=", 0) == 0) { wp_path = ln.substr(10); break; }
+				}
+				if (!wp_path.empty() && g_file_test(wp_path.c_str(), G_FILE_TEST_EXISTS)) {
+					GdkRectangle r = get_primary_monitor_rect(false);
+					if (GdkPixbuf* wpb = gdk_pixbuf_new_from_file_at_scale(wp_path.c_str(), r.width, r.height, TRUE, nullptr)) {
+						g_object_set_data_full(G_OBJECT(bg_w), "wp_pb", wpb, g_object_unref);
+						gtk_widget_queue_draw(bg_w);
+					}
+				}
+			}
 		};
 		sync_avatar(GTK_COMBO_BOX_TEXT(usr_cb), av);
 		g_signal_connect(usr_cb, "changed", G_CALLBACK(sync_avatar), av);
@@ -248,6 +294,7 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 		if (g_file_test("/run/thunarcpp-dm/auth-failed", G_FILE_TEST_EXISTS)) {
 			unlink("/run/thunarcpp-dm/auth-failed");
 			gtk_label_set_markup(GTK_LABEL(st_lbl), "<span foreground='#fca5a5'>Incorrect password. Please try again.</span>");
+			g_idle_add(+[](gpointer w) -> gboolean { shake_lock_card_widget(GTK_WIDGET(w)); return G_SOURCE_REMOVE; }, card);
 		}
 		gtk_widget_set_margin_start(usr_cb, 16); gtk_widget_set_margin_end(usr_cb, 16);
 		gtk_widget_set_margin_start(ses_cb, 16); gtk_widget_set_margin_end(ses_cb, 16);
@@ -302,6 +349,7 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 			if (!g_user.empty() && !pw.empty()) {
 				std::printf("%s\t%s\t%s\n", g_user.c_str(), pw.c_str(), g_sess.c_str());
 				std::fflush(stdout);
+				explicit_bzero(pw.data(), pw.size());
 				gtk_widget_destroy(c->win);
 			} else { c->busy = false; gtk_widget_set_sensitive(c->ent, TRUE); gtk_widget_set_sensitive(c->btn, TRUE); }
 			return;
@@ -319,6 +367,7 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 				gtk_widget_set_sensitive(x->ent, TRUE); gtk_widget_set_sensitive(x->btn, TRUE);
 				gtk_entry_set_text(GTK_ENTRY(x->ent), ""); gtk_widget_grab_focus(x->ent);
 				gtk_label_set_markup(GTK_LABEL(x->st), "<span foreground='#fca5a5'>Incorrect password. Try again.</span>");
+				shake_lock_card_widget(gtk_widget_get_parent(x->ent));
 				return G_SOURCE_REMOVE;
 			}, res);
 		}).detach();
@@ -334,7 +383,17 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 			for (const auto& op : std::vector<std::pair<const char*, const char*>>{{"Suspend", "systemctl suspend"}, {"Restart", "systemctl reboot"}, {"Shut Down", "systemctl poweroff"}}) {
 				GtkWidget* it = gtk_menu_item_new_with_label(op.first);
 				auto* cmd_p = new std::string(op.second);
-				g_signal_connect_data(it, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer p){ g_spawn_command_line_async(static_cast<std::string*>(p)->c_str(), nullptr); }), cmd_p, [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
+				g_signal_connect_data(it, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer p){
+					const std::string& cmd = *static_cast<std::string*>(p);
+					std::string ttys = detect_other_logged_in_ttys();
+					if (!ttys.empty() && (cmd.find("reboot") != std::string::npos || cmd.find("poweroff") != std::string::npos)) {
+						GtkWidget* md = gtk_message_dialog_new(GTK_WINDOW(lock_win_ref()), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK_CANCEL,
+							"Active TTY sessions detected (%s). Proceed anyway?", ttys.c_str());
+						gint r = gtk_dialog_run(GTK_DIALOG(md)); gtk_widget_destroy(md);
+						if (r != GTK_RESPONSE_OK) return;
+					}
+					g_spawn_command_line_async(cmd.c_str(), nullptr);
+				}), cmd_p, [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
 				gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
 			}
 			gtk_widget_show_all(m);
