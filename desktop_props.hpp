@@ -38,6 +38,7 @@
 #include "disk_monitor.hpp"
 #include "net_monitor.hpp"
 #include "session_startup.hpp"
+#include "session_dialogs.hpp"
 
 namespace fs = std::filesystem;
 
@@ -52,6 +53,7 @@ void load_desktop_prefs(AppState* app);
 void persist_desktop_prefs_and_refresh(AppState* app);
 void refresh_sidebar(AppState* app);
 void show_desktop_osd(AppState* app, const std::string& msg);
+void show_root_auth_and_run(const std::string& raw_target, GtkWindow* parent);
 inline void sync_desktop_props_ui(AppState* app);
 
 struct XrandrOutputInfo {
@@ -2308,6 +2310,38 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_widget_set_margin_start(eq_desc, 22);
 	gtk_widget_set_opacity(eq_desc, 0.78);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), eq_desc, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+
+	GtkWidget* dm_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget* dm_chk = gtk_check_button_new_with_label("Enable Thunar++ Built-In Display Manager (Opt-In Login Screen)");
+	std::error_code dm_ec;
+	bool dm_active = (fs::is_symlink("/etc/systemd/system/display-manager.service", dm_ec) &&
+	                  fs::read_symlink("/etc/systemd/system/display-manager.service", dm_ec).filename() == "thunarcpp-dm.service");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dm_chk), dm_active);
+	g_signal_connect(dm_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+		if (g_object_get_data(G_OBJECT(b), "reverting")) return;
+		bool en = gtk_toggle_button_get_active(b);
+		std::string sh = en
+			? "mkdir -p /etc/thunarcpp-dm && if [ -L /etc/systemd/system/display-manager.service ]; then readlink /etc/systemd/system/display-manager.service > /etc/thunarcpp-dm/prev-dm; fi && ln -sf /usr/lib/systemd/system/thunarcpp-dm.service /etc/systemd/system/display-manager.service && systemctl daemon-reload"
+			: "if [ -s /etc/thunarcpp-dm/prev-dm ]; then PREV=$(cat /etc/thunarcpp-dm/prev-dm); ln -sf \"$PREV\" /etc/systemd/system/display-manager.service; else rm -f /etc/systemd/system/display-manager.service; fi && systemctl daemon-reload";
+		gchar* qsh = g_shell_quote(sh.c_str());
+		show_root_auth_and_run(std::string("/bin/sh -c ") + qsh, GTK_WINDOW(d));
+		g_free(qsh);
+	}), win);
+	GtkWidget* dm_prev_btn = gtk_button_new_with_label("Preview Login");
+	g_signal_connect(dm_prev_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
+		g_spawn_command_line_async("thunarcpp --greeter", nullptr);
+	}), nullptr);
+	gtk_box_pack_start(GTK_BOX(dm_row), dm_chk, TRUE, TRUE, 0);
+	gtk_box_pack_end(GTK_BOX(dm_row), dm_prev_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), dm_row, FALSE, FALSE, 2);
+
+	GtkWidget* dm_desc = gtk_label_new("Opt-in X11 login manager (disabled by default; zero background activity unless enabled). Backs up your current display manager (LightDM/GDM3/SDDM) so toggling off restores it cleanly.");
+	gtk_label_set_line_wrap(GTK_LABEL(dm_desc), TRUE);
+	gtk_widget_set_halign(dm_desc, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(dm_desc, 22);
+	gtk_widget_set_opacity(dm_desc, 0.78);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), dm_desc, FALSE, FALSE, 0);
 
 	GtkWidget* svc_scroll = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(svc_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);

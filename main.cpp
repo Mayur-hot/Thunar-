@@ -54,6 +54,7 @@ namespace fs = std::filesystem;
 #include "archive_ui.hpp"
 #include "deb_installer.hpp"
 #include "disk_monitor.hpp"
+#include "session_dialogs.hpp"
 
 GIcon* create_file_gicon(const std::string& full_path, const std::string& filename);
 void apply_display_res_and_dpi(const std::string& output_name, const std::string& mode, double dpi);
@@ -9479,6 +9480,32 @@ int main(int argc, char* argv[]) {
 	}
 	if (argc >= 2 && std::strcmp(argv[1], "--diskmon-helper") == 0) {
 		return run_diskmon_root_helper();
+	}
+	if (argc >= 2 && std::strcmp(argv[1], "--greeter") == 0) {
+		int g_ac = 1; char* g_av_b[] = { argv[0], nullptr }; char** g_av = g_av_b;
+		gtk_init(&g_ac, &g_av);
+		GdkPixbuf* wp = nullptr;
+		for (const char* cand : {"/usr/share/backgrounds/warty-final-ubuntu.png", "/usr/share/xfce4/backdrops/xfce-stripes.png"}) {
+			if (g_file_test(cand, G_FILE_TEST_EXISTS)) { wp = gdk_pixbuf_new_from_file(cand, nullptr); break; }
+		}
+		show_desktop_lock_screen(wp, nullptr, [](const std::string& c) { g_spawn_command_line_async(c.c_str(), nullptr); }, false, true);
+		if (lock_win_ref()) g_signal_connect(lock_win_ref(), "destroy", G_CALLBACK(+[](GtkWidget*, gpointer) { if (gtk_main_level() > 0) gtk_main_quit(); }), nullptr);
+		gtk_main();
+		if (wp) g_object_unref(wp);
+		return 0;
+	}
+	if (argc >= 2 && std::strcmp(argv[1], "--greeter") == 0) {
+		int g_ac = 1; char* g_av_b[] = { argv[0], nullptr }; char** g_av = g_av_b;
+		gtk_init(&g_ac, &g_av);
+		GdkPixbuf* wp = nullptr;
+		for (const char* cand : {"/usr/share/backgrounds/warty-final-ubuntu.png", "/usr/share/xfce4/backdrops/xfce-stripes.png"}) {
+			if (g_file_test(cand, G_FILE_TEST_EXISTS)) { wp = gdk_pixbuf_new_from_file(cand, nullptr); break; }
+		}
+		show_desktop_lock_screen(wp, nullptr, [](const std::string& c) { g_spawn_command_line_async(c.c_str(), nullptr); }, false, true);
+		if (lock_win_ref()) g_signal_connect(lock_win_ref(), "destroy", G_CALLBACK(+[](GtkWidget*, gpointer) { if (gtk_main_level() > 0) gtk_main_quit(); }), nullptr);
+		gtk_main();
+		if (wp) g_object_unref(wp);
+		return 0;
 	}
 	std::setlocale(LC_CTYPE, "");
 	std::setlocale(LC_COLLATE, "");
