@@ -178,7 +178,7 @@ bool prompt_root_auth_password(GtkWindow* parent, const std::string& command_des
 	return verified;
 }
 
-void show_root_auth_and_run(const std::string& raw_target, GtkWindow* parent) {
+void show_root_auth_and_run(const std::string& raw_target, GtkWindow* parent, const std::string& display_desc) {
 	std::string target_cmd = raw_target;
 	while (!target_cmd.empty() && target_cmd[0] == '-') {
 		size_t sp = target_cmd.find(' ');
@@ -187,10 +187,14 @@ void show_root_auth_and_run(const std::string& raw_target, GtkWindow* parent) {
 		while (!target_cmd.empty() && target_cmd[0] == ' ') target_cmd.erase(0, 1);
 	}
 	std::string pass;
-	if (prompt_root_auth_password(parent, target_cmd, pass)) {
+	if (prompt_root_auth_password(parent, display_desc.empty() ? target_cmd : display_desc, pass)) {
 		(void)sudo_verify_and_launch(pass, target_cmd);
 		secure_wipe_string(pass);
 	}
+}
+
+void show_root_auth_and_run(const std::string& raw_target, GtkWindow* parent) {
+	show_root_auth_and_run(raw_target, parent, "");
 }
 
 static void spawn_detached_cmd(const std::string& raw_cmd) {

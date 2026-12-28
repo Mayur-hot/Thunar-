@@ -53,7 +53,7 @@ void load_desktop_prefs(AppState* app);
 void persist_desktop_prefs_and_refresh(AppState* app);
 void refresh_sidebar(AppState* app);
 void show_desktop_osd(AppState* app, const std::string& msg);
-void show_root_auth_and_run(const std::string& raw_target, GtkWindow* parent);
+void show_root_auth_and_run(const std::string& raw_target, GtkWindow* parent, const std::string& display_desc = "");
 inline void sync_desktop_props_ui(AppState* app);
 
 struct XrandrOutputInfo {
@@ -2349,7 +2349,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			  "  rm -f /var/service/thunarcpp-dm; "
 			  "fi";
 		gchar* qsh = g_shell_quote(sh.c_str());
-		show_root_auth_and_run(std::string("/bin/sh -c ") + qsh, GTK_WINDOW(d));
+		show_root_auth_and_run(std::string("/bin/sh -c ") + qsh, GTK_WINDOW(d), en ? "Enable Thunar++ Display Manager" : "Disable Thunar++ Display Manager");
 		g_free(qsh);
 		g_timeout_add(650, +[](gpointer p) -> gboolean {
 			GtkToggleButton* tb = GTK_TOGGLE_BUTTON(p);
