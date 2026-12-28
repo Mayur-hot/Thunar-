@@ -14,7 +14,8 @@ struct PanelPluginItem {
 
 struct DesktopPanelConfig {
 	std::string mode = "auto";      // "auto", "always", "never"
-	std::string position = "bottom"; // "bottom", "top", "left", "right"
+	std::string position = "bottom";
+	int monitor_index = -1; // "bottom", "top", "left", "right"
 	int size = 34;
 	bool clock_24h = false;
 	bool autohide = false;

@@ -4,6 +4,8 @@
 
 ---
 
+  - **Panel Monitor Selector & Faster Wi-Fi Menu**: Choose which monitor hosts the taskbar panel in *Panel Preferences*, with faster single-pass `nmcli` Wi-Fi scanning.
+  - **Desktop Icon Lock, Auto-Align, Archive Password Prompt & `Ctrl+I` Filter**: Lock desktop icon positions or auto-align them to the grid from the desktop context menu, get an automatic password prompt when extracting encrypted archives, and filter the active folder with `Ctrl+I`.
 - **v1.0.54**:
   - **Cross-Distro `xfce4-terminal` & Session Portal/Keyring**: Added live D-Bus session verification, automatic `--disable-server` fallback for `xfce4-terminal` in multi-WM sessions, and automatic startup for `gnome-keyring-daemon` and `xdg-desktop-portal`.
   - **PAM Lock Screen & Clean Autostart**: Switched screen unlock to native `libpam` authentication (fixing locale/PTY delays), filtered duplicate screensavers/power managers from XDG autostart to eliminate double login prompts after sleep, and fixed fullscreen game `Alt+Tab` freezes (`picom` unredirect guard + fullscreen snap bypass).

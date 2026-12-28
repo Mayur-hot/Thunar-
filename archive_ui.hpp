@@ -19,6 +19,30 @@ namespace fs = std::filesystem;
 void app_refresh_active_dir(AppState* app);
 void show_desktop_osd(AppState* app, const std::string& msg);
 
+inline bool prompt_archive_password_ui(GtkWindow* parent, const std::string& arc_path) {
+	GtkWidget* dlg = gtk_dialog_new_with_buttons("Archive Password Required", parent, GTK_DIALOG_MODAL,
+		"_Cancel", GTK_RESPONSE_CANCEL, "_Unlock", GTK_RESPONSE_ACCEPT, nullptr);
+	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
+	GtkWidget* vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(vb), 12);
+	GtkWidget* lbl = gtk_label_new(("Enter password for " + fs::path(arc_path).filename().string() + ":").c_str());
+	gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+	GtkWidget* ent = gtk_entry_new();
+	gtk_entry_set_visibility(GTK_ENTRY(ent), FALSE);
+	gtk_entry_set_activates_default(GTK_ENTRY(ent), TRUE);
+	gtk_box_pack_start(GTK_BOX(vb), lbl, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(vb), ent, FALSE, FALSE, 0);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), vb);
+	gtk_widget_show_all(dlg);
+	bool ok = false;
+	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+		std::string pw = gtk_entry_get_text(GTK_ENTRY(ent));
+		if (!pw.empty()) { archive_vfs::set_archive_password(arc_path, pw); ok = true; }
+	}
+	gtk_widget_destroy(dlg);
+	return ok;
+}
+
 inline void paste_archive_uris_async(AppState* app, std::vector<std::string> arc_uris, const std::string& dest_dir,
                                      const std::function<void(const std::string&)>& invalidate_cache = nullptr) {
 	if (!app || arc_uris.empty() || dest_dir.empty()) return;
@@ -76,8 +100,8 @@ inline void paste_archive_uris_async(AppState* app, std::vector<std::string> arc
 		st->extracted.store(n);
 		st->done.store(true);
 	}).detach();
-	struct PollCtx { AppState* app; GtkWidget* win; GtkWidget* dlg; GtkWidget* lbl; GtkWidget* pbar; std::string dest; std::shared_ptr<ArcProgressState> st; uintptr_t xid; std::function<void(const std::string&)> inv; };
-	auto* pc = new PollCtx{app, app->window, dlg, lbl, pbar, dest_dir, st, 0, invalidate_cache};
+	struct PollCtx { AppState* app; GtkWidget* win; GtkWidget* dlg; GtkWidget* lbl; GtkWidget* pbar; std::string dest; std::shared_ptr<ArcProgressState> st; uintptr_t xid; std::function<void(const std::string&)> inv; std::vector<std::string> uris; };
+	auto* pc = new PollCtx{app, app->window, dlg, lbl, pbar, dest_dir, st, 0, invalidate_cache, arc_uris};
 	if (pc->win) g_object_add_weak_pointer(G_OBJECT(pc->win), reinterpret_cast<gpointer*>(&pc->win));
 	if (pc->dlg) g_object_add_weak_pointer(G_OBJECT(pc->dlg), reinterpret_cast<gpointer*>(&pc->dlg));
 	g_timeout_add_full(G_PRIORITY_DEFAULT, 60, +[](gpointer d) -> gboolean {
@@ -101,6 +125,13 @@ inline void paste_archive_uris_async(AppState* app, std::vector<std::string> arc
 			if (c->app && c->app->window == c->win) {
 				if (c->inv) c->inv(c->dest);
 				app_refresh_active_dir(c->app);
+				if (!c->st->cancel.load() && c->st->extracted.load() == 0 && !c->uris.empty()) {
+					auto [af, _] = archive_vfs::split_archive_uri(c->uris[0]);
+					if (!af.empty() && prompt_archive_password_ui(GTK_IS_WINDOW(c->win) ? GTK_WINDOW(c->win) : nullptr, af)) {
+						paste_archive_uris_async(c->app, std::move(c->uris), c->dest, c->inv);
+						return G_SOURCE_REMOVE;
+					}
+				}
 				std::string msg = c->st->cancel.load() ? "Archive extraction cancelled" : ("Extracted " + std::to_string(c->st->extracted.load()) + " item(s) from archive");
 				show_desktop_osd(c->app, msg);
 				if (c->app->statusbar) { gtk_statusbar_pop(GTK_STATUSBAR(c->app->statusbar), c->app->status_ctx); gtk_statusbar_push(GTK_STATUSBAR(c->app->statusbar), c->app->status_ctx, msg.c_str()); }

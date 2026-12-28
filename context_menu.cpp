@@ -1,3 +1,4 @@
+#include "desktop_grid.hpp"
 #include <unordered_set>
 #include <fstream>
 #include <filesystem>
@@ -1250,6 +1251,22 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 				return G_SOURCE_REMOVE;
 			}, wp);
 		})), act, "preferences-desktop-wallpaper-symbolic");
+		if (is_background && g_win7_desk) {
+			GtkWidget* lock_it = gtk_check_menu_item_new_with_label("Lock Icon Positions");
+			gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(lock_it), g_win7_desk->lock_icons);
+			g_signal_connect(lock_it, "toggled", G_CALLBACK(+[](GtkCheckMenuItem* ci, gpointer) {
+				if (!g_win7_desk) return;
+				g_win7_desk->lock_icons = gtk_check_menu_item_get_active(ci);
+				g_win7_desk->show_osd(g_win7_desk->lock_icons ? "Desktop Icons Locked" : "Desktop Icons Unlocked");
+			}), nullptr);
+			gtk_menu_shell_append(GTK_MENU_SHELL(menu), lock_it);
+			add_menu_item(menu, "Auto-Align Icons to Grid", G_CALLBACK(+[](GtkMenuItem*, gpointer) {
+				if (!g_win7_desk) return;
+				g_win7_desk->save_coords();
+				g_win7_desk->reposition_all_widgets();
+				g_win7_desk->show_osd("Desktop Icons Aligned to Grid");
+			}), nullptr, "view-grid-symbolic");
+		}
 	} else {
 		add_menu_item(menu, "Properties...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);

@@ -7391,6 +7391,10 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 		toggle_search_bar(app, !active);
 		return TRUE;
 	}
+	if (ctrl && !shift && (event->keyval == GDK_KEY_i || event->keyval == GDK_KEY_I)) {
+		show_filter_by_pattern_dialog(app);
+		return TRUE;
+	}
 	if ((event->state & GDK_CONTROL_MASK) && (event->keyval == GDK_KEY_s || event->keyval == GDK_KEY_S)) {
 		show_select_by_pattern_dialog(app);
 		return TRUE;

@@ -72,6 +72,7 @@ struct Win7DesktopGrid {
 	int drop_col = -1;
 	int drop_row = -1;
 
+	bool lock_icons = false;
 	bool rb_active = false;
 	bool reloading = false;
 	bool pending_reload = false;
@@ -1433,6 +1434,11 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 		}
 
 		if (all_on_desktop) {
+			if (g->lock_icons) {
+				g->show_osd("Desktop icons are locked");
+				gtk_drag_finish(ctx, FALSE, FALSE, time);
+				return;
+			}
 			auto cell_key = [](int c, int r) -> uint64_t {
 				return (static_cast<uint64_t>(static_cast<uint32_t>(c)) << 32) | static_cast<uint32_t>(r);
 			};

@@ -248,6 +248,7 @@ void DesktopPanelConfig::load() {
 		while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
 		if (line.rfind("mode=", 0) == 0) mode = line.substr(5);
 		else if (line.rfind("position=", 0) == 0) position = line.substr(9);
+		else if (line.rfind("monitor_index=", 0) == 0) monitor_index = std::atoi(line.substr(14).c_str());
 		else if (line.rfind("size=", 0) == 0) size = std::clamp(std::atoi(line.substr(5).c_str()), 24, 64);
 		else if (line.rfind("clock_24h=", 0) == 0) clock_24h = (line.substr(10) == "1");
 		else if (line.rfind("autohide=", 0) == 0) autohide = (line.substr(9) == "1");
@@ -376,6 +377,7 @@ void DesktopPanelConfig::save() const {
 	out << "sysmon_gpu=" << (sysmon_gpu ? 1 : 0) << "\n";
 	out << "sysmon_graph=" << (sysmon_graph ? 1 : 0) << "\n";
 	out << "position=" << position << "\n";
+	out << "monitor_index=" << monitor_index << "\n";
 	out << "size=" << size << "\n";
 	out << "clock_24h=" << (clock_24h ? "1" : "0") << "\n";
 	out << "autohide=" << (autohide ? "1" : "0") << "\n";
@@ -5597,6 +5599,17 @@ static void animate_panel_autohide_opacity(PanelRuntime* pr, bool target_hidden)
 	}, nullptr);
 }
 
+static GdkRectangle get_panel_monitor_rect(const DesktopPanelConfig& cfg) {
+	GdkDisplay* gd = gdk_display_get_default();
+	if (gd && cfg.monitor_index >= 0 && cfg.monitor_index < gdk_display_get_n_monitors(gd)) {
+		if (GdkMonitor* m = gdk_display_get_monitor(gd, cfg.monitor_index)) {
+			GdkRectangle r{}; gdk_monitor_get_geometry(m, &r);
+			if (r.width > 0 && r.height > 0) return r;
+		}
+	}
+	return get_primary_monitor_rect(false);
+}
+
 static std::pair<int, int> compute_panel_target_pos(const DesktopPanelConfig& cfg, const GdkRectangle& wa, int w, int h, bool slide_edge) {
 	int x = wa.x, y = wa.y;
 	if (cfg.position == "bottom") y = slide_edge ? (wa.y + wa.height - 1) : (wa.y + wa.height - h);
@@ -5609,7 +5622,7 @@ static std::pair<int, int> compute_panel_target_pos(const DesktopPanelConfig& cf
 static void apply_panel_geometry(PanelRuntime* pr) {
 	if (!pr || !pr->win) return;
 	GdkDisplay* gd = gdk_display_get_default();
-	GdkRectangle wa = get_primary_monitor_rect(false);
+	GdkRectangle wa = get_panel_monitor_rect(pr->cfg);
 	GtkStyleContext* wctx = gtk_widget_get_style_context(pr->win);
 	if (wa.width <= 1024 || wa.height <= 768) gtk_style_context_add_class(wctx, "tpp-lowres");
 	else gtk_style_context_remove_class(wctx, "tpp-lowres");
@@ -5771,8 +5784,23 @@ void show_panel_preferences_dialog(AppState* app) {
 	GtkWidget* sz_spin = gtk_spin_button_new_with_range(24, 64, 2);
 	gtk_spin_button_set_value(GTK_SPIN_BUTTON(sz_spin), pr->cfg.size);
 
+	GtkWidget* mon_cb = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mon_cb), "Primary Monitor");
+	int n_mons = gdk_display_get_default() ? gdk_display_get_n_monitors(gdk_display_get_default()) : 1;
+	for (int mi = 0; mi < n_mons; ++mi)
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mon_cb), ("Monitor " + std::to_string(mi + 1)).c_str());
+	gtk_combo_box_set_active(GTK_COMBO_BOX(mon_cb), (pr->cfg.monitor_index >= 0 && pr->cfg.monitor_index < n_mons) ? (pr->cfg.monitor_index + 1) : 0);
+	g_signal_connect(mon_cb, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+		auto* p = static_cast<PanelRuntime*>(d);
+		p->cfg.monitor_index = gtk_combo_box_get_active(cb) - 1;
+		p->cfg.save();
+		apply_panel_geometry(p);
+	}), pr);
+	GtkWidget* pos_mon_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	gtk_box_pack_start(GTK_BOX(pos_mon_box), pos_cb, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(pos_mon_box), mon_cb, FALSE, FALSE, 0);
 	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Panel Position:"), 0, 0, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), pos_cb, 1, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), pos_mon_box, 1, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Row Size (px):"), 0, 1, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), sz_spin, 1, 1, 1, 1);
 	GtkWidget* ah_chk = gtk_check_button_new_with_label("Auto-hide panel when pointer leaves");
@@ -6909,12 +6937,18 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 						}, pop_ref);
 						return;
 					}
-					gchar *ro = nullptr, *wo = nullptr, *so = nullptr;
-					g_spawn_command_line_sync("/bin/sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 2.0 nmcli radio wifi; else nmcli radio wifi; fi'", &ro, nullptr, nullptr, nullptr);
-					g_spawn_command_line_sync("/bin/sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 2.0 nmcli -t -f NAME,TYPE connection show; else nmcli -t -f NAME,TYPE connection show; fi'", &so, nullptr, nullptr, nullptr);
-					std::string wcmd = rescan ? "/bin/sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 4.0 nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan yes; else nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan yes; fi'"
-					                          : "/bin/sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 2.0 nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan no; else nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan no; fi'";
-					g_spawn_command_line_sync(wcmd.c_str(), &wo, nullptr, nullptr, nullptr);
+					gchar* combo_out = nullptr;
+					std::string rs_flag = rescan ? "yes" : "no";
+					std::string wcmd = std::string("T=\"\"; command -v timeout >/dev/null 2>&1 && T=\"timeout 3.0\"; "
+					                               "echo \"===SAVED===\"; $T nmcli -t -f NAME,TYPE connection show 2>/dev/null; "
+					                               "echo \"===LIST===\"; $T nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan ") + rs_flag + " 2>/dev/null";
+					g_spawn_command_line_sync(wcmd.c_str(), &combo_out, nullptr, nullptr, nullptr);
+					std::string all_s = combo_out ? combo_out : ""; g_free(combo_out);
+					size_t p_sv = all_s.find("===SAVED===\n"), p_ls = all_s.find("===LIST===\n");
+					std::string r_s = (p_sv != std::string::npos) ? all_s.substr(12, p_sv - 12) : "";
+					std::string s_s = (p_sv != std::string::npos && p_ls != std::string::npos) ? all_s.substr(p_sv + 12, p_ls - (p_sv + 12)) : "";
+					std::string l_s = (p_ls != std::string::npos) ? all_s.substr(p_ls + 11) : "";
+					gchar *ro = g_strdup(r_s.c_str()), *so = g_strdup(s_s.c_str()), *wo = g_strdup(l_s.c_str());
 					struct NetRes { GtkWidget* pop; std::string radio, list, saved; ~NetRes() { if (pop) g_object_unref(pop); } };
 					auto* nr = new NetRes{pop, ro ? ro : "", wo ? wo : "", so ? so : ""};
 					g_free(ro); g_free(wo); g_free(so);
@@ -8331,7 +8365,7 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 	g_signal_connect(pr->win, "size-allocate", G_CALLBACK((+[](GtkWidget* w, GdkRectangle* al, gpointer d) {
 		auto* rt = static_cast<PanelRuntime*>(d);
 		if (!rt || !al || al->height <= 0 || al->width <= 0) return;
-		GdkRectangle wa = get_primary_monitor_rect(false);
+		GdkRectangle wa = get_panel_monitor_rect(rt->cfg);
 		bool slide_sa = (rt->cfg.autohide && rt->hidden_now);
 		auto [tx, ty] = compute_panel_target_pos(rt->cfg, wa, al->width, al->height, slide_sa);
 		int cx = 0, cy = 0;
