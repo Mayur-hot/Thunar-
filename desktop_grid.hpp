@@ -1416,11 +1416,15 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 					struct TrashReq { AppState* app; GtkWidget* win; std::vector<std::string> p; };
 					auto* tr = new TrashReq{g->app, g->app ? g->app->window : nullptr, std::move(paths)};
 					if (tr->win) g_object_add_weak_pointer(G_OBJECT(tr->win), reinterpret_cast<gpointer*>(&tr->win));
-					g_idle_add(+[](gpointer ptr) -> gboolean {
-						std::unique_ptr<TrashReq> h(static_cast<TrashReq*>(ptr));
-						if (h->win) { g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win)); if (h->app && h->app->window == h->win) win7_desk_trash_with_confirm(h->app, h->p); }
+					g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, +[](gpointer ptr) -> gboolean {
+						auto* h = static_cast<TrashReq*>(ptr);
+						if (h->win && h->app && h->app->window == h->win) win7_desk_trash_with_confirm(h->app, h->p);
 						return G_SOURCE_REMOVE;
-					}, tr);
+					}, tr, +[](gpointer ptr) {
+						auto* h = static_cast<TrashReq*>(ptr);
+						if (h->win) g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win));
+						delete h;
+					});
 					gtk_drag_finish(ctx, TRUE, FALSE, time);
 					return;
 				}

@@ -4646,9 +4646,14 @@ static void apply_auto_sleep_dpms(bool enabled, int sleep_mins) {
 		g_spawn_async(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
 		              +[](gpointer) { prctl(PR_SET_PDEATHSIG, SIGTERM); }, nullptr, &g_inhibit_pid, nullptr);
 	} else if (!inhibited && g_inhibit_pid != 0) {
-		kill(g_inhibit_pid, SIGTERM);
-		g_spawn_close_pid(g_inhibit_pid);
+		GPid ipid = g_inhibit_pid;
 		g_inhibit_pid = 0;
+		kill(ipid, SIGTERM);
+		int wst = 0;
+		if (waitpid(ipid, &wst, WNOHANG) == 0)
+			g_child_watch_add(ipid, +[](GPid pid, gint, gpointer) { g_spawn_close_pid(pid); }, nullptr);
+		else
+			g_spawn_close_pid(ipid);
 	}
 	std::string cmd = active
 		? ("xset s " + std::to_string(scr_sec) + " " + std::to_string(scr_sec) + " +dpms dpms " + std::to_string(scr_sec) + " " + std::to_string(scr_sec) + " " + std::to_string(scr_sec) + " 2>/dev/null || true")
@@ -8484,9 +8489,10 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 		GDBusConnection* sbus = g_bus_get_finish(res, nullptr);
 		if (!sbus) return;
 		if (!g_sys_bus) g_sys_bus = sbus; else g_object_unref(sbus);
-		static guint sleep_sub_id = 0;
-		if (sleep_sub_id == 0) {
-			sleep_sub_id = g_dbus_connection_signal_subscribe(g_sys_bus,
+		static GDBusConnection* sleep_sub_bus = nullptr;
+		if (sleep_sub_bus != g_sys_bus) {
+			sleep_sub_bus = g_sys_bus;
+			g_dbus_connection_signal_subscribe(g_sys_bus,
 				"org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
 				"/org/freedesktop/login1", nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
 				+[](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar*, GVariant* params, gpointer) {

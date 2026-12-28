@@ -101,7 +101,7 @@ struct MpvPreviewPlayer {
 		GdkPixbufLoader* ldr = gdk_pixbuf_loader_new();
 		gdk_pixbuf_loader_set_size(ldr, sz, sz);
 		GdkPixbuf* out = nullptr;
-		if (gdk_pixbuf_loader_write(ldr, data, len, nullptr) && gdk_pixbuf_loader_close(ldr, nullptr)) {
+		bool wr_ok = gdk_pixbuf_loader_write(ldr, data, len, nullptr); bool cl_ok = gdk_pixbuf_loader_close(ldr, nullptr); if (wr_ok && cl_ok) {
 			if (GdkPixbuf* pb = gdk_pixbuf_loader_get_pixbuf(ldr)) out = GDK_PIXBUF(g_object_ref(pb));
 		}
 		g_object_unref(ldr);

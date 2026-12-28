@@ -195,7 +195,7 @@ static void populate_search_results(AppState* app, TabContext* tab, const std::v
 		if (item.has_mtime) { struct tm tb{}; localtime_r(&cftime, &tb); std::strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M", &tb); }
 
 		GtkTreeIter iter;
-		gtk_list_store_insert_with_values(tab->store, &iter, -1,
+		gtk_list_store_insert_with_values(search_store, &iter, -1,
 			COL_PIXBUF, pix,
 			COL_SMALL_PIXBUF, small_pix,
 			COL_NAME, item.name.c_str(),
@@ -3711,19 +3711,20 @@ static void update_preview_pane(AppState* app, const std::string& filepath) {
 					auto* req = new MpvStartReq{app, app->window, filepath, start_i};
 					if (req->win) g_object_add_weak_pointer(G_OBJECT(req->win), reinterpret_cast<gpointer*>(&req->win));
 					mpv_deb_tid = g_timeout_add_full(G_PRIORITY_DEFAULT, 420, +[](gpointer d) -> gboolean {
-						std::unique_ptr<MpvStartReq> h(static_cast<MpvStartReq*>(d));
+						auto* h = static_cast<MpvStartReq*>(d);
 						mpv_deb_tid = 0;
-						if (h->win) {
-							g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win));
-							if (h->app && h->app->window == h->win && !g_object_get_data(G_OBJECT(h->win), "mpv_cancel_deb") &&
-							    h->app->preview_revealer && gtk_revealer_get_reveal_child(GTK_REVEALER(h->app->preview_revealer))) {
-								TabContext* ct = get_active_tab(h->app);
-								auto sel = ct ? get_selected_paths(ct) : std::vector<std::string>{};
-								if (sel.size() == 1 && sel[0] == h->fp) h->app->media_player.play_track(h->idx);
-							}
+						if (h->win && h->app && h->app->window == h->win && !g_object_get_data(G_OBJECT(h->win), "mpv_cancel_deb") &&
+						    h->app->preview_revealer && gtk_revealer_get_reveal_child(GTK_REVEALER(h->app->preview_revealer))) {
+							TabContext* ct = get_active_tab(h->app);
+							auto sel = ct ? get_selected_paths(ct) : std::vector<std::string>{};
+							if (sel.size() == 1 && sel[0] == h->fp) h->app->media_player.play_track(h->idx);
 						}
 						return G_SOURCE_REMOVE;
-					}, req, nullptr);
+					}, req, +[](gpointer d) {
+						auto* h = static_cast<MpvStartReq*>(d);
+						if (h->win) g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win));
+						delete h;
+					});
 				}
 			}
 			static std::atomic<uint64_t> prev_gen{0};
