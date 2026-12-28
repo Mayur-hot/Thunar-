@@ -503,9 +503,9 @@ inline bool has_live_dbus_session() {
 }
 
 inline std::string xfce4_terminal_launch_prefix() {
+	if (has_live_dbus_session()) return "xfce4-terminal";
 	if (std::getenv("TPP_XSESSION") && xfce4_terminal_supports_disable_server())
 		return "xfce4-terminal --disable-server";
-	if (has_live_dbus_session()) return "xfce4-terminal";
 	return xfce4_terminal_supports_disable_server() ? "xfce4-terminal --disable-server" : "xfce4-terminal";
 }
 
@@ -553,9 +553,11 @@ inline void open_terminal_in_dir(const std::string& dir) {
 	std::string cmd;
 	if (tbin == "xfce4-terminal") {
 		std::string pfx = xfce4_terminal_launch_prefix();
-		cmd = pfx + " --working-directory=" + qwd;
+		cmd = "(" + pfx + " --working-directory=" + qwd + ")";
 		if (pfx.find("--disable-server") != std::string::npos)
-			cmd += " || xfce4-terminal --working-directory=" + qwd;
+			cmd += " || (xfce4-terminal --working-directory=" + qwd + ")";
+		else if (xfce4_terminal_supports_disable_server())
+			cmd += " || (xfce4-terminal --disable-server --working-directory=" + qwd + ")";
 		cmd += " || x-terminal-emulator || xterm";
 	} else if (tbin == "gnome-terminal" || tbin == "ptyxis" || tbin == "kgx" || tbin == "mate-terminal" || tbin == "tilix" || tbin == "terminator" || tbin == "lxterminal" || tbin == "sakura") {
 		cmd = tbin + " --working-directory=" + qwd;

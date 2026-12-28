@@ -1,4 +1,5 @@
 #pragma once
+#include <sys/wait.h>
 #include <gtk/gtk.h>
 #include <gdk/gdkx.h>
 #include <sys/socket.h>
@@ -78,6 +79,7 @@ struct MpvPreviewPlayer {
 	bool paused = false;
 	bool autoplay = false;
 	bool seeking = false;
+	guint64 seek_guard_until_us = 0;
 	double duration = 0.0;
 	guint poll_id = 0;
 	std::function<void(bool)> on_autoplay_changed;
@@ -376,11 +378,20 @@ struct MpvPreviewPlayer {
 		if (active_player() == this) active_player() = nullptr;
 		if (poll_id) { g_source_remove(poll_id); poll_id = 0; }
 		if (pid > 0) {
-			if (active_backend == "vlc") ipc_cmd("quit");
-			else ipc_cmd("{\"command\":[\"quit\"]}");
-			kill(pid, SIGTERM);
-			g_spawn_close_pid(pid);
+			GPid old_pid = pid;
 			pid = 0;
+			kill(old_pid, SIGTERM);
+			int st = 0;
+			if (waitpid(old_pid, &st, WNOHANG) == 0) {
+				g_child_watch_add(old_pid, +[](GPid p, gint, gpointer) { g_spawn_close_pid(p); }, nullptr);
+				g_timeout_add(350, +[](gpointer d) -> gboolean {
+					GPid p = static_cast<GPid>(GPOINTER_TO_INT(d));
+					if (p > 0 && kill(p, 0) == 0) kill(p, SIGKILL);
+					return G_SOURCE_REMOVE;
+				}, GINT_TO_POINTER(old_pid));
+			} else {
+				g_spawn_close_pid(old_pid);
+			}
 		}
 		active_backend.clear();
 		if (!sock_path.empty()) { unlink(sock_path.c_str()); sock_path.clear(); }
@@ -503,15 +514,17 @@ struct MpvPreviewPlayer {
 				if (auto p = r_pos.find("\"data\":"); p != std::string::npos) pos = std::atof(r_pos.c_str() + p + 7);
 			}
 			if (dur > 0.1) self->duration = dur;
-			if (!self->seeking && self->duration > 0.1) {
+			bool in_seek_guard = self->seeking || (static_cast<guint64>(g_get_monotonic_time()) < self->seek_guard_until_us);
+			if (!in_seek_guard && self->duration > 0.1) {
 				double cpos = std::clamp(pos, 0.0, self->duration);
 				if (self->seek_scale && GTK_IS_RANGE(self->seek_scale)) { gtk_range_set_range(GTK_RANGE(self->seek_scale), 0.0, self->duration); gtk_range_set_value(GTK_RANGE(self->seek_scale), cpos); }
 				if (self->tray_seek_scale && GTK_IS_RANGE(self->tray_seek_scale)) { gtk_range_set_range(GTK_RANGE(self->tray_seek_scale), 0.0, self->duration); gtk_range_set_value(GTK_RANGE(self->tray_seek_scale), cpos); }
 			}
-			std::string tstr = fmt_t(pos) + " / " + fmt_t(self->duration);
+			double disp_pos = in_seek_guard && self->seek_scale ? gtk_range_get_value(GTK_RANGE(self->seek_scale)) : pos;
+			std::string tstr = fmt_t(disp_pos) + " / " + fmt_t(self->duration);
 			if (self->time_lbl && GTK_IS_LABEL(self->time_lbl)) gtk_label_set_text(GTK_LABEL(self->time_lbl), tstr.c_str());
 			if (self->tray_time_lbl && GTK_IS_LABEL(self->tray_time_lbl)) gtk_label_set_text(GTK_LABEL(self->tray_time_lbl), tstr.c_str());
-			if (!self->paused && self->duration > 0.5 && pos >= self->duration - 0.35 && self->playlist.size() > 1)
+			if (!in_seek_guard && !self->paused && self->duration > 0.5 && pos >= self->duration - 0.35 && self->playlist.size() > 1)
 				self->play_track(self->cur_idx + 1);
 			return G_SOURCE_CONTINUE;
 		}, this);
@@ -542,9 +555,11 @@ struct MpvPreviewPlayer {
 		g_signal_connect(seek_scale, "button-release-event", G_CALLBACK(+[](GtkWidget* w, GdkEventButton*, gpointer d) -> gboolean {
 			auto* self = static_cast<MpvPreviewPlayer*>(d);
 			self->seeking = false;
-			double v = gtk_range_get_value(GTK_RANGE(w));
+			self->seek_guard_until_us = static_cast<guint64>(g_get_monotonic_time()) + 450000ULL;
+			double max_seek = (self->duration > 0.6) ? (self->duration - 0.5) : self->duration;
+			double v = std::clamp(gtk_range_get_value(GTK_RANGE(w)), 0.0, std::max(0.0, max_seek));
 			if (self->active_backend == "vlc") self->ipc_cmd("seek " + std::to_string(static_cast<int>(v)));
-			else self->ipc_cmd("{\"command\":[\"seek\"," + std::to_string(v) + ",\"absolute\"]}");
+			else self->ipc_cmd("{\"command\":[\"seek\"," + std::to_string(v) + ",\"absolute+exact\"]}");
 			return FALSE;
 		}), this);
 
@@ -653,9 +668,11 @@ struct MpvPreviewPlayer {
 		g_signal_connect(tray_seek_scale, "button-release-event", G_CALLBACK(+[](GtkWidget* w, GdkEventButton*, gpointer d) -> gboolean {
 			auto* self = static_cast<MpvPreviewPlayer*>(d);
 			self->seeking = false;
-			double v = gtk_range_get_value(GTK_RANGE(w));
+			self->seek_guard_until_us = static_cast<guint64>(g_get_monotonic_time()) + 450000ULL;
+			double max_seek = (self->duration > 0.6) ? (self->duration - 0.5) : self->duration;
+			double v = std::clamp(gtk_range_get_value(GTK_RANGE(w)), 0.0, std::max(0.0, max_seek));
 			if (self->active_backend == "vlc") self->ipc_cmd("seek " + std::to_string(static_cast<int>(v)));
-			else self->ipc_cmd(R"({"command":["seek",)" + std::to_string(v) + R"(,"absolute"]})");
+			else self->ipc_cmd(R"({"command":["seek",)" + std::to_string(v) + R"(,"absolute+exact"]})");
 			return FALSE;
 		}), this);
 

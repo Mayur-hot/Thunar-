@@ -4,11 +4,14 @@ export HOME="${HOME:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6)}"
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
-BASE_DATA_DIRS="/usr/local/share:/usr/share:/var/lib/snapd/desktop"
-case ":${XDG_DATA_DIRS}:" in
-    *":/usr/share:"*) export XDG_DATA_DIRS="$XDG_DATA_DIRS:/var/lib/snapd/desktop" ;;
-    *) export XDG_DATA_DIRS="${XDG_DATA_DIRS:+$XDG_DATA_DIRS:}$BASE_DATA_DIRS" ;;
-esac
+export XDG_CONFIG_DIRS="${XDG_CONFIG_DIRS:-/etc/xdg}"
+for d in "$XDG_DATA_HOME" /usr/local/share /usr/share /var/lib/snapd/desktop /var/lib/flatpak/exports/share "$XDG_DATA_HOME/flatpak/exports/share"; do
+    [ -d "$d" ] || continue
+    case ":${XDG_DATA_DIRS}:" in
+        *":${d}:"*) ;;
+        *) export XDG_DATA_DIRS="${XDG_DATA_DIRS:+$XDG_DATA_DIRS:}$d" ;;
+    esac
+done
 export XDG_CURRENT_DESKTOP="XFCE"
 export XDG_SESSION_DESKTOP="thunarcpp"
 export XDG_SESSION_TYPE="x11"
@@ -191,7 +194,7 @@ run_xdg_autostart() {
     POLKIT_ON="true"
     [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ] && [ "$(awk -F= '/^our_desktop_polkit=/{print $2; exit}' "$INI_FILE")" = "false" ] && POLKIT_ON="false"
     if [ "$POLKIT_ON" = "true" ] && ! pgrep -u "$UID_VAL" -f 'polkit.*agent|lxpolkit|xfce-polkit' >/dev/null 2>&1; then
-        for pa in /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/lib/x86_64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1 /usr/lib/aarch64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1 /usr/libexec/polkit-mate-authentication-agent-1 /usr/bin/lxpolkit /usr/libexec/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent; do
+        for pa in /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/lib/*/polkit-mate/polkit-mate-authentication-agent-1 /usr/libexec/polkit-mate-authentication-agent-1 /usr/bin/lxpolkit /usr/libexec/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/lib/*/xfce-polkit/xfce-polkit /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent; do
             [ -x "$pa" ] && { "$pa" >/dev/null 2>&1 & BG_PIDS="$BG_PIDS $!"; break; }
         done
     fi
@@ -248,8 +251,8 @@ start_default_wm() {
 
 apply_session_cursor
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment DISPLAY XAUTHORITY ICEAUTHORITY DBUS_SESSION_BUS_ADDRESS PATH XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
-    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY ICEAUTHORITY DBUS_SESSION_BUS_ADDRESS PATH XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
+    dbus-update-activation-environment --all >/dev/null 2>&1 || true
+    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY ICEAUTHORITY DBUS_SESSION_BUS_ADDRESS PATH XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
 fi
 
 TPP_BIN=$(command -v thunarcpp 2>/dev/null || command -v thunar-cpp 2>/dev/null || true)

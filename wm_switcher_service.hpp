@@ -33,7 +33,7 @@ inline fs::path prepare_openbox_config() {
 	if (!fs::is_regular_file(rc, ec)) {
 		fs::create_directories(rc.parent_path(), ec);
 		fs::path user_rc = fs::path(g_get_user_config_dir()) / "openbox/rc.xml";
-		for (const fs::path& src : {user_rc, fs::path("/etc/xdg/openbox/rc.xml"), fs::path("/usr/etc/xdg/openbox/rc.xml"), fs::path("/usr/share/openbox/rc.xml"), fs::path("/usr/local/etc/xdg/openbox/rc.xml")}) {
+		for (const fs::path& src : {user_rc, fs::path("/etc/xdg/openbox/rc.xml"), fs::path("/usr/etc/xdg/openbox/rc.xml"), fs::path("/usr/share/openbox/rc.xml"), fs::path("/usr/local/share/openbox/rc.xml"), fs::path("/usr/local/etc/xdg/openbox/rc.xml"), fs::path("/run/current-system/sw/etc/xdg/openbox/rc.xml")}) {
 			if (fs::is_regular_file(src, ec)) { fs::copy_file(src, rc, ec); break; }
 		}
 	}
@@ -211,7 +211,7 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	if (target == "icewm" && has_program_in_path("icewm")) {
 		std::string qic = shell_quote_arg(prepare_icewm_config().string());
 		if (!force_launch && detect_running_wm() == "icewm") cmd = "ICEWM_PRIVCFG=" + qic + " icewm --restart >/dev/null 2>&1 || pkill -u " + uid_s + " -HUP -x icewm";
-		else cmd = stop_others + "ICEWM_PRIVCFG=" + qic + " setsid icewm --replace >/dev/null 2>&1 </dev/null &";
+		else cmd = stop_others + "ICEWM_PRIVCFG=" + qic + " setsid icewm >/dev/null 2>&1 </dev/null &";
 	} else if (target == "fluxbox" && has_program_in_path("fluxbox")) {
 		std::string qfb = shell_quote_arg(prepare_fluxbox_config().string());
 		if (!force_launch && detect_running_wm() == "fluxbox") cmd = "pkill -u " + uid_s + " -HUP -x fluxbox >/dev/null 2>&1 || true";

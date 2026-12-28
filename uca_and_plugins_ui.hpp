@@ -302,11 +302,19 @@ public:
 				size_t dsp = cmd.find(ds_flag);
 				if (dsp != std::string::npos) cmd.erase(dsp, ds_flag.size());
 				cmd.replace(0, 14, tbase);
-				if (!work_dir.empty() && cmd.find("--working-directory=") != std::string::npos && !fs::is_directory(paths[0], ec)) {
-					size_t wp = cmd.find("--working-directory=");
-					size_t wend = cmd.find(' ', wp);
-					size_t wlen = (wend == std::string::npos) ? std::string::npos : (wend - wp);
-					cmd.replace(wp, wlen, "--working-directory=" + shell_quote_arg(work_dir));
+				if (!work_dir.empty() && !fs::is_directory(paths[0], ec)) {
+					size_t wp = cmd.find("--working-directory");
+					if (wp != std::string::npos) {
+						size_t eq = cmd.find('=', wp);
+						size_t arg_start = (eq != std::string::npos && eq < cmd.find(' ', wp)) ? (eq + 1) : cmd.find_first_not_of(' ', wp + 19);
+						if (arg_start != std::string::npos) {
+							char qch = (cmd[arg_start] == '\'' || cmd[arg_start] == '"') ? cmd[arg_start] : '\0';
+							size_t arg_end = qch ? cmd.find(qch, arg_start + 1) : cmd.find(' ', arg_start);
+							if (qch && arg_end != std::string::npos) ++arg_end;
+							size_t wlen = (arg_end == std::string::npos) ? std::string::npos : (arg_end - wp);
+							cmd.replace(wp, wlen, "--working-directory=" + shell_quote_arg(work_dir));
+						}
+					}
 				}
 				std::string fb = cmd;
 				if (tbase.find("--disable-server") != std::string::npos) {
