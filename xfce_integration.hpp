@@ -445,6 +445,23 @@ inline std::string format_compact_file_size(uintmax_t bytes) {
 	return buf;
 }
 
+inline std::string tpp_base64_encode(const std::string& in) {
+    if (in.empty()) return "";
+    gchar* enc = g_base64_encode(reinterpret_cast<const guchar*>(in.data()), in.size());
+    std::string out(enc ? enc : "");
+    g_free(enc);
+    return out;
+}
+
+inline std::string tpp_base64_decode(const std::string& b64) {
+    if (b64.empty()) return "";
+    gsize len = 0;
+    guchar* dec = g_base64_decode(b64.c_str(), &len);
+    std::string out(dec ? reinterpret_cast<const char*>(dec) : "", len);
+    g_free(dec);
+    return out;
+}
+
 inline std::string shell_quote_arg(const std::string& arg) {
 	gchar* q = g_shell_quote(arg.c_str());
 	std::string out = q ? q : arg;
