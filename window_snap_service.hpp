@@ -154,7 +154,10 @@ inline gboolean poll_mouse_drag(gpointer) {
 	Display* dpy = gdk_x11_display_get_xdisplay(gd);
 	Window root = DefaultRootWindow(dpy), rr = None, cr = None;
 	int rx = 0, ry = 0, wx = 0, wy = 0; unsigned int mask = 0;
-	XQueryPointer(dpy, root, &rr, &cr, &rx, &ry, &wx, &wy, &mask);
+	if (!XQueryPointer(dpy, root, &rr, &cr, &rx, &ry, &wx, &wy, &mask)) {
+		gdk_x11_display_error_trap_pop_ignored(gd);
+		return G_SOURCE_CONTINUE;
+	}
 
 	Window& drag_win = active_drag_win_ref();
 	static int start_wx = 0, start_wy = 0, start_ww = 0, start_wh = 0;

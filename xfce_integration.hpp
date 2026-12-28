@@ -497,11 +497,8 @@ inline bool has_live_dbus_session() {
 		std::string sock(addr + 10);
 		size_t comma = sock.find(',');
 		if (comma != std::string::npos) sock.resize(comma);
-		if (sock.empty() || !g_file_test(sock.c_str(), G_FILE_TEST_EXISTS)) return false;
+		return !sock.empty() && g_file_test(sock.c_str(), G_FILE_TEST_EXISTS);
 	}
-	GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
-	if (!bus) return false;
-	g_object_unref(bus);
 	return true;
 }
 

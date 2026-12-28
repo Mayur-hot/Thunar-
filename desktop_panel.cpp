@@ -5296,7 +5296,6 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 			return GDK_FILTER_REMOVE;
 		} else {
 			pr->super_armed = false;
-			XAllowEvents(ev->xkey.display, ReplayKeyboard, ev->xkey.time);
 		}
 	} else if (ev->type == PropertyNotify) {
 		static Atom a_cur = None, a_act = None, a_list = None, a_num = None, a_wname = None;
@@ -5319,7 +5318,30 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 				return G_SOURCE_REMOVE;
 			}, nullptr);
 		}
-		if (pr->ws_box && GTK_IS_CONTAINER(pr->ws_box)) {
+		if (pr->ws_box && GTK_IS_CONTAINER(pr->ws_box) && ev->xproperty.atom == a_cur) {
+			g_idle_add(+[](gpointer) -> gboolean {
+				GdkDisplay* gd = gdk_display_get_default();
+				if (!g_panel || !g_panel->ws_box || !GTK_IS_CONTAINER(g_panel->ws_box) || !gd || !GDK_IS_X11_DISPLAY(gd)) return G_SOURCE_REMOVE;
+				gdk_x11_display_error_trap_push(gd);
+				Display* dpy = gdk_x11_display_get_xdisplay(gd);
+				Atom a_c = XInternAtom(dpy, "_NET_CURRENT_DESKTOP", False);
+				Atom act; int fmt; unsigned long n = 0, af = 0; unsigned char* dt = nullptr;
+				if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), a_c, 0, 1, False, XA_CARDINAL, &act, &fmt, &n, &af, &dt) == Success && dt) {
+					long cur = n ? *reinterpret_cast<long*>(dt) : 0; XFree(dt);
+					GList* wch = gtk_container_get_children(GTK_CONTAINER(g_panel->ws_box));
+					long idx = 0;
+					for (GList* l = wch; l; l = l->next, ++idx) {
+						GtkStyleContext* sc = gtk_widget_get_style_context(GTK_WIDGET(l->data));
+						if (idx == cur) gtk_style_context_add_class(sc, "tpp-ws-active");
+						else gtk_style_context_remove_class(sc, "tpp-ws-active");
+					}
+					g_list_free(wch);
+				}
+				gdk_x11_display_error_trap_pop_ignored(gd);
+				return G_SOURCE_REMOVE;
+			}, nullptr);
+		}
+		if (false) {
 		if (ev->xproperty.atom == a_cur) {
 			Atom act; int fmt; unsigned long n, af; unsigned char* dt = nullptr;
 			if (XGetWindowProperty(ev->xproperty.display, DefaultRootWindow(ev->xproperty.display), a_cur, 0, 1, False, XA_CARDINAL, &act, &fmt, &n, &af, &dt) == Success && dt) {

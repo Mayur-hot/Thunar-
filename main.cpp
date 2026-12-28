@@ -6801,9 +6801,14 @@ bool can_trash_path(const std::string& path) {
 	fs::path p(path);
 	fs::path real_parent = fs::weakly_canonical(p.parent_path(), ec);
 	fs::path check_path = (!ec && !real_parent.empty()) ? (real_parent / p.filename()) : p;
-	if (check_path.string().rfind("/run/initramfs/memory/", 0) == 0) {
+	std::string cp_str = check_path.string();
+	if (cp_str.rfind("/run/initramfs/memory/", 0) == 0) {
 		if (has_target) dev_trash_cache[st_target.st_dev] = true;
 		return true;
+	}
+	if (cp_str.rfind("/run/user/", 0) == 0 && cp_str.find("/gvfs/") != std::string::npos) {
+		if (has_target) dev_trash_cache[st_target.st_dev] = false;
+		return false;
 	}
 	GFile* gf = g_file_new_for_path(check_path.c_str());
 	GFileInfo* info = g_file_query_info(gf, G_FILE_ATTRIBUTE_ACCESS_CAN_TRASH, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, nullptr, nullptr);
