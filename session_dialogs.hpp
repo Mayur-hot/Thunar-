@@ -213,8 +213,8 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 	gtk_box_pack_start(GTK_BOX(card), st_lbl, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(card), brow, FALSE, FALSE, 2);
 	gtk_overlay_add_overlay(GTK_OVERLAY(ov), card);
-	struct LockCtx { GtkWidget *win, *ent, *btn, *st, *clk, *usr_cb, *ses_cb; guint tid = 0; bool busy = false; bool alive = true; bool clock_24h = false; std::function<void(const std::string&)> run_cmd; };
-	auto lc_sp = std::make_shared<LockCtx>(LockCtx{win, pw_ent, unl_b, st_lbl, clk, usr_cb, ses_cb, 0, false, true, clock_24h, run_cmd});
+	struct LockCtx { GtkWidget *win, *ent, *btn, *st, *clk; guint tid = 0; bool busy = false; bool alive = true; bool clock_24h = false; std::function<void(const std::string&)> run_cmd; };
+	auto lc_sp = std::make_shared<LockCtx>(LockCtx{win, pw_ent, unl_b, st_lbl, clk, 0, false, true, clock_24h, run_cmd});
 	auto* lc = lc_sp.get();
 	auto upd_clk = +[](gpointer d) -> gboolean {
 		auto* c = static_cast<LockCtx*>(d);
