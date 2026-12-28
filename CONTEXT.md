@@ -1,4 +1,4 @@
-# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.53)
+# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.54)
 
 ## Overview
 **Thunar++** (`thunarcpp` / `thunar-cpp`) is a lightweight, high-performance **C++17 / GTK3 / GIO** file manager, desktop icon & wallpaper shell, taskbar panel, and multi-WM X11 session (`thunarcpp-xsession`) for Ubuntu/Debian and multi-distro X11 setups. It persists all configuration in plain-text INI/XML files under `~/.config/thunar-cpp/` without touching stock `~/.config/Thunar/` or XFCE configs.
@@ -8,7 +8,7 @@
 ## Core Architecture & Module Map
 
 ### 1. Application Core & Views
-* **`main.cpp`**: Entry point (`v1.0.53`), CLI flags (`-d`/`--desktop`, `-n`/`--new-window`, `-r`/`--reload`, `-driveview`, `-w`/`--wallpaper`, `-panel=<auto|override|off>`, `--safemode`, `--debug`, `--diskmon-helper`, `--notify-relogin`), single-instance `GApplication` routing, titlebar-mixed tab management, dual-pane split view (`F4`), viewport-lazy thumbnail decoding, and `dir_fd`-relative `statx` directory loading.
+* **`main.cpp`**: Entry point (`v1.0.54`), CLI flags (`-d`/`--desktop`, `-n`/`--new-window`, `-r`/`--reload`, `-driveview`, `-w`/`--wallpaper`, `-panel=<auto|override|off>`, `--safemode`, `--debug`, `--diskmon-helper`, `--notify-relogin`), single-instance `GApplication` routing, titlebar-mixed tab management, dual-pane split view (`F4`), viewport-lazy thumbnail decoding, and `dir_fd`-relative `statx` directory loading.
 * **`app_state.hpp`**: Central `AppState` and `TabContext` structs, list-store column enum (`COL_PIXBUF` through `COL_HAS_THUMB`), and LRU directory cache structures.
 * **`xfce_integration.hpp`**: Dependency-free `ThunarConfig` (`~/.config/thunar-cpp/settings.ini`), `DebouncedDiskFile` atomic persistence, `openbox_rc_path()` / `write_openbox_rc()` (with `xmllint` validation), terminal detection (`installed_terminals()`, `build_terminal_exec_cmd()`), and `scan_running_proc_comms()`.
 * **`i18n.hpp`**: Auto-generated plain-text dictionary (`~/.config/thunar-cpp/lang.ini`, `kLangVersion = "1.0.50"`) with automatic backup/upgrade migration and UTF-8 Hebrew/Arabic RTL script detection.

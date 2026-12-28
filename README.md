@@ -10,7 +10,7 @@
   - **Cross-Distro `xfce4-terminal` & Session Portal/Keyring**: Added live D-Bus session verification, automatic `--disable-server` fallback for `xfce4-terminal` in multi-WM sessions, and automatic startup for `gnome-keyring-daemon` and `xdg-desktop-portal`.
   - **PAM Lock Screen & Clean Autostart**: Switched screen unlock to native `libpam` authentication (fixing locale/PTY delays), filtered duplicate screensavers/power managers from XDG autostart to eliminate double login prompts after sleep, and fixed fullscreen game `Alt+Tab` freezes (`picom` unredirect guard + fullscreen snap bypass).
   - **Taskbar Progress Bars, Hot-Reload & Multi-Monitor Wallpapers**: Fixed taskbar progress bars on grouped buttons and when `libunity` D-Bus mode is off, made `--reload` hot-reload themes/configs without closing open tabs, added per-monitor wallpaper scaling, and added hardware Volume OSD feedback.
-### ✨ Core Features (Synced with `v1.0.53` Source)
+### ✨ Core Features (Synced with `v1.0.54` Source)
 
 * **Three Fast Views & Viewport-Lazy Thumbnails**:
   * **Icon View (`Ctrl+1`)**, **Details View (`Ctrl+2`)** with toggleable *Type*, *Date Created*, *Permissions*, and *Owner* columns, and **Compact List View (`Ctrl+3`)**.
@@ -81,7 +81,7 @@ sudo cmake --install build
 | **`--safemode`** | Load Desktop Mode with clean default settings (ignores user configs & autostart) |
 | **`--debug`** | Show all GTK/GLib theme parsing warnings and `libunity` IPC debug logs |
 | **`--notify-relogin`** | Show an update notification prompt offering to reload `thunarcpp` immediately |
-| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.53`) and exit |
+| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.54`) and exit |
 | **`-h`**, **`--help`** | Display CLI usage help and exit |
 
 ---
@@ -107,6 +107,7 @@ sudo cmake --install build
 | **`F5` / `F6`** | Copy / Move Selected Items to Opposite Split Pane (or Refresh) |
 | **`Ctrl+Shift+N`** | Create New Folder |
 | **`F2`** | Rename File (or Bulk Rename when multiple items are selected) |
+| **`Ctrl+I`** | Filter Current Folder by Wildcard Pattern (e.g. `*.png`, `*.zip`) |
 | **`Ctrl+S`** | Select Items by Wildcard Pattern (e.g. `*.jpg`, `*.zip`) |
 | **`Ctrl+Shift+Space`** | Toggle Selection Span (`⇄`) between first and last selected items |
 | **`Ctrl+A`** | Select All Items in Active View |
