@@ -6940,6 +6940,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					gchar* combo_out = nullptr;
 					std::string rs_flag = rescan ? "yes" : "no";
 					std::string wcmd = std::string("T=\"\"; command -v timeout >/dev/null 2>&1 && T=\"timeout 3.0\"; "
+					                               "echo \"===RADIO===\"; $T nmcli radio wifi 2>/dev/null; "
 					                               "echo \"===SAVED===\"; $T nmcli -t -f NAME,TYPE connection show 2>/dev/null; "
 					                               "echo \"===LIST===\"; $T nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan ") + rs_flag + " 2>/dev/null";
 					g_spawn_command_line_sync(wcmd.c_str(), &combo_out, nullptr, nullptr, nullptr);
