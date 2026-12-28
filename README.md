@@ -141,4 +141,3 @@ sudo cmake --install build
 
 - **Cross-Distro Session Stability**: Sets `XDG_SEAT`, `XDG_VTNR`, `XDG_RUNTIME_DIR`, and `dbus-run-session` environment variables with automatic desktop crash recovery so browsers and `xfce4-terminal` run reliably on Ubuntu, Debian, Arch, and Fedora.
 
-- **Universal Multi-Distro Support**: Works across systemd (Ubuntu, Debian, Fedora, Arch, openSUSE), OpenRC (Alpine, Artix, Gentoo), and runit (Void, Artix) with dynamic `libpam` session registration and automatic Xorg path detection.
