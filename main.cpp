@@ -3725,42 +3725,50 @@ static void update_preview_pane(AppState* app, const std::string& filepath) {
 						return G_SOURCE_REMOVE;
 					}, req, nullptr);
 				}
-				std::string minfo = is_supported_audio(ext) ? get_audio_tags_and_info(filepath) : get_video_info(filepath);
-				if (!minfo.empty()) meta << "\n" << minfo;
-			} else if (sz > 0 && sz <= (64ULL << 20) && filepath.find("/gvfs/") == std::string::npos) {
-				bool skip_text = (ctype == "application/x-executable" || ctype == "application/x-sharedlib" ||
-				                  ctype == "application/x-pie-executable" || archive_vfs::is_browsable_archive(filepath));
-				if (!skip_text) {
-					std::ifstream in(filepath, std::ios::binary);
-					char buf[4096];
-					in.read(buf, sizeof(buf));
-					std::streamsize n = in.gcount();
-					if (n > 0 && std::memchr(buf, '\0', static_cast<size_t>(n)) == nullptr) {
-						const gchar* end_valid = nullptr;
-						g_utf8_validate(buf, static_cast<gssize>(n), &end_valid);
-						gsize valid_len = end_valid ? static_cast<gsize>(end_valid - buf) : 0;
-						if (valid_len > 0 && (valid_len + 4 >= static_cast<gsize>(n))) {
-							size_t lines = 1;
-							bool non_ascii = false;
-							for (gsize i = 0; i < valid_len; ++i) {
-								unsigned char ch = static_cast<unsigned char>(buf[i]);
-								if (ch == '\n') ++lines;
-								if (ch >= 0x80) non_ascii = true;
+			}
+			static std::atomic<uint64_t> prev_gen{0};
+			uint64_t my_gen = prev_gen.fetch_add(1) + 1;
+			bool is_media = media_preview_service::is_ready() && is_mpv_media_ext(ext);
+			bool skip_text = is_media || sz == 0 || sz > (64ULL << 20) || filepath.find("/gvfs/") != std::string::npos ||
+			                 ctype == "application/x-executable" || ctype == "application/x-sharedlib" ||
+			                 ctype == "application/x-pie-executable" || archive_vfs::is_browsable_archive(filepath);
+			if (is_media || !skip_text) {
+				struct AsyncPrev { AppState* app; GtkWidget* win; uint64_t gen; std::string fp; std::string ext; std::string base_meta; uintmax_t sz; bool media; std::string extra_meta; std::string disp_txt; };
+				auto* ap = new AsyncPrev{app, app->window, my_gen, filepath, ext, meta.str(), sz, is_media, {}, {}};
+				if (ap->win) g_object_add_weak_pointer(G_OBJECT(ap->win), reinterpret_cast<gpointer*>(&ap->win));
+				std::thread([ap]() {
+					if (ap->media) {
+						ap->extra_meta = is_supported_audio(ap->ext) ? get_audio_tags_and_info(ap->fp) : get_video_info(ap->fp);
+					} else {
+						std::ifstream in(ap->fp, std::ios::binary); char buf[4096]; in.read(buf, sizeof(buf)); std::streamsize n = in.gcount();
+						if (n > 0 && std::memchr(buf, '\0', static_cast<size_t>(n)) == nullptr) {
+							const gchar* ev = nullptr; g_utf8_validate(buf, static_cast<gssize>(n), &ev);
+							gsize vl = ev ? static_cast<gsize>(ev - buf) : 0;
+							if (vl > 0 && (vl + 4 >= static_cast<gsize>(n))) {
+								size_t lines = 1; bool non_ascii = false;
+								for (gsize i = 0; i < vl; ++i) { if (buf[i] == '\n') ++lines; if (static_cast<unsigned char>(buf[i]) >= 0x80) non_ascii = true; }
+								if (buf[vl - 1] == '\n' && lines > 1) --lines;
+								ap->extra_meta = std::string("Encoding: ") + (non_ascii ? "UTF-8" : "ASCII") + "  •  Lines: " + std::to_string(lines) + (ap->sz > static_cast<uintmax_t>(n) ? "+" : "");
+								ap->disp_txt.assign(buf, vl);
+								if (ap->sz > static_cast<uintmax_t>(n)) ap->disp_txt += "\n\n─── Preview truncated at 4 KB (double-click to open full file) ───";
 							}
-							if (buf[valid_len - 1] == '\n' && lines > 1) --lines;
-							meta << "\nEncoding: " << (non_ascii ? "UTF-8" : "ASCII")
-							     << "  •  Lines: " << lines << (sz > static_cast<uintmax_t>(n) ? "+" : "");
-							std::string disp_txt(buf, valid_len);
-							if (sz > static_cast<uintmax_t>(n)) disp_txt += "\n\n─── Preview truncated at 4 KB (double-click to open full file) ───";
-							gtk_text_buffer_set_text(
-								gtk_text_view_get_buffer(GTK_TEXT_VIEW(app->preview_text_view)),
-								disp_txt.c_str(),
-								static_cast<gint>(disp_txt.size())
-							);
-							gtk_widget_show_all(app->preview_text_scroll);
 						}
 					}
-				}
+					g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
+						std::unique_ptr<AsyncPrev> h(static_cast<AsyncPrev*>(d));
+						if (h->win) {
+							g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win));
+							if (h->app && h->app->window == h->win && prev_gen.load() == h->gen && h->app->preview_revealer && gtk_revealer_get_reveal_child(GTK_REVEALER(h->app->preview_revealer))) {
+								if (!h->extra_meta.empty()) gtk_label_set_text(GTK_LABEL(h->app->preview_meta), (h->base_meta + "\n" + h->extra_meta).c_str());
+								if (!h->disp_txt.empty()) {
+									gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(h->app->preview_text_view)), h->disp_txt.c_str(), static_cast<gint>(h->disp_txt.size()));
+									gtk_widget_show_all(h->app->preview_text_scroll);
+								}
+							}
+						}
+						return G_SOURCE_REMOVE;
+					}, ap);
+				}).detach();
 			}
 		}
 	}
@@ -8224,7 +8232,9 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
+#ifndef THUNAR_CPP_VERSION
 #define THUNAR_CPP_VERSION "1.0.55"
+#endif
 
 void sync_desktop_props_ui(AppState* app) {
 	if (!app || !app->window) return;

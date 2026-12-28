@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <thread>
+#include <atomic>
 #include <cstdio>
 #include <fstream>
 #include <cstring>
@@ -80,6 +82,7 @@ struct MpvPreviewPlayer {
 	bool autoplay = false;
 	bool seeking = false;
 	guint64 seek_guard_until_us = 0;
+	std::shared_ptr<std::atomic<bool>> ipc_inflight = std::make_shared<std::atomic<bool>>(false);
 	double duration = 0.0;
 	guint poll_id = 0;
 	std::function<void(bool)> on_autoplay_changed;
@@ -496,41 +499,61 @@ struct MpvPreviewPlayer {
 	void start_poll_loop() {
 		if (!poll_id) poll_id = g_timeout_add(300, +[](gpointer d) -> gboolean {
 			auto* self = static_cast<MpvPreviewPlayer*>(d);
-			if (!self->pid) return G_SOURCE_CONTINUE;
+			if (!self->pid || self->sock_path.empty()) return G_SOURCE_CONTINUE;
 			if (!self->minimized_to_tray && (!self->container || !gtk_widget_get_visible(self->container))) return G_SOURCE_CONTINUE;
-			double dur = 0, pos = 0;
-			if (self->active_backend == "vlc") {
-				std::string r_dur = self->ipc_cmd("get_length", true);
-				std::string r_pos = self->ipc_cmd("get_time", true);
-				auto parse_vlc_num = [](const std::string& s) -> double {
-					for (size_t i = 0; i < s.size(); ++i) if (s[i] >= '0' && s[i] <= '9') return std::atof(s.c_str() + i);
-					return 0.0;
+			if (self->ipc_inflight->exchange(true)) return G_SOURCE_CONTINUE;
+			struct PollRes { MpvPreviewPlayer* self; std::shared_ptr<bool> alive; std::shared_ptr<std::atomic<bool>> inflight; std::string sock; std::string be; double dur; double pos; };
+			auto* req = new PollRes{self, self->alive, self->ipc_inflight, self->sock_path, self->active_backend, 0.0, 0.0};
+			std::thread([req]() {
+				auto q_sock = [&](const std::string& line) -> std::string {
+					int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+					if (fd < 0) return "";
+					timeval tv{0, 25000};
+					setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+					setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+					sockaddr_un addr{}; addr.sun_family = AF_UNIX;
+					std::strncpy(addr.sun_path, req->sock.c_str(), sizeof(addr.sun_path) - 1);
+					if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) { close(fd); return ""; }
+					std::string msg = line + "\n";
+					ssize_t wr = write(fd, msg.data(), msg.size()); (void)wr;
+					char buf[512]; ssize_t n = read(fd, buf, sizeof(buf) - 1);
+					close(fd);
+					return (n > 0) ? std::string(buf, n) : std::string();
 				};
-				dur = parse_vlc_num(r_dur);
-				pos = parse_vlc_num(r_pos);
-			} else {
-				std::string r_dur = self->ipc_cmd("{\"command\":[\"get_property\",\"duration\"]}", true);
-				std::string r_pos = self->ipc_cmd("{\"command\":[\"get_property\",\"time-pos\"]}", true);
-				if (auto p = r_dur.find("\"data\":"); p != std::string::npos) dur = std::atof(r_dur.c_str() + p + 7);
-				if (auto p = r_pos.find("\"data\":"); p != std::string::npos) pos = std::atof(r_pos.c_str() + p + 7);
-			}
-			if (dur > 0.1) self->duration = dur;
-			bool in_seek_guard = self->seeking || (static_cast<guint64>(g_get_monotonic_time()) < self->seek_guard_until_us);
-			if (!in_seek_guard && self->duration > 0.1) {
-				double cpos = std::clamp(pos, 0.0, self->duration);
-				if (self->seek_scale && GTK_IS_RANGE(self->seek_scale)) { gtk_range_set_range(GTK_RANGE(self->seek_scale), 0.0, self->duration); gtk_range_set_value(GTK_RANGE(self->seek_scale), cpos); }
-				if (self->tray_seek_scale && GTK_IS_RANGE(self->tray_seek_scale)) { gtk_range_set_range(GTK_RANGE(self->tray_seek_scale), 0.0, self->duration); gtk_range_set_value(GTK_RANGE(self->tray_seek_scale), cpos); }
-			}
-			double disp_pos = in_seek_guard && self->seek_scale ? gtk_range_get_value(GTK_RANGE(self->seek_scale)) : pos;
-			std::string tstr = fmt_t(disp_pos) + " / " + fmt_t(self->duration);
-			if (self->time_lbl && GTK_IS_LABEL(self->time_lbl)) gtk_label_set_text(GTK_LABEL(self->time_lbl), tstr.c_str());
-			if (self->tray_time_lbl && GTK_IS_LABEL(self->tray_time_lbl)) gtk_label_set_text(GTK_LABEL(self->tray_time_lbl), tstr.c_str());
-			if (!in_seek_guard && !self->paused && self->duration > 0.5 && pos >= self->duration - 0.35 && self->playlist.size() > 1)
-				self->play_track(self->cur_idx + 1);
+				if (req->be == "vlc") {
+					auto pnum = [](const std::string& s) { for (size_t i = 0; i < s.size(); ++i) if (s[i] >= '0' && s[i] <= '9') return std::atof(s.c_str() + i); return 0.0; };
+					req->dur = pnum(q_sock("get_length"));
+					req->pos = pnum(q_sock("get_time"));
+				} else {
+					std::string rd = q_sock("{\"command\":[\"get_property\",\"duration\"]}");
+					std::string rp = q_sock("{\"command\":[\"get_property\",\"time-pos\"]}");
+					if (auto p = rd.find("\"data\":"); p != std::string::npos) req->dur = std::atof(rd.c_str() + p + 7);
+					if (auto p = rp.find("\"data\":"); p != std::string::npos) req->pos = std::atof(rp.c_str() + p + 7);
+				}
+				g_main_context_invoke(nullptr, +[](gpointer p) -> gboolean {
+					std::unique_ptr<PollRes> h(static_cast<PollRes*>(p));
+					h->inflight->store(false);
+					if (!*h->alive || !h->self->pid) return G_SOURCE_REMOVE;
+					auto* s = h->self;
+					if (h->dur > 0.1) s->duration = h->dur;
+					bool in_guard = s->seeking || (static_cast<guint64>(g_get_monotonic_time()) < s->seek_guard_until_us);
+					if (!in_guard && s->duration > 0.1) {
+						double cpos = std::clamp(h->pos, 0.0, s->duration);
+						if (s->seek_scale && GTK_IS_RANGE(s->seek_scale)) { gtk_range_set_range(GTK_RANGE(s->seek_scale), 0.0, s->duration); gtk_range_set_value(GTK_RANGE(s->seek_scale), cpos); }
+						if (s->tray_seek_scale && GTK_IS_RANGE(s->tray_seek_scale)) { gtk_range_set_range(GTK_RANGE(s->tray_seek_scale), 0.0, s->duration); gtk_range_set_value(GTK_RANGE(s->tray_seek_scale), cpos); }
+					}
+					double disp_pos = (in_guard && s->seek_scale && GTK_IS_RANGE(s->seek_scale)) ? gtk_range_get_value(GTK_RANGE(s->seek_scale)) : h->pos;
+					std::string tstr = fmt_t(disp_pos) + " / " + fmt_t(s->duration);
+					if (s->time_lbl && GTK_IS_LABEL(s->time_lbl)) gtk_label_set_text(GTK_LABEL(s->time_lbl), tstr.c_str());
+					if (s->tray_time_lbl && GTK_IS_LABEL(s->tray_time_lbl)) gtk_label_set_text(GTK_LABEL(s->tray_time_lbl), tstr.c_str());
+					if (!in_guard && !s->paused && s->duration > 0.5 && h->pos >= s->duration - 0.35 && s->playlist.size() > 1)
+						s->play_track(s->cur_idx + 1);
+					return G_SOURCE_REMOVE;
+				}, req);
+			}).detach();
 			return G_SOURCE_CONTINUE;
 		}, this);
-	}
-
+	};
 	GtkWidget* build_widget() {
 		container = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
 		gtk_widget_set_no_show_all(container, TRUE);
@@ -550,6 +573,12 @@ struct MpvPreviewPlayer {
 
 		seek_scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 1);
 		gtk_scale_set_draw_value(GTK_SCALE(seek_scale), FALSE);
+		g_signal_connect(seek_scale, "value-changed", G_CALLBACK(+[](GtkRange* r, gpointer d) {
+			auto* self = static_cast<MpvPreviewPlayer*>(d);
+			if (!self->seeking) return;
+			std::string tstr = fmt_t(gtk_range_get_value(r)) + " / " + fmt_t(self->duration);
+			if (self->time_lbl && GTK_IS_LABEL(self->time_lbl)) gtk_label_set_text(GTK_LABEL(self->time_lbl), tstr.c_str());
+		}), this);
 		g_signal_connect(seek_scale, "button-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton*, gpointer d) -> gboolean {
 			static_cast<MpvPreviewPlayer*>(d)->seeking = true; return FALSE;
 		}), this);
