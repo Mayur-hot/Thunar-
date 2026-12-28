@@ -2327,6 +2327,18 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		gchar* qsh = g_shell_quote(sh.c_str());
 		show_root_auth_and_run(std::string("/bin/sh -c ") + qsh, GTK_WINDOW(d));
 		g_free(qsh);
+		g_timeout_add(600, +[](gpointer p) -> gboolean {
+			GtkToggleButton* tb = GTK_TOGGLE_BUTTON(p);
+			if (GTK_IS_TOGGLE_BUTTON(tb)) {
+				std::error_code ec;
+				bool act = (fs::is_symlink("/etc/systemd/system/display-manager.service", ec) &&
+				            fs::read_symlink("/etc/systemd/system/display-manager.service", ec).filename() == "thunarcpp-dm.service");
+				g_object_set_data(G_OBJECT(tb), "reverting", GINT_TO_POINTER(1));
+				gtk_toggle_button_set_active(tb, act);
+				g_object_set_data(G_OBJECT(tb), "reverting", nullptr);
+			}
+			return G_SOURCE_REMOVE;
+		}, b);
 	}), win);
 	GtkWidget* dm_prev_btn = gtk_button_new_with_label("Preview Login");
 	g_signal_connect(dm_prev_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {

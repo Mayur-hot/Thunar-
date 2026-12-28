@@ -97,6 +97,7 @@ int main() {
 	signal(SIGPIPE, SIG_IGN);
 	mkdir("/run/thunarcpp-dm", 0755);
 	mkdir("/var/lib/thunarcpp-dm", 0755);
+	int rc_pl = system("command -v plymouth >/dev/null 2>&1 && plymouth quit --retain-splash >/dev/null 2>&1 || true"); (void)rc_pl;
 	int vt = 7;
 	if (int cfd = open("/dev/tty0", O_RDWR); cfd >= 0) {
 		int q = 0;
