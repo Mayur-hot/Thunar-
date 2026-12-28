@@ -1773,7 +1773,10 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 								if (to_lower(act.first).find("new") != std::string::npos) has_new_action = true;
 								GtkWidget* ait = gtk_menu_item_new_with_label(act.first.c_str());
 								std::string fixed_act = act.second;
-									if (fixed_act == "xfce4-terminal") fixed_act = detect_default_terminal_cmd();
+									if (fixed_act == "xfce4-terminal" || fixed_act == "/usr/bin/xfce4-terminal") {
+										fixed_act = detect_default_terminal_cmd();
+										if (fixed_act == "xfce4-terminal --disable-server") fixed_act += " || xfce4-terminal";
+									}
 									auto* acmd = new std::string(std::move(fixed_act));
 								g_signal_connect_data(ait, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
 									spawn_detached_cmd(*static_cast<std::string*>(p));

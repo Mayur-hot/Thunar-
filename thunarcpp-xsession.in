@@ -199,7 +199,7 @@ run_xdg_autostart() {
                 gio launch "$f" >/dev/null 2>&1 & BG_PIDS="$BG_PIDS $!"
             else
                 cmd=$(awk -F= '/^Exec=/{sub(/^Exec=/,""); gsub(/%[fFuUdDnNickvm]/,""); print; exit}' "$f")
-                [ -n "$cmd" ] && /bin/sh -c "$cmd" >/dev/null 2>&1 &
+                [ -n "$cmd" ] && { /bin/sh -c "$cmd" >/dev/null 2>&1 & BG_PIDS="$BG_PIDS $!"; }
             fi
         done
     done
@@ -222,6 +222,7 @@ start_default_wm() {
     fi
 }
 
+apply_session_cursor
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
     dbus-update-activation-environment --all >/dev/null 2>&1 || dbus-update-activation-environment DISPLAY XAUTHORITY ICEAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
     [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY ICEAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
