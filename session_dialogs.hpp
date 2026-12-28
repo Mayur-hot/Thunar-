@@ -30,40 +30,8 @@ inline void destroy_lock_window() {
 }
 
 inline bool verify_linux_user_password(const std::string& pw) {
-	if (pw.empty()) return false;
 	const char* u = g_get_user_name();
-	if (!u || !*u) return false;
-	int mfd = -1;
-	pid_t pid = forkpty(&mfd, nullptr, nullptr, nullptr);
-	if (pid < 0) return false;
-	if (pid == 0) {
-		setenv("LC_ALL", "C", 1);
-		execlp("su", "su", u, "-s", "/bin/sh", "-c", "true", nullptr);
-		_exit(127);
-	}
-	struct pollfd pfd{mfd, POLLIN, 0};
-	char pbuf[128];
-	for (int w_ms = 0; w_ms < 800; w_ms += 40) {
-		if (poll(&pfd, 1, 40) > 0 && (pfd.revents & POLLIN)) {
-			ssize_t nr = read(mfd, pbuf, sizeof(pbuf) - 1);
-			if (nr > 0) { pbuf[nr] = '\0'; if (std::strchr(pbuf, ':')) break; }
-		}
-	}
-	std::string line = pw + "\n";
-	ssize_t w = write(mfd, line.data(), line.size());
-	(void)w;
-	int st = 0;
-	fcntl(mfd, F_SETFL, O_NONBLOCK);
-	char drain[256];
-	for (int i = 0; i < 40; ++i) {
-		while (read(mfd, drain, sizeof(drain)) > 0) {}
-		if (waitpid(pid, &st, WNOHANG) == pid) break;
-		usleep(50000);
-	}
-	explicit_bzero(line.data(), line.size());
-	if (waitpid(pid, &st, WNOHANG) != pid) { kill(pid, SIGKILL); waitpid(pid, &st, 0); }
-	close(mfd);
-	return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+	return (u && *u) ? verify_linux_user_password_for_user(u, pw) : false;
 }
 
 inline std::string detect_session_logout_cmd() {

@@ -1,3 +1,4 @@
+#include "xfce_integration.hpp"
 #include <memory>
 #include <cstdio>
 #include <cstdlib>
@@ -18,54 +19,6 @@
 #include <sys/ioctl.h>
 #include <linux/vt.h>
 #include <dlfcn.h>
-
-static bool verify_user_pw_pty(const std::string& user, const std::string& pw) {
-	if (user.empty() || pw.empty()) return false;
-	int mfd = -1;
-	pid_t pid = forkpty(&mfd, nullptr, nullptr, nullptr);
-	if (pid < 0) return false;
-	if (pid == 0) {
-		setenv("LC_ALL", "C", 1);
-		execlp("su", "su", user.c_str(), "-s", "/bin/sh", "-c", "true", nullptr);
-		_exit(127);
-	}
-	struct pollfd pfd{mfd, POLLIN, 0};
-	char pbuf[256];
-	std::string acc;
-	bool got_prompt = false;
-	for (int w_ms = 0; w_ms < 5000; w_ms += 50) {
-		int pr = poll(&pfd, 1, 50);
-		if (pr > 0 && (pfd.revents & POLLIN)) {
-			ssize_t nr = read(mfd, pbuf, sizeof(pbuf) - 1);
-			if (nr > 0) {
-				acc.append(pbuf, nr);
-				if (acc.find(':') != std::string::npos) { got_prompt = true; break; }
-			}
-		}
-		int wst = 0;
-		if (waitpid(pid, &wst, WNOHANG) == pid) {
-			close(mfd);
-			return WIFEXITED(wst) && WEXITSTATUS(wst) == 0;
-		}
-	}
-	if (!got_prompt) usleep(100000);
-	std::string line = pw + "\n";
-	ssize_t wr = write(mfd, line.data(), line.size());
-	(void)wr;
-	int st = 0;
-	fcntl(mfd, F_SETFL, O_NONBLOCK);
-	char drain[256];
-	for (int i = 0; i < 80; ++i) {
-		while (read(mfd, drain, sizeof(drain)) > 0) {}
-		if (waitpid(pid, &st, WNOHANG) == pid) break;
-		usleep(50000);
-	}
-	explicit_bzero(line.data(), line.size());
-	if (waitpid(pid, &st, WNOHANG) != pid) { kill(pid, SIGKILL); waitpid(pid, &st, 0); }
-	close(mfd);
-	return WIFEXITED(st) && WEXITSTATUS(st) == 0;
-}
-
 
 struct PamSessionHandle {
 	void* dl = nullptr;
@@ -143,7 +96,7 @@ static bool launch_user_session(const std::string& user, const std::string& pw, 
 	auto pam_sess = std::make_unique<PamSessionHandle>();
 	int pam_rc = open_pam_session(user, pw, disp, vt, *pam_sess);
 	if (pam_rc == 0) return false;
-	if (pam_rc < 0 && !verify_user_pw_pty(user, pw)) return false;
+	if (pam_rc < 0 && !verify_linux_user_password_for_user(user, pw)) return false;
 	struct passwd* pw_ent = getpwnam(user.c_str());
 	if (!pw_ent) return false;
 	std::string rdir = "/run/user/" + std::to_string(pw_ent->pw_uid);
