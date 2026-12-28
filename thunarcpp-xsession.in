@@ -14,6 +14,7 @@ export XDG_SESSION_DESKTOP="thunarcpp"
 export XDG_SESSION_TYPE="x11"
 export GDK_BACKEND=x11
 export NO_AT_BRIDGE=1
+export GTK_USE_PORTAL=0
 export TPP_XSESSION=1
 
 UID_VAL="${UID:-$(id -u)}"
@@ -238,15 +239,32 @@ if [ "$AERO_ENABLED" = "true" ]; then
 fi
 
 CRASH_CNT=0
-while [ -n "$TPP_PID" ]; do
+while true; do
     RC=0
     wait "$TPP_PID" 2>/dev/null || RC=$?
-    sleep 0.35
-    TPP_PID=$(pgrep -u "$UID_VAL" -f '(^|/)(thunarcpp|thunar-cpp)([[:space:]]|$).*(-d|--desktop)' | head -n 1)
-    if [ -z "$TPP_PID" ] && [ "$RC" -ne 0 ] && [ "$RC" -ne 143 ] && [ "$CRASH_CNT" -lt 5 ]; then
+    sleep 0.25
+    NEW_PID=""
+    for p in /proc/[0-9]*; do
+        [ -r "$p/cmdline" ] || continue
+        [ "$(stat -c '%u' "$p" 2>/dev/null)" = "$UID_VAL" ] || continue
+        cmd_str=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null || true)
+        case "$cmd_str" in
+            *thunarcpp*" -d"*|*thunarcpp*" --desktop"*|*thunar-cpp*" -d"*|*thunar-cpp*" --desktop"*)
+                NEW_PID="${p#/proc/}"
+                break
+                ;;
+        esac
+    done
+    if [ -n "$NEW_PID" ]; then
+        TPP_PID="$NEW_PID"
+        continue
+    fi
+    if [ "$RC" -ne 0 ] && [ "$RC" -ne 143 ] && [ "$CRASH_CNT" -lt 5 ]; then
         CRASH_CNT=$((CRASH_CNT + 1))
         "$TPP_BIN" -d --no-autostart "$@" &
         TPP_PID=$!
+        continue
     fi
+    break
 done
 exit 0

@@ -1,3 +1,4 @@
+#include <memory>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -139,8 +140,8 @@ static bool open_pam_session(const std::string& user, const std::string& pw, con
 }
 
 static bool launch_user_session(const std::string& user, const std::string& pw, const std::string& disp, int vt, const std::string& exec_cmd) {
-	PamSessionHandle pam_sess;
-	if (!open_pam_session(user, pw, disp, vt, pam_sess) && !verify_user_pw_pty(user, pw)) return false;
+	auto pam_sess = std::make_unique<PamSessionHandle>();
+	if (!open_pam_session(user, pw, disp, vt, *pam_sess) && !verify_user_pw_pty(user, pw)) return false;
 	struct passwd* pw_ent = getpwnam(user.c_str());
 	if (!pw_ent) return false;
 	std::string rdir = "/run/user/" + std::to_string(pw_ent->pw_uid);
@@ -219,7 +220,7 @@ int main() {
 			for (const char* xb : {"/usr/bin/Xorg", "/usr/lib/xorg/Xorg", "/usr/libexec/Xorg", "/usr/X11R6/bin/Xorg"}) {
 				if (access(xb, X_OK) == 0) { xorg_bin = xb; break; }
 			}
-			execlp(xorg_bin, "Xorg", disp.c_str(), vt_arg.c_str(), "-auth", "/run/thunarcpp-dm/Xauthority", "-nolisten", "tcp", nullptr);
+			execlp(xorg_bin, "Xorg", disp.c_str(), vt_arg.c_str(), "-noreset", "-auth", "/run/thunarcpp-dm/Xauthority", "-nolisten", "tcp", nullptr);
 			_exit(127);
 		}
 		std::string xs_sock = "/tmp/.X11-unix/X" + std::to_string(dnum);
