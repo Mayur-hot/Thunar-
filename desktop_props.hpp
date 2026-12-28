@@ -13,6 +13,9 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <algorithm>
+#include <sys/utsname.h>
+#include <sys/sysinfo.h>
+#include <sys/statvfs.h>
 #include <functional>
 #include <thread>
 #include <mutex>
@@ -506,6 +509,152 @@ inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std:
 	g_free(qg); g_free(qi); g_free(qc);
 	gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(xcmd.c_str()), nullptr };
 	g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+}
+
+
+inline GtkWidget* build_about_pc_tab() {
+	auto run_cmd = [](const char* cmd) -> std::string {
+		gchar* out = nullptr; std::string res;
+		gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd), nullptr };
+		if (g_spawn_sync(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &out, nullptr, nullptr, nullptr) && out) {
+			res = out;
+			while (!res.empty() && (res.back() == '\n' || res.back() == '\r' || res.back() == ' ')) res.pop_back();
+		}
+		g_free(out); return res;
+	};
+	GtkWidget* outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+	GtkWidget* hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	GtkWidget* stack = gtk_stack_new();
+	gtk_stack_set_transition_type(GTK_STACK(stack), GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+	GtkWidget* sidebar = gtk_stack_sidebar_new();
+	gtk_stack_sidebar_set_stack(GTK_STACK_SIDEBAR(sidebar), GTK_STACK(stack));
+	gtk_widget_set_size_request(sidebar, 160, -1);
+	gtk_box_pack_start(GTK_BOX(hbox), sidebar, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(hbox), gtk_separator_new(GTK_ORIENTATION_VERTICAL), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(hbox), stack, TRUE, TRUE, 0);
+	GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(bar), 6);
+	GtkWidget* copy_btn = gtk_button_new_with_label("Copy Specs");
+	GtkWidget* ref_btn = gtk_button_new_with_label("Refresh");
+	gtk_box_pack_end(GTK_BOX(bar), copy_btn, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(bar), ref_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(outer), hbox, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(outer), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(outer), bar, FALSE, FALSE, 0);
+
+	auto populate = [stack, outer, run_cmd]() {
+		GList* ch = gtk_container_get_children(GTK_CONTAINER(stack));
+		for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
+		g_list_free(ch);
+		struct utsname uts{}; uname(&uts);
+		std::string os_name = "Linux";
+		if (std::ifstream f("/etc/os-release"); f) {
+			std::string ln;
+			while (std::getline(f, ln)) if (ln.rfind("PRETTY_NAME=", 0) == 0) {
+				os_name = ln.substr(12);
+				if (os_name.size() >= 2 && os_name.front() == '"' && os_name.back() == '"') os_name = os_name.substr(1, os_name.size() - 2);
+				break;
+			}
+		}
+		struct sysinfo si{}; sysinfo(&si);
+		char up_b[64]; std::snprintf(up_b, sizeof(up_b), "%ldd %ldh %ldm", si.uptime / 86400, (si.uptime % 86400) / 3600, (si.uptime % 3600) / 60);
+		std::string wm = wm_switcher_service::detect_running_wm();
+		std::string cpu = "Unknown CPU"; int cores = 0;
+		if (std::ifstream f("/proc/cpuinfo"); f) {
+			std::string ln;
+			while (std::getline(f, ln)) {
+				if (ln.rfind("processor", 0) == 0) ++cores;
+				else if (cpu == "Unknown CPU" && (ln.rfind("model name", 0) == 0 || ln.rfind("Hardware", 0) == 0))
+					if (size_t c = ln.find(':'); c != std::string::npos) { cpu = ln.substr(c + 1); while (!cpu.empty() && (cpu.front() == ' ' || cpu.front() == '\t')) cpu.erase(0, 1); }
+			}
+		}
+		uint64_t mtot = 0, mavail = 0, stot = 0, sfree = 0;
+		if (std::ifstream f("/proc/meminfo"); f) {
+			std::string k, u; uint64_t v = 0;
+			while (f >> k >> v >> u) { if (k == "MemTotal:") mtot = v * 1024ULL; else if (k == "MemAvailable:") mavail = v * 1024ULL; else if (k == "SwapTotal:") stot = v * 1024ULL; else if (k == "SwapFree:") sfree = v * 1024ULL; }
+		}
+		std::string gpus = run_cmd("lspci 2>/dev/null | grep -iE 'vga|3d|display' | sed 's/^[^:]*: //'");
+		std::string glr = run_cmd("glxinfo -B 2>/dev/null | awk -F': ' '/OpenGL renderer string|OpenGL version string/{print $2}' | paste -sd ' | ' -");
+		std::string xr = run_cmd("xrandr --query 2>/dev/null | awk '/ connected/{print $1 " " $3}' | paste -sd ', ' -");
+		std::string disks = run_cmd("lsblk -dn -o NAME,SIZE,MODEL 2>/dev/null | grep -v '^loop'");
+		struct statvfs vfs{}; std::string root_u = "N/A";
+		if (statvfs("/", &vfs) == 0 && vfs.f_blocks > 0) {
+			uint64_t tot = static_cast<uint64_t>(vfs.f_blocks) * vfs.f_frsize, fb = static_cast<uint64_t>(vfs.f_bavail) * vfs.f_frsize;
+			root_u = format_compact_file_size(tot - fb) + " used / " + format_compact_file_size(tot) + " (" + format_compact_file_size(fb) + " free)";
+		}
+		std::string ips = run_cmd("ip -br -4 addr 2>/dev/null | awk \'$1!=\"lo\"{print $1 \": \" $3}\' | paste -sd \', \' -");
+		std::string pa = run_cmd("pactl info 2>/dev/null | awk -F': ' '/Server Name|Default Sink/{print $2}' | paste -sd ' — ' -");
+		std::vector<std::pair<std::string, std::string>> bat_rows;
+		std::error_code bec;
+		if (fs::is_directory("/sys/class/power_supply", bec)) {
+			auto r_str = [](const fs::path& f) -> std::string { std::ifstream in(f); std::string s; std::getline(in, s); return s; };
+			auto r_ll = [](const fs::path& f) -> long long { std::ifstream in(f); long long v = -1; in >> v; return v; };
+			for (const auto& de : fs::directory_iterator("/sys/class/power_supply", bec)) {
+				std::string bn = de.path().filename().string();
+				if (bn.rfind("BAT", 0) != 0) continue;
+				std::string st = r_str(de.path() / "status"), cap = r_str(de.path() / "capacity");
+				long long cyc = r_ll(de.path() / "cycle_count");
+				long long ef = r_ll(de.path() / "energy_full"), efd = r_ll(de.path() / "energy_full_design");
+				if (ef <= 0 || efd <= 0) { ef = r_ll(de.path() / "charge_full"); efd = r_ll(de.path() / "charge_full_design"); }
+				long long pwr = r_ll(de.path() / "power_now"), volt = r_ll(de.path() / "voltage_now");
+				if (pwr <= 0 && volt > 0) { long long cur = r_ll(de.path() / "current_now"); if (cur > 0) pwr = (cur * volt) / 1000000LL; }
+				bat_rows.push_back({bn + " Status", (cap.empty() ? "" : (cap + "% ")) + (st.empty() ? "Present" : "(" + st + ")")});
+				if (ef > 0 && efd > 0) {
+					char hb[64]; std::snprintf(hb, sizeof(hb), "%.1f%%  (%.1f / %.1f Wh)", (ef * 100.0) / efd, ef / 1e6, efd / 1e6);
+					bat_rows.push_back({bn + " Health (Battery Life)", hb});
+				}
+				bat_rows.push_back({bn + " Cycle Count", cyc >= 0 ? std::to_string(cyc) : "Not reported by firmware"});
+				if (pwr > 0) { char pb[32]; std::snprintf(pb, sizeof(pb), "%.1f W", pwr / 1e6); bat_rows.push_back({bn + " Power Draw", pb}); }
+			}
+		}
+		if (bat_rows.empty()) bat_rows.push_back({"Power Source", "AC Power (No battery detected)"});
+		using Cat = std::pair<std::string, std::vector<std::pair<std::string, std::string>>>;
+		std::vector<Cat> cats = {
+			{"Overview & OS", {{"Device Name", uts.nodename}, {"Operating System", os_name}, {"Kernel", std::string(uts.sysname) + " " + uts.release}, {"Architecture", uts.machine}, {"Window Manager", wm.empty() ? "X11 Session" : wm}, {"Uptime", up_b}}},
+			{"CPU & Memory", {{"Processor", cpu}, {"Logical Cores", std::to_string(std::max(1, cores))}, {"Memory (RAM)", format_compact_file_size(mtot - std::min(mtot, mavail)) + " used / " + format_compact_file_size(mtot)}, {"Swap", stot > 0 ? (format_compact_file_size(stot - std::min(stot, sfree)) + " used / " + format_compact_file_size(stot)) : "Disabled"}}},
+			{"Graphics & Display", {{"GPU Adapter", gpus.empty() ? "Standard Graphics" : gpus}, {"OpenGL Renderer", glr.empty() ? "N/A" : glr}, {"Connected Displays", xr.empty() ? "X11 Primary" : xr}}},
+			{"Storage", {{"Physical Disks", disks.empty() ? "N/A" : disks}, {"Root (/) Usage", root_u}}},
+			{"Battery & Power", std::move(bat_rows)},
+			{"Network & Audio", {{"IPv4 Interfaces", ips.empty() ? "Offline / None" : ips}, {"Audio Backend", pa.empty() ? "ALSA / System" : pa}}}
+		};
+		std::ostringstream rep;
+		for (size_t i = 0; i < cats.size(); ++i) {
+			rep << "=== " << cats[i].first << " ===\n";
+			GtkWidget* grid = gtk_grid_new();
+			gtk_grid_set_row_spacing(GTK_GRID(grid), 10); gtk_grid_set_column_spacing(GTK_GRID(grid), 14);
+			gtk_container_set_border_width(GTK_CONTAINER(grid), 14);
+			for (size_t r = 0; r < cats[i].second.size(); ++r) {
+				rep << cats[i].second[r].first << ": " << cats[i].second[r].second << "\n";
+				GtkWidget* kl = gtk_label_new(nullptr);
+				gchar* ek = g_markup_escape_text(cats[i].second[r].first.c_str(), -1);
+				gchar* mk = g_strdup_printf("<b>%s:</b>", ek); gtk_label_set_markup(GTK_LABEL(kl), mk); g_free(ek); g_free(mk);
+				gtk_widget_set_halign(kl, GTK_ALIGN_START); gtk_widget_set_valign(kl, GTK_ALIGN_START);
+				GtkWidget* vl = gtk_label_new(cats[i].second[r].second.c_str());
+				gtk_label_set_selectable(GTK_LABEL(vl), TRUE); gtk_label_set_line_wrap(GTK_LABEL(vl), TRUE);
+				gtk_widget_set_halign(vl, GTK_ALIGN_START); gtk_widget_set_hexpand(vl, TRUE);
+				gtk_grid_attach(GTK_GRID(grid), kl, 0, static_cast<int>(r), 1, 1);
+				gtk_grid_attach(GTK_GRID(grid), vl, 1, static_cast<int>(r), 1, 1);
+			}
+			rep << "\n";
+			GtkWidget* sc = gtk_scrolled_window_new(nullptr, nullptr);
+			gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+			gtk_container_add(GTK_CONTAINER(sc), grid);
+			gtk_stack_add_titled(GTK_STACK(stack), sc, ("pc_cat_" + std::to_string(i)).c_str(), cats[i].first.c_str());
+		}
+		g_object_set_data_full(G_OBJECT(outer), "about_pc_report", g_strdup(rep.str().c_str()), g_free);
+		gtk_widget_show_all(stack);
+	};
+	populate();
+	auto* pop_fn = new std::function<void()>(populate);
+	g_object_set_data_full(G_OBJECT(outer), "pop_fn", pop_fn, [](gpointer d){ delete static_cast<std::function<void()>*>(d); });
+	g_signal_connect(copy_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+		if (const char* txt = static_cast<const char*>(g_object_get_data(G_OBJECT(d), "about_pc_report")))
+			gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), txt, -1);
+	}), outer);
+	g_signal_connect(ref_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+		if (auto* fn = static_cast<std::function<void()>*>(g_object_get_data(G_OBJECT(d), "pop_fn"))) (*fn)();
+	}), outer);
+	return outer;
 }
 
 inline void show_desktop_properties_dialog(AppState* app) {
@@ -2353,6 +2502,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		gtk_widget_destroy(dlg);
 	})), st_ref_fn);
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), st_vbox, gtk_label_new("Session Startup"));
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_about_pc_tab(), gtk_label_new("About PC"));
 
 
 

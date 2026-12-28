@@ -1810,7 +1810,10 @@ static void update_archive_banner(AppState* app, const std::string& path) {
 	gtk_label_set_text(GTK_LABEL(app->arc_banner_lbl), msg.c_str());
 	gtk_widget_set_no_show_all(app->arc_banner, FALSE);
 	gtk_widget_show_all(app->arc_banner);
-	if (app->arc_install_btn) gtk_widget_set_visible(app->arc_install_btn, to_lower(fs::path(arc_f).extension().string()) == ".deb");
+	std::string alow = to_lower(fs::path(arc_f).extension().string());
+	if (app->arc_install_btn) gtk_widget_set_visible(app->arc_install_btn, alow == ".deb");
+	if (GtkWidget* pwb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(app->arc_banner), "arc_pw_btn")))
+		gtk_widget_set_visible(pwb, alow == ".zip" || alow == ".7z" || alow == ".rar");
 }
 
 void open_archive_entry_external(AppState* app, TabContext* tab, const std::string& uri) {
@@ -8178,7 +8181,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.52"
+#define THUNAR_CPP_VERSION "1.0.53"
 
 void sync_desktop_props_ui(AppState* app) {
 	if (!app || !app->window) return;
@@ -8741,15 +8744,20 @@ static void build_fm_window_ui(AppState& app) {
 	})), &app);
 	gtk_box_pack_end(GTK_BOX(app.arc_banner), app.arc_install_btn, FALSE, FALSE, 0);
 	GtkWidget* arc_pw_btn = gtk_button_new_with_label("Password...");
+	g_object_set_data(G_OBJECT(app.arc_banner), "arc_pw_btn", arc_pw_btn);
 	g_signal_connect(arc_pw_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		if (a->arc_banner_file.empty()) return;
 		GtkWidget* dlg = gtk_dialog_new_with_buttons("Archive Password", GTK_WINDOW(a->window), GTK_DIALOG_MODAL, "_Cancel", GTK_RESPONSE_CANCEL, "_Unlock", GTK_RESPONSE_ACCEPT, nullptr);
+		gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
 		GtkWidget* ent = gtk_entry_new(); gtk_entry_set_visibility(GTK_ENTRY(ent), FALSE);
+		gtk_entry_set_activates_default(GTK_ENTRY(ent), TRUE);
 		gtk_entry_set_placeholder_text(GTK_ENTRY(ent), "Enter archive password...");
 		gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), ent); gtk_widget_show_all(dlg);
 		if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
-			archive_vfs::set_archive_password(a->arc_banner_file, gtk_entry_get_text(GTK_ENTRY(ent)));
+			std::string pw = gtk_entry_get_text(GTK_ENTRY(ent));
+			archive_vfs::set_archive_password(a->arc_banner_file, pw);
+			secure_wipe_string(pw);
 			archive_vfs::invalidate_archive_cache(a->arc_banner_file);
 			app_refresh_active_dir(a);
 		}

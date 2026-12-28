@@ -4,7 +4,7 @@
 
 ---
 
-### ✨ Core Features (Synced with `v1.0.52` Source)
+### ✨ Core Features (Synced with `v1.0.53` Source)
 
 * **Three Fast Views & Viewport-Lazy Thumbnails**:
   * **Icon View (`Ctrl+1`)**, **Details View (`Ctrl+2`)** with toggleable *Type*, *Date Created*, *Permissions*, and *Owner* columns, and **Compact List View (`Ctrl+3`)**.
@@ -75,7 +75,7 @@ sudo cmake --install build
 | **`--safemode`** | Load Desktop Mode with clean default settings (ignores user configs & autostart) |
 | **`--debug`** | Show all GTK/GLib theme parsing warnings and `libunity` IPC debug logs |
 | **`--notify-relogin`** | Show an update notification prompt offering to reload `thunarcpp` immediately |
-| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.52`) and exit |
+| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.53`) and exit |
 | **`-h`**, **`--help`** | Display CLI usage help and exit |
 
 ---
@@ -125,7 +125,7 @@ sudo cmake --install build
 - **Session Startup Tab**: Manage **Our Own Desktop**, **GNOME Services**, **KDE Services**, and **`~/.config/autostart`** entries with search, category filters, and custom startup app creation.
 - **Overlay Scrollbar Toggle & Persistent Services**: Toggle GTK3 auto-hide overlay scrollbars and persist all desktop services (including Aero Window Snapping) across logins.
 
-## What's New in v1.0.52
+## What's New in v1.0.53
 - **Improved Multi-Distro X11 Session & Terminal Support:** Seamless `xfce4-terminal` working-directory launching and fallback on Ubuntu 24.04+ and other distributions, plus cleaner IceWM/Fluxbox/Polkit initialization in `thunarcpp-xsession`.
 - **Windows 7 Aero Light Desktop Labels:** Crisp dark text with white shadow/glow for desktop icons under the Aero Light theme.
 - **Custom Action Templates:** One-click `Templates...` dropdown in *Settings -> Custom Actions* with auto-detected terminal and media player (Play / Enqueue) presets.
@@ -135,3 +135,5 @@ sudo cmake --install build
 
 - **Desktop & Panel Fixes:** Validated/auto-cleaned broken Spotlight cached wallpapers, removed Spotlight right-click menu entries, fixed *Desktop Properties* window stacking, restored GTK3 `_` menu mnemonics, improved Desktop Grid arrow-key selection & auto-scroll, fixed NTP *Sync Now* clock refresh, and preserved `ICEWM_PRIVCFG` on live IceWM theme changes.
 - **Windows Spotlight & Wallpaper Context Menu:** Added **Windows Spotlight (Online)** as a wallpaper source, added right-click actions on wallpaper thumbnails (including Spotlight-only *Remove Wallpaper*), and added `Alt`-key mnemonic toggling across context menus and submenus.
+- **Panel & Archive Banner Fixes:** Synced Power/Battery popup controls (Night Light, Battery Percentage, Auto-Sleep sensitivity) and cleaned up sleep inhibits when disabled, gated `sysmon` context menu monitor entries on the Services toggle, and restricted the archive banner `Password...` button to `.zip`/`.7z`/`.rar` with `Enter`-key submit.
+- **About PC Tab in Desktop Properties:** Added an on-demand **About PC** tab displaying categorized system specs (*Overview & OS*, *CPU & Memory*, *Graphics & Display*, *Storage*, *Battery & Power* with battery health %, Wh capacity, cycle count & power draw, and *Network & Audio*) with one-click **Copy Specs** and **Refresh** actions.

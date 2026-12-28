@@ -4686,7 +4686,9 @@ static void update_battery_button(PanelRuntime* pr) {
 	if (cap >= 0) {
 		GtkIconTheme* th = gtk_icon_theme_get_default();
 		int step = std::clamp(((cap + 5) / 10) * 10, 0, 100);
-		std::string lvl = "battery-level-" + std::to_string(step) + (charging ? "-charging-symbolic" : (full_ac && step == 100 ? "-charged-symbolic" : "-symbolic"));
+		std::string lvl = (step == 0)
+			? (charging ? "battery-empty-charging-symbolic" : "battery-empty-symbolic")
+			: ("battery-level-" + std::to_string(step) + (charging ? "-charging-symbolic" : (full_ac && step == 100 ? "-charged-symbolic" : "-symbolic")));
 		if (th && gtk_icon_theme_has_icon(th, lvl.c_str())) {
 			ico_str = std::move(lvl);
 		} else if (charging) {
@@ -4694,7 +4696,7 @@ static void update_battery_button(PanelRuntime* pr) {
 		} else if (full_ac && cap >= 95) {
 			ico_str = (th && gtk_icon_theme_has_icon(th, "battery-full-charged-symbolic")) ? "battery-full-charged-symbolic" : "battery-full-symbolic";
 		} else {
-			ico_str = (cap >= 80) ? "battery-full-symbolic" : (cap >= 40 ? "battery-good-symbolic" : (cap >= 15 ? "battery-low-symbolic" : "battery-caution-symbolic"));
+			ico_str = (cap >= 80) ? "battery-full-symbolic" : (cap >= 40 ? "battery-good-symbolic" : (cap >= 15 ? "battery-low-symbolic" : ((cap <= 5 && th && gtk_icon_theme_has_icon(th, "battery-empty-symbolic")) ? "battery-empty-symbolic" : "battery-caution-symbolic")));
 		}
 	}
 	const char* last_ico = static_cast<const char*>(g_object_get_data(G_OBJECT(bimg), "last_ico"));
@@ -4715,6 +4717,11 @@ static void update_battery_button(PanelRuntime* pr) {
 		g_object_set_data(G_OBJECT(bled), "bat_cap", GINT_TO_POINTER(cap));
 		gtk_widget_queue_draw(bled);
 	}
+	g_object_set_data(G_OBJECT(bled), "bat_chg", GINT_TO_POINTER((charging || full_ac) ? 1 : 0));
+	static int warned_lvl = 100;
+	if (cap < 0 || charging || full_ac) warned_lvl = 100;
+	else if (cap <= 5 && warned_lvl > 5) { warned_lvl = 5; if (pr->app) show_desktop_osd(pr->app, "⚠ Critical Battery (" + std::to_string(cap) + "%) — Plug in charger"); }
+	else if (cap <= 15 && warned_lvl > 15) { warned_lvl = 15; if (pr->app) show_desktop_osd(pr->app, "⚠ Low Battery (" + std::to_string(cap) + "%)"); }
 	std::string tip = (cap < 0) ? "Power: AC / Desktop" : ("Battery: " + std::to_string(cap) + "%" + (charging ? " (Charging)" : (full_ac ? " (Plugged In)" : "")));
 	gtk_widget_set_tooltip_text(pr->bat_btn, tip.c_str());
 }
@@ -7295,16 +7302,18 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					})), new std::string(mon.second), [](gpointer d, GClosure*) { delete static_cast<std::string*>(d); }, static_cast<GConnectFlags>(0));
 					gtk_menu_shell_append(GTK_MENU_SHELL(m), mi);
 				}
-				GtkWidget* dm_it = gtk_menu_item_new_with_label("Disk Activity Monitor (Live File I/O)...");
-				g_signal_connect(dm_it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
-					show_disk_monitor_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr);
-				})), nullptr);
-				gtk_menu_shell_append(GTK_MENU_SHELL(m), dm_it);
-				GtkWidget* nm_it = gtk_menu_item_new_with_label("Network Activity Monitor (Live Connections)...");
-				g_signal_connect(nm_it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
-					show_network_monitor_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr);
-				})), nullptr);
-				gtk_menu_shell_append(GTK_MENU_SHELL(m), nm_it);
+				if (task_manager_service::monitors_enabled_ref()) {
+					GtkWidget* dm_it = gtk_menu_item_new_with_label("Disk Activity Monitor (Live File I/O)...");
+					g_signal_connect(dm_it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
+						show_disk_monitor_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr);
+					})), nullptr);
+					gtk_menu_shell_append(GTK_MENU_SHELL(m), dm_it);
+					GtkWidget* nm_it = gtk_menu_item_new_with_label("Network Activity Monitor (Live Connections)...");
+					g_signal_connect(nm_it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
+						show_network_monitor_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr);
+					})), nullptr);
+					gtk_menu_shell_append(GTK_MENU_SHELL(m), nm_it);
+				}
 				if (g_panel) {
 					gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
 					auto add_chk = [&](const char* lbl, bool cur, int which) {
@@ -7367,8 +7376,11 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			g_signal_connect(bled, "draw", G_CALLBACK((+[](GtkWidget* w, cairo_t* cr, gpointer dptr) -> gboolean {
 				auto* p = static_cast<PanelRuntime*>(dptr);
 				int cap = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "bat_cap"));
+				bool on_ac = (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "bat_chg")) != 0);
 				GdkRGBA fg{0.9, 0.95, 1.0, 1.0};
 				gtk_style_context_lookup_color(gtk_widget_get_style_context(w), "theme_fg_color", &fg);
+				if (cap >= 0 && !on_ac && cap <= 10) fg = {0.94, 0.27, 0.27, 1.0};
+				else if (cap >= 0 && !on_ac && cap < 20) fg = {0.96, 0.62, 0.04, 1.0};
 				int psz = p ? p->cfg.size : 34;
 				double dh = std::clamp((psz - 10) * 0.62, 13.0, 30.0);
 				double dw = std::max(7.0, static_cast<double>(static_cast<int>(dh * 0.54 + 0.5))), gap = std::max(2.5, dw * 0.28);
@@ -7616,6 +7628,12 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			})), bpop);
 			g_object_set_data(G_OBJECT(bpop), "br_scale", br_sc);
 			g_object_set_data(G_OBJECT(bpop), "br_label", br_lbl);
+			g_object_set_data(G_OBJECT(bpop), "nl_scale", nl_sc);
+			g_object_set_data(G_OBJECT(bpop), "nl_label", nl_lbl);
+			g_object_set_data(G_OBJECT(bpop), "bp_chk", bp_chk);
+			g_object_set_data(G_OBJECT(bpop), "bp_full_chk", bp_full_chk);
+			g_object_set_data(G_OBJECT(bpop), "slp_chk", slp_chk);
+			g_object_set_data(G_OBJECT(bpop), "slp_spin", slp_spin);
 			g_object_set_data(G_OBJECT(bpop), "tp_chk", tp_chk);
 			g_object_set_data(G_OBJECT(bpop), "inh_box", inh_box);
 			g_signal_connect(pr->bat_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
@@ -7637,6 +7655,25 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					g_object_set_data(G_OBJECT(pcb), "reverting", GINT_TO_POINTER(1));
 					gtk_combo_box_set_active(GTK_COMBO_BOX(pcb), want_i);
 					g_object_set_data(G_OBJECT(pcb), "reverting", nullptr);
+				}
+				if (g_panel) {
+					if (GtkWidget* nls = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "nl_scale")))
+						gtk_range_set_value(GTK_RANGE(nls), 100 - g_panel->cfg.night_light_pct);
+					if (GtkWidget* bpc = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "bp_chk")))
+						gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bpc), g_panel->cfg.show_battery_pct);
+					if (GtkWidget* bpfc = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "bp_full_chk"))) {
+						gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bpfc), g_panel->cfg.hide_battery_pct_when_full);
+						gtk_widget_set_sensitive(bpfc, g_panel->cfg.show_battery_pct);
+					}
+					if (GtkWidget* sck = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "slp_chk"))) {
+						bool allow_s = !is_sleep_inhibited();
+						gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sck), g_panel->cfg.auto_sleep_enabled);
+						gtk_widget_set_sensitive(sck, allow_s);
+						if (GtkWidget* ssp = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "slp_spin"))) {
+							gtk_spin_button_set_value(GTK_SPIN_BUTTON(ssp), g_panel->cfg.auto_sleep_mins);
+							gtk_widget_set_sensitive(ssp, allow_s && g_panel->cfg.auto_sleep_enabled);
+						}
+					}
 				}
 				if (GtkWidget* ib = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "inh_box"))) {
 					GList* ch = gtk_container_get_children(GTK_CONTAINER(ib));
@@ -7698,6 +7735,10 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				if (p) {
 					p->cfg.brightness_pct = nxt;
 					p->cfg.save();
+					if (GtkWidget* bp = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(p->bat_btn), "bpop")); bp && gtk_widget_get_visible(bp)) {
+						if (GtkWidget* sc = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(bp), "br_scale")))
+							gtk_range_set_value(GTK_RANGE(sc), nxt);
+					}
 					if (p->app) show_desktop_osd(p->app, "Brightness: " + std::to_string(nxt) + "%");
 				}
 				return TRUE;
@@ -7948,6 +7989,11 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 		pr->tray_owner = None;
 	} else if (pr->tray_box && pr->tray_owner == None && gtk_widget_get_realized(pr->win)) {
 		claim_system_tray(pr);
+	}
+	if (!pr->bat_btn) {
+		g_presentation_mode = false;
+		apply_auto_sleep_dpms(false, pr->cfg.auto_sleep_mins);
+		if (pr->cfg.night_light_pct < 100) apply_night_light_pct(100);
 	}
 }
 

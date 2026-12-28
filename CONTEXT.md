@@ -1,4 +1,4 @@
-# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.52)
+# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.53)
 
 ## Overview
 **Thunar++** (`thunarcpp` / `thunar-cpp`) is a lightweight, high-performance **C++17 / GTK3 / GIO** file manager, desktop icon & wallpaper shell, taskbar panel, and multi-WM X11 session (`thunarcpp-xsession`) for Ubuntu/Debian and multi-distro X11 setups. It persists all configuration in plain-text INI/XML files under `~/.config/thunar-cpp/` without touching stock `~/.config/Thunar/` or XFCE configs.
@@ -8,7 +8,7 @@
 ## Core Architecture & Module Map
 
 ### 1. Application Core & Views
-* **`main.cpp`**: Entry point (`v1.0.52`), CLI flags (`-d`/`--desktop`, `-n`/`--new-window`, `-r`/`--reload`, `-driveview`, `-w`/`--wallpaper`, `-panel=<auto|override|off>`, `--safemode`, `--debug`, `--diskmon-helper`, `--notify-relogin`), single-instance `GApplication` routing, titlebar-mixed tab management, dual-pane split view (`F4`), viewport-lazy thumbnail decoding, and `dir_fd`-relative `statx` directory loading.
+* **`main.cpp`**: Entry point (`v1.0.53`), CLI flags (`-d`/`--desktop`, `-n`/`--new-window`, `-r`/`--reload`, `-driveview`, `-w`/`--wallpaper`, `-panel=<auto|override|off>`, `--safemode`, `--debug`, `--diskmon-helper`, `--notify-relogin`), single-instance `GApplication` routing, titlebar-mixed tab management, dual-pane split view (`F4`), viewport-lazy thumbnail decoding, and `dir_fd`-relative `statx` directory loading.
 * **`app_state.hpp`**: Central `AppState` and `TabContext` structs, list-store column enum (`COL_PIXBUF` through `COL_HAS_THUMB`), and LRU directory cache structures.
 * **`xfce_integration.hpp`**: Dependency-free `ThunarConfig` (`~/.config/thunar-cpp/settings.ini`), `DebouncedDiskFile` atomic persistence, `openbox_rc_path()` / `write_openbox_rc()` (with `xmllint` validation), terminal detection (`installed_terminals()`, `build_terminal_exec_cmd()`), and `scan_running_proc_comms()`.
 * **`i18n.hpp`**: Auto-generated plain-text dictionary (`~/.config/thunar-cpp/lang.ini`, `kLangVersion = "1.0.50"`) with automatic backup/upgrade migration and UTF-8 Hebrew/Arabic RTL script detection.
@@ -52,7 +52,7 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 - **Details View (`main.cpp`, `app_state.hpp`, `xfce_integration.hpp`)**: Added `SortField::PERMS` and `SortField::OWNER`, persisted column widths (`/misc-col-w-*`), dedicated per-column `GtkCellRendererText` with cut-row dimming, fixed `GtkTreeView` rubber-band multi-selection and `bin_window` header coordinate conversion.
 - **Multi-WM Session (`thunarcpp-xsession.in`) & Terminal (`xfce_integration.hpp`, `uca_and_plugins_ui.hpp`, `wm_switcher_service.hpp`)**: Added `XDG_RUNTIME_DIR` fallback, `GDK_BACKEND=x11`, D-Bus session socket detection before passing `--disable-server` to `xfce4-terminal`, `gio` autostart fallback, and safe `--working-directory=` argument replacement.
 
-### v1.0.52 Updates
+### v1.0.53 Updates
 - **Cross-Distro Multi-WM & Terminal Fixes**: Forced `xfce4-terminal --disable-server` inside `TPP_XSESSION` / non-XFCE sessions (`xfce_integration.hpp`) and preserved Ubuntu/Snap `XDG_DATA_DIRS` + `NO_AT_BRIDGE=1` in `thunarcpp-xsession.in`.
 - **i18n `=` Escaping & Deduplication**: Escaped `=` in `lang.ini` keys/values (`i18n.hpp`) and removed raw `=` from the single-click setting label (`uca_and_plugins_ui.hpp`) to prevent duplicate key upgrades on login.
 - **Computer View (`computer:///`) Single-Click & Hover Sync**: Synced `build_win7_drive_view()` (`drive_view.cpp`) with `single_click_to_open` including pointer cursor and 220ms hover-to-select.
@@ -72,3 +72,6 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 - `desktop_panel.cpp` / `desktop_grid.hpp`: Date & Time *Sync Now* steps `chronyc`/`systemd-timesyncd`/SNTP and refreshes UI clocks; `Win7DesktopGrid::navigate_arrow()` prioritizes same-row/col items and scrolls horizontally.
 - `xfce_integration.hpp` / `context_menu.cpp`: Added `tpp_base64_encode()` / `tpp_base64_decode()`, recursive `Alt`-key mnemonic toggle across popup menus & submenus, clipboard-aware *Paste* sensitivity (`text/uri-list` + `x-special/gnome-copied-files`), and cleaned up desktop right-click submenu roots.
 - `main.cpp` / `desktop_props.hpp`: Added **Windows Spotlight (Online)** source (`spot_` cache prefix, Base64-decoded API endpoint) and right-click context menu on wallpaper thumbnails (*Apply Wallpaper*, *Open Image*, *Show in File Manager*, *Copy Image Path*, and Spotlight-only *Remove Wallpaper*).
+- `desktop_panel.cpp` / `main.cpp`: Synced System Monitor right-click menu entries with `task_manager_service::monitors_enabled_ref()`, synchronized Power/Battery popup sliders/toggles (`nl_scale`, `bp_chk`, `slp_chk`/`slp_spin`) & released sleep inhibits/Night Light when the `battery` plugin is disabled, and restricted the archive banner `Password...` button to password-capable archives (`.zip`, `.7z`, `.rar`) with `Enter`-key submission.
+- `desktop_panel.cpp`: Added `battery-empty[-charging]-symbolic` icon resolution at `≤ 5%` capacity, amber (`< 20%`) / red (`≤ 10%`) 7-segment LED warning colors on battery discharge, and one-time OSD low-battery warnings at `15%` and `5%`.
+- `desktop_props.hpp`: Added an on-demand **About PC** tab (`build_about_pc_tab()`) in *Desktop Properties* using `/bin/sh -c` command pipelines with categorized hardware/OS specs (*Overview & OS*, *CPU & Memory*, *Graphics & Display*, *Storage*, *Battery & Power* with health %, Wh capacity, cycle count & wattage, and *Network & Audio*), **Copy Specs**, and **Refresh** buttons (zero background polling).
