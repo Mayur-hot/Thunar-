@@ -2315,26 +2315,47 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 
 	GtkWidget* dm_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	auto is_dm_enabled_universal = []() -> bool {
+		std::error_code ec;
+		if (fs::is_symlink("/etc/systemd/system/display-manager.service", ec) &&
+		    fs::read_symlink("/etc/systemd/system/display-manager.service", ec).filename() == "thunarcpp-dm.service") return true;
+		if (fs::exists("/etc/runlevels/default/thunarcpp-dm", ec) || fs::exists("/etc/runlevels/graphical/thunarcpp-dm", ec)) return true;
+		if (fs::exists("/var/service/thunarcpp-dm", ec) || fs::exists("/etc/runit/runsvdir/default/thunarcpp-dm", ec)) return true;
+		return false;
+	};
 	GtkWidget* dm_chk = gtk_check_button_new_with_label("Enable Thunar++ Built-In Display Manager (Opt-In Login Screen)");
-	std::error_code dm_ec;
-	bool dm_active = (fs::is_symlink("/etc/systemd/system/display-manager.service", dm_ec) &&
-	                  fs::read_symlink("/etc/systemd/system/display-manager.service", dm_ec).filename() == "thunarcpp-dm.service");
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dm_chk), dm_active);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dm_chk), is_dm_enabled_universal());
+	auto* dm_chk_fn = new std::function<bool()>(is_dm_enabled_universal);
+	g_object_set_data_full(G_OBJECT(dm_chk), "dm_chk_fn", dm_chk_fn, [](gpointer p){ delete static_cast<std::function<bool()>*>(p); });
 	g_signal_connect(dm_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
 		if (g_object_get_data(G_OBJECT(b), "reverting")) return;
 		bool en = gtk_toggle_button_get_active(b);
 		std::string sh = en
-			? "mkdir -p /etc/thunarcpp-dm && if [ -L /etc/systemd/system/display-manager.service ]; then CUR=$(readlink /etc/systemd/system/display-manager.service); case \"$CUR\" in *thunarcpp-dm.service) ;; *) printf '%s\n' \"$CUR\" > /etc/thunarcpp-dm/prev-dm ;; esac; fi && ln -sf /usr/lib/systemd/system/thunarcpp-dm.service /etc/systemd/system/display-manager.service && systemctl daemon-reload"
-			: "if [ -s /etc/thunarcpp-dm/prev-dm ]; then PREV=$(cat /etc/thunarcpp-dm/prev-dm); ln -sf \"$PREV\" /etc/systemd/system/display-manager.service; else rm -f /etc/systemd/system/display-manager.service; fi && systemctl daemon-reload";
+			? "mkdir -p /etc/thunarcpp-dm; "
+			  "if [ -d /run/systemd/system ]; then "
+			  "  UNIT=/usr/lib/systemd/system/thunarcpp-dm.service; [ -f /lib/systemd/system/thunarcpp-dm.service ] && UNIT=/lib/systemd/system/thunarcpp-dm.service; "
+			  "  if [ -L /etc/systemd/system/display-manager.service ]; then CUR=$(readlink /etc/systemd/system/display-manager.service); case \"$CUR\" in *thunarcpp-dm.service) ;; *) printf '%s\n' \"$CUR\" > /etc/thunarcpp-dm/prev-dm ;; esac; fi; "
+			  "  ln -sf \"$UNIT\" /etc/systemd/system/display-manager.service && systemctl daemon-reload; "
+			  "elif command -v rc-update >/dev/null 2>&1; then "
+			  "  printf '#!/sbin/openrc-run\ncommand=/usr/bin/thunarcpp-dm\ncommand_background=yes\npidfile=/run/thunarcpp-dm.pid\n' > /etc/init.d/thunarcpp-dm && chmod +x /etc/init.d/thunarcpp-dm && rc-update add thunarcpp-dm default; "
+			  "elif [ -d /var/service ]; then "
+			  "  mkdir -p /etc/sv/thunarcpp-dm && printf '#!/bin/sh\nexec /usr/bin/thunarcpp-dm\n' > /etc/sv/thunarcpp-dm/run && chmod +x /etc/sv/thunarcpp-dm/run && ln -sf /etc/sv/thunarcpp-dm /var/service/thunarcpp-dm; "
+			  "fi"
+			: "if [ -d /run/systemd/system ]; then "
+			  "  if [ -s /etc/thunarcpp-dm/prev-dm ]; then PREV=$(cat /etc/thunarcpp-dm/prev-dm); ln -sf \"$PREV\" /etc/systemd/system/display-manager.service; else rm -f /etc/systemd/system/display-manager.service; fi; systemctl daemon-reload; "
+			  "elif command -v rc-update >/dev/null 2>&1; then "
+			  "  rc-update del thunarcpp-dm default 2>/dev/null || true; rm -f /etc/init.d/thunarcpp-dm; "
+			  "elif [ -L /var/service/thunarcpp-dm ]; then "
+			  "  rm -f /var/service/thunarcpp-dm; "
+			  "fi";
 		gchar* qsh = g_shell_quote(sh.c_str());
 		show_root_auth_and_run(std::string("/bin/sh -c ") + qsh, GTK_WINDOW(d));
 		g_free(qsh);
-		g_timeout_add(600, +[](gpointer p) -> gboolean {
+		g_timeout_add(650, +[](gpointer p) -> gboolean {
 			GtkToggleButton* tb = GTK_TOGGLE_BUTTON(p);
 			if (GTK_IS_TOGGLE_BUTTON(tb)) {
-				std::error_code ec;
-				bool act = (fs::is_symlink("/etc/systemd/system/display-manager.service", ec) &&
-				            fs::read_symlink("/etc/systemd/system/display-manager.service", ec).filename() == "thunarcpp-dm.service");
+				auto* fn = static_cast<std::function<bool()>*>(g_object_get_data(G_OBJECT(tb), "dm_chk_fn"));
+				bool act = fn ? (*fn)() : false;
 				g_object_set_data(G_OBJECT(tb), "reverting", GINT_TO_POINTER(1));
 				gtk_toggle_button_set_active(tb, act);
 				g_object_set_data(G_OBJECT(tb), "reverting", nullptr);

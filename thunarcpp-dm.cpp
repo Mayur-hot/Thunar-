@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <linux/vt.h>
+#include <dlfcn.h>
 
 static bool verify_user_pw_pty(const std::string& user, const std::string& pw) {
 	if (user.empty() || pw.empty()) return false;
@@ -64,8 +65,82 @@ static bool verify_user_pw_pty(const std::string& user, const std::string& pw) {
 	return WIFEXITED(st) && WEXITSTATUS(st) == 0;
 }
 
+
+struct PamSessionHandle {
+	void* dl = nullptr;
+	void* pamh = nullptr;
+	int (*fn_end)(void*, int) = nullptr;
+	int (*fn_close)(void*, int) = nullptr;
+	~PamSessionHandle() {
+		if (pamh && fn_close) fn_close(pamh, 0);
+		if (pamh && fn_end) fn_end(pamh, 0);
+		if (dl) dlclose(dl);
+	}
+};
+
+struct PamAppData { const char* pw; };
+extern "C" int tpp_pam_conv(int n, const void** msg, void** resp, void* appdata) {
+	if (n <= 0 || !resp || !appdata) return 19;
+	struct PamMsg { int style; const char* str; };
+	struct PamResp { char* str; int ret; };
+	auto* r = static_cast<PamResp*>(std::calloc(static_cast<size_t>(n), sizeof(PamResp)));
+	if (!r) return 19;
+	const char* pw = static_cast<PamAppData*>(appdata)->pw;
+	for (int i = 0; i < n; ++i) {
+		int st = static_cast<const PamMsg*>(msg[i])->style;
+		if (st == 1 || st == 2) r[i].str = strdup(pw ? pw : "");
+	}
+	*resp = r;
+	return 0;
+}
+
+static bool open_pam_session(const std::string& user, const std::string& pw, const std::string& disp, int vt, PamSessionHandle& out) {
+	void* dl = dlopen("libpam.so.0", RTLD_NOW | RTLD_LOCAL);
+	if (!dl) dl = dlopen("libpam.so", RTLD_NOW | RTLD_LOCAL);
+	if (!dl) return false;
+	using fn_start_t = int (*)(const char*, const char*, const void*, void**);
+	using fn_op_t = int (*)(void*, int);
+	using fn_item_t = int (*)(void*, int, const void*);
+	using fn_put_t = int (*)(void*, const char*);
+	auto p_start = reinterpret_cast<fn_start_t>(dlsym(dl, "pam_start"));
+	auto p_auth = reinterpret_cast<fn_op_t>(dlsym(dl, "pam_authenticate"));
+	auto p_acct = reinterpret_cast<fn_op_t>(dlsym(dl, "pam_acct_mgmt"));
+	auto p_cred = reinterpret_cast<fn_op_t>(dlsym(dl, "pam_setcred"));
+	auto p_open = reinterpret_cast<fn_op_t>(dlsym(dl, "pam_open_session"));
+	auto p_close = reinterpret_cast<fn_op_t>(dlsym(dl, "pam_close_session"));
+	auto p_end = reinterpret_cast<fn_op_t>(dlsym(dl, "pam_end"));
+	auto p_item = reinterpret_cast<fn_item_t>(dlsym(dl, "pam_set_item"));
+	auto p_put = reinterpret_cast<fn_put_t>(dlsym(dl, "pam_putenv"));
+	if (!p_start || !p_auth || !p_acct || !p_cred || !p_open || !p_end) { dlclose(dl); return false; }
+	PamAppData ad{pw.c_str()};
+	struct { int (*conv)(int, const void**, void**, void*); void* appdata; } conv{tpp_pam_conv, &ad};
+	void* pamh = nullptr;
+	const char* svc = (access("/etc/pam.d/login", F_OK) == 0) ? "login" : "su";
+	if (p_start(svc, user.c_str(), &conv, &pamh) != 0 || !pamh) { dlclose(dl); return false; }
+	if (p_item) {
+		std::string tty = "tty" + std::to_string(vt);
+		p_item(pamh, 3, tty.c_str());
+		p_item(pamh, 8, disp.c_str());
+	}
+	if (p_put) {
+		p_put(pamh, "XDG_SESSION_TYPE=x11");
+		p_put(pamh, "XDG_SESSION_CLASS=user");
+		p_put(pamh, "XDG_SESSION_DESKTOP=thunarcpp");
+		p_put(pamh, "XDG_SEAT=seat0");
+		p_put(pamh, ("XDG_VTNR=" + std::to_string(vt)).c_str());
+	}
+	int rc = p_auth(pamh, 0);
+	if (rc == 0) rc = p_acct(pamh, 0);
+	if (rc == 0) rc = p_cred(pamh, 0x0002);
+	if (rc == 0) rc = p_open(pamh, 0);
+	if (rc != 0) { p_end(pamh, rc); dlclose(dl); return false; }
+	out.dl = dl; out.pamh = pamh; out.fn_end = p_end; out.fn_close = p_close;
+	return true;
+}
+
 static bool launch_user_session(const std::string& user, const std::string& pw, const std::string& disp, int vt, const std::string& exec_cmd) {
-	if (!verify_user_pw_pty(user, pw)) return false;
+	PamSessionHandle pam_sess;
+	if (!open_pam_session(user, pw, disp, vt, pam_sess) && !verify_user_pw_pty(user, pw)) return false;
 	struct passwd* pw_ent = getpwnam(user.c_str());
 	if (!pw_ent) return false;
 	std::string rdir = "/run/user/" + std::to_string(pw_ent->pw_uid);
@@ -140,7 +215,11 @@ int main() {
 		chmod("/run/thunarcpp-dm/Xauthority", 0644);
 		xpid = fork();
 		if (xpid == 0) {
-			execlp("Xorg", "Xorg", disp.c_str(), vt_arg.c_str(), "-auth", "/run/thunarcpp-dm/Xauthority", "-nolisten", "tcp", nullptr);
+			const char* xorg_bin = "Xorg";
+			for (const char* xb : {"/usr/bin/Xorg", "/usr/lib/xorg/Xorg", "/usr/libexec/Xorg", "/usr/X11R6/bin/Xorg"}) {
+				if (access(xb, X_OK) == 0) { xorg_bin = xb; break; }
+			}
+			execlp(xorg_bin, "Xorg", disp.c_str(), vt_arg.c_str(), "-auth", "/run/thunarcpp-dm/Xauthority", "-nolisten", "tcp", nullptr);
 			_exit(127);
 		}
 		std::string xs_sock = "/tmp/.X11-unix/X" + std::to_string(dnum);
@@ -170,7 +249,8 @@ int main() {
 			setenv("TPP_DM_SOCKET", "1", 1);
 			int rc_cur = system("xsetroot -solid '#0f1723' -cursor_name left_ptr >/dev/null 2>&1 || true");
 			(void)rc_cur;
-			execl("/usr/bin/thunarcpp", "/usr/bin/thunarcpp", "--greeter", nullptr);
+			const char* gbin = (access("/usr/local/bin/thunarcpp", X_OK) == 0) ? "/usr/local/bin/thunarcpp" : "/usr/bin/thunarcpp";
+			execlp(gbin, gbin, "--greeter", nullptr);
 			_exit(127);
 		}
 		close(pfd[1]);
