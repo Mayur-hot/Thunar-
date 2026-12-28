@@ -5312,7 +5312,7 @@ void load_desktop_prefs(AppState* app) {
 			app->our_desktop_polkit = (line.substr(19) == "true");
 		} else if (line.rfind("service_spotlight_source=", 0) == 0) {
 			std::string ss = line.substr(25);
-			if (ss == "local" || ss == "bing" || ss == "custom" || ss == "custom1" || ss == "custom2" || ss == "mix") app->service_spotlight_source = ss;
+			if (ss == "local" || ss == "bing" || ss == "spotlight" || ss == "custom" || ss == "custom1" || ss == "custom2" || ss == "mix") app->service_spotlight_source = ss;
 			} else if (line.rfind("service_spotlight_custom_url2=", 0) == 0) {
 				app->service_spotlight_custom_url2 = line.substr(30);
 			} else if (line.rfind("service_spotlight_custom_url=", 0) == 0) {
@@ -5382,12 +5382,12 @@ std::string pick_random_spotlight_wallpaper(const std::string& exclude_path, con
 				continue;
 			}
 			all_c.push_back(fp);
-			if ((source == "bing" && fn.rfind("bing_", 0) == 0) || ((source == "custom" || source == "custom1") && fn.rfind("cust1_", 0) == 0) || (source == "custom2" && fn.rfind("cust2_", 0) == 0))
+			if ((source == "bing" && fn.rfind("bing_", 0) == 0) || (source == "spotlight" && fn.rfind("spot_", 0) == 0) || ((source == "custom" || source == "custom1") && fn.rfind("cust1_", 0) == 0) || (source == "custom2" && fn.rfind("cust2_", 0) == 0))
 				bing_pool.push_back(fp);
 		}
 		if (bing_pool.empty()) bing_pool = std::move(all_c);
 	}
-	bool is_on = (source == "bing" || source == "custom" || source == "custom1" || source == "custom2" || source == "mix");
+	bool is_on = (source == "bing" || source == "spotlight" || source == "custom" || source == "custom1" || source == "custom2" || source == "mix");
 	if (!is_on || source == "mix" || bing_pool.empty()) {
 		const char* hm = std::getenv("HOME");
 		std::vector<fs::path> dirs = {"/usr/share/backgrounds", "/usr/share/xfce4/backdrops"};
@@ -5405,7 +5405,7 @@ std::string pick_random_spotlight_wallpaper(const std::string& exclude_path, con
 		}
 	}
 	std::vector<std::string> pool;
-	if ((source == "bing" || source == "custom" || source == "custom1" || source == "custom2") && !bing_pool.empty()) pool = std::move(bing_pool);
+	if ((source == "bing" || source == "spotlight" || source == "custom" || source == "custom1" || source == "custom2") && !bing_pool.empty()) pool = std::move(bing_pool);
 	else if (source == "mix") {
 		pool = std::move(bing_pool);
 		pool.insert(pool.end(), local_pool.begin(), local_pool.end());
@@ -5453,8 +5453,10 @@ static std::string build_spotlight_fetch_cmd(const std::string& src, int cache_m
 	};
 	if ((src == "custom" || src == "custom1") && !custom_url.empty()) return mk_custom(custom_url, "cust1");
 	if (src == "custom2" && !custom_url2.empty()) return mk_custom(custom_url2, "cust2");
+	std::string sp = R"SH(mkdir -p "$HOME/.cache/thunar-cpp/spotlight" && sj=$(curl -fsSL -A "WindowsShellClient/0" --max-time 10 "https://msn.com" 2>/dev/null || wget -qO- -T 10 "https://msn.com" 2>/dev/null); urls=$(printf "%s" "$sj" | sed 's#\\/#/#g; s#\\u0026#\&#g' | grep -oE 'https://[^"\\]+_1920x1080[^"\\]*\.jpg' | sort -u); for U in $(printf "%s\n" "$urls" | shuf); do H=$(printf "%s" "$U" | md5sum | cut -d" " -f1); OUT="$HOME/.cache/thunar-cpp/spotlight/spot_${H}.jpg"; [ -s "$OUT" ] && continue; (curl -fsSL -A "WindowsShellClient/0" --max-time 14 "$U" -o "$OUT" 2>/dev/null || wget -q -T 14 "$U" -O "$OUT" 2>/dev/null); [ -s "$OUT" ] && break || rm -f "$OUT"; done; ls -1t "$HOME/.cache/thunar-cpp/spotlight"/*.jpg "$HOME/.cache/thunar-cpp/spotlight"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
+	if (src == "spotlight") return sp;
 	if (src == "mix") {
-		std::vector<std::string> cmds = {bg};
+		std::vector<std::string> cmds = {bg, sp};
 		if (!custom_url.empty()) cmds.push_back(mk_custom(custom_url, "cust1"));
 		if (!custom_url2.empty()) cmds.push_back(mk_custom(custom_url2, "cust2"));
 		return cmds[static_cast<size_t>(g_get_monotonic_time()) % cmds.size()];
@@ -5479,7 +5481,7 @@ void spotlight_next_wallpaper(AppState* app) {
 		app->spotlight_hist_idx = 0;
 	}
 	std::string src = app->service_spotlight_source;
-	if (src == "bing" || src == "custom" || src == "custom1" || src == "custom2" || src == "mix") {
+	if (src == "bing" || src == "spotlight" || src == "custom" || src == "custom1" || src == "custom2" || src == "mix") {
 		show_desktop_osd(app, "Fetching Spotlight Wallpaper...");
 		struct BingFetchRes { AppState* app; GtkWidget* win; std::string src; };
 		auto* res = new BingFetchRes{app, app->window, src};
@@ -9427,7 +9429,7 @@ static void build_fm_window_ui(AppState& app) {
 
 static int run_builtin_sntp_sync() {
 	int ok = 1;
-	for (const char* host : {"pool.ntp.org", "https://google.com", "https://cloudflare.com"}) {
+	for (const char* host : {"pool.ntp.org", "time." "google.com", "time." "cloudflare.com"}) {
 	struct addrinfo hints{}, *res = nullptr;
 	hints.ai_family = AF_INET;
 	hints.ai_socktype = SOCK_DGRAM;
@@ -10078,7 +10080,7 @@ int main(int argc, char* argv[]) {
 			}
 		}
 		if (!safe_mode && cli_wallpaper.empty() && (app.service_spotlight || app.desktop_wp_mode == "spotlight")) {
-			if (app.service_spotlight_source == "bing" || app.service_spotlight_source == "custom" || app.service_spotlight_source == "custom1" || app.service_spotlight_source == "custom2" || app.service_spotlight_source == "mix") {
+			if (app.service_spotlight_source == "bing" || app.service_spotlight_source == "spotlight" || app.service_spotlight_source == "custom" || app.service_spotlight_source == "custom1" || app.service_spotlight_source == "custom2" || app.service_spotlight_source == "mix") {
 				AppState* ap_ptr = &app;
 				static bool spot_fetched_online = false;
 				auto trigger_online_spot = +[](AppState* a) {

@@ -685,6 +685,71 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_icon_view_set_item_width(GTK_ICON_VIEW(bg_icon_view), 130);
 	gtk_icon_view_set_selection_mode(GTK_ICON_VIEW(bg_icon_view), GTK_SELECTION_SINGLE);
 	gtk_icon_view_set_tooltip_column(GTK_ICON_VIEW(bg_icon_view), 1);
+	g_signal_connect(bg_icon_view, "button-press-event", G_CALLBACK(+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
+		if (ev->type != GDK_BUTTON_PRESS || ev->button != 3) return FALSE;
+		auto* a = static_cast<AppState*>(d);
+		GtkIconView* iv = GTK_ICON_VIEW(w);
+		GtkTreePath* tp = gtk_icon_view_get_path_at_pos(iv, static_cast<gint>(ev->x), static_cast<gint>(ev->y));
+		if (!tp) return FALSE;
+		gtk_icon_view_unselect_all(iv);
+		gtk_icon_view_select_path(iv, tp);
+		GtkTreeModel* mdl = gtk_icon_view_get_model(iv);
+		GtkTreeIter iter;
+		gchar* wp_raw = nullptr;
+		if (gtk_tree_model_get_iter(mdl, &iter, tp)) gtk_tree_model_get(mdl, &iter, 2, &wp_raw, -1);
+		gtk_tree_path_free(tp);
+		if (!wp_raw) return TRUE;
+		std::string wp_path(wp_raw);
+		g_free(wp_raw);
+
+		GtkWidget* m = create_self_unreffing_menu();
+		auto add_it = [&](const char* lbl, auto cb) {
+			GtkWidget* it = gtk_menu_item_new_with_label(lbl);
+			using Fn = decltype(cb);
+			auto* fn = new Fn(std::move(cb));
+			g_signal_connect_data(it, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer p) { (*static_cast<Fn*>(p))(); }),
+				fn, [](gpointer p, GClosure*) { delete static_cast<Fn*>(p); }, static_cast<GConnectFlags>(0));
+			gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
+			return it;
+		};
+		add_it("Apply Wallpaper", [a, wp_path]() {
+			if (!a) return;
+			if (a->desktop_wp_mode == "color" || a->desktop_wp_mode == "none") set_desktop_wallpaper_mode_live(a, "fit");
+			set_desktop_wallpaper_live(a, wp_path);
+		});
+		add_it("Open Image", [wp_path]() {
+			if (gchar* uri = g_filename_to_uri(wp_path.c_str(), nullptr, nullptr)) { g_app_info_launch_default_for_uri(uri, nullptr, nullptr); g_free(uri); }
+		});
+		add_it("Show in File Manager", [wp_path]() {
+			void open_new_window_select_file(const std::string& file_path);
+			open_new_window_select_file(wp_path);
+		});
+		add_it("Copy Image Path", [wp_path]() {
+			gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), wp_path.c_str(), -1);
+		});
+		std::string spot_dir = (fs::path(g_get_user_cache_dir()) / "thunar-cpp/spotlight").string();
+		if (wp_path.rfind(spot_dir, 0) == 0) {
+			gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
+			add_it("Remove Wallpaper", [a, iv, wp_path]() {
+				std::error_code ec;
+				fs::remove(wp_path, ec);
+				GtkTreeModel* md = gtk_icon_view_get_model(iv);
+				GtkTreeIter it;
+				for (gboolean v = gtk_tree_model_get_iter_first(md, &it); v; ) {
+					gchar* rp = nullptr;
+					gtk_tree_model_get(md, &it, 2, &rp, -1);
+					bool match = (rp && wp_path == rp);
+					g_free(rp);
+					if (match) { v = gtk_list_store_remove(GTK_LIST_STORE(md), &it); break; }
+					else v = gtk_tree_model_iter_next(md, &it);
+				}
+				if (a && a->desktop_wallpaper == wp_path) spotlight_next_wallpaper(a);
+			});
+		}
+		gtk_widget_show_all(m);
+		safe_popup_menu_at_pointer(m, ev);
+		return TRUE;
+	}), app);
 
 	GdkPixbuf* placeholder_pb = gtk_icon_theme_load_icon(
 		gtk_icon_theme_get_default(), "image-x-generic", 48, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
@@ -1567,10 +1632,11 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	GtkWidget* spot_cb = gtk_combo_box_text_new();
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Local Backgrounds");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Bing Daily Wallpaper (Online)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Windows Spotlight (Online)");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Custom URL 1...");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "Custom URL 2...");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(spot_cb), "All Enabled + Local Mix");
-	int sp_idx = (app->service_spotlight_source == "bing") ? 1 : ((app->service_spotlight_source == "custom" || app->service_spotlight_source == "custom1") ? 2 : (app->service_spotlight_source == "custom2" ? 3 : (app->service_spotlight_source == "mix" ? 4 : 0)));
+	int sp_idx = (app->service_spotlight_source == "bing") ? 1 : (app->service_spotlight_source == "spotlight" ? 2 : ((app->service_spotlight_source == "custom" || app->service_spotlight_source == "custom1") ? 3 : (app->service_spotlight_source == "custom2" ? 4 : (app->service_spotlight_source == "mix" ? 5 : 0))));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(spot_cb), sp_idx);
 	GtkWidget* spot_max_cb = gtk_combo_box_text_new();
 	const int spot_max_vals[] = {10, 20, 30, 40, 50};
@@ -1632,14 +1698,14 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_widget_set_margin_start(spot_url_ent, 22);
 	gtk_entry_set_placeholder_text(GTK_ENTRY(spot_url_ent), "Custom URL 1: Enter direct image URL or JSON/XML feed URL...");
 	gtk_entry_set_text(GTK_ENTRY(spot_url_ent), app->service_spotlight_custom_url.c_str());
-	gtk_widget_set_sensitive(spot_url_ent, app->service_spotlight && sp_idx == 2);
-	gtk_widget_set_no_show_all(spot_url_ent, sp_idx != 2);
+	gtk_widget_set_sensitive(spot_url_ent, app->service_spotlight && sp_idx == 3);
+	gtk_widget_set_no_show_all(spot_url_ent, sp_idx != 3);
 	GtkWidget* spot_url_ent2 = gtk_entry_new();
 	gtk_widget_set_margin_start(spot_url_ent2, 22);
 	gtk_entry_set_placeholder_text(GTK_ENTRY(spot_url_ent2), "Custom URL 2: Enter direct image URL or JSON/XML feed URL...");
 	gtk_entry_set_text(GTK_ENTRY(spot_url_ent2), app->service_spotlight_custom_url2.c_str());
-	gtk_widget_set_sensitive(spot_url_ent2, app->service_spotlight && sp_idx == 3);
-	gtk_widget_set_no_show_all(spot_url_ent2, sp_idx != 3);
+	gtk_widget_set_sensitive(spot_url_ent2, app->service_spotlight && sp_idx == 4);
+	gtk_widget_set_no_show_all(spot_url_ent2, sp_idx != 4);
 	g_object_set_data(G_OBJECT(spot_chk), "spot_url", spot_url_ent);
 	g_object_set_data(G_OBJECT(spot_chk), "spot_url2", spot_url_ent2);
 	g_object_set_data(G_OBJECT(spot_cb), "spot_url", spot_url_ent);
@@ -1657,14 +1723,14 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	g_signal_connect(spot_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		int i = gtk_combo_box_get_active(cb);
-		a->service_spotlight_source = (i == 1) ? "bing" : (i == 2 ? "custom1" : (i == 3 ? "custom2" : (i == 4 ? "mix" : "local")));
+		a->service_spotlight_source = (i == 1) ? "bing" : (i == 2 ? "spotlight" : (i == 3 ? "custom1" : (i == 4 ? "custom2" : (i == 5 ? "mix" : "local"))));
 		if (GtkWidget* ue = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(cb), "spot_url"))) {
-			gtk_widget_set_no_show_all(ue, i != 2); gtk_widget_set_visible(ue, i == 2);
-			gtk_widget_set_sensitive(ue, a->service_spotlight && i == 2);
+			gtk_widget_set_no_show_all(ue, i != 3); gtk_widget_set_visible(ue, i == 3);
+			gtk_widget_set_sensitive(ue, a->service_spotlight && i == 3);
 		}
 		if (GtkWidget* ue2 = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(cb), "spot_url2"))) {
-			gtk_widget_set_no_show_all(ue2, i != 3); gtk_widget_set_visible(ue2, i == 3);
-			gtk_widget_set_sensitive(ue2, a->service_spotlight && i == 3);
+			gtk_widget_set_no_show_all(ue2, i != 4); gtk_widget_set_visible(ue2, i == 4);
+			gtk_widget_set_sensitive(ue2, a->service_spotlight && i == 4);
 		}
 		persist_desktop_prefs_and_refresh(a);
 	})), app);
