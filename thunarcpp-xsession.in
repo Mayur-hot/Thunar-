@@ -237,9 +237,16 @@ if [ "$AERO_ENABLED" = "true" ]; then
     (sleep 0.6; pgrep -u "$UID_VAL" -x picom >/dev/null 2>&1 || pgrep -u "$UID_VAL" -x xcompmgr >/dev/null 2>&1 || (command -v picom >/dev/null 2>&1 && picom -b >/dev/null 2>&1) || (command -v xcompmgr >/dev/null 2>&1 && xcompmgr -c -f -n >/dev/null 2>&1 &)) &
 fi
 
+CRASH_CNT=0
 while [ -n "$TPP_PID" ]; do
-    wait "$TPP_PID" 2>/dev/null || true
+    RC=0
+    wait "$TPP_PID" 2>/dev/null || RC=$?
     sleep 0.35
     TPP_PID=$(pgrep -u "$UID_VAL" -f '(^|/)(thunarcpp|thunar-cpp)([[:space:]]|$).*(-d|--desktop)' | head -n 1)
+    if [ -z "$TPP_PID" ] && [ "$RC" -ne 0 ] && [ "$RC" -ne 143 ] && [ "$CRASH_CNT" -lt 5 ]; then
+        CRASH_CNT=$((CRASH_CNT + 1))
+        "$TPP_BIN" -d --no-autostart "$@" &
+        TPP_PID=$!
+    fi
 done
 exit 0

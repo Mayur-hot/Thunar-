@@ -503,9 +503,7 @@ inline bool has_live_dbus_session() {
 }
 
 inline std::string xfce4_terminal_launch_prefix() {
-	bool in_tpp_sess = (std::getenv("TPP_XSESSION") != nullptr);
-	bool has_xfce_sess = has_live_dbus_session() && !in_tpp_sess && scan_running_proc_comms().count("xfce4-session");
-	if (has_xfce_sess || !in_tpp_sess) return "xfce4-terminal";
+	if (has_live_dbus_session()) return "xfce4-terminal";
 	return xfce4_terminal_supports_disable_server() ? "xfce4-terminal --disable-server" : "xfce4-terminal";
 }
 

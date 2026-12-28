@@ -1997,10 +1997,10 @@ static void reposition_panel_popup_window(GtkWidget* popup_win) {
 	int px = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(popup_win), "target_px"));
 	int py = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(popup_win), "target_py"));
 	px = std::clamp(px, mon_g.x, std::max(mon_g.x, mon_g.x + mon_g.width - pw_w));
-	if (pos == "top") py = mon_g.y + psz + 1;
-	else if (pos == "left") { px = mon_g.x + psz + 1; py = std::clamp(py, mon_g.y, std::max(mon_g.y, mon_g.y + mon_g.height - pw_h)); }
-	else if (pos == "right") { px = mon_g.x + mon_g.width - psz - pw_w - 1; py = std::clamp(py, mon_g.y, std::max(mon_g.y, mon_g.y + mon_g.height - pw_h)); }
-	else py = std::max(mon_g.y, mon_g.y + mon_g.height - psz - pw_h - 1);
+	if (pos == "top") py = mon_g.y + psz;
+	else if (pos == "left") { px = mon_g.x + psz; py = std::clamp(py, mon_g.y, std::max(mon_g.y, mon_g.y + mon_g.height - pw_h)); }
+	else if (pos == "right") { px = mon_g.x + mon_g.width - psz - pw_w; py = std::clamp(py, mon_g.y, std::max(mon_g.y, mon_g.y + mon_g.height - pw_h)); }
+	else py = std::max(mon_g.y, mon_g.y + mon_g.height - psz - pw_h);
 	g_object_set_data(G_OBJECT(popup_win), "target_px", GINT_TO_POINTER(px));
 	g_object_set_data(G_OBJECT(popup_win), "target_py", GINT_TO_POINTER(py));
 	gtk_window_move(GTK_WINDOW(popup_win), px, py);
@@ -2034,13 +2034,13 @@ static void toggle_panel_popup_window(GtkWidget* btn, GtkWidget* popup_win) {
 	bool center_w11 = (g_panel && g_panel->cfg.win11_style && is_start_pop);
 	int px = center_w11 ? (mon_g.x + (mon_g.width - pw_w) / 2) : std::clamp(wx + bx, mon_g.x, std::max(mon_g.x, mon_g.x + mon_g.width - pw_w));
 	int py = (pos == "top")
-		? (mon_g.y + psz + 1)
-		: std::max(mon_g.y, mon_g.y + mon_g.height - psz - pw_h - 1);
+		? (mon_g.y + psz)
+		: std::max(mon_g.y, mon_g.y + mon_g.height - psz - pw_h);
 	if (pos == "left") {
-		px = mon_g.x + psz + 1;
+		px = mon_g.x + psz;
 		py = center_w11 ? (mon_g.y + (mon_g.height - pw_h) / 2) : std::clamp(wy + by, mon_g.y, std::max(mon_g.y, mon_g.y + mon_g.height - pw_h));
 	} else if (pos == "right") {
-		px = mon_g.x + mon_g.width - psz - pw_w - 1;
+		px = mon_g.x + mon_g.width - psz - pw_w;
 		py = center_w11 ? (mon_g.y + (mon_g.height - pw_h) / 2) : std::clamp(wy + by, mon_g.y, std::max(mon_g.y, mon_g.y + mon_g.height - pw_h));
 	}
 	g_object_set_data(G_OBJECT(popup_win), "target_px", GINT_TO_POINTER(px));
@@ -5467,9 +5467,9 @@ static GdkFilterReturn x11_tray_filter(GdkXEvent* xev, GdkEvent*, gpointer d) {
 			gtk_box_pack_start(GTK_BOX(pr->tray_box), sock, FALSE, FALSE, 2);
 			gtk_widget_show_all(pr->tray_box);
 			gtk_widget_realize(sock);
-			gtk_socket_add_id(GTK_SOCKET(sock), icon_win);
-			XSync(dpy, False);
-			if (gd) gdk_x11_display_error_trap_pop_ignored(gd);
+			if (GTK_IS_SOCKET(sock)) gtk_socket_add_id(GTK_SOCKET(sock), icon_win);
+			if (gd) { gdk_display_sync(gd); gdk_x11_display_error_trap_pop_ignored(gd); }
+			else XSync(dpy, False);
 			if (pr->cfg.window_grouping == "full") g_idle_add(+[](gpointer d)->gboolean{ if(g_panel && g_panel == d) refresh_window_buttons(g_panel); return G_SOURCE_REMOVE; }, pr);
 			return GDK_FILTER_REMOVE;
 		}
@@ -5607,8 +5607,12 @@ static void apply_panel_geometry(PanelRuntime* pr) {
 		XSetWindowAttributes xwa{};
 		xwa.backing_store = Always;
 		XChangeWindowAttributes(dpy, xw, CWBackingStore, &xwa);
+		int sf = std::max(1, gdk_window_get_scale_factor(gw));
+		sh.x = x * sf; sh.y = y * sf;
+		sh.width = sh.min_width = sh.max_width = w * sf;
+		sh.height = sh.min_height = sh.max_height = h * sf;
 		XSetWMNormalHints(dpy, xw, &sh);
-		XMoveResizeWindow(dpy, xw, x, y, static_cast<unsigned int>(w), static_cast<unsigned int>(h));
+		XMoveResizeWindow(dpy, xw, x * sf, y * sf, static_cast<unsigned int>(w * sf), static_cast<unsigned int>(h * sf));
 		Atom a_strut = XInternAtom(dpy, "_NET_WM_STRUT_PARTIAL", False);
 		long strut[12] = {0};
 		if (!pr->cfg.autohide) {

@@ -9494,19 +9494,6 @@ int main(int argc, char* argv[]) {
 		if (wp) g_object_unref(wp);
 		return 0;
 	}
-	if (argc >= 2 && std::strcmp(argv[1], "--greeter") == 0) {
-		int g_ac = 1; char* g_av_b[] = { argv[0], nullptr }; char** g_av = g_av_b;
-		gtk_init(&g_ac, &g_av);
-		GdkPixbuf* wp = nullptr;
-		for (const char* cand : {"/usr/share/backgrounds/warty-final-ubuntu.png", "/usr/share/xfce4/backdrops/xfce-stripes.png"}) {
-			if (g_file_test(cand, G_FILE_TEST_EXISTS)) { wp = gdk_pixbuf_new_from_file(cand, nullptr); break; }
-		}
-		show_desktop_lock_screen(wp, nullptr, [](const std::string& c) { g_spawn_command_line_async(c.c_str(), nullptr); }, false, true);
-		if (lock_win_ref()) g_signal_connect(lock_win_ref(), "destroy", G_CALLBACK(+[](GtkWidget*, gpointer) { if (gtk_main_level() > 0) gtk_main_quit(); }), nullptr);
-		gtk_main();
-		if (wp) g_object_unref(wp);
-		return 0;
-	}
 	std::setlocale(LC_CTYPE, "");
 	std::setlocale(LC_COLLATE, "");
 	for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], "--safemode") == 0 || std::strcmp(argv[i], "-safemode") == 0) { i18n::safe_mode_ref() = true; ThunarConfig::safe_mode_ref() = true; }
@@ -9710,6 +9697,8 @@ int main(int argc, char* argv[]) {
 	char* gtk_argv_buf[] = { argv[0], nullptr };
 	char** gtk_argv = gtk_argv_buf;
 	gtk_init(&gtk_argc, &gtk_argv);
+	XSetErrorHandler(+[](Display*, XErrorEvent*) -> int { return 0; });
+	XSetIOErrorHandler(+[](Display*) -> int { _exit(0); return 0; });
 	if (GtkSettings* gs = gtk_settings_get_default()) { g_object_set(gs, "gtk-enable-mnemonics", TRUE, "gtk-auto-mnemonics", FALSE, nullptr); }
 	gtk_widget_set_default_direction(i18n::is_rtl_ref() ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR);
 	if (!debug_mode) g_log_set_writer_func(+[](GLogLevelFlags level, const GLogField* fields, gsize n_fields, gpointer) -> GLogWriterOutput {

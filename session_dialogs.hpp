@@ -194,9 +194,15 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 	GtkWidget* ses_cb = gtk_combo_box_text_new();
 	if (greeter_mode) {
 		gtk_widget_hide(ulbl);
-		if (std::ifstream pf("/etc/passwd"); pf) {
-			std::string ln;
-			while (std::getline(pf, ln)) {
+		std::vector<std::string> pw_lines;
+		if (FILE* gp = popen("getent passwd 2>/dev/null || cat /etc/passwd", "r")) {
+			char lbuf[512];
+			while (std::fgets(lbuf, sizeof(lbuf), gp)) pw_lines.emplace_back(lbuf);
+			pclose(gp);
+		}
+		if (!pw_lines.empty()) {
+			for (auto ln : pw_lines) {
+				while (!ln.empty() && (ln.back() == '\n' || ln.back() == '\r')) ln.pop_back();
 				std::vector<std::string> f; std::string tok;
 				for (char c : ln) { if (c == ':') { f.push_back(tok); tok.clear(); } else tok += c; }
 				f.push_back(tok);
@@ -324,7 +330,7 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 		auto* c = static_cast<LockCtx*>(d);
 		if (c->greeter_mode && !std::getenv("TPP_DM_SOCKET")) { destroy_lock_window(); return; }
 		if (c->greeter_mode) {
-			GtkWidget* m = gtk_menu_new();
+			GtkWidget* m = create_self_unreffing_menu();
 			for (const auto& op : std::vector<std::pair<const char*, const char*>>{{"Suspend", "systemctl suspend"}, {"Restart", "systemctl reboot"}, {"Shut Down", "systemctl poweroff"}}) {
 				GtkWidget* it = gtk_menu_item_new_with_label(op.first);
 				auto* cmd_p = new std::string(op.second);
@@ -367,6 +373,14 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 		for (GtkWidget* s : *v) if (GTK_IS_WIDGET(s)) gtk_widget_destroy(s);
 		delete v;
 	});
+	g_signal_connect(win, "realize", G_CALLBACK((+[](GtkWidget* w, gpointer) {
+		if (GdkWindow* gw = gtk_widget_get_window(w)) {
+			if (GdkCursor* cur = gdk_cursor_new_from_name(gdk_window_get_display(gw), "left_ptr")) {
+				gdk_window_set_cursor(gw, cur);
+				g_object_unref(cur);
+			}
+		}
+	})), nullptr);
 	g_signal_connect(win, "map-event", G_CALLBACK((+[](GtkWidget* w, GdkEvent*, gpointer) -> gboolean {
 		auto grab_fn = +[](gpointer ptr) -> gboolean {
 			GtkWidget* lw = GTK_WIDGET(ptr);

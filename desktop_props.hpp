@@ -446,6 +446,8 @@ inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std:
 		if (!gtk_thm.empty()) g_object_set(gs, "gtk-theme-name", gtk_thm.c_str(), nullptr);
 		if (!ico_thm.empty()) g_object_set(gs, "gtk-icon-theme-name", ico_thm.c_str(), nullptr);
 		if (!cur_thm.empty()) {
+			if (cur_thm == "Default") unsetenv("XCURSOR_THEME");
+			else setenv("XCURSOR_THEME", cur_thm.c_str(), 1);
 			g_object_set(gs, "gtk-cursor-theme-name", (cur_thm == "Default" ? "" : cur_thm.c_str()), nullptr);
 			if (GdkWindow* rw = gdk_get_default_root_window()) {
 				if (GdkCursor* cur = gdk_cursor_new_from_name(gdk_display_get_default(), "left_ptr")) {
@@ -2322,7 +2324,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (g_object_get_data(G_OBJECT(b), "reverting")) return;
 		bool en = gtk_toggle_button_get_active(b);
 		std::string sh = en
-			? "mkdir -p /etc/thunarcpp-dm && if [ -L /etc/systemd/system/display-manager.service ]; then readlink /etc/systemd/system/display-manager.service > /etc/thunarcpp-dm/prev-dm; fi && ln -sf /usr/lib/systemd/system/thunarcpp-dm.service /etc/systemd/system/display-manager.service && systemctl daemon-reload"
+			? "mkdir -p /etc/thunarcpp-dm && if [ -L /etc/systemd/system/display-manager.service ]; then CUR=$(readlink /etc/systemd/system/display-manager.service); case \"$CUR\" in *thunarcpp-dm.service) ;; *) printf '%s\n' \"$CUR\" > /etc/thunarcpp-dm/prev-dm ;; esac; fi && ln -sf /usr/lib/systemd/system/thunarcpp-dm.service /etc/systemd/system/display-manager.service && systemctl daemon-reload"
 			: "if [ -s /etc/thunarcpp-dm/prev-dm ]; then PREV=$(cat /etc/thunarcpp-dm/prev-dm); ln -sf \"$PREV\" /etc/systemd/system/display-manager.service; else rm -f /etc/systemd/system/display-manager.service; fi && systemctl daemon-reload";
 		gchar* qsh = g_shell_quote(sh.c_str());
 		show_root_auth_and_run(std::string("/bin/sh -c ") + qsh, GTK_WINDOW(d));
