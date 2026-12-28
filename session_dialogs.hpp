@@ -97,6 +97,8 @@ inline void shake_lock_card_widget(GtkWidget* card) {
 	}, sc, [](gpointer d) { auto* c = static_cast<ShakeCtx*>(d); g_object_unref(c->w); delete c; });
 }
 
+inline std::string detect_other_logged_in_ttys();
+
 inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<void()>& on_before_open, const std::function<void(const std::string&)>& run_cmd, bool clock_24h = false, bool greeter_mode = false) {
 	if (on_before_open) on_before_open();
 	if (lock_win_ref() && GTK_IS_WIDGET(lock_win_ref())) {
