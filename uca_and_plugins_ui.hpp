@@ -753,7 +753,7 @@ inline GtkWidget* build_help_tab_widget() {
 	gtk_label_set_line_wrap(GTK_LABEL(sub), TRUE);
 	GtkWidget* au = gtk_label_new(nullptr);
 	gtk_label_set_markup(GTK_LABEL(au), "<b>Author:</b> Mayur-hot");
-	GtkWidget* lnk = gtk_link_button_new_with_label("https://github.com", "GitHub Repository: https://github.com");
+	GtkWidget* lnk = gtk_link_button_new_with_label("https://github.com/Mayur-hot/Thunar-", "GitHub Repository: https://github.com/Mayur-hot/Thunar-");
 	gtk_box_pack_start(GTK_BOX(ab), gtk_image_new_from_icon_name("system-file-manager", GTK_ICON_SIZE_DIALOG), FALSE, FALSE, 4);
 	gtk_box_pack_start(GTK_BOX(ab), tl, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(ab), sub, FALSE, FALSE, 0);
