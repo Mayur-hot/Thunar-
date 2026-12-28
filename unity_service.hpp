@@ -63,15 +63,30 @@ inline bool find_matching_state(const std::string& wm_class, UnityEntryState& ou
 	return false;
 }
 
+inline bool find_group_window_state(GtkWidget* w, UnityEntryState& out, std::unordered_set<uintptr_t>* alive = nullptr) {
+	auto* gvec = static_cast<std::vector<uintptr_t>*>(g_object_get_data(G_OBJECT(w), "group_xids"));
+	if (!gvec || gvec->empty()) return false;
+	auto& wm = win_entries();
+	bool found = false;
+	for (uintptr_t gx : *gvec) {
+		if (alive && gx != 0) alive->insert(gx);
+		auto wit = wm.find(gx);
+		if (wit != wm.end() && (wit->second.progress_visible || wit->second.urgent)) {
+			if (!found || wit->second.progress > out.progress || wit->second.urgent) out = wit->second;
+			found = true;
+		}
+	}
+	return found;
+}
+
 inline gboolean on_task_btn_draw_progress(GtkWidget* w, cairo_t* cr, gpointer) {
-	if (!enabled_ref()) return FALSE;
 	uintptr_t xid = reinterpret_cast<uintptr_t>(g_object_get_data(G_OBJECT(w), "x11_win"));
 	const char* wcls = static_cast<const char*>(g_object_get_data(G_OBJECT(w), "wm_cls"));
 	UnityEntryState st{};
 	auto& wm = win_entries();
 	if (auto wit = wm.find(xid); xid != 0 && wit != wm.end() && (wit->second.progress_visible || wit->second.urgent)) {
 		st = wit->second;
-	} else if (!wcls || !find_matching_state(wcls, st)) {
+	} else if (!find_group_window_state(w, st) && (!enabled_ref() || !wcls || !find_matching_state(wcls, st))) {
 		return FALSE;
 	}
 	int aw = gtk_widget_get_allocated_width(w);
@@ -97,7 +112,23 @@ inline GDBusConnection*& bus_ref() { static GDBusConnection* c = nullptr; return
 inline guint& sub_id_ref() { static guint id = 0; return id; }
 inline guint& name_id_ref() { static guint id = 0; return id; }
 inline GtkWidget*& task_box_ref() { static GtkWidget* tb = nullptr; return tb; }
+inline void set_task_box(GtkWidget* tb) {
+	if (task_box_ref() == tb) return;
+	if (task_box_ref()) g_object_remove_weak_pointer(G_OBJECT(task_box_ref()), reinterpret_cast<gpointer*>(&task_box_ref()));
+	task_box_ref() = tb;
+	if (tb) g_object_add_weak_pointer(G_OBJECT(tb), reinterpret_cast<gpointer*>(&task_box_ref()));
+}
 
+
+inline bool has_button_progress(GtkWidget* btn) {
+	if (!btn) return false;
+	uintptr_t xid = reinterpret_cast<uintptr_t>(g_object_get_data(G_OBJECT(btn), "x11_win"));
+	const char* wcls = static_cast<const char*>(g_object_get_data(G_OBJECT(btn), "wm_cls"));
+	auto& wm = win_entries();
+	if (auto wit = wm.find(xid); xid != 0 && wit != wm.end() && (wit->second.progress_visible || wit->second.urgent)) return true;
+	UnityEntryState st{};
+	return find_group_window_state(btn, st) || (enabled_ref() && wcls && find_matching_state(wcls, st));
+}
 
 inline void refresh_task_buttons_visuals() {
 	GtkWidget* tb = task_box_ref();
@@ -117,6 +148,7 @@ inline void refresh_task_buttons_visuals() {
 		auto& wm = win_entries();
 		bool has_win = (xid != 0 && wm.count(xid) && (wm[xid].progress_visible || wm[xid].urgent));
 		if (has_win) st = wm[xid];
+		else has_win = find_group_window_state(btn, st, &alive_xids);
 		if (has_win || (wcls && find_matching_state(wcls, st))) {
 			int pct = static_cast<int>(std::clamp(st.progress, 0.0, 1.0) * 100.0 + 0.5);
 			std::string tip = std::string(base_t) + "  [" + std::to_string(pct) + "%" + (st.urgent ? " - Paused" : "") + "]";
@@ -126,8 +158,10 @@ inline void refresh_task_buttons_visuals() {
 		}
 	}
 	g_list_free(ch);
-	auto& wm_all = win_entries();
-	for (auto it = wm_all.begin(); it != wm_all.end(); ) it = (!alive_xids.count(it->first)) ? wm_all.erase(it) : std::next(it);
+	if (!alive_xids.empty()) {
+		auto& wm_all = win_entries();
+		for (auto it = wm_all.begin(); it != wm_all.end(); ) it = (!alive_xids.count(it->first)) ? wm_all.erase(it) : std::next(it);
+	}
 }
 
 inline void attach_task_button(GtkWidget* btn) {
@@ -153,7 +187,7 @@ inline void start(GDBusConnection* conn, GtkWidget* task_box) {
 		if (bus_ref()) g_object_unref(bus_ref());
 		bus_ref() = G_DBUS_CONNECTION(g_object_ref(conn));
 	}
-	if (task_box) task_box_ref() = task_box;
+	if (task_box) set_task_box(task_box);
 	refresh_task_buttons_visuals();
 	if (!enabled_ref() || !bus_ref() || sub_id_ref() != 0) return;
 	name_id_ref() = g_bus_own_name_on_connection(bus_ref(), "com.canonical.Unity", G_BUS_NAME_OWNER_FLAGS_NONE, nullptr, nullptr, nullptr, nullptr);
@@ -238,7 +272,7 @@ inline void set_enabled(bool en, GDBusConnection* conn = nullptr, GtkWidget* tas
 		if (bus_ref()) g_object_unref(bus_ref());
 		bus_ref() = G_DBUS_CONNECTION(g_object_ref(conn));
 	}
-	if (task_box) task_box_ref() = task_box;
+	if (task_box) set_task_box(task_box);
 	ensure_libunity_shim(en);
 	if (en) start(bus_ref(), task_box_ref());
 	else stop();

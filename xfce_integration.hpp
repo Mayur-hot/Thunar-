@@ -497,12 +497,17 @@ inline bool has_live_dbus_session() {
 		std::string sock(addr + 10);
 		size_t comma = sock.find(',');
 		if (comma != std::string::npos) sock.resize(comma);
-		return !sock.empty() && g_file_test(sock.c_str(), G_FILE_TEST_EXISTS);
+		if (sock.empty() || !g_file_test(sock.c_str(), G_FILE_TEST_EXISTS)) return false;
 	}
+	GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+	if (!bus) return false;
+	g_object_unref(bus);
 	return true;
 }
 
 inline std::string xfce4_terminal_launch_prefix() {
+	if (std::getenv("TPP_XSESSION") && xfce4_terminal_supports_disable_server())
+		return "xfce4-terminal --disable-server";
 	if (has_live_dbus_session()) return "xfce4-terminal";
 	return xfce4_terminal_supports_disable_server() ? "xfce4-terminal --disable-server" : "xfce4-terminal";
 }
@@ -577,7 +582,13 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 	std::string q_t = title.empty() ? "" : shell_quote_arg(title);
 	const std::string& pref = preferred_terminal_ref();
 	auto fmt_for_bin = [&](const std::string& tbin) -> std::string {
-		if (tbin == "xfce4-terminal") return xfce4_terminal_launch_prefix() + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + (hold ? q_raw : q_sh);
+		if (tbin == "xfce4-terminal") {
+			std::string flags = (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + (hold ? q_raw : q_sh);
+			std::string pfx = xfce4_terminal_launch_prefix();
+			if (pfx.find("--disable-server") != std::string::npos)
+				return "(" + pfx + flags + ") || (xfce4-terminal" + flags + ")";
+			return "(xfce4-terminal" + flags + ") || (xfce4-terminal --disable-server" + flags + ")";
+		}
 		if (tbin == "konsole") return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;
 		if (tbin == "gnome-terminal") return std::string("gnome-terminal") + (title.empty() ? "" : (" --title=" + q_t)) + " -- /bin/sh -c " + q_sh;
 		if (tbin == "kgx") return std::string("kgx") + (title.empty() ? "" : (" --title=" + q_t)) + " -e /bin/sh -c " + q_sh;
@@ -601,9 +612,7 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 			return tstr + " -e /bin/sh -c " + q_sh;
 		}
 	}
-	if (has_program_in_path("xfce4-terminal")) {
-		return xfce4_terminal_launch_prefix() + (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + (hold ? q_raw : q_sh);
-	}
+	if (has_program_in_path("xfce4-terminal")) return fmt_for_bin("xfce4-terminal");
 	if (has_program_in_path("konsole")) {
 		return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;
 	}

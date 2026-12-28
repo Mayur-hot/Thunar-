@@ -173,6 +173,14 @@ inline void x11_activate_or_min_window(Window target) {
 	if (cur_act == target && !is_hid) {
 		XIconifyWindow(dpy, target, DefaultScreen(dpy));
 	} else {
+		if (cur_act != None && cur_act != target) {
+			Atom a_fs = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False);
+			if (XGetWindowProperty(dpy, cur_act, a_st, 0, 16, False, XA_ATOM, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
+				Atom* sts = reinterpret_cast<Atom*>(dt);
+				for (unsigned long k = 0; k < n; ++k) if (sts[k] == a_fs) { XIconifyWindow(dpy, cur_act, DefaultScreen(dpy)); break; }
+				XFree(dt); dt = nullptr;
+			}
+		}
 		if (XGetWindowProperty(dpy, target, a_wd, 0, 1, False, XA_CARDINAL, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
 			unsigned long wd = n ? *reinterpret_cast<unsigned long*>(dt) : 0xFFFFFFFFUL; XFree(dt); dt = nullptr;
 			if (wd != 0xFFFFFFFFUL) {

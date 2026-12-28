@@ -173,7 +173,16 @@ inline gboolean poll_mouse_drag(gpointer) {
 		if (drag_win == None) {
 			drag_win = x11_get_active_window(dpy);
 			if (drag_win != None) {
-				if (!get_win_rect(dpy, drag_win, start_wx, start_wy, start_ww, start_wh)) drag_win = None;
+				Atom a_st = XInternAtom(dpy, "_NET_WM_STATE", False);
+				Atom a_fs = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False);
+				Atom act_t; int fmt; unsigned long n = 0, af = 0; unsigned char* dt = nullptr;
+				bool is_fs = false;
+				if (XGetWindowProperty(dpy, drag_win, a_st, 0, 16, False, XA_ATOM, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
+					Atom* sts = reinterpret_cast<Atom*>(dt);
+					for (unsigned long k = 0; k < n; ++k) if (sts[k] == a_fs) is_fs = true;
+					XFree(dt);
+				}
+				if (is_fs || !get_win_rect(dpy, drag_win, start_wx, start_wy, start_ww, start_wh)) drag_win = None;
 				moved = false; cur_zone = SnapZone::NONE;
 			}
 		} else {

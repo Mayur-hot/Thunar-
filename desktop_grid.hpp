@@ -1179,8 +1179,30 @@ inline GtkWidget* create_win7_desktop_widget(AppState* app) {
 			if (a->desktop_wp_scaled) {
 				int pw = gdk_pixbuf_get_width(a->desktop_wp_scaled);
 				int ph = gdk_pixbuf_get_height(a->desktop_wp_scaled);
-				gdk_cairo_set_source_pixbuf(cr, a->desktop_wp_scaled, (scr_w - pw) / 2, (scr_h - ph) / 2);
-				cairo_paint(cr);
+				GdkDisplay* gd = gdk_display_get_default();
+				int n_mon = gd ? gdk_display_get_n_monitors(gd) : 0;
+				if (n_mon > 1) {
+					for (int mi = 0; mi < n_mon; ++mi) {
+						GdkMonitor* mon = gdk_display_get_monitor(gd, mi);
+						GdkRectangle mr{};
+						if (mon) gdk_monitor_get_geometry(mon, &mr);
+						if (mr.width <= 0 || mr.height <= 0) continue;
+						cairo_save(cr);
+						cairo_rectangle(cr, mr.x, mr.y, mr.width, mr.height);
+						cairo_clip(cr);
+						double sc = (a->desktop_wp_mode == "center") ? 1.0
+						          : std::min(static_cast<double>(mr.width) / pw, static_cast<double>(mr.height) / ph);
+						double dw = pw * sc, dh = ph * sc;
+						cairo_translate(cr, mr.x + (mr.width - dw) * 0.5, mr.y + (mr.height - dh) * 0.5);
+						cairo_scale(cr, sc, sc);
+						gdk_cairo_set_source_pixbuf(cr, a->desktop_wp_scaled, 0, 0);
+						cairo_paint(cr);
+						cairo_restore(cr);
+					}
+				} else {
+					gdk_cairo_set_source_pixbuf(cr, a->desktop_wp_scaled, (scr_w - pw) / 2, (scr_h - ph) / 2);
+					cairo_paint(cr);
+				}
 			}
 		}
 

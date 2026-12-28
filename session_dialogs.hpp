@@ -16,6 +16,7 @@
 #include <poll.h>
 #include <fcntl.h>
 #include <utmpx.h>
+#include <dlfcn.h>
 #include "xfce_integration.hpp"
 #include "x11_utils.hpp"
 
@@ -33,6 +34,42 @@ inline bool verify_linux_user_password(const std::string& pw) {
 	if (pw.empty()) return false;
 	const char* u = g_get_user_name();
 	if (!u || !*u) return false;
+	static void* pam_lib = dlopen("libpam.so.0", RTLD_LAZY | RTLD_LOCAL);
+	if (!pam_lib) pam_lib = dlopen("libpam.so", RTLD_LAZY | RTLD_LOCAL);
+	if (pam_lib) {
+		struct PamMsg { int msg_style; const char* msg; };
+		struct PamResp { char* resp; int resp_retcode; };
+		struct PamConv { int (*conv)(int, const PamMsg**, PamResp**, void*); void* appdata_ptr; };
+		using pam_start_fn = int (*)(const char*, const char*, const PamConv*, void**);
+		using pam_auth_fn  = int (*)(void*, int);
+		using pam_end_fn   = int (*)(void*, int);
+		auto p_start = reinterpret_cast<pam_start_fn>(dlsym(pam_lib, "pam_start"));
+		auto p_auth  = reinterpret_cast<pam_auth_fn>(dlsym(pam_lib, "pam_authenticate"));
+		auto p_end   = reinterpret_cast<pam_end_fn>(dlsym(pam_lib, "pam_end"));
+		if (p_start && p_auth && p_end) {
+			auto conv_cb = +[](int num_msg, const PamMsg** msg, PamResp** resp, void* appdata) -> int {
+				if (num_msg <= 0 || num_msg > 32 || !resp) return 19;
+				auto* r = static_cast<PamResp*>(std::calloc(static_cast<size_t>(num_msg), sizeof(PamResp)));
+				if (!r) return 19;
+				const auto* pass = static_cast<const std::string*>(appdata);
+				for (int i = 0; i < num_msg; ++i) {
+					if (msg[i] && (msg[i]->msg_style == 1 || msg[i]->msg_style == 2))
+						r[i].resp = strdup(pass->c_str());
+				}
+				*resp = r;
+				return 0;
+			};
+			PamConv conv{conv_cb, const_cast<std::string*>(&pw)};
+			void* pamh = nullptr;
+			const char* svc = fs::exists("/etc/pam.d/system-auth") ? "system-auth"
+			                : (fs::exists("/etc/pam.d/common-auth") ? "common-auth" : "login");
+			if (p_start(svc, u, &conv, &pamh) == 0 && pamh) {
+				int rc = p_auth(pamh, 0);
+				p_end(pamh, rc);
+				return rc == 0;
+			}
+		}
+	}
 	int mfd = -1;
 	pid_t pid = forkpty(&mfd, nullptr, nullptr, nullptr);
 	if (pid < 0) return false;
@@ -300,6 +337,10 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 		for (GtkWidget* s : *v) if (GTK_IS_WIDGET(s)) gtk_widget_destroy(s);
 		delete v;
 	});
+	g_signal_connect(win, "focus-out-event", G_CALLBACK((+[](GtkWidget* w, GdkEventFocus*, gpointer) -> gboolean {
+		if (lock_win_ref() == w && GTK_IS_WINDOW(w)) gtk_window_present(GTK_WINDOW(w));
+		return FALSE;
+	})), nullptr);
 	g_signal_connect(win, "realize", G_CALLBACK((+[](GtkWidget* w, gpointer) {
 		if (GdkWindow* gw = gtk_widget_get_window(w)) {
 			if (GdkCursor* cur = gdk_cursor_new_from_name(gdk_window_get_display(gw), "left_ptr")) {
@@ -458,11 +499,13 @@ inline void show_kde_session_dialog(GtkWindow* parent, int default_resp,
 	if (resp == 5 && on_lock) on_lock();
 	else if (resp == 1 && run_cmd) run_cmd(detect_session_logout_cmd());
 	else if (resp == 2) {
-		if (on_lock) on_lock();
+		if (on_lock && (!lock_win_ref() || !GTK_IS_WIDGET(lock_win_ref()))) on_lock();
 		if (run_cmd) {
 			auto* fn = new std::function<void(const std::string&)>(run_cmd);
-			g_timeout_add_full(G_PRIORITY_DEFAULT, 250, +[](gpointer p) -> gboolean {
-				(*static_cast<std::function<void(const std::string&)>*>(p))("systemctl suspend 2>/dev/null || loginctl suspend 2>/dev/null || zzz 2>/dev/null || pm-suspend");
+			g_timeout_add_full(G_PRIORITY_DEFAULT, 300, +[](gpointer p) -> gboolean {
+				(*static_cast<std::function<void(const std::string&)>*>(p))(
+					"pkill -u \"${UID:-$(id -u)}\" -TERM -x xfce4-screensaver light-locker xscreensaver mate-screensaver cinnamon-screensaver 2>/dev/null || true; "
+					"systemctl suspend -i 2>/dev/null || loginctl suspend -i 2>/dev/null || zzz 2>/dev/null || pm-suspend");
 				return G_SOURCE_REMOVE;
 			}, fn, [](gpointer p) { delete static_cast<std::function<void(const std::string&)>*>(p); });
 		}

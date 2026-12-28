@@ -4,6 +4,10 @@
 
 ---
 
+- **v1.0.54**:
+  - **Cross-Distro `xfce4-terminal` & Session Portal/Keyring**: Added live D-Bus session verification, automatic `--disable-server` fallback for `xfce4-terminal` in multi-WM sessions, and automatic startup for `gnome-keyring-daemon` and `xdg-desktop-portal`.
+  - **PAM Lock Screen & Clean Autostart**: Switched screen unlock to native `libpam` authentication (fixing locale/PTY delays), filtered duplicate screensavers/power managers from XDG autostart to eliminate double login prompts after sleep, and fixed fullscreen game `Alt+Tab` freezes (`picom` unredirect guard + fullscreen snap bypass).
+  - **Taskbar Progress Bars, Hot-Reload & Multi-Monitor Wallpapers**: Fixed taskbar progress bars on grouped buttons and when `libunity` D-Bus mode is off, made `--reload` hot-reload themes/configs without closing open tabs, added per-monitor wallpaper scaling, and added hardware Volume OSD feedback.
 ### ✨ Core Features (Synced with `v1.0.53` Source)
 
 * **Three Fast Views & Viewport-Lazy Thumbnails**:

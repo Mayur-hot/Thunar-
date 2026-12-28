@@ -26,7 +26,18 @@ if [ -z "$XDG_RUNTIME_DIR" ] || [ ! -d "$XDG_RUNTIME_DIR" ] || [ ! -w "$XDG_RUNT
     fi
 fi
 
-if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
+need_dbus=1
+if [ -n "$DBUS_SESSION_BUS_ADDRESS" ]; then
+    case "$DBUS_SESSION_BUS_ADDRESS" in
+        unix:path=*)
+            sock_p="${DBUS_SESSION_BUS_ADDRESS#unix:path=}"
+            sock_p="${sock_p%%,*}"
+            [ -S "$sock_p" ] && need_dbus=0
+            ;;
+        *) need_dbus=0 ;;
+    esac
+fi
+if [ "$need_dbus" = "1" ]; then
     if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
         export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
     elif command -v dbus-run-session >/dev/null 2>&1 && [ -z "$TPP_IN_DBUS_RUN" ]; then
@@ -168,6 +179,15 @@ launch_fluxbox() {
 run_xdg_autostart() {
     [ -n "$TPP_AUTOSTART_DONE" ] && return 0
     export TPP_AUTOSTART_DONE=1
+    if command -v gnome-keyring-daemon >/dev/null 2>&1 && ! pgrep -u "$UID_VAL" -x gnome-keyring-daemon >/dev/null 2>&1; then
+        eval "$(gnome-keyring-daemon --start --components=pkcs11,secrets 2>/dev/null)" || true
+        export SSH_AUTH_SOCK GNOME_KEYRING_CONTROL
+    fi
+    if ! pgrep -u "$UID_VAL" -x xdg-desktop-portal >/dev/null 2>&1; then
+        for xdp in /usr/libexec/xdg-desktop-portal /usr/lib/xdg-desktop-portal /usr/lib/xdg-desktop-portal/xdg-desktop-portal; do
+            [ -x "$xdp" ] && { "$xdp" >/dev/null 2>&1 & BG_PIDS="$BG_PIDS $!"; break; }
+        done
+    fi
     POLKIT_ON="true"
     [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ] && [ "$(awk -F= '/^our_desktop_polkit=/{print $2; exit}' "$INI_FILE")" = "false" ] && POLKIT_ON="false"
     if [ "$POLKIT_ON" = "true" ] && ! pgrep -u "$UID_VAL" -f 'polkit.*agent|lxpolkit|xfce-polkit' >/dev/null 2>&1; then
@@ -186,7 +206,10 @@ run_xdg_autostart() {
             case "$SEEN_AS" in *"|${bn}|"*) continue ;; esac
             SEEN_AS="${SEEN_AS}${bn}|"
             case "$bn" in
-                xfdesktop*|xfce4-panel*|xfce4-power-manager*|xfsettingsd*|light-locker*|xscreensaver*|gnome-screensaver*|mate-screensaver*|thunar-cpp-desktop*) continue ;;
+                xfdesktop*|xfce4-panel*|xfce4-power-manager*|xfsettingsd*|xfce4-screensaver*|xfce4-volumed*|xfce4-notifyd*) continue ;;
+                light-locker*|xscreensaver*|gnome-screensaver*|mate-screensaver*|cinnamon-screensaver*|budgie-screensaver*|ukui-screensaver*) continue ;;
+                mate-power-manager*|lxqt-powermanagement*|lxqt-panel*|lxqt-notificationd*|lxpanel*|tint2*|polybar*|plank*|cairo-dock*) continue ;;
+                volumeicon*|pasystray*|pnmixer*|thunar-cpp-desktop*) continue ;;
                 blueman*|bluetooth*) [ "$BT_ENABLED" = "false" ] && continue ;;
             esac
             grep -Eq '^(Hidden|NoDisplay)=true' "$f" && continue
@@ -225,18 +248,21 @@ start_default_wm() {
 
 apply_session_cursor
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment --all >/dev/null 2>&1 || dbus-update-activation-environment DISPLAY XAUTHORITY ICEAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
-    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY ICEAUTHORITY PATH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
+    dbus-update-activation-environment DISPLAY XAUTHORITY ICEAUTHORITY DBUS_SESSION_BUS_ADDRESS PATH XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
+    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY ICEAUTHORITY DBUS_SESSION_BUS_ADDRESS PATH XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
 fi
 
 TPP_BIN=$(command -v thunarcpp 2>/dev/null || command -v thunar-cpp 2>/dev/null || true)
 [ -z "$TPP_BIN" ] && exit 1
 mkdir -p "$XDG_CACHE_HOME/thunar-cpp"
+for lk in xfce4-screensaver light-locker xscreensaver gnome-screensaver mate-screensaver cinnamon-screensaver xfce4-power-manager mate-power-manager lxqt-powermanagement; do
+    pkill -u "$UID_VAL" -TERM -x "$lk" >/dev/null 2>&1 || true
+done
 "$TPP_BIN" -d "$@" >"$XDG_CACHE_HOME/thunar-cpp/xsession.log" 2>&1 &
 TPP_PID=$!
 start_default_wm
 if [ "$AERO_ENABLED" = "true" ]; then
-    (sleep 0.6; pgrep -u "$UID_VAL" -x picom >/dev/null 2>&1 || pgrep -u "$UID_VAL" -x xcompmgr >/dev/null 2>&1 || (command -v picom >/dev/null 2>&1 && picom -b >/dev/null 2>&1) || (command -v xcompmgr >/dev/null 2>&1 && xcompmgr -c -f -n >/dev/null 2>&1 &)) &
+    (sleep 0.6; pgrep -u "$UID_VAL" -x picom >/dev/null 2>&1 || pgrep -u "$UID_VAL" -x xcompmgr >/dev/null 2>&1 || (command -v picom >/dev/null 2>&1 && picom --no-fading-openclose --unredir-if-possible=false -b >/dev/null 2>&1) || (command -v xcompmgr >/dev/null 2>&1 && xcompmgr -c -f -n >/dev/null 2>&1 &)) &
 fi
 
 CRASH_CNT=0

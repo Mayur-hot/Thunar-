@@ -1458,9 +1458,17 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 				if (want) gtk_style_context_add_class(sc, "tpp-task-active");
 				else gtk_style_context_remove_class(sc, "tpp-task-active");
 				std::string dt = (inst_num[idx] > 0) ? ("#" + std::to_string(inst_num[idx]) + " " + items[idx].title) : items[idx].title;
-				gtk_widget_set_tooltip_text(b, dt.c_str());
 				g_object_set_data_full(G_OBJECT(b), "win_title", g_strdup(items[idx].title.c_str()), g_free);
 				g_object_set_data(G_OBJECT(b), "inst_num", GINT_TO_POINTER(inst_num[idx]));
+				if (auto git = grp_map.find(items[idx].w); git != grp_map.end() && git->second.wins.size() > 1) {
+					auto* gxids = new std::vector<uintptr_t>();
+					gxids->reserve(git->second.wins.size());
+					for (const auto& gw : git->second.wins) gxids->push_back(static_cast<uintptr_t>(gw.w));
+					g_object_set_data_full(G_OBJECT(b), "group_xids", gxids, +[](gpointer d) { delete static_cast<std::vector<uintptr_t>*>(d); });
+				} else {
+					g_object_set_data(G_OBJECT(b), "group_xids", nullptr);
+				}
+				if (!unity_service::has_button_progress(b)) gtk_widget_set_tooltip_text(b, dt.c_str());
 				if (GtkWidget* bh = gtk_bin_get_child(GTK_BIN(b)); bh && GTK_IS_CONTAINER(bh)) {
 					GList* bc = gtk_container_get_children(GTK_CONTAINER(bh));
 					for (GList* c = bc; c; c = c->next)
@@ -1535,11 +1543,15 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 			g_object_set_data(G_OBJECT(btn), "x11_win", reinterpret_cast<gpointer>(static_cast<uintptr_t>(w)));
 			g_object_set_data_full(G_OBJECT(btn), "wm_cls", g_strdup(kv.wm_class.c_str()), g_free);
 			g_object_set_data_full(G_OBJECT(btn), "win_title", g_strdup(kv.title.c_str()), g_free);
-			if (unity_service::enabled_ref()) unity_service::attach_task_button(btn);
+			unity_service::attach_task_button(btn);
 			struct TaskData { Window w; std::string wm_class; std::vector<PanelRuntime::TrackedWin> group_wins; };
 			std::vector<PanelRuntime::TrackedWin> gwins;
 			if (auto git = grp_map.find(w); git != grp_map.end() && git->second.wins.size() > 1) {
 				gwins = git->second.wins;
+				auto* gxids = new std::vector<uintptr_t>();
+				gxids->reserve(gwins.size());
+				for (const auto& gw : gwins) gxids->push_back(static_cast<uintptr_t>(gw.w));
+				g_object_set_data_full(G_OBJECT(btn), "group_xids", gxids, +[](gpointer d) { delete static_cast<std::vector<uintptr_t>*>(d); });
 				if (vert) {
 					GtkWidget* bl = gtk_label_new(std::to_string(gwins.size()).c_str());
 					gtk_box_pack_start(GTK_BOX(bh), bl, FALSE, FALSE, 1);
@@ -5115,16 +5127,20 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 				}, reinterpret_cast<gpointer>(static_cast<uintptr_t>(ks)));
 				return GDK_FILTER_REMOVE;
 			}
-			if (ks == XF86XK_AudioRaiseVolume || ks == XF86XK_AudioLowerVolume || ks == XF86XK_AudioMute) {
-				g_idle_add(+[](gpointer d) -> gboolean {
-					KeySym k = static_cast<KeySym>(reinterpret_cast<uintptr_t>(d));
-					if (k == XF86XK_AudioMute) toggle_volume_mute();
-					else set_volume_percent(query_volume_percent() + (k == XF86XK_AudioRaiseVolume ? 5 : -5));
-					if (g_panel && g_panel->vol_btn) update_volume_button(g_panel, true);
-					return G_SOURCE_REMOVE;
-				}, reinterpret_cast<gpointer>(static_cast<uintptr_t>(ks)));
-				return GDK_FILTER_REMOVE;
-			}
+		}
+		if (ks == XF86XK_AudioRaiseVolume || ks == XF86XK_AudioLowerVolume || ks == XF86XK_AudioMute) {
+			g_idle_add(+[](gpointer d) -> gboolean {
+				KeySym k = static_cast<KeySym>(reinterpret_cast<uintptr_t>(d));
+				if (k == XF86XK_AudioMute) toggle_volume_mute();
+				else set_volume_percent(std::clamp(query_volume_percent() + (k == XF86XK_AudioRaiseVolume ? 5 : -5), 0, 150));
+				if (g_panel && g_panel->vol_btn) update_volume_button(g_panel, true);
+				if (g_panel && g_panel->app) {
+					int vp = query_volume_percent();
+					show_desktop_osd(g_panel->app, (k == XF86XK_AudioMute || vp <= 0) ? "Volume: Muted" : ("Volume: " + std::to_string(vp) + "%"));
+				}
+				return G_SOURCE_REMOVE;
+			}, reinterpret_cast<gpointer>(static_cast<uintptr_t>(ks)));
+			return GDK_FILTER_REMOVE;
 		}
 		if (ks == XF86XK_MonBrightnessUp || ks == XF86XK_MonBrightnessDown) {
 			static guint64 last_br_us = 0;
@@ -5177,7 +5193,10 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 		if (ks == XF86XK_Sleep || ks == XF86XK_Suspend) {
 			g_idle_add(+[](gpointer) -> gboolean {
 				show_desktop_lock_screen();
-				g_timeout_add(250, +[](gpointer) -> gboolean { spawn_detached_cmd("systemctl suspend 2>/dev/null || loginctl suspend 2>/dev/null || zzz 2>/dev/null || pm-suspend"); return G_SOURCE_REMOVE; }, nullptr);
+				g_timeout_add(300, +[](gpointer) -> gboolean {
+					spawn_detached_cmd("pkill -u \"${UID:-$(id -u)}\" -TERM -x xfce4-screensaver light-locker xscreensaver mate-screensaver cinnamon-screensaver 2>/dev/null || true; systemctl suspend -i 2>/dev/null || loginctl suspend -i 2>/dev/null || zzz 2>/dev/null || pm-suspend");
+					return G_SOURCE_REMOVE;
+				}, nullptr);
 				return G_SOURCE_REMOVE;
 			}, nullptr);
 			return GDK_FILTER_REMOVE;

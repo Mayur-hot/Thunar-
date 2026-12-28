@@ -8192,7 +8192,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.53"
+#define THUNAR_CPP_VERSION "1.0.54"
 
 void sync_desktop_props_ui(AppState* app) {
 	if (!app || !app->window) return;
@@ -9595,6 +9595,16 @@ int main(int argc, char* argv[]) {
 	}
 	i18n::init();
 	if (reload_mode) {
+		int g_ac = 1; char* g_av_b[] = { argv[0], nullptr }; char** g_av = g_av_b;
+		gtk_init(&g_ac, &g_av);
+		GApplication* probe = g_application_new("org.thunarcpp.FileManager", static_cast<GApplicationFlags>(0));
+		if (g_application_register(probe, nullptr, nullptr) && g_application_get_is_remote(probe)) {
+			g_action_group_activate_action(G_ACTION_GROUP(probe), "reload", nullptr);
+			g_main_context_iteration(nullptr, FALSE);
+			g_object_unref(probe);
+			return 0;
+		}
+		g_object_unref(probe);
 		std::error_code ec;
 		fs::path self_bin = fs::weakly_canonical(argv[0], ec);
 		if (ec || !fs::exists(self_bin, ec)) {
@@ -9786,6 +9796,9 @@ int main(int argc, char* argv[]) {
 		}
 	}
 	app.volume_monitor = g_volume_monitor_get();
+	app.transfer_mgr.on_progress_changed = [](uintptr_t xid, bool active, double frac, bool paused) {
+		unity_service::set_window_progress(xid, active, frac, paused);
+	};
 	app.transfer_mgr.on_batch_finished = [&app]() {
 		if (app.desktop_mode && g_win7_desk) { g_win7_desk->reload(); return; }
 		TabContext* t1 = get_tab_for_notebook(GTK_NOTEBOOK(app.notebook));
@@ -9896,6 +9909,21 @@ int main(int argc, char* argv[]) {
 			g_object_unref(single_app);
 			return 0;
 		}
+		GSimpleAction* rel_act = g_simple_action_new("reload", nullptr);
+		g_signal_connect(rel_act, "activate", G_CALLBACK((+[](GSimpleAction*, GVariant*, gpointer d) {
+			auto* a = static_cast<AppState*>(d);
+			i18n::init();
+			load_desktop_prefs(a);
+			apply_win7_or_system_theme(a->desktop_theme, a->desktop_mode);
+			if (a->desktop_mode) {
+				set_desktop_wallpaper_live(a, a->desktop_wallpaper);
+				show_desktop_osd(a, "Thunar++ Reloaded");
+			}
+			app_refresh_active_dir(a);
+			for (AppState* fm : g_open_fm_apps) if (fm && fm->window) app_refresh_active_dir(fm);
+		})), &app);
+		g_action_map_add_action(G_ACTION_MAP(single_app), G_ACTION(rel_act));
+		g_object_unref(rel_act);
 		g_signal_connect(single_app, "open", G_CALLBACK((+[](GApplication*, GFile** files, gint n_files, const gchar*, gpointer d) {
 			auto* a = static_cast<AppState*>(d);
 			if (a->desktop_mode) {
@@ -10097,7 +10125,10 @@ int main(int argc, char* argv[]) {
 				for (const auto& de : fs::directory_iterator(adir, fs::directory_options::skip_permission_denied, aec)) {
 					if (de.path().extension() != ".desktop") continue;
 					std::string fn = de.path().filename().string();
-					if (fn.find("thunar-cpp") != std::string::npos || fn == "xfdesktop.desktop") continue;
+					if (fn.find("thunar-cpp") != std::string::npos || fn.find("screensaver") != std::string::npos ||
+					    fn.find("locker") != std::string::npos || fn.find("power-manager") != std::string::npos ||
+					    fn.find("powermanagement") != std::string::npos || fn == "xfdesktop.desktop" ||
+					    fn == "xfce4-panel.desktop" || fn == "xfsettingsd.desktop") continue;
 					GKeyFile* kf = g_key_file_new();
 					if (g_key_file_load_from_file(kf, de.path().c_str(), G_KEY_FILE_NONE, nullptr) &&
 					    !g_key_file_get_boolean(kf, "Desktop Entry", "Hidden", nullptr)) {
