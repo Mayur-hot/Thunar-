@@ -75,7 +75,6 @@ sudo cmake --install build
 | **`--safemode`** | Load Desktop Mode with clean default settings (ignores user configs & autostart) |
 | **`--debug`** | Show all GTK/GLib theme parsing warnings and `libunity` IPC debug logs |
 | **`--notify-relogin`** | Show an update notification prompt offering to reload `thunarcpp` immediately |
-| **`--greeter`** | Launch the GTK3 login screen greeter UI (used by `thunarcpp-dm` or previewed from *Desktop Properties -> Services*) |
 | **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.53`) and exit |
 | **`-h`**, **`--help`** | Display CLI usage help and exit |
 
@@ -139,9 +138,7 @@ sudo cmake --install build
 - **Panel & Archive Banner Fixes:** Synced Power/Battery popup controls (Night Light, Battery Percentage, Auto-Sleep sensitivity) and cleaned up sleep inhibits when disabled, gated `sysmon` context menu monitor entries on the Services toggle, and restricted the archive banner `Password...` button to `.zip`/`.7z`/`.rar` with `Enter`-key submit.
 - **About PC Tab in Desktop Properties:** Added an on-demand **About PC** tab displaying categorized system specs (*Overview & OS*, *CPU & Memory*, *Graphics & Display*, *Storage*, *Battery & Power* with battery health %, Wh capacity, cycle count & power draw, and *Network & Audio*) with one-click **Copy Specs** and **Refresh** actions.
 - **Multi-WM Session Cursor & Terminal Hardening:** Applied session cursor themes prior to D-Bus environment export in `thunarcpp-xsession`, tracked fallback autostart PIDs for clean logout cleanup, and handled `/usr/bin/xfce4-terminal` with `--disable-server` fallback in taskbar actions.
-- **Opt-In Built-In Display Manager (`thunarcpp-dm`):** Added an optional X11 login manager (`thunarcpp-dm` + `thunarcpp --greeter`) disabled by default with zero background activity unless toggled on in *Desktop Properties -> Services*, featuring dynamic `~/.face` avatars, last-login user/session memory, **Power ▾** menu (*Suspend* / *Restart* / *Shut Down*), live **Preview Login**, dependency-free `forkpty` + `su` login verification, and one-click rollback to your previous display manager.
 
-### Built-In Display Manager (`thunarcpp-dm`) Highlights
 - **Seamless Xorg & Cursor Handoff**: Keeps `Xorg` alive across greeter login with `left_ptr` pointer initialization and zero TTY flicker.
 - **Cross-Distro Session Stability**: Sets `XDG_SEAT`, `XDG_VTNR`, `XDG_RUNTIME_DIR`, and `dbus-run-session` environment variables with automatic desktop crash recovery so browsers and `xfce4-terminal` run reliably on Ubuntu, Debian, Arch, and Fedora.
 

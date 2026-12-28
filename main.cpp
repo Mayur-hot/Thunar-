@@ -9481,19 +9481,6 @@ int main(int argc, char* argv[]) {
 	if (argc >= 2 && std::strcmp(argv[1], "--diskmon-helper") == 0) {
 		return run_diskmon_root_helper();
 	}
-	if (argc >= 2 && std::strcmp(argv[1], "--greeter") == 0) {
-		int g_ac = 1; char* g_av_b[] = { argv[0], nullptr }; char** g_av = g_av_b;
-		gtk_init(&g_ac, &g_av);
-		GdkPixbuf* wp = nullptr;
-		for (const char* cand : {"/usr/share/backgrounds/warty-final-ubuntu.png", "/usr/share/xfce4/backdrops/xfce-stripes.png"}) {
-			if (g_file_test(cand, G_FILE_TEST_EXISTS)) { wp = gdk_pixbuf_new_from_file(cand, nullptr); break; }
-		}
-		show_desktop_lock_screen(wp, nullptr, [](const std::string& c) { g_spawn_command_line_async(c.c_str(), nullptr); }, false, true);
-		if (lock_win_ref()) g_signal_connect(lock_win_ref(), "destroy", G_CALLBACK(+[](GtkWidget*, gpointer) { if (gtk_main_level() > 0) gtk_main_quit(); }), nullptr);
-		gtk_main();
-		if (wp) g_object_unref(wp);
-		return 0;
-	}
 	std::setlocale(LC_CTYPE, "");
 	std::setlocale(LC_COLLATE, "");
 	for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], "--safemode") == 0 || std::strcmp(argv[i], "-safemode") == 0) { i18n::safe_mode_ref() = true; ThunarConfig::safe_mode_ref() = true; }

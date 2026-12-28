@@ -231,7 +231,8 @@ fi
 
 TPP_BIN=$(command -v thunarcpp 2>/dev/null || command -v thunar-cpp 2>/dev/null || true)
 [ -z "$TPP_BIN" ] && exit 1
-"$TPP_BIN" -d "$@" &
+mkdir -p "$XDG_CACHE_HOME/thunar-cpp"
+"$TPP_BIN" -d "$@" >"$XDG_CACHE_HOME/thunar-cpp/xsession.log" 2>&1 &
 TPP_PID=$!
 start_default_wm
 if [ "$AERO_ENABLED" = "true" ]; then
@@ -259,9 +260,9 @@ while true; do
         TPP_PID="$NEW_PID"
         continue
     fi
-    if [ "$RC" -ne 0 ] && [ "$RC" -ne 143 ] && [ "$CRASH_CNT" -lt 5 ]; then
+    if [ "$RC" -ne 0 ] && [ "$RC" -ne 143 ] && [ "$CRASH_CNT" -lt 10 ]; then
         CRASH_CNT=$((CRASH_CNT + 1))
-        "$TPP_BIN" -d --no-autostart "$@" &
+        "$TPP_BIN" -d --no-autostart "$@" >>"$XDG_CACHE_HOME/thunar-cpp/xsession.log" 2>&1 &
         TPP_PID=$!
         continue
     fi

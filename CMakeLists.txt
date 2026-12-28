@@ -86,30 +86,8 @@ install(TARGETS tpp_eq LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/ladspa)
 install(TARGETS unity_shim LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/thunarcpp-unity)
 install(TARGETS ${TARGET_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
-add_executable(thunarcpp-dm thunarcpp-dm.cpp)
-target_compile_options(thunarcpp-dm PRIVATE -Wall -Wextra -O2 -fno-exceptions -fno-rtti)
-target_link_libraries(thunarcpp-dm PRIVATE util dl)
-if(CMAKE_STRIP AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
-    add_custom_command(TARGET thunarcpp-dm POST_BUILD COMMAND ${CMAKE_STRIP} --strip-unneeded $<TARGET_FILE:thunarcpp-dm>)
 endif()
-install(TARGETS thunarcpp-dm RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-dm.service" "[Unit]
-Description=Thunar++ Opt-In Display Manager
-Conflicts=getty@tty7.service
-After=systemd-user-sessions.service getty@tty7.service plymouth-quit.service
-
-[Service]
-ExecStart=/usr/bin/thunarcpp-dm
-Restart=always
-RestartSec=1
-IgnoreSIGPIPE=no
-BusName=org.thunarcpp.DisplayManager
-
-[Install]
-Alias=display-manager.service
-")
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-dm.service" DESTINATION lib/systemd/system)
 
 install(CODE "file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\")
 execute_process(COMMAND \${CMAKE_COMMAND} -E create_symlink ${TARGET_NAME} \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/thunar-cpp\")")
