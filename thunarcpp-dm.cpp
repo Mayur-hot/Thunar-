@@ -179,7 +179,10 @@ static bool launch_user_session(const std::string& user, const std::string& pw, 
 		setenv("GDK_BACKEND", "x11", 1);
 		setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1);
 		if (chdir(pw_ent->pw_dir) != 0) { if (chdir("/") != 0) _exit(126); }
-		std::string full = "if command -v dbus-run-session >/dev/null 2>&1; then exec dbus-run-session -- " + exec_cmd + "; else exec " + exec_cmd + "; fi";
+		std::string qcmd = "'";
+		for (char c : exec_cmd) { if (c == '\'') qcmd += "'\\''"; else qcmd += c; }
+		qcmd += "'";
+		std::string full = "if command -v dbus-run-session >/dev/null 2>&1; then exec dbus-run-session -- /bin/sh -c " + qcmd + "; else exec /bin/sh -c " + qcmd + "; fi";
 		execl("/bin/sh", "/bin/sh", "-c", full.c_str(), nullptr);
 		_exit(127);
 	}
@@ -274,6 +277,7 @@ int main() {
 			if (ok) {
 				unlink("/run/thunarcpp-dm/auth-failed");
 				if (std::ofstream lf("/var/lib/thunarcpp-dm/last-login"); lf) lf << user << "\n" << eff_cmd << "\n";
+				int rc_rot = system(("DISPLAY=" + disp + " XAUTHORITY=/run/thunarcpp-dm/Xauthority xauth -f /run/thunarcpp-dm/Xauthority generate " + disp + " . trusted >/dev/null 2>&1 || true").c_str()); (void)rc_rot;
 				int rc_clr = system(("DISPLAY=" + disp + " XAUTHORITY=/run/thunarcpp-dm/Xauthority xsetroot -solid '#000000' >/dev/null 2>&1 || true").c_str());
 				(void)rc_clr;
 			} else {
