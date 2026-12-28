@@ -4584,11 +4584,15 @@ static void destroy_tab_context(AppState* app, TabContext* tab) {
 	delete tab;
 }
 
+static bool g_restoring_session = false;
 static DebouncedDiskFile& session_disk_file() { static DebouncedDiskFile f; return f; }
 static void save_session_tabs_now(AppState* a, bool immediate = false) {
-	if (!a || a->desktop_mode || ThunarConfig::safe_mode_ref()) return;
+	if (!a || a->desktop_mode || ThunarConfig::safe_mode_ref() || g_restoring_session) return;
 	std::ostringstream sout;
 	bool split_vis = (a->secondary_notebook && gtk_widget_get_visible(a->secondary_notebook));
+	int act0 = (a->notebook && GTK_IS_NOTEBOOK(a->notebook)) ? gtk_notebook_get_current_page(GTK_NOTEBOOK(a->notebook)) : 0;
+	int act1 = (split_vis && GTK_IS_NOTEBOOK(a->secondary_notebook)) ? gtk_notebook_get_current_page(GTK_NOTEBOOK(a->secondary_notebook)) : 0;
+	int total_tabs = 0, total_pinned = 0;
 	for (int p_idx = 0; p_idx < 2; ++p_idx) {
 		GtkWidget* nb_w = (p_idx == 0) ? a->notebook : (split_vis ? a->secondary_notebook : nullptr);
 		if (!nb_w || !GTK_IS_NOTEBOOK(nb_w)) continue;
@@ -4596,9 +4600,15 @@ static void save_session_tabs_now(AppState* a, bool immediate = false) {
 		for (int i = 0; i < n; ++i) {
 			GtkWidget* pg = gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb_w), i);
 			auto* tc = static_cast<TabContext*>(g_object_get_data(G_OBJECT(pg), "tab_ctx"));
-			if (tc && !tc->current_path.empty()) sout << (tc->pinned ? "1\t" : "0\t") << p_idx << "\t" << tc->current_path << "\n";
+			if (tc && !tc->current_path.empty()) {
+				++total_tabs;
+				if (tc->pinned) ++total_pinned;
+				sout << (tc->pinned ? "1\t" : "0\t") << p_idx << "\t" << tc->current_path << "\n";
+			}
 		}
 	}
+	if (g_object_get_data(G_OBJECT(a->window), "tpp_cli_win") && total_tabs <= 1 && total_pinned == 0) return;
+	sout << "#active\t" << std::max(0, act0) << "\t" << std::max(0, act1) << "\n";
 	session_disk_file().queue(ThunarConfig::get_ini_path().parent_path() / "session.ini", sout.str());
 	if (immediate) DebouncedDiskFile::flush_all();
 }
@@ -9919,14 +9929,21 @@ int main(int argc, char* argv[]) {
 		})), &app);
 	}
 	bool restored_any_session = false;
+	if (!cli_paths.empty() && app.window) g_object_set_data(G_OBJECT(app.window), "tpp_cli_win", GINT_TO_POINTER(1));
 	if (!app.desktop_mode && !drive_view_mode) {
+		g_restoring_session = true;
 		fs::path sess_file = ThunarConfig::get_ini_path().parent_path() / "session.ini";
 		std::ifstream sin(sess_file);
 		std::string sline;
 		std::error_code sec;
 		bool split_opened = false;
+		int want_act0 = -1, want_act1 = -1;
 		while (std::getline(sin, sline)) {
 			while (!sline.empty() && (sline.back() == '\r' || sline.back() == '\n')) sline.pop_back();
+			if (sline.rfind("#active\t", 0) == 0) {
+				std::sscanf(sline.c_str() + 8, "%d\t%d", &want_act0, &want_act1);
+				continue;
+			}
 			if (sline.size() < 3 || sline[1] != '\t') continue;
 			bool pin = (sline[0] == '1');
 			if (!pin && (!cli_paths.empty() || !app.config.restore_session_tabs)) continue;
@@ -9936,7 +9953,8 @@ int main(int argc, char* argv[]) {
 				pane = (spath[0] == '1') ? 1 : 0;
 				spath = spath.substr(2);
 			}
-			if (spath == "trash:///" || spath == "computer:///" || (fs::exists(spath, sec) && fs::is_directory(spath, sec))) {
+			bool valid_arc = (spath.rfind("archive://", 0) == 0 && fs::is_regular_file(archive_vfs::split_archive_uri(spath).first, sec));
+			if (spath == "trash:///" || spath == "computer:///" || spath == "network:///" || valid_arc || (fs::exists(spath, sec) && fs::is_directory(spath, sec))) {
 				GtkNotebook* target_nb = GTK_NOTEBOOK(app.notebook);
 				if (pane == 1) {
 					if (!split_opened) { toggle_split_view(&app, true); split_opened = true; }
@@ -9944,11 +9962,18 @@ int main(int argc, char* argv[]) {
 				}
 				create_new_tab_in_notebook(&app, target_nb, spath);
 				if (pin) {
-					if (TabContext* t = get_active_tab(&app)) set_tab_pinned(&app, t->overlay ? t->overlay : t->stack, true);
+					if (TabContext* t = get_tab_for_notebook(target_nb)) set_tab_pinned(&app, t->overlay ? t->overlay : t->stack, true);
 				}
 				restored_any_session = true;
 			}
 		}
+		if (restored_any_session && cli_paths.empty()) {
+			if (want_act0 >= 0 && app.notebook && want_act0 < gtk_notebook_get_n_pages(GTK_NOTEBOOK(app.notebook)))
+				gtk_notebook_set_current_page(GTK_NOTEBOOK(app.notebook), want_act0);
+			if (split_opened && want_act1 >= 0 && app.secondary_notebook && want_act1 < gtk_notebook_get_n_pages(GTK_NOTEBOOK(app.secondary_notebook)))
+				gtk_notebook_set_current_page(GTK_NOTEBOOK(app.secondary_notebook), want_act1);
+		}
+		g_restoring_session = false;
 	}
 	if (!app.desktop_mode && (!restored_any_session || !cli_paths.empty())) {
 		for (const auto& t : open_targets) {
