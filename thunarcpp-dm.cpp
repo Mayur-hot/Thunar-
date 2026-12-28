@@ -1,4 +1,4 @@
-#include "xfce_integration.hpp"
+#include "pty_auth.hpp"
 #include <memory>
 #include <cstdio>
 #include <cstdlib>
