@@ -230,8 +230,6 @@ set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
     "/usr" "/usr/bin" "/usr/lib" "/usr/lib64" "/usr/lib/udev" "/usr/lib/udev/rules.d" "/usr/lib/udev/hwdb.d" "/usr/share" "/usr/share/applications" "/usr/share/xsessions"
 )
-include(CPack)
-
 target_compile_definitions(thunarcpp PRIVATE THUNAR_CPP_VERSION="${PROJECT_VERSION}")
 
 set(CPACK_PACKAGE_NAME "thunar-cpp")
@@ -242,3 +240,4 @@ set(CPACK_DEBIAN_PACKAGE_DEPENDS "libgtk-3-0, libglib2.0-0, libx11-6")
 set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gvfs, gvfs-backends, openbox, xfce4-terminal, mpv")
 set(CPACK_RPM_PACKAGE_REQUIRES "gtk3, glib2, libX11")
 include(CPack)
+
