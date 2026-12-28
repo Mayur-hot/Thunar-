@@ -232,7 +232,9 @@ set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
 )
 target_compile_definitions(thunarcpp PRIVATE THUNAR_CPP_VERSION="${PROJECT_VERSION}")
 
-set(CPACK_PACKAGE_NAME "thunar-cpp")
+set(CPACK_PACKAGE_NAME "thunarcpp")
+set(CPACK_DEBIAN_PACKAGE_REPLACES "thunar-cpp")
+set(CPACK_DEBIAN_PACKAGE_CONFLICTS "thunar-cpp")
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Lightweight C++17 / GTK3 file manager, desktop shell & multi-WM X11 session")
 set(CPACK_PACKAGE_CONTACT "Thunar++ Maintainers")
