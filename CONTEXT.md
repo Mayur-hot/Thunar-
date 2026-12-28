@@ -80,3 +80,4 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 - **`thunarcpp-xsession.in` & `xfce_integration.hpp`**: Crash-respawn guard for `thunarcpp -d` so browser/X11 faults never drop back to the login manager, plus live D-Bus session detection for `xfce4-terminal` across Ubuntu and other distros.
 - **`desktop_panel.cpp` & `main.cpp`**: Eliminated 1px popup and HiDPI/scaled X11 panel edge gaps, hardened XEmbed tray socket realization, and added non-fatal X11 error handlers.
 
+- `main.cpp` / `desktop_panel.cpp`: Guarded `save_session_tabs_now()` during startup restore and single-folder CLI windows so saved multi-tab sessions aren't overwritten, persisted active tab indices (`#active\t<pane0>\t<pane1>`) and `archive://`/`network:///` URIs in `session.ini`, and hardened `prompt_root_auth_password()` / `show_root_auth_and_run()` with `GTK_IS_WINDOW` validation and human-readable action labels.

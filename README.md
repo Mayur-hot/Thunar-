@@ -141,3 +141,4 @@ sudo cmake --install build
 
 - **Cross-Distro Session Stability**: Sets `XDG_SEAT`, `XDG_VTNR`, `XDG_RUNTIME_DIR`, and `dbus-run-session` environment variables with automatic desktop crash recovery so browsers and `xfce4-terminal` run reliably on Ubuntu, Debian, Arch, and Fedora.
 
+- **Reliable Session Tab Restore**: Preserves active tab selection per split pane, pinned tabs, and `archive://` / `network:///` URIs across restarts without single-folder windows overwriting your saved session.
