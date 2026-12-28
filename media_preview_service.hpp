@@ -170,6 +170,9 @@ struct MpvPreviewPlayer {
 		if (sock_path.empty()) return "";
 		int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 		if (fd < 0) return "";
+		timeval stv{0, 15000};
+		setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof(stv));
+		setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &stv, sizeof(stv));
 		sockaddr_un addr{}; addr.sun_family = AF_UNIX;
 		std::strncpy(addr.sun_path, sock_path.c_str(), sizeof(addr.sun_path) - 1);
 		if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) { close(fd); return ""; }
@@ -177,8 +180,6 @@ struct MpvPreviewPlayer {
 		ssize_t wr = write(fd, msg.data(), msg.size()); (void)wr;
 		std::string out;
 		if (want_reply) {
-			timeval tv{0, 40000};
-			setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 			char buf[512];
 			ssize_t n = read(fd, buf, sizeof(buf) - 1);
 			if (n > 0) { buf[n] = '\0'; out = buf; }
@@ -458,7 +459,7 @@ struct MpvPreviewPlayer {
 				        "--extraintf=rc", "--rc-unix=" + sock_path, path};
 				if (paused) args.insert(args.begin() + 1, "--start-paused");
 			} else {
-				args = {"mpv", "--no-config", "--input-default-bindings=no", "--vo=gpu,xv,x11", "--idle=yes", "--keep-open=yes",
+				args = {"mpv", "--no-config", "--input-default-bindings=no", "--vo=xv,x11,gpu", "--hwdec=auto-safe", "--idle=yes", "--keep-open=always",
 				        paused ? "--pause=yes" : "--pause=no", "--wid=" + std::to_string(xid),
 				        "--input-ipc-server=" + sock_path, "--", path};
 			}

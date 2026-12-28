@@ -3704,17 +3704,19 @@ static void update_preview_pane(AppState* app, const std::string& filepath) {
 					}
 					for (size_t k = 0; k < sibs.size(); ++k) if (sibs[k] == filepath) { start_i = static_cast<int>(k); break; }
 					app->media_player.playlist = sibs.empty() ? std::vector<std::string>{filepath} : std::move(sibs);
+					g_object_set_data(G_OBJECT(app->window), "mpv_cancel_deb", nullptr);
 					static guint mpv_deb_tid = 0;
 					if (mpv_deb_tid != 0) { g_source_remove(mpv_deb_tid); mpv_deb_tid = 0; }
 					struct MpvStartReq { AppState* app; GtkWidget* win; std::string fp; int idx; };
 					auto* req = new MpvStartReq{app, app->window, filepath, start_i};
 					if (req->win) g_object_add_weak_pointer(G_OBJECT(req->win), reinterpret_cast<gpointer*>(&req->win));
-					mpv_deb_tid = g_timeout_add_full(G_PRIORITY_DEFAULT, 180, +[](gpointer d) -> gboolean {
+					mpv_deb_tid = g_timeout_add_full(G_PRIORITY_DEFAULT, 420, +[](gpointer d) -> gboolean {
 						std::unique_ptr<MpvStartReq> h(static_cast<MpvStartReq*>(d));
 						mpv_deb_tid = 0;
 						if (h->win) {
 							g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win));
-							if (h->app && h->app->window == h->win && h->app->preview_revealer && gtk_revealer_get_reveal_child(GTK_REVEALER(h->app->preview_revealer))) {
+							if (h->app && h->app->window == h->win && !g_object_get_data(G_OBJECT(h->win), "mpv_cancel_deb") &&
+							    h->app->preview_revealer && gtk_revealer_get_reveal_child(GTK_REVEALER(h->app->preview_revealer))) {
 								TabContext* ct = get_active_tab(h->app);
 								auto sel = ct ? get_selected_paths(ct) : std::vector<std::string>{};
 								if (sel.size() == 1 && sel[0] == h->fp) h->app->media_player.play_track(h->idx);
@@ -4270,7 +4272,10 @@ static void activate_model_item_at_path(AppState* app, TabContext* tab, GtkTreeP
 		} else if (!app->desktop_mode && archive_vfs::is_browsable_archive(fp_str)) {
 			navigate_to(app, tab, archive_vfs::make_archive_uri(fp_str));
 		} else {
-			if (app) app->media_player.stop();
+			if (app) {
+				g_object_set_data(G_OBJECT(app->window), "mpv_cancel_deb", GINT_TO_POINTER(1));
+				app->media_player.stop();
+			}
 			launch_local_file_uri(fp_str);
 		}
 	}
@@ -8219,7 +8224,7 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#define THUNAR_CPP_VERSION "1.0.54"
+#define THUNAR_CPP_VERSION "1.0.55"
 
 void sync_desktop_props_ui(AppState* app) {
 	if (!app || !app->window) return;

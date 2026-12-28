@@ -291,14 +291,14 @@ inline std::string get_video_info(const std::string& path) {
 			vw = le32(b + 52); vh = le32(b + 56);
 			if (us_pf > 0 && frames > 0) dur = fmt_mmss((uint64_t(us_pf) * frames) / 1000000ULL);
 		}
-	} else if (std::memcmp(h + 4, "ftyp", 4) == 0) {
+	} else if (std::memcmp(h + 4, "ftyp", 4) == 0 && path.find("/gvfs/") == std::string::npos) {
 		uint64_t pos = 0;
-		while (pos + 8 <= fsz) {
+		for (int box_n = 0; box_n < 64 && pos + 8 <= fsz; ++box_n) {
 			f.seekg(pos); unsigned char bh[8]; if (!f.read(reinterpret_cast<char*>(bh), 8)) break;
 			uint64_t bsz = be32(bh);
 			if (bsz == 1 && pos + 16 <= fsz) { unsigned char ext8[8]; f.read(reinterpret_cast<char*>(ext8), 8); bsz = (uint64_t(be32(ext8))<<32)|be32(ext8+4); }
 			if (bsz < 8 || pos + bsz > fsz) break;
-			if (std::memcmp(bh + 4, "moov", 4) == 0 && bsz <= (16ULL << 20)) {
+			if (std::memcmp(bh + 4, "moov", 4) == 0 && bsz <= (2ULL << 20)) {
 				std::vector<unsigned char> mv(bsz - 8); f.seekg(pos + 8); f.read(reinterpret_cast<char*>(mv.data()), mv.size());
 				for (size_t i = 0; i + 8 <= mv.size(); ) {
 					uint32_t csz = be32(&mv[i]); if (csz < 8 || i + csz > mv.size()) break;
