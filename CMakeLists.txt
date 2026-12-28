@@ -112,11 +112,15 @@ Alias=display-manager.service
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-dm.service" DESTINATION lib/systemd/system)
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-dm.pam" "#%PAM-1.0
-auth       include      common-auth
-account    include      common-account
-password   include      common-password
+auth       substack     common-auth
+-auth      substack     system-auth
+account    substack     common-account
+-account   substack     system-account
+password   substack     common-password
+-password  substack     system-password
 session    required     pam_limits.so
-session    include      common-session
+session    substack     common-session
+-session   substack     system-session
 -session   optional     pam_systemd.so
 ")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-dm.pam" DESTINATION /etc/pam.d RENAME thunarcpp-dm)

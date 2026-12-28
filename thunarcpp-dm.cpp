@@ -63,9 +63,7 @@ static bool run_pam_session(const std::string& user, const std::string& pw, cons
 	pid_t spid = fork();
 	if (spid == 0) {
 		setsid();
-		initgroups(pw_ent->pw_name, pw_ent->pw_gid);
-		setgid(pw_ent->pw_gid);
-		setuid(pw_ent->pw_uid);
+		if (initgroups(pw_ent->pw_name, pw_ent->pw_gid) != 0 || setgid(pw_ent->pw_gid) != 0 || setuid(pw_ent->pw_uid) != 0) _exit(126);
 		clearenv();
 		for (int i = 0; penv && penv[i]; ++i) putenv(penv[i]);
 		setenv("HOME", pw_ent->pw_dir, 1);
@@ -81,7 +79,7 @@ static bool run_pam_session(const std::string& user, const std::string& pw, cons
 		if (std::ofstream dst(xa, std::ios::binary); src && dst) dst << src.rdbuf();
 		chmod(xa.c_str(), 0600);
 		setenv("XAUTHORITY", xa.c_str(), 1);
-		chdir(pw_ent->pw_dir);
+		if (chdir(pw_ent->pw_dir) != 0) { if (chdir("/") != 0) _exit(126); }
 		execl("/bin/sh", "/bin/sh", "-c", exec_cmd.c_str(), nullptr);
 		_exit(127);
 	}
@@ -98,6 +96,7 @@ int main() {
 	if (geteuid() != 0) { std::fprintf(stderr, "thunarcpp-dm must run as root\n"); return 1; }
 	signal(SIGPIPE, SIG_IGN);
 	mkdir("/run/thunarcpp-dm", 0755);
+	mkdir("/var/lib/thunarcpp-dm", 0755);
 	int vt = 7;
 	if (int cfd = open("/dev/tty0", O_RDWR); cfd >= 0) {
 		int q = 0;
@@ -128,6 +127,7 @@ int main() {
 			setenv("DISPLAY", disp.c_str(), 1);
 			setenv("XAUTHORITY", "/run/thunarcpp-dm/Xauthority", 1);
 			setenv("NO_AT_BRIDGE", "1", 1);
+			setenv("TPP_DM_SOCKET", "1", 1);
 			execl("/usr/bin/thunarcpp", "/usr/bin/thunarcpp", "--greeter", nullptr);
 			_exit(127);
 		}
@@ -142,7 +142,13 @@ int main() {
 			std::string pw = payload.substr(t1 + 1, t2 - t1 - 1);
 			std::string cmd = payload.substr(t2 + 1);
 			while (!cmd.empty() && (cmd.back() == '\n' || cmd.back() == '\r')) cmd.pop_back();
-			run_pam_session(user, pw, tty_s, disp, cmd.empty() ? "thunarcpp-xsession" : cmd);
+			std::string eff_cmd = cmd.empty() ? "thunarcpp-xsession" : cmd;
+			if (run_pam_session(user, pw, tty_s, disp, eff_cmd)) {
+				unlink("/run/thunarcpp-dm/auth-failed");
+				if (std::ofstream lf("/var/lib/thunarcpp-dm/last-login"); lf) lf << user << "\n" << eff_cmd << "\n";
+			} else {
+				if (std::ofstream ff("/run/thunarcpp-dm/auth-failed"); ff) ff << "1\n";
+			}
 		}
 		kill(xpid, SIGTERM);
 		waitpid(xpid, nullptr, 0);
