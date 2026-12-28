@@ -88,7 +88,7 @@ install(TARGETS ${TARGET_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 add_executable(thunarcpp-dm thunarcpp-dm.cpp)
 target_compile_options(thunarcpp-dm PRIVATE -Wall -Wextra -O2 -fno-exceptions -fno-rtti)
-target_link_libraries(thunarcpp-dm PRIVATE dl)
+target_link_libraries(thunarcpp-dm PRIVATE util)
 if(CMAKE_STRIP AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_custom_command(TARGET thunarcpp-dm POST_BUILD COMMAND ${CMAKE_STRIP} --strip-unneeded $<TARGET_FILE:thunarcpp-dm>)
 endif()
@@ -111,19 +111,6 @@ Alias=display-manager.service
 ")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-dm.service" DESTINATION lib/systemd/system)
 
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-dm.pam" "#%PAM-1.0
-auth       substack     common-auth
--auth      substack     system-auth
-account    substack     common-account
--account   substack     system-account
-password   substack     common-password
--password  substack     system-password
-session    required     pam_limits.so
-session    substack     common-session
--session   substack     system-session
--session   optional     pam_systemd.so
-")
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-dm.pam" DESTINATION /etc/pam.d RENAME thunarcpp-dm)
 install(CODE "file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\")
 execute_process(COMMAND \${CMAKE_COMMAND} -E create_symlink ${TARGET_NAME} \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/thunar-cpp\")")
 
