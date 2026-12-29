@@ -12,7 +12,7 @@ for d in "$XDG_DATA_HOME" /usr/local/share /usr/share /var/lib/snapd/desktop /va
         *) export XDG_DATA_DIRS="${XDG_DATA_DIRS:+$XDG_DATA_DIRS:}$d" ;;
     esac
 done
-export XDG_CURRENT_DESKTOP="XFCE"
+export XDG_CURRENT_DESKTOP="Thunar++:XFCE"
 export XDG_SESSION_DESKTOP="thunarcpp"
 export XDG_SESSION_TYPE="x11"
 export GDK_BACKEND=x11
@@ -218,10 +218,10 @@ run_xdg_autostart() {
             grep -Eq '^(Hidden|NoDisplay)=true' "$f" && continue
             only=$(awk -F= '/^OnlyShowIn=/{print $2; exit}' "$f")
             if [ -n "$only" ]; then
-                case ";$only;" in *";XFCE;"*|*";LXDE;"*|*";OPENBOX;"*) ;; *) continue ;; esac
+                case ";$only;" in *";Thunar++;"*|*";XFCE;"*|*";LXDE;"*|*";OPENBOX;"*) ;; *) continue ;; esac
             fi
             not_in=$(awk -F= '/^NotShowIn=/{print $2; exit}' "$f")
-            case ";$not_in;" in *";XFCE;"*|*";OPENBOX;"*) continue ;; esac
+            case ";$not_in;" in *";Thunar++;"*|*";XFCE;"*|*";OPENBOX;"*) continue ;; esac
             if command -v gio >/dev/null 2>&1; then
                 gio launch "$f" >/dev/null 2>&1 & BG_PIDS="$BG_PIDS $!"
             else

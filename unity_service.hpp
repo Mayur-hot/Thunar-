@@ -239,17 +239,30 @@ inline bool ensure_libunity_shim(bool enable) {
 		return out;
 	};
 	std::string clean_ld = strip_dir(ld_cur);
-	if (!enable) {
-		if (clean_ld == ld_cur) return true;
-		if (clean_ld.empty()) unsetenv("LD_LIBRARY_PATH");
-		else setenv("LD_LIBRARY_PATH", clean_ld.c_str(), 1);
+	auto sync_dbus_env = []() {
 		g_spawn_command_line_async("dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH 2>/dev/null; [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH", nullptr);
+	};
+	const char* xdg_cur = g_getenv("XDG_CURRENT_DESKTOP");
+	if (!enable) {
+		bool xdg_changed = false;
+		if (xdg_cur && (std::strcmp(xdg_cur, "Unity") == 0 || std::strcmp(xdg_cur, "Unity:Thunar++:XFCE") == 0)) {
+			setenv("XDG_CURRENT_DESKTOP", "Thunar++:XFCE", 1);
+			xdg_changed = true;
+		}
+		if (clean_ld != ld_cur) {
+			if (clean_ld.empty()) unsetenv("LD_LIBRARY_PATH");
+			else setenv("LD_LIBRARY_PATH", clean_ld.c_str(), 1);
+			xdg_changed = true;
+		}
+		if (xdg_changed) sync_dbus_env();
 		return true;
 	}
+	if (!xdg_cur || !*xdg_cur || std::strcmp(xdg_cur, "XFCE") == 0 || std::strcmp(xdg_cur, "Unity") == 0 || std::strstr(xdg_cur, "Thunar++") != nullptr)
+		setenv("XDG_CURRENT_DESKTOP", "Unity:Thunar++:XFCE", 1);
 	g_mkdir_with_parents(dir.c_str(), 0755);
 	std::string next_ld = clean_ld.empty() ? dir : (dir + ":" + clean_ld);
 	setenv("LD_LIBRARY_PATH", next_ld.c_str(), 1);
-	g_spawn_command_line_async("dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH 2>/dev/null; [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH", nullptr);
+	sync_dbus_env();
 	return g_file_test(so_path.c_str(), G_FILE_TEST_EXISTS);
 }
 
