@@ -2464,18 +2464,6 @@ static void show_audio_mixer_dialog() {
 		gtk_label_set_markup(GTK_LABEL(bios_lbl), "<span foreground='#f59e0b' size='small' weight='bold'>⚠ Mic disabled in BIOS / No capture hardware</span>");
 		gtk_box_pack_start(GTK_BOX(meter_box), bios_lbl, FALSE, FALSE, 6);
 	}
-	GtkWidget* mix_mini_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-	gtk_widget_set_no_show_all(mix_mini_box, TRUE);
-	gtk_box_pack_start(GTK_BOX(mix_mini_box), MpvPreviewPlayer::tray_singleton().build_tray_popup_widget([dlg]() {
-		if (GTK_IS_WIDGET(dlg)) gtk_widget_destroy(dlg);
-	}), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(mix_mini_box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
-	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), mix_mini_box, FALSE, FALSE, 2);
-	if (MpvPreviewPlayer::tray_singleton().minimized_to_tray) {
-		MpvPreviewPlayer::tray_singleton().sync_tray_widgets();
-		gtk_widget_set_no_show_all(mix_mini_box, FALSE);
-		gtk_widget_show_all(mix_mini_box);
-	}
 
 	struct MixCtx { GtkWidget *pb, *out, *in; };
 	auto* mctx = new MixCtx{pb_box, out_box, in_box};
@@ -3779,7 +3767,7 @@ static void start_audio_event_watcher() {
 		g_idle_add(+[](gpointer d) -> gboolean {
 			GPid p = static_cast<GPid>(GPOINTER_TO_INT(d));
 			if (g_pactl_sub_pid == p) g_pactl_sub_pid = 0;
-			int st = 0; waitpid(p, &st, WNOHANG); g_spawn_close_pid(p);
+			g_child_watch_add(p, +[](GPid cp, gint, gpointer) { g_spawn_close_pid(cp); }, nullptr);
 			return G_SOURCE_REMOVE;
 		}, GINT_TO_POINTER(pid));
 	}).detach();
@@ -7611,6 +7599,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				gtk_style_context_lookup_color(gtk_widget_get_style_context(w), "theme_fg_color", &fg);
 				if (cap >= 0 && !on_ac && cap < 30) fg = {0.94, 0.27, 0.27, 1.0};
 				else if (cap >= 0 && !on_ac && cap < 40) fg = {0.96, 0.62, 0.04, 1.0};
+				else if (cap >= 99 && on_ac) fg = {0.20, 0.82, 0.45, 1.0};
 				int psz = p ? p->cfg.size : 34;
 				double dh = std::clamp((psz - 10) * 0.62, 13.0, 30.0);
 				double dw = std::max(7.0, static_cast<double>(static_cast<int>(dh * 0.54 + 0.5))), gap = std::max(2.5, dw * 0.28);

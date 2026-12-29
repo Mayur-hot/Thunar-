@@ -772,6 +772,12 @@ struct MpvPreviewPlayer {
 		GtkWidget* sk_w = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, std::max(1.0, duration), 1);
 		gtk_scale_set_draw_value(GTK_SCALE(sk_w), FALSE);
 		bind_weak(tray_seek_scale, sk_w);
+		g_signal_connect(tray_seek_scale, "value-changed", G_CALLBACK(+[](GtkRange* r, gpointer d) {
+			auto* self = static_cast<MpvPreviewPlayer*>(d);
+			if (!self->seeking) return;
+			std::string tstr = fmt_t(gtk_range_get_value(r)) + " / " + fmt_t(self->duration);
+			if (self->tray_time_lbl && GTK_IS_LABEL(self->tray_time_lbl)) gtk_label_set_text(GTK_LABEL(self->tray_time_lbl), tstr.c_str());
+		}), this);
 		g_signal_connect(tray_seek_scale, "button-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton*, gpointer d) -> gboolean {
 			static_cast<MpvPreviewPlayer*>(d)->seeking = true; return FALSE;
 		}), this);
