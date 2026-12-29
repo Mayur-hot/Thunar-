@@ -1240,6 +1240,7 @@ static gboolean handle_taskbar_wheel_scroll(GdkEventScroll* ev, const std::vecto
 	return TRUE;
 }
 
+static void close_active_panel_popup();
 static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 	if (!pr || !pr->task_box) return;
 	GdkDisplay* gd = gdk_display_get_default();
@@ -1853,8 +1854,9 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 			g_signal_connect(btn, "clicked", G_CALLBACK((+[](GtkButton* bw, gpointer d) {
 				static guint64 last_task_click_us = 0;
 				guint64 now_us = g_get_monotonic_time();
-				if (now_us - last_task_click_us < 220000ULL) return;
+				if (now_us - last_task_click_us < 160000ULL) return;
 				last_task_click_us = now_us;
+				close_active_panel_popup();
 				auto* t = static_cast<TaskData*>(d);
 				if (t->group_wins.size() <= 1) { x11_activate_or_min_window(t->w); return; }
 				GtkWidget* menu = create_self_unreffing_menu();
@@ -4715,14 +4717,18 @@ static void update_battery_button(PanelRuntime* pr) {
 		std::string lvl = (step == 0)
 			? (charging ? "battery-empty-charging-symbolic" : "battery-empty-symbolic")
 			: ("battery-level-" + std::to_string(step) + (charging ? "-charging-symbolic" : (full_ac && step == 100 ? "-charged-symbolic" : "-symbolic")));
-		if (th && gtk_icon_theme_has_icon(th, lvl.c_str())) {
+		if (!charging && !full_ac && cap < 30) {
+			ico_str = (cap <= 5 && th && gtk_icon_theme_has_icon(th, "battery-empty-symbolic")) ? "battery-empty-symbolic" : "battery-caution-symbolic";
+		} else if (!charging && !full_ac && cap < 40) {
+			ico_str = "battery-low-symbolic";
+		} else if (th && gtk_icon_theme_has_icon(th, lvl.c_str())) {
 			ico_str = std::move(lvl);
 		} else if (charging) {
-			ico_str = (cap >= 80) ? "battery-full-charging-symbolic" : (cap >= 40 ? "battery-good-charging-symbolic" : (cap >= 15 ? "battery-low-charging-symbolic" : "battery-caution-charging-symbolic"));
+			ico_str = (cap >= 80) ? "battery-full-charging-symbolic" : (cap >= 40 ? "battery-good-charging-symbolic" : (cap >= 30 ? "battery-low-charging-symbolic" : "battery-caution-charging-symbolic"));
 		} else if (full_ac && cap >= 95) {
 			ico_str = (th && gtk_icon_theme_has_icon(th, "battery-full-charged-symbolic")) ? "battery-full-charged-symbolic" : "battery-full-symbolic";
 		} else {
-			ico_str = (cap >= 80) ? "battery-full-symbolic" : (cap >= 40 ? "battery-good-symbolic" : (cap >= 15 ? "battery-low-symbolic" : ((cap <= 5 && th && gtk_icon_theme_has_icon(th, "battery-empty-symbolic")) ? "battery-empty-symbolic" : "battery-caution-symbolic")));
+			ico_str = (cap >= 80) ? "battery-full-symbolic" : (cap >= 40 ? "battery-good-symbolic" : (cap >= 30 ? "battery-low-symbolic" : "battery-caution-symbolic"));
 		}
 	}
 	const char* last_ico = static_cast<const char*>(g_object_get_data(G_OBJECT(bimg), "last_ico"));
@@ -4746,9 +4752,10 @@ static void update_battery_button(PanelRuntime* pr) {
 	g_object_set_data(G_OBJECT(bled), "bat_chg", GINT_TO_POINTER((charging || full_ac) ? 1 : 0));
 	static int warned_lvl = 100;
 	if (cap < 0 || charging || full_ac) warned_lvl = 100;
-	else if (cap <= 5 && warned_lvl > 5) { warned_lvl = 5; if (pr->app) show_desktop_osd(pr->app, "⚠ Critical Battery (" + std::to_string(cap) + "%) — Plug in charger"); }
-	else if (cap <= 15 && warned_lvl > 15) { warned_lvl = 15; if (pr->app) show_desktop_osd(pr->app, "⚠ Low Battery (" + std::to_string(cap) + "%)"); }
-	std::string tip = (cap < 0) ? "Power: AC / Desktop" : ("Battery: " + std::to_string(cap) + "%" + (charging ? " (Charging)" : (full_ac ? " (Plugged In)" : "")));
+	else if (cap < 30 && warned_lvl >= 30) { warned_lvl = 29; if (pr->app) show_desktop_osd(pr->app, "⚠ Critical Battery (" + std::to_string(cap) + "%) — Plug in charger"); }
+	else if (cap < 40 && warned_lvl >= 40) { warned_lvl = 39; if (pr->app) show_desktop_osd(pr->app, "⚠ Battery Low (" + std::to_string(cap) + "%) — Charge recommended"); }
+	std::string state_txt = charging ? " (Charging)" : (full_ac ? " (Plugged In)" : (cap < 30 ? " (Critical — Plug in charger)" : (cap < 40 ? " (Low — Charge recommended)" : "")));
+	std::string tip = (cap < 0) ? "Power: AC / Desktop" : ("Battery: " + std::to_string(cap) + "%" + state_txt);
 	gtk_widget_set_tooltip_text(pr->bat_btn, tip.c_str());
 }
 
@@ -7471,8 +7478,8 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				bool on_ac = (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "bat_chg")) != 0);
 				GdkRGBA fg{0.9, 0.95, 1.0, 1.0};
 				gtk_style_context_lookup_color(gtk_widget_get_style_context(w), "theme_fg_color", &fg);
-				if (cap >= 0 && !on_ac && cap <= 10) fg = {0.94, 0.27, 0.27, 1.0};
-				else if (cap >= 0 && !on_ac && cap < 20) fg = {0.96, 0.62, 0.04, 1.0};
+				if (cap >= 0 && !on_ac && cap < 30) fg = {0.94, 0.27, 0.27, 1.0};
+				else if (cap >= 0 && !on_ac && cap < 40) fg = {0.96, 0.62, 0.04, 1.0};
 				int psz = p ? p->cfg.size : 34;
 				double dh = std::clamp((psz - 10) * 0.62, 13.0, 30.0);
 				double dw = std::max(7.0, static_cast<double>(static_cast<int>(dh * 0.54 + 0.5))), gap = std::max(2.5, dw * 0.28);
