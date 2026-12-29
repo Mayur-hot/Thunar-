@@ -1,4 +1,4 @@
-# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.55)
+# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.56)
 
 ## Overview
 **Thunar++** (`thunarcpp` / `thunar-cpp`) is a lightweight, high-performance **C++17 / GTK3 / GIO** file manager, desktop icon & wallpaper shell, taskbar panel, and multi-WM X11 session (`thunarcpp-xsession`) for Ubuntu/Debian and multi-distro X11 setups. It persists all configuration in plain-text INI/XML files under `~/.config/thunar-cpp/` without touching stock `~/.config/Thunar/` or XFCE configs.
@@ -8,10 +8,10 @@
 ## Core Architecture & Module Map
 
 ### 1. Application Core & Views
-* **`main.cpp`**: Entry point (`v1.0.55`), CLI flags (`-d`/`--desktop`, `-n`/`--new-window`, `-r`/`--reload` (`-f` for full WM/panel/desktop restart), `-driveview`, `-w`/`--wallpaper`, `-panel=<auto|override|off>`, `--safemode`, `--debug`, `--diskmon-helper`, `--notify-relogin`), single-instance `GApplication` routing, titlebar-mixed tab management, dual-pane split view (`F4`), viewport-lazy thumbnail decoding, and `dir_fd`-relative `statx` directory loading.
+* **`main.cpp`**: Entry point (`v1.0.56`), CLI flags (`-d`/`--desktop`, `-n`/`--new-window`, `-r`/`--reload` (`-f` for full WM/panel/desktop restart), `-driveview`, `-w`/`--wallpaper`, `-panel=<auto|override|off>`, `--safemode`, `--debug`, `--diskmon-helper`, `--notify-relogin`), single-instance `GApplication` routing, titlebar-mixed tab management, dual-pane split view (`F4`), viewport-lazy thumbnail decoding, and `dir_fd`-relative `statx` directory loading.
 * **`app_state.hpp`**: Central `AppState` and `TabContext` structs, list-store column enum (`COL_PIXBUF` through `COL_HAS_THUMB`), and LRU directory cache structures.
 * **`xfce_integration.hpp`**: Dependency-free `ThunarConfig` (`~/.config/thunar-cpp/settings.ini`), `DebouncedDiskFile` atomic persistence, `openbox_rc_path()` / `write_openbox_rc()` (with `xmllint` validation), terminal detection (`installed_terminals()`, `build_terminal_exec_cmd()`), and `scan_running_proc_comms()`.
-* **`i18n.hpp`**: Auto-generated plain-text dictionary (`~/.config/thunar-cpp/lang.ini`, `kLangVersion = "1.0.50"`) with automatic backup/upgrade migration and UTF-8 Hebrew/Arabic RTL script detection.
+* **`i18n.hpp`**: Auto-generated plain-text dictionary (`~/.config/thunar-cpp/lang.ini`, `kLangVersion = "1.0.56"`) with automatic backup/upgrade migration and UTF-8 Hebrew/Arabic RTL script detection.
 * **`win7_theme.hpp`**: Built-in Windows 7 Aero Light (`win7`), Windows 7 Aero Dark (`win7_dark`), and System Default (`system`) GTK3 CSS themes.
 
 ### 2. Desktop Shell, Panel & Multi-WM Session
@@ -87,7 +87,8 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
   - **Per-Monitor Panel & Single-Pass Wi-Fi Scan (`desktop_panel.hpp`, `desktop_panel.cpp`)**: Added `monitor_index` configuration (`panel.ini`) and a Monitor selector (`Primary Monitor` / `Monitor 1..N`) in *Panel Preferences*, plus collapsed Wi-Fi popup `nmcli` probes into a single shell pass.
   - **Desktop Icon Lock & Auto-Align (`desktop_grid.hpp`, `context_menu.cpp`)**: Added *Lock Icon Positions* (`lock_icons` drag guard) and *Auto-Align Icons to Grid* options to the desktop background right-click menu.
   - **Encrypted Archive Password Prompt & `Ctrl+I` Quick Filter (`archive_ui.hpp`, `main.cpp`)**: Added automatic modal password prompt and retry (`prompt_archive_password_ui`) when extracting encrypted archives returns 0 items, and bound `Ctrl+I` to the current-folder pattern filter dialog.
-- **v1.0.55**:
+- **v1.0.56**:
+  - **Localization Keys Sync (`i18n.hpp`)**: Registered the 4 missing Aero Peek & battery percentage `tr()` keys and bumped `kLangVersion` to `"1.0.56"` for automatic `lang.ini` migration.
   - **Ubuntu 22.04 & Multi-Distro Session/Terminal Hardening (`xfce_integration.hpp`, `thunarcpp-xsession.in`, `wm_switcher_service.hpp`, `uca_and_plugins_ui.hpp`)**: Prioritized live D-Bus session checks over `TPP_XSESSION` before adding `--disable-server` to `xfce4-terminal`, wrapped fallback subshells cleanly, preserved `XDG_CONFIG_DIRS` and multi-arch Polkit/Openbox paths across distros, replaced unsupported `icewm --replace` restarts with `setsid icewm`, and improved `--working-directory` replacement for file selections in custom actions.
   - **Media Preview Seekbar & Double-Click Hang Fixes (`media_preview_service.hpp`, `main.cpp`, `metadata.hpp`)**: Added a 450 ms post-release seek guard (`seek_guard_until_us`) and clamped seek targets below EOF so mouse seeking never stops or skips tracks prematurely; made `MpvPreviewPlayer::stop()` and Unix socket IPC queries non-blocking (`15 ms` send/receive timeouts + async `SIGTERM`/`SIGKILL`), switched `mpv` to `--vo=xv,x11,gpu --hwdec=auto-safe --keep-open=always`, debounced inline preview startup by `420 ms` with double-click cancellation, and capped MP4 `moov` header parsing (`64` boxes / `2 MB`) to eliminate UI hangs when double-clicking video files.
   - **Async Media IPC, Async Preview Metadata & CPack Packaging (`media_preview_service.hpp`, `main.cpp`, `CMakeLists.txt`)**: Offloaded `mpv`/`vlc` `duration` & `time-pos` socket polling to a background worker (`ipc_inflight` atomic guard) with live drag time label updates (`value-changed`), moved Preview Pane audio/video metadata and 4 KB text reads off the GTK main thread (`prev_gen`), wired `THUNAR_CPP_VERSION` directly to `PROJECT_VERSION`, and added CPack `DEB`/`RPM` packaging metadata.

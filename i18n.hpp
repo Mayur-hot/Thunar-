@@ -11,7 +11,7 @@
 
 namespace i18n {
 
-inline constexpr const char* kLangVersion = "1.0.54";
+inline constexpr const char* kLangVersion = "1.0.56";
 
 inline std::unordered_map<std::string, std::string>& map_ref() {
 	static std::unordered_map<std::string, std::string> m;
@@ -232,7 +232,11 @@ inline const std::vector<std::string>& i18n::default_keys() {
 		"Next Spotlight Wallpaper", "Previous Spotlight Wallpaper",
 		"Enable Thunarx-3 Plugins Service (Load .so Extensions & Settings Tab)",
 		"Double-click empty area to go to parent folder",
-		"Single-click to open files and folders (unchecked for Double-click)"
+		"Single-click to open files and folders (unchecked for Double-click)",
+		"Hide percentage when full",
+		"Peek at desktop on hover",
+		"Show Desktop (Right-click for Peek option)",
+		"Peek at Desktop on mouse hover (Show Desktop edge strip)"
 	};
 	return keys;
 }
