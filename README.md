@@ -4,6 +4,7 @@
 
 ---
 
+  - **Timezone Selector, Audio Mixer, Power Mode & Desktop Context Menu**: Added a searchable system Timezone selector (`timedatectl` + `/etc/localtime` fallback) in *Date & Time Settings*, fixed the *Audio Mixer* dialog content layout & live level meters, prioritized `platform_profile` and `energy_performance_preference` over `scaling_governor` on `intel_pstate` CPUs so fresh sessions default to *Balanced*, and moved *Desktop Properties...* to the bottom of the desktop right-click menu.
   - **Panel Monitor Selector & Faster Wi-Fi Menu**: Choose which monitor hosts the taskbar panel in *Panel Preferences*, with faster single-pass `nmcli` Wi-Fi scanning.
   - **Desktop Icon Lock, Auto-Align, Archive Password Prompt & `Ctrl+I` Filter**: Lock desktop icon positions or auto-align them to the grid from the desktop context menu, get an automatic password prompt when extracting encrypted archives, and filter the active folder with `Ctrl+I`.
 - **v1.0.56**:
@@ -160,3 +161,6 @@ sudo cmake --install build
 - **Cross-Distro Session Stability**: Sets `XDG_SEAT`, `XDG_VTNR`, `XDG_RUNTIME_DIR`, and `dbus-run-session` environment variables with automatic desktop crash recovery so browsers and `xfce4-terminal` run reliably on Ubuntu, Debian, Arch, and Fedora.
 
 - **Reliable Session Tab Restore**: Preserves active tab selection per split pane, pinned tabs, and `archive://` / `network:///` URIs across restarts without single-folder windows overwriting your saved session.
+
+## Recent Updates
+- **Date & Time, Audio Mixer & Power Mode (`desktop_panel.cpp`, `context_menu.cpp`)**: Searchable system Timezone selector in *Date & Time Settings*, full *Audio Mixer* tabs & live level meters, `intel_pstate` EPP-aware *Balanced* power profile detection, and *Desktop Properties...* ordered at the bottom of the desktop menu.

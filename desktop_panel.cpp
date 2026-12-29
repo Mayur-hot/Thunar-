@@ -2465,6 +2465,11 @@ static void show_audio_mixer_dialog() {
 		gtk_box_pack_start(GTK_BOX(meter_box), bios_lbl, FALSE, FALSE, 6);
 	}
 
+	GtkWidget* content = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+	gtk_box_pack_start(GTK_BOX(content), nb, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(content), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(content), meter_box, FALSE, FALSE, 0);
+
 	struct MixCtx { GtkWidget *pb, *out, *in; };
 	auto* mctx = new MixCtx{pb_box, out_box, in_box};
 	g_object_set_data_full(G_OBJECT(dlg), "mctx", mctx, [](gpointer d){ delete static_cast<MixCtx*>(d); });
@@ -2558,7 +2563,7 @@ END{flush_a()}'
 		}
 		g_main_context_invoke(nullptr, +[](gpointer ptr) -> gboolean {
 			std::unique_ptr<MixAsync> h(static_cast<MixAsync*>(ptr));
-			if (!GTK_IS_BOX(h->pb) || !GTK_IS_BOX(h->out) || !GTK_IS_BOX(h->in) || !gtk_widget_get_parent(h->pb)) {
+			if (!GTK_IS_BOX(h->pb) || !GTK_IS_BOX(h->out) || !GTK_IS_BOX(h->in) || !GTK_IS_WIDGET(gtk_widget_get_toplevel(h->pb))) {
 				g_object_unref(h->pb); g_object_unref(h->out); g_object_unref(h->in);
 				return G_SOURCE_REMOVE;
 			}
@@ -2784,6 +2789,11 @@ END{flush_a()}'
 			}
 		}
 		g_free(raw);
+		if (h->raw.empty()) {
+			gtk_box_pack_start(GTK_BOX(c->pb), gtk_label_new("No active audio streams."), FALSE, FALSE, 12);
+			gtk_box_pack_start(GTK_BOX(c->out), gtk_label_new("No audio output devices found (check PulseAudio / PipeWire)."), FALSE, FALSE, 12);
+			gtk_box_pack_start(GTK_BOX(c->in), gtk_label_new("No audio input devices found."), FALSE, FALSE, 12);
+		}
 		for (GtkWidget* bx : {c->pb, c->out, c->in}) gtk_widget_show_all(bx);
 		g_object_unref(h->pb); g_object_unref(h->out); g_object_unref(h->in);
 		return G_SOURCE_REMOVE;
@@ -2947,8 +2957,53 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 	gtk_widget_set_app_paintable(aclk, TRUE);
 	gtk_widget_set_size_request(aclk, 136, 136);
 	gtk_widget_set_valign(aclk, GTK_ALIGN_CENTER);
-	struct DtW { GtkWidget *cal, *h, *m, *s, *prev, *ntp, *hint, *cb, *aclk; void (*upd)(gpointer) = nullptr; std::atomic<bool> alive{true}; guint tick_id = 0; };
-	std::shared_ptr<DtW> dtw_sp(new DtW{cal, h_sp, m_sp, s_sp, prev_lbl, ntp_chk, ntp_hint, clk_cb, aclk});
+	GtkWidget* tz_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget* tz_combo = gtk_combo_box_text_new_with_entry();
+	GtkWidget* tz_ent = gtk_bin_get_child(GTK_BIN(tz_combo));
+	gtk_entry_set_placeholder_text(GTK_ENTRY(tz_ent), "e.g. Asia/Kolkata, UTC, America/New_York");
+	gtk_widget_set_hexpand(tz_combo, TRUE);
+	{
+		std::string cur_tz;
+		if (std::ifstream tzf{"/etc/timezone"}; std::getline(tzf, cur_tz)) {
+			while (!cur_tz.empty() && (cur_tz.back() == '\r' || cur_tz.back() == '\n' || cur_tz.back() == ' ')) cur_tz.pop_back();
+		}
+		if (cur_tz.empty()) {
+			std::error_code tec;
+			auto lk = fs::read_symlink("/etc/localtime", tec).string();
+			if (size_t zp = lk.find("zoneinfo/"); zp != std::string::npos) cur_tz = lk.substr(zp + 9);
+		}
+		std::vector<std::string> tzs = {"UTC"};
+		for (const char* zf : {"/usr/share/zoneinfo/zone1970.tab", "/usr/share/zoneinfo/zone.tab"}) {
+			std::ifstream in(zf); std::string ln;
+			while (std::getline(in, ln)) {
+				if (ln.empty() || ln[0] == '#') continue;
+				size_t t1 = ln.find('\t'), t2 = (t1 == std::string::npos) ? std::string::npos : ln.find('\t', t1 + 1);
+				if (t2 == std::string::npos) continue;
+				size_t t3 = ln.find('\t', t2 + 1);
+				std::string z = ln.substr(t2 + 1, (t3 == std::string::npos) ? std::string::npos : (t3 - t2 - 1));
+				if (!z.empty()) tzs.push_back(std::move(z));
+			}
+			if (tzs.size() > 1) break;
+		}
+		if (!cur_tz.empty()) tzs.push_back(cur_tz);
+		std::sort(tzs.begin(), tzs.end());
+		tzs.erase(std::unique(tzs.begin(), tzs.end()), tzs.end());
+		GtkEntryCompletion* comp = gtk_entry_completion_new();
+		GtkListStore* cst = gtk_list_store_new(1, G_TYPE_STRING);
+		for (const auto& z : tzs) {
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(tz_combo), z.c_str());
+			GtkTreeIter it; gtk_list_store_insert_with_values(cst, &it, -1, 0, z.c_str(), -1);
+		}
+		gtk_entry_completion_set_model(comp, GTK_TREE_MODEL(cst));
+		gtk_entry_completion_set_text_column(comp, 0);
+		gtk_entry_set_completion(GTK_ENTRY(tz_ent), comp);
+		g_object_unref(cst); g_object_unref(comp);
+		if (!cur_tz.empty()) gtk_entry_set_text(GTK_ENTRY(tz_ent), cur_tz.c_str());
+	}
+	gtk_box_pack_start(GTK_BOX(tz_row), gtk_label_new("Timezone:"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(tz_row), tz_combo, TRUE, TRUE, 0);
+	struct DtW { GtkWidget *cal, *h, *m, *s, *prev, *ntp, *hint, *cb, *aclk, *tz; void (*upd)(gpointer) = nullptr; std::atomic<bool> alive{true}; guint tick_id = 0; };
+	std::shared_ptr<DtW> dtw_sp(new DtW{cal, h_sp, m_sp, s_sp, prev_lbl, ntp_chk, ntp_hint, clk_cb, aclk, tz_ent});
 	auto* dtw = dtw_sp.get();
 	std::thread([dtw_sp]() {
 		gchar *out = nullptr, *td_out = nullptr, *ts_out = nullptr, *act_out = nullptr;
@@ -3123,6 +3178,7 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 	})), new std::shared_ptr<DtW>(dtw_sp), [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<DtW>*>(d); }, static_cast<GConnectFlags>(0));
 
 	gtk_box_pack_start(GTK_BOX(box), fmt_row, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), tz_row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 	gtk_box_pack_start(GTK_BOX(box), ntp_chk, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), ntp_hint, FALSE, FALSE, 0);
@@ -3137,15 +3193,25 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 	g_signal_connect(dlg, "response", G_CALLBACK((+[](GtkDialog* d, gint resp, gpointer ptr) {
 		auto* w = static_cast<DtW*>(ptr);
 		if (resp == GTK_RESPONSE_APPLY && w) {
+			std::string new_tz = w->tz ? gtk_entry_get_text(GTK_ENTRY(w->tz)) : "";
+			while (!new_tz.empty() && (new_tz.front() == ' ' || new_tz.front() == '\t')) new_tz.erase(0, 1);
+			while (!new_tz.empty() && (new_tz.back() == ' ' || new_tz.back() == '\t')) new_tz.pop_back();
+			std::string tz_cmd;
+			if (!new_tz.empty() && new_tz.find("..") == std::string::npos && fs::exists(fs::path("/usr/share/zoneinfo") / new_tz)) {
+				gchar* qtz = g_shell_quote(new_tz.c_str());
+				tz_cmd = std::string("((command -v timedatectl >/dev/null 2>&1 && timedatectl set-timezone ") + qtz + ") || (ln -sf /usr/share/zoneinfo/" + new_tz + " /etc/localtime && printf '%s\n' " + qtz + " > /etc/timezone)); ";
+				g_free(qtz);
+				setenv("TZ", new_tz.c_str(), 1); tzset();
+			}
 			bool use_ntp = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w->ntp));
-			std::string cmd = use_ntp ? "(command -v timedatectl >/dev/null 2>&1 && timedatectl set-ntp true) || rc-service ntpd start 2>/dev/null || sv up ntpd 2>/dev/null || chronyc makestep 2>/dev/null || ntpdate -u pool.ntp.org || " + shell_quote_arg(get_self_exe_path()) + " --sntp-sync" : [&]() {
+			std::string cmd = tz_cmd + (use_ntp ? "(command -v timedatectl >/dev/null 2>&1 && timedatectl set-ntp true) || rc-service ntpd start 2>/dev/null || sv up ntpd 2>/dev/null || chronyc makestep 2>/dev/null || ntpdate -u pool.ntp.org || " + shell_quote_arg(get_self_exe_path()) + " --sntp-sync" : [&]() {
 				guint y=0, mo=0, dy=0; gtk_calendar_get_date(GTK_CALENDAR(w->cal), &y, &mo, &dy);
 				char ts[64]; std::snprintf(ts, sizeof(ts), "%04u-%02u-%02u %02d:%02d:%02d", y, mo+1, dy,
 					gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(w->h)),
 					gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(w->m)),
 					gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(w->s)));
 				return std::string("(timedatectl set-ntp false 2>/dev/null || true); timedatectl set-time '") + ts + "' 2>/dev/null || (date -s '" + ts + "' && hwclock -w)";
-			}();
+			}());
 			gchar* qcmd = g_shell_quote(cmd.c_str());
 			show_root_auth_and_run(std::string("/bin/sh -c ") + qcmd, GTK_WINDOW(d));
 			g_free(qcmd);
@@ -7866,9 +7932,19 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					std::ifstream fe("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"); std::getline(fe, epp);
 					std::ifstream fp("/sys/firmware/acpi/platform_profile"); std::getline(fp, prof);
 					std::string det = g_panel->cfg.power_mode;
-					if (gov == "performance" || epp == "performance" || prof == "performance") det = "performance";
-					else if (epp == "power" || prof == "low-power") det = "power-saver";
-					else if (!gov.empty() || !epp.empty() || !prof.empty()) det = "balanced";
+					if (!prof.empty()) {
+						if (prof == "performance") det = "performance";
+						else if (prof == "low-power") det = "power-saver";
+						else det = "balanced";
+					} else if (!epp.empty()) {
+						if (epp == "performance") det = "performance";
+						else if (epp == "power" || epp == "balance_power") det = "power-saver";
+						else det = "balanced";
+					} else if (!gov.empty()) {
+						if (gov == "performance") det = "performance";
+						else if (gov == "powersave") det = "power-saver";
+						else det = "balanced";
+					}
 					g_panel->cfg.power_mode = det;
 					int want_i = (det == "power-saver") ? 0 : (det == "performance" ? 2 : 1);
 					g_object_set_data(G_OBJECT(pcb), "reverting", GINT_TO_POINTER(1));

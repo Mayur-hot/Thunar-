@@ -1237,20 +1237,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
 	if (is_background && app->desktop_mode) {
-		add_menu_item(menu, tr("Desktop Properties..."), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
-			auto* m = static_cast<MenuActionData*>(d);
-			auto* wp = new std::pair<AppState*, GtkWidget*>(m->app, m->app ? m->app->window : nullptr);
-			if (wp->second) g_object_add_weak_pointer(G_OBJECT(wp->second), reinterpret_cast<gpointer*>(&wp->second));
-			g_idle_add(+[](gpointer ptr) -> gboolean {
-				std::unique_ptr<std::pair<AppState*, GtkWidget*>> h(static_cast<std::pair<AppState*, GtkWidget*>*>(ptr));
-				if (h->second) {
-					g_object_remove_weak_pointer(G_OBJECT(h->second), reinterpret_cast<gpointer*>(&h->second));
-					if (h->first && h->first->window == h->second) show_desktop_properties_dialog(h->first);
-				}
-				return G_SOURCE_REMOVE;
-			}, wp);
-		})), act, "preferences-desktop-wallpaper-symbolic");
-		if (is_background && g_win7_desk) {
+		if (g_win7_desk) {
 			GtkWidget* lock_it = gtk_check_menu_item_new_with_label("Lock Icon Positions");
 			gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(lock_it), g_win7_desk->lock_icons);
 			g_signal_connect(lock_it, "toggled", G_CALLBACK(+[](GtkCheckMenuItem* ci, gpointer) {
@@ -1265,7 +1252,21 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 				g_win7_desk->save_coords();
 				g_win7_desk->show_osd("Desktop Icons Aligned to Grid");
 			}), nullptr, "view-grid-symbolic");
+			gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 		}
+		add_menu_item(menu, tr("Desktop Properties..."), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			auto* m = static_cast<MenuActionData*>(d);
+			auto* wp = new std::pair<AppState*, GtkWidget*>(m->app, m->app ? m->app->window : nullptr);
+			if (wp->second) g_object_add_weak_pointer(G_OBJECT(wp->second), reinterpret_cast<gpointer*>(&wp->second));
+			g_idle_add(+[](gpointer ptr) -> gboolean {
+				std::unique_ptr<std::pair<AppState*, GtkWidget*>> h(static_cast<std::pair<AppState*, GtkWidget*>*>(ptr));
+				if (h->second) {
+					g_object_remove_weak_pointer(G_OBJECT(h->second), reinterpret_cast<gpointer*>(&h->second));
+					if (h->first && h->first->window == h->second) show_desktop_properties_dialog(h->first);
+				}
+				return G_SOURCE_REMOVE;
+			}, wp);
+		})), act, "preferences-desktop-wallpaper-symbolic");
 	} else {
 		add_menu_item(menu, "Properties...", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* m = static_cast<MenuActionData*>(d);
