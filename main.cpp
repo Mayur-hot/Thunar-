@@ -9644,7 +9644,7 @@ int main(int argc, char* argv[]) {
 			if (probe) g_object_unref(probe);
 			return 0;
 		}
-		g_object_unref(probe);
+		if (probe) g_object_unref(probe);
 		std::error_code ec;
 		fs::path self_bin = fs::weakly_canonical(argv[0], ec);
 		if (ec || !fs::exists(self_bin, ec)) {
