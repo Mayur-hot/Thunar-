@@ -164,6 +164,28 @@ struct MpvPreviewPlayer {
 		return gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), is_mpv_video_ext(mp.extension().string()) ? "video-x-generic" : "audio-x-generic", sz, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
 	}
 
+	static GtkWidget* make_backend_icon_widget(bool use_vlc, int sz) {
+		const char* nm = use_vlc ? "vlc" : "mpv";
+		GtkIconTheme* th = gtk_icon_theme_get_default();
+		if (th && gtk_icon_theme_has_icon(th, nm)) {
+			if (GdkPixbuf* pb = gtk_icon_theme_load_icon(th, nm, sz, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr)) {
+				GtkWidget* im = gtk_image_new_from_pixbuf(pb); g_object_unref(pb); return im;
+			}
+		}
+		const char* paths_vlc[] = {"/usr/share/icons/hicolor/48x48/apps/vlc.png", "/usr/share/icons/hicolor/32x32/apps/vlc.png", "/usr/share/icons/hicolor/scalable/apps/vlc.svg", "/usr/share/pixmaps/vlc.png", "/usr/share/pixmaps/vlc.xpm"};
+		const char* paths_mpv[] = {"/usr/share/icons/hicolor/48x48/apps/mpv.png", "/usr/share/icons/hicolor/32x32/apps/mpv.png", "/usr/share/icons/hicolor/64x64/apps/mpv.png", "/usr/share/icons/hicolor/scalable/apps/mpv.svg", "/usr/share/pixmaps/mpv.png"};
+		for (const char* fp : (use_vlc ? paths_vlc : paths_mpv)) {
+			if (g_file_test(fp, G_FILE_TEST_EXISTS)) {
+				if (GdkPixbuf* pb = gdk_pixbuf_new_from_file_at_scale(fp, sz, sz, TRUE, nullptr)) {
+					GtkWidget* im = gtk_image_new_from_pixbuf(pb); g_object_unref(pb); return im;
+				}
+			}
+		}
+		GtkWidget* fb = gtk_image_new_from_icon_name("multimedia-player-symbolic", GTK_ICON_SIZE_MENU);
+		gtk_image_set_pixel_size(GTK_IMAGE(fb), sz);
+		return fb;
+	}
+
 	static std::string fmt_t(double sec) {
 		if (sec < 0 || std::isnan(sec)) sec = 0;
 		int s = static_cast<int>(sec);
@@ -465,10 +487,7 @@ struct MpvPreviewPlayer {
 		std::string want_be = media_preview_service::backend_ref();
 		if (ext_btn && GTK_IS_BUTTON(ext_btn)) {
 			bool use_vlc = (want_be == "vlc" && media_preview_service::has_bin("vlc"));
-			const char* eico = use_vlc ? "vlc" : (media_preview_service::has_bin("mpv") ? "mpv" : "multimedia-player-symbolic");
-			GtkWidget* im = gtk_image_new_from_icon_name(eico, GTK_ICON_SIZE_MENU);
-			gtk_image_set_pixel_size(GTK_IMAGE(im), 16);
-			gtk_button_set_image(GTK_BUTTON(ext_btn), im);
+			gtk_button_set_image(GTK_BUTTON(ext_btn), make_backend_icon_widget(use_vlc, 16));
 			gtk_widget_set_tooltip_text(ext_btn, use_vlc ? "Open in VLC" : "Open in mpv");
 		}
 		if (pid != 0 && active_backend != want_be) stop();
@@ -648,10 +667,9 @@ struct MpvPreviewPlayer {
 		play_btn = gtk_button_new_from_icon_name("media-playback-start-symbolic", GTK_ICON_SIZE_MENU);
 		GtkWidget* next_b = gtk_button_new_from_icon_name("media-skip-forward-symbolic", GTK_ICON_SIZE_MENU);
 		bool init_vlc = (media_preview_service::backend_ref() == "vlc" && media_preview_service::has_bin("vlc"));
-		const char* init_eico = init_vlc ? "vlc" : (media_preview_service::has_bin("mpv") ? "mpv" : "multimedia-player-symbolic");
 		GtkWidget* ext_b = gtk_button_new();
 		gtk_button_set_relief(GTK_BUTTON(ext_b), GTK_RELIEF_NONE);
-		{ GtkWidget* eim = gtk_image_new_from_icon_name(init_eico, GTK_ICON_SIZE_MENU); gtk_image_set_pixel_size(GTK_IMAGE(eim), 16); gtk_container_add(GTK_CONTAINER(ext_b), eim); }
+		gtk_container_add(GTK_CONTAINER(ext_b), make_backend_icon_widget(init_vlc, 16));
 		ext_btn = ext_b;
 		gtk_widget_set_tooltip_text(ext_b, init_vlc ? "Open in VLC" : "Open in mpv");
 		g_signal_connect_swapped(prev_b, "clicked", G_CALLBACK(+[](MpvPreviewPlayer* s){ s->play_track(s->cur_idx - 1); }), this);
@@ -726,29 +744,34 @@ struct MpvPreviewPlayer {
 		gtk_widget_set_size_request(box, 280, -1);
 
 		GtkWidget* top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-		tray_art_img = gtk_image_new_from_icon_name("audio-x-generic", GTK_ICON_SIZE_DIALOG);
-		gtk_image_set_pixel_size(GTK_IMAGE(tray_art_img), 72);
-		g_object_add_weak_pointer(G_OBJECT(tray_art_img), reinterpret_cast<gpointer*>(&tray_art_img));
+		auto bind_weak = [](GtkWidget*& slot, GtkWidget* nw) {
+			if (slot && G_IS_OBJECT(slot)) g_object_remove_weak_pointer(G_OBJECT(slot), reinterpret_cast<gpointer*>(&slot));
+			slot = nw;
+			if (slot) g_object_add_weak_pointer(G_OBJECT(slot), reinterpret_cast<gpointer*>(&slot));
+		};
+		GtkWidget* art_w = gtk_image_new_from_icon_name("audio-x-generic", GTK_ICON_SIZE_DIALOG);
+		gtk_image_set_pixel_size(GTK_IMAGE(art_w), 72);
+		bind_weak(tray_art_img, art_w);
 
 		GtkWidget* info_vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-		tray_title_lbl = gtk_label_new("No Track Playing");
-		gtk_label_set_line_wrap(GTK_LABEL(tray_title_lbl), TRUE);
-		gtk_label_set_max_width_chars(GTK_LABEL(tray_title_lbl), 22);
-		gtk_widget_set_halign(tray_title_lbl, GTK_ALIGN_START);
-		g_object_add_weak_pointer(G_OBJECT(tray_title_lbl), reinterpret_cast<gpointer*>(&tray_title_lbl));
+		GtkWidget* ttl_w = gtk_label_new("No Track Playing");
+		gtk_label_set_line_wrap(GTK_LABEL(ttl_w), TRUE);
+		gtk_label_set_max_width_chars(GTK_LABEL(ttl_w), 22);
+		gtk_widget_set_halign(ttl_w, GTK_ALIGN_START);
+		bind_weak(tray_title_lbl, ttl_w);
 
-		tray_time_lbl = gtk_label_new("00:00 / 00:00");
-		gtk_widget_set_halign(tray_time_lbl, GTK_ALIGN_START);
-		g_object_add_weak_pointer(G_OBJECT(tray_time_lbl), reinterpret_cast<gpointer*>(&tray_time_lbl));
+		GtkWidget* tm_w = gtk_label_new("00:00 / 00:00");
+		gtk_widget_set_halign(tm_w, GTK_ALIGN_START);
+		bind_weak(tray_time_lbl, tm_w);
 
 		gtk_box_pack_start(GTK_BOX(info_vb), tray_title_lbl, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(info_vb), tray_time_lbl, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(top), tray_art_img, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(top), info_vb, TRUE, TRUE, 0);
 
-		tray_seek_scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, std::max(1.0, duration), 1);
-		gtk_scale_set_draw_value(GTK_SCALE(tray_seek_scale), FALSE);
-		g_object_add_weak_pointer(G_OBJECT(tray_seek_scale), reinterpret_cast<gpointer*>(&tray_seek_scale));
+		GtkWidget* sk_w = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, std::max(1.0, duration), 1);
+		gtk_scale_set_draw_value(GTK_SCALE(sk_w), FALSE);
+		bind_weak(tray_seek_scale, sk_w);
 		g_signal_connect(tray_seek_scale, "button-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton*, gpointer d) -> gboolean {
 			static_cast<MpvPreviewPlayer*>(d)->seeking = true; return FALSE;
 		}), this);
@@ -766,8 +789,8 @@ struct MpvPreviewPlayer {
 		GtkWidget* ctrl = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 		gtk_widget_set_halign(ctrl, GTK_ALIGN_CENTER);
 		GtkWidget* prev_b = gtk_button_new_from_icon_name("media-skip-backward-symbolic", GTK_ICON_SIZE_BUTTON);
-		tray_play_btn = gtk_button_new_from_icon_name(paused ? "media-playback-start-symbolic" : "media-playback-pause-symbolic", GTK_ICON_SIZE_BUTTON);
-		g_object_add_weak_pointer(G_OBJECT(tray_play_btn), reinterpret_cast<gpointer*>(&tray_play_btn));
+		GtkWidget* pl_w = gtk_button_new_from_icon_name(paused ? "media-playback-start-symbolic" : "media-playback-pause-symbolic", GTK_ICON_SIZE_BUTTON);
+		bind_weak(tray_play_btn, pl_w);
 		GtkWidget* next_b = gtk_button_new_from_icon_name("media-skip-forward-symbolic", GTK_ICON_SIZE_BUTTON);
 		GtkWidget* stop_b = gtk_button_new_from_icon_name("media-playback-stop-symbolic", GTK_ICON_SIZE_BUTTON);
 		GtkWidget* open_b = gtk_button_new_from_icon_name("folder-open-symbolic", GTK_ICON_SIZE_BUTTON);
@@ -791,8 +814,8 @@ struct MpvPreviewPlayer {
 				media_preview_service::on_restore_request_ref()(ts.playlist[ts.cur_idx]);
 		})), open_cb_ptr, [](gpointer d, GClosure*){ delete static_cast<std::function<void()>*>(d); }, static_cast<GConnectFlags>(0));
 
-		tray_rep_btn = gtk_button_new_from_icon_name("media-playlist-consecutive-symbolic", GTK_ICON_SIZE_BUTTON);
-		g_object_add_weak_pointer(G_OBJECT(tray_rep_btn), reinterpret_cast<gpointer*>(&tray_rep_btn));
+		GtkWidget* rp_w = gtk_button_new_from_icon_name("media-playlist-consecutive-symbolic", GTK_ICON_SIZE_BUTTON);
+		bind_weak(tray_rep_btn, rp_w);
 		g_signal_connect_swapped(tray_rep_btn, "clicked", G_CALLBACK(+[](MpvPreviewPlayer* s){ s->cycle_repeat_mode(); }), this);
 		gtk_box_pack_start(GTK_BOX(ctrl), prev_b, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(ctrl), tray_play_btn, FALSE, FALSE, 0);

@@ -2388,6 +2388,22 @@ static void toggle_mic_mute() {
 }
 
 
+static GtkWidget* build_docked_mini_player_box(const std::function<void()>& on_close) {
+	GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+	gtk_widget_set_no_show_all(box, TRUE);
+	gtk_box_pack_start(GTK_BOX(box), MpvPreviewPlayer::tray_singleton().build_tray_popup_widget(on_close), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
+	return box;
+}
+
+static void sync_docked_mini_player_box(GtkWidget* box) {
+	if (!box || !GTK_IS_WIDGET(box)) return;
+	bool act = MpvPreviewPlayer::tray_singleton().minimized_to_tray;
+	gtk_widget_set_no_show_all(box, !act);
+	if (act) { MpvPreviewPlayer::tray_singleton().sync_tray_widgets(); gtk_widget_show_all(box); gtk_widget_show(box); }
+	else gtk_widget_hide(box);
+}
+
 static void show_audio_mixer_dialog() {
 	static GtkWidget* active_mix = nullptr;
 	if (active_mix && GTK_IS_WINDOW(active_mix)) { gtk_window_present(GTK_WINDOW(active_mix)); return; }
@@ -2448,8 +2464,18 @@ static void show_audio_mixer_dialog() {
 		gtk_label_set_markup(GTK_LABEL(bios_lbl), "<span foreground='#f59e0b' size='small' weight='bold'>⚠ Mic disabled in BIOS / No capture hardware</span>");
 		gtk_box_pack_start(GTK_BOX(meter_box), bios_lbl, FALSE, FALSE, 6);
 	}
-	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), nb, TRUE, TRUE, 0);
-	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), meter_box, FALSE, FALSE, 2);
+	GtkWidget* mix_mini_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+	gtk_widget_set_no_show_all(mix_mini_box, TRUE);
+	gtk_box_pack_start(GTK_BOX(mix_mini_box), MpvPreviewPlayer::tray_singleton().build_tray_popup_widget([dlg]() {
+		if (GTK_IS_WIDGET(dlg)) gtk_widget_destroy(dlg);
+	}), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(mix_mini_box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
+	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), mix_mini_box, FALSE, FALSE, 2);
+	if (MpvPreviewPlayer::tray_singleton().minimized_to_tray) {
+		MpvPreviewPlayer::tray_singleton().sync_tray_widgets();
+		gtk_widget_set_no_show_all(mix_mini_box, FALSE);
+		gtk_widget_show_all(mix_mini_box);
+	}
 
 	struct MixCtx { GtkWidget *pb, *out, *in; };
 	auto* mctx = new MixCtx{pb_box, out_box, in_box};
@@ -7275,10 +7301,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_widget_set_no_show_all(bt_sc, TRUE);
 			GtkWidget* bt_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
 			gtk_container_add(GTK_CONTAINER(bt_sc), bt_box);
-			GtkWidget* mtray_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-			gtk_widget_set_no_show_all(mtray_box, TRUE);
-			gtk_box_pack_start(GTK_BOX(mtray_box), MpvPreviewPlayer::tray_singleton().build_tray_popup_widget([]() { close_active_panel_popup(); }), FALSE, FALSE, 0);
-			gtk_box_pack_start(GTK_BOX(mtray_box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
+			GtkWidget* mtray_box = build_docked_mini_player_box([]() { close_active_panel_popup(); });
 			gtk_box_pack_start(GTK_BOX(vb), mtray_box, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(vb), out_row, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(vb), mic_row, FALSE, FALSE, 0);
@@ -7324,12 +7347,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			})), pr);
 			g_object_set_data(G_OBJECT(vpop), "mtray_box", mtray_box);
 			g_signal_connect(pr->vol_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
-				if (GtkWidget* mtb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "mtray_box"))) {
-					bool m_act = MpvPreviewPlayer::tray_singleton().minimized_to_tray;
-					gtk_widget_set_no_show_all(mtb, !m_act);
-					if (m_act) { MpvPreviewPlayer::tray_singleton().sync_tray_widgets(); gtk_widget_show_all(mtb); }
-					else gtk_widget_hide(mtb);
-				}
+				sync_docked_mini_player_box(static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "mtray_box")));
 				bool om = false, mm = false;
 				int ov = query_volume_percent(&om), mv = query_mic_percent(&mm);
 				if (GtkWidget* scw = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "vol_scale"))) {
