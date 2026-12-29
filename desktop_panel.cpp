@@ -1965,7 +1965,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 				}
 				gtk_widget_show_all(menu);
 				bool is_top = (g_panel && g_panel->cfg.position == "top");
-				if (GTK_IS_WIDGET(bw) && gtk_widget_get_mapped(GTK_WIDGET(bw)))
+				if (GTK_IS_WIDGET(bw) && gtk_widget_get_mapped(GTK_WIDGET(bw)) && gtk_widget_get_window(GTK_WIDGET(bw)))
 					gtk_menu_popup_at_widget(GTK_MENU(menu), GTK_WIDGET(bw),
 						is_top ? GDK_GRAVITY_SOUTH_WEST : GDK_GRAVITY_NORTH_WEST,
 						is_top ? GDK_GRAVITY_NORTH_WEST : GDK_GRAVITY_SOUTH_WEST, nullptr);

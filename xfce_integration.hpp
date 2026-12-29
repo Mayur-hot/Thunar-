@@ -76,7 +76,7 @@ inline void force_menu_mnemonics_visible(GtkWidget* menu) {
 inline void safe_popup_menu_at_pointer(GtkWidget* menu, GdkEventButton* ev) {
 	if (!menu || !GTK_IS_MENU(menu)) return;
 	force_menu_mnemonics_visible(menu);
-	if (ev && ev->window && GDK_IS_WINDOW(ev->window)) {
+	if (ev && ev->window && GDK_IS_WINDOW(ev->window) && !gdk_window_is_destroyed(ev->window)) {
 		gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent*>(ev));
 		return;
 	}
