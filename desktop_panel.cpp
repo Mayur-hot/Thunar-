@@ -5324,7 +5324,18 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 		}
 		if ((ks == XK_d || ks == XK_D) && (((st & Mod4Mask) && !(st & (ControlMask | Mod1Mask))) || ((st & ControlMask) && (st & Mod1Mask) && !(st & Mod4Mask)))) {
 			pr->super_armed = false;
-			g_idle_add(+[](gpointer) -> gboolean { x11_toggle_show_desktop(); return G_SOURCE_REMOVE; }, nullptr);
+			g_idle_add(+[](gpointer) -> gboolean {
+				if (g_panel && g_panel->win) {
+					struct PanelEdgePeek { guint tid = 0; bool peeking = false; };
+					if (auto* ep = static_cast<PanelEdgePeek*>(g_object_get_data(G_OBJECT(g_panel->win), "edge_peek"))) {
+						if (ep->tid != 0) { g_source_remove(ep->tid); ep->tid = 0; }
+						ep->peeking = false;
+					}
+				}
+				x11_toggle_show_desktop();
+				if (g_panel) refresh_window_buttons(g_panel, true);
+				return G_SOURCE_REMOVE;
+			}, nullptr);
 			return GDK_FILTER_REMOVE;
 		}
 		if (ks == XK_Print || ks == XK_Sys_Req) {
@@ -6813,7 +6824,20 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				guint64 now_us = g_get_monotonic_time();
 				if (now_us - last_sd_us < 300000ULL) return;
 				last_sd_us = now_us;
-				x11_toggle_show_desktop();
+				bool was_peeking = false;
+				if (g_panel && g_panel->win) {
+					struct PanelEdgePeek { guint tid = 0; bool peeking = false; };
+					if (auto* ep = static_cast<PanelEdgePeek*>(g_object_get_data(G_OBJECT(g_panel->win), "edge_peek"))) {
+						if (ep->tid != 0) { g_source_remove(ep->tid); ep->tid = 0; }
+						was_peeking = ep->peeking;
+						ep->peeking = false;
+					}
+				}
+				if (!was_peeking || !x11_is_showing_desktop()) x11_toggle_show_desktop();
+				g_timeout_add(90, +[](gpointer) -> gboolean {
+					if (g_panel) refresh_window_buttons(g_panel, true);
+					return G_SOURCE_REMOVE;
+				}, nullptr);
 			})), nullptr);
 			gtk_box_pack_end(GTK_BOX(pr->box), b, FALSE, FALSE, 0);
 		} else if (item.id == "window_buttons") {
