@@ -9262,10 +9262,22 @@ static void build_fm_window_ui(AppState& app) {
 	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(app.preview_text_scroll), GTK_SHADOW_IN);
 	gtk_container_add(GTK_CONTAINER(app.preview_text_scroll), app.preview_text_view);
 	app.media_player.autoplay = app.config.media_autoplay;
+	app.media_player.repeat_mode = std::clamp(app.config.media_repeat_mode, 0, 2);
+	MpvPreviewPlayer::tray_singleton().repeat_mode = app.media_player.repeat_mode;
 	app.media_player.on_autoplay_changed = [&app](bool on) {
 		app.config.media_autoplay = on;
 		ThunarConfig::set_ini_bool("/misc-media-autoplay", on);
 	};
+	auto save_rep = [&app](int m) {
+		app.config.media_repeat_mode = std::clamp(m, 0, 2);
+		app.media_player.repeat_mode = app.config.media_repeat_mode;
+		app.media_player.sync_repeat_buttons();
+		MpvPreviewPlayer::tray_singleton().repeat_mode = app.config.media_repeat_mode;
+		MpvPreviewPlayer::tray_singleton().sync_repeat_buttons();
+		ThunarConfig::set_ini_int("/misc-media-repeat-mode", app.config.media_repeat_mode);
+	};
+	app.media_player.on_repeat_changed = save_rep;
+	MpvPreviewPlayer::tray_singleton().on_repeat_changed = save_rep;
 	app.media_player.on_track_changed = [&app](const std::string& fp) {
 		TabContext* tab = get_active_tab(&app);
 		if (!tab || !tab->store || tab->current_path != fs::path(fp).parent_path().string()) return;

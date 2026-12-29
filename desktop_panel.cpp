@@ -2230,11 +2230,11 @@ if [ -n "$card" ]; then
   [ -n "$chosen" ] && pactl set-card-profile "$card" "$chosen" >/dev/null 2>&1 || true
 fi
 bsink=""
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+for _ in $(seq 1 25); do
   bsink=$(pactl list sinks short 2>/dev/null | awk -v m="$target_mac" 'BEGIN{ml=tolower(m)} tolower($2) ~ /^bluez_(sink|output)\./ && (ml=="" || index(tolower($2),ml)>0) {print $2; exit}')
   [ -z "$bsink" ] && bsink=$(pactl list sinks short 2>/dev/null | awk 'tolower($2) ~ /^bluez_(sink|output)\./ {print $2; exit}')
   [ -n "$bsink" ] && break
-  sleep 0.12
+  sleep 0.15
 done
 if [ -n "$bsink" ]; then
   if pactl list sinks short 2>/dev/null | awk '{print $2}' | grep -qx "tpp_eq_sink"; then
@@ -2555,7 +2555,7 @@ END{flush_a()}'
 			std::istringstream iss(raw); std::string ln; int app_cnt = 0, src_cnt = 0;
 			while (std::getline(iss, ln)) {
 				std::vector<std::string> f; std::stringstream ss(ln); std::string tok;
-				while (std::getline(ss, tok, '	')) f.push_back(tok);
+				while (std::getline(ss, tok, '\t')) f.push_back(tok);
 				if (f.size() < 7) continue;
 				GtkWidget* target_box = (f[0] == "SINK") ? c->out : (f[0] == "SRC" ? c->in : c->pb);
 				if (f[0] == "APP") ++app_cnt; else if (f[0] == "SRC") ++src_cnt;
@@ -2621,7 +2621,12 @@ END{flush_a()}'
 				GtkWidget* sc = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 150, 5);
 				gtk_scale_set_value_pos(GTK_SCALE(sc), GTK_POS_RIGHT);
 				gtk_range_set_value(GTK_RANGE(sc), std::clamp(std::atoi(f[4].c_str()), 0, 150));
-				g_signal_connect_data(sc, "value-changed", G_CALLBACK(+[](GtkRange* r, gpointer d){ spawn_detached_cmd(*static_cast<std::string*>(d) + " " + std::to_string(static_cast<int>(gtk_range_get_value(r))) + "%"); }), new std::string("pactl set-" + pfx + "-volume " + tgt), [](gpointer d, GClosure*){ delete static_cast<std::string*>(d); }, static_cast<GConnectFlags>(0));
+				g_signal_connect_data(sc, "value-changed", G_CALLBACK((+[](GtkRange* r, gpointer d){
+					int pct = static_cast<int>(gtk_range_get_value(r));
+					spawn_detached_cmd(*static_cast<std::string*>(d) + " " + std::to_string(pct) + "%");
+					g_vol_cache_ts.store(0);
+					if (g_panel && g_panel->vol_btn) update_volume_button(g_panel, false);
+				})), new std::string("pactl set-" + pfx + "-volume " + tgt), [](gpointer d, GClosure*){ delete static_cast<std::string*>(d); }, static_cast<GConnectFlags>(0));
 				gtk_box_pack_start(GTK_BOX(row), mb, FALSE, FALSE, 0);
 				gtk_box_pack_start(GTK_BOX(row), sc, TRUE, TRUE, 0);
 				gtk_box_pack_start(GTK_BOX(card), top, FALSE, FALSE, 0);
@@ -2739,7 +2744,7 @@ END{flush_a()}'
 				gtk_box_pack_start(GTK_BOX(bt_row), gtk_image_new_from_icon_name("bluetooth-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
 				GtkWidget* bt_chk = gtk_check_button_new_with_label("Enable Bluetooth");
 				gtk_widget_set_tooltip_text(bt_chk, "Toggle Bluetooth radio & panel tray icon (passwordless)");
-				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bt_chk), query_bluetooth_radio_enabled());
+				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bt_chk), h->bt_on);
 				g_signal_connect(bt_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
 					if (g_object_get_data(G_OBJECT(b), "syncing")) return;
 					bool en = gtk_toggle_button_get_active(b);
@@ -2803,16 +2808,9 @@ END{flush_a()}'
 	};
 	auto mtr = std::make_shared<MeterCtx>();
 	mtr->b_out = out_mbar; mtr->b_in = in_mbar;
-	auto query_def = [](const char* cmd) -> std::string {
-		gchar* o = nullptr; std::string s;
-		if (g_spawn_command_line_sync(cmd, &o, nullptr, nullptr, nullptr) && o) { s = o; while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back(); }
-		g_free(o); return s;
-	};
-	std::string def_sink = query_def("pactl get-default-sink 2>/dev/null");
-	if (def_sink == "tpp_eq_sink") def_sink = eq_dsp_service::target_hw_sink();
-	std::string def_src = query_def("pactl get-default-source 2>/dev/null");
-	std::string mon_dev = def_sink.empty() ? "@DEFAULT_MONITOR@" : (def_sink + ".monitor");
-	std::string mic_dev = def_src.empty() ? "@DEFAULT_SOURCE@" : def_src;
+	std::string hw_eq = eq_dsp_service::target_hw_sink();
+	std::string mon_dev = hw_eq.empty() ? "@DEFAULT_MONITOR@" : (hw_eq + ".monitor");
+	std::string mic_dev = "@DEFAULT_SOURCE@";
 	bool use_parec = has_program_in_path("parec");
 	if (use_parec || has_program_in_path("pw-record")) {
 		auto start_cap = [use_parec](const std::string& dev, GPid& out_pid, std::atomic<int>& lvl, std::shared_ptr<MeterCtx> guard, int sens = 96) {
@@ -2861,11 +2859,7 @@ END{flush_a()}'
 		for (GPid pid : {m->p_out, m->p_in}) {
 			if (pid > 0) {
 				kill(pid, SIGTERM);
-				int wst = 0;
-				if (waitpid(pid, &wst, WNOHANG) == 0)
-					g_child_watch_add(pid, +[](GPid p, gint, gpointer) { g_spawn_close_pid(p); }, nullptr);
-				else
-					g_spawn_close_pid(pid);
+				g_child_watch_add(pid, +[](GPid p, gint, gpointer) { g_spawn_close_pid(p); }, nullptr);
 			}
 		}
 	})), mtr_destroy, [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<MeterCtx>*>(d); }, static_cast<GConnectFlags>(0));
@@ -3731,8 +3725,19 @@ static void start_audio_event_watcher() {
 			if (std::strstr(line, "'new' on card")) {
 				g_idle_add(+[](gpointer) -> gboolean { apply_bt_default_and_codec_async(); return G_SOURCE_REMOVE; }, nullptr);
 			}
-			if (std::strstr(line, "'new' on sink") || std::strstr(line, "'remove' on sink")) {
-				g_timeout_add(500, +[](gpointer) -> gboolean { eq_dsp_service::on_hw_sink_changed(); return G_SOURCE_REMOVE; }, nullptr);
+			if (std::strstr(line, "'new' on sink")) {
+				g_timeout_add(350, +[](gpointer) -> gboolean {
+					apply_bt_default_and_codec_async();
+					eq_dsp_service::on_hw_sink_changed();
+					return G_SOURCE_REMOVE;
+				}, nullptr);
+			} else if (std::strstr(line, "'remove' on sink")) {
+				g_timeout_add(500, +[](gpointer) -> gboolean {
+					eq_dsp_service::on_hw_sink_changed();
+					g_vol_cache_ts.store(0);
+					if (g_panel && g_panel->vol_btn) update_volume_button(g_panel, false);
+					return G_SOURCE_REMOVE;
+				}, nullptr);
 			}
 			if (std::strstr(line, " on sink") || std::strstr(line, " on card") || std::strstr(line, " on server")) {
 				g_vol_cache_ts.store(0);
@@ -7270,6 +7275,11 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_widget_set_no_show_all(bt_sc, TRUE);
 			GtkWidget* bt_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
 			gtk_container_add(GTK_CONTAINER(bt_sc), bt_box);
+			GtkWidget* mtray_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+			gtk_widget_set_no_show_all(mtray_box, TRUE);
+			gtk_box_pack_start(GTK_BOX(mtray_box), MpvPreviewPlayer::tray_singleton().build_tray_popup_widget([]() { close_active_panel_popup(); }), FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(mtray_box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
+			gtk_box_pack_start(GTK_BOX(vb), mtray_box, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(vb), out_row, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(vb), mic_row, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(vb), bt_sc, FALSE, FALSE, 0);
@@ -7312,7 +7322,14 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				}
 				return FALSE;
 			})), pr);
+			g_object_set_data(G_OBJECT(vpop), "mtray_box", mtray_box);
 			g_signal_connect(pr->vol_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
+				if (GtkWidget* mtb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "mtray_box"))) {
+					bool m_act = MpvPreviewPlayer::tray_singleton().minimized_to_tray;
+					gtk_widget_set_no_show_all(mtb, !m_act);
+					if (m_act) { MpvPreviewPlayer::tray_singleton().sync_tray_widgets(); gtk_widget_show_all(mtb); }
+					else gtk_widget_hide(mtb);
+				}
 				bool om = false, mm = false;
 				int ov = query_volume_percent(&om), mv = query_mic_percent(&mm);
 				if (GtkWidget* scw = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "vol_scale"))) {
@@ -7448,25 +7465,15 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			})), pr);
 			update_volume_button(pr);
 			gtk_box_pack_start(GTK_BOX(pr->box), pr->vol_btn, FALSE, FALSE, 0);
-			GtkWidget* mtray_btn = gtk_button_new();
-			gtk_button_set_relief(GTK_BUTTON(mtray_btn), GTK_RELIEF_NONE);
-			GtkWidget* mtray_ico = gtk_image_new_from_icon_name("multimedia-player-symbolic", GTK_ICON_SIZE_MENU);
-			gtk_image_set_pixel_size(GTK_IMAGE(mtray_ico), std::clamp(pr->cfg.size - 14, 16, 40));
-			gtk_widget_show(mtray_ico);
-			gtk_container_add(GTK_CONTAINER(mtray_btn), mtray_ico);
-			gtk_widget_set_tooltip_text(mtray_btn, "Media Player (Minimized to Tray)");
-			gtk_widget_set_no_show_all(mtray_btn, TRUE);
-			gtk_widget_set_visible(mtray_btn, MpvPreviewPlayer::tray_singleton().minimized_to_tray);
-			GtkWidget* mpop = make_panel_popup_window(MpvPreviewPlayer::tray_singleton().build_tray_popup_widget([]() { close_active_panel_popup(); }));
-			g_object_set_data_full(G_OBJECT(mtray_btn), "mpop", mpop, reinterpret_cast<GDestroyNotify>(gtk_widget_destroy));
-			g_signal_connect(mtray_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) { toggle_panel_popup_window(GTK_WIDGET(b), GTK_WIDGET(d)); })), mpop);
-			auto mtray_weak = std::make_shared<GtkWidget*>(mtray_btn);
-			g_object_add_weak_pointer(G_OBJECT(mtray_btn), reinterpret_cast<gpointer*>(mtray_weak.get()));
+			auto mtray_weak = std::make_shared<GtkWidget*>(mtray_box);
+			g_object_add_weak_pointer(G_OBJECT(mtray_box), reinterpret_cast<gpointer*>(mtray_weak.get()));
 			media_preview_service::on_tray_state_ref() = [mtray_weak](bool act) {
-				if (*mtray_weak && GTK_IS_WIDGET(*mtray_weak)) gtk_widget_set_visible(*mtray_weak, act);
-				if (!act) close_active_panel_popup();
+				if (*mtray_weak && GTK_IS_WIDGET(*mtray_weak)) {
+					gtk_widget_set_no_show_all(*mtray_weak, !act);
+					if (act) gtk_widget_show_all(*mtray_weak); else gtk_widget_hide(*mtray_weak);
+				}
+				if (g_panel && g_panel->vol_btn) update_volume_button(g_panel, false);
 			};
-			gtk_box_pack_start(GTK_BOX(pr->box), mtray_btn, FALSE, FALSE, 0);
 		} else if (item.id == "sysmon") {
 			GtkWidget* sb = gtk_button_new();
 			pr->sysmon_btn = sb;
