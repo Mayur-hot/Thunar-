@@ -1056,6 +1056,51 @@ static std::vector<PanelRuntime::TrackedWin> find_running_windows_for_pin(PanelR
 	return out;
 }
 
+static void show_hidden_wifi_dialog(GtkWindow* parent) {
+	GtkWidget* dlg = gtk_dialog_new_with_buttons("Connect to Hidden Wi-Fi", parent, GTK_DIALOG_MODAL,
+		"_Cancel", GTK_RESPONSE_CANCEL, "_Connect", GTK_RESPONSE_ACCEPT, nullptr);
+	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
+	GtkWidget* gr = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(gr), 8); gtk_grid_set_column_spacing(GTK_GRID(gr), 10);
+	gtk_container_set_border_width(GTK_CONTAINER(gr), 12);
+	GtkWidget* ssid_e = gtk_entry_new();
+	gtk_entry_set_placeholder_text(GTK_ENTRY(ssid_e), "Network Name (SSID)");
+	gtk_entry_set_activates_default(GTK_ENTRY(ssid_e), TRUE);
+	GtkWidget* sec_cb = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sec_cb), "WPA / WPA2 / WPA3 Personal");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sec_cb), "None (Open Network)");
+	gtk_combo_box_set_active(GTK_COMBO_BOX(sec_cb), 0);
+	GtkWidget* pw_e = gtk_entry_new();
+	gtk_entry_set_visibility(GTK_ENTRY(pw_e), FALSE);
+	gtk_entry_set_activates_default(GTK_ENTRY(pw_e), TRUE);
+	g_signal_connect(sec_cb, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer e) {
+		gtk_widget_set_sensitive(GTK_WIDGET(e), gtk_combo_box_get_active(cb) == 0);
+	}), pw_e);
+	gtk_grid_attach(GTK_GRID(gr), gtk_label_new("Network SSID:"), 0, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(gr), ssid_e, 1, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(gr), gtk_label_new("Security:"), 0, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(gr), sec_cb, 1, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(gr), gtk_label_new("Password:"), 0, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(gr), pw_e, 1, 2, 1, 1);
+	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), gr, TRUE, TRUE, 0);
+	gtk_widget_show_all(dlg);
+	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+		std::string ss = gtk_entry_get_text(GTK_ENTRY(ssid_e));
+		std::string pw = gtk_entry_get_text(GTK_ENTRY(pw_e));
+		bool open_net = (gtk_combo_box_get_active(GTK_COMBO_BOX(sec_cb)) == 1);
+		if (!ss.empty()) {
+			gchar *qs = g_shell_quote(ss.c_str()), *qp = g_shell_quote(pw.c_str());
+			std::string cmd = (open_net || pw.empty())
+				? (std::string("nmcli dev wifi connect ") + qs + " hidden yes")
+				: (std::string("nmcli dev wifi connect ") + qs + " password " + qp + " hidden yes");
+			g_free(qs); g_free(qp);
+			spawn_detached_cmd(cmd);
+			if (g_panel && g_panel->app) show_desktop_osd(g_panel->app, "Connecting to hidden network " + ss + "...");
+		}
+	}
+	gtk_widget_destroy(dlg);
+}
+
 static void show_wifi_connection_editor(GtkWindow* parent, const std::string& ssid, bool is_saved) {
 	GtkWidget* dlg = gtk_dialog_new_with_buttons(
 		("Edit Wi-Fi Connection: " + ssid).c_str(), parent, GTK_DIALOG_MODAL,
@@ -1077,6 +1122,43 @@ static void show_wifi_connection_editor(GtkWindow* parent, const std::string& ss
 	g_signal_connect(show_pw, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer e) {
 		gtk_entry_set_visibility(GTK_ENTRY(e), gtk_toggle_button_get_active(b));
 	}), pw_ent);
+	GtkWidget* qr_btn = gtk_button_new_with_label("Show QR Code");
+	auto* qr_ctx = new std::pair<std::string, GtkWidget*>(ssid, pw_ent);
+	g_object_set_data_full(G_OBJECT(dlg), "qr_ctx", qr_ctx, [](gpointer d) { delete static_cast<std::pair<std::string, GtkWidget*>*>(d); });
+	g_signal_connect(qr_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
+		auto* x = static_cast<std::pair<std::string, GtkWidget*>*>(d);
+		GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
+		if (!has_program_in_path("qrencode")) {
+			GtkWidget* md = gtk_message_dialog_new(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr, GTK_DIALOG_MODAL,
+				GTK_MESSAGE_INFO, GTK_BUTTONS_OK, "Install 'qrencode' (e.g. sudo apt install qrencode) to generate Wi-Fi QR codes.");
+			gtk_dialog_run(GTK_DIALOG(md)); gtk_widget_destroy(md); return;
+		}
+		auto esc_qr = [](const std::string& s) {
+			std::string o;
+			for (char c : s) { if (c == '\\' || c == ';' || c == ',' || c == ':' || c == '"') o += '\\'; o += c; }
+			return o;
+		};
+		std::string pw = gtk_entry_get_text(GTK_ENTRY(x->second));
+		std::string payload = pw.empty() ? ("WIFI:T:nopass;S:" + esc_qr(x->first) + ";;")
+		                                 : ("WIFI:T:WPA;S:" + esc_qr(x->first) + ";P:" + esc_qr(pw) + ";;");
+		std::string tmp = std::string(g_get_tmp_dir()) + "/tpp_wifi_qr_" + std::to_string(getpid()) + ".png";
+		gchar *qp = g_shell_quote(payload.c_str()), *qt = g_shell_quote(tmp.c_str());
+		std::string cmd = std::string("qrencode -s 7 -m 2 -o ") + qt + " -- " + qp;
+		g_free(qp); g_free(qt);
+		g_spawn_command_line_sync(cmd.c_str(), nullptr, nullptr, nullptr, nullptr);
+		GdkPixbuf* pb = gdk_pixbuf_new_from_file(tmp.c_str(), nullptr);
+		unlink(tmp.c_str());
+		if (!pb) return;
+		GtkWidget* qd = gtk_dialog_new_with_buttons(("Wi-Fi QR: " + x->first).c_str(),
+			GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr, GTK_DIALOG_MODAL, "_Close", GTK_RESPONSE_CLOSE, nullptr);
+		GtkWidget* vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+		gtk_container_set_border_width(GTK_CONTAINER(vb), 14);
+		gtk_box_pack_start(GTK_BOX(vb), gtk_image_new_from_pixbuf(pb), FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(vb), gtk_label_new(("Scan with your phone to join \"" + x->first + "\"").c_str()), FALSE, FALSE, 0);
+		g_object_unref(pb);
+		gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(qd))), vb, TRUE, TRUE, 0);
+		gtk_widget_show_all(qd); gtk_dialog_run(GTK_DIALOG(qd)); gtk_widget_destroy(qd);
+	})), qr_ctx);
 
 	GtkWidget* auto_chk = gtk_check_button_new_with_label("Connect automatically with priority");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(auto_chk), TRUE);
@@ -1136,7 +1218,10 @@ static void show_wifi_connection_editor(GtkWindow* parent, const std::string& ss
 
 	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Wi-Fi Password:"), 0, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), pw_ent, 1, 0, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), show_pw, 1, 1, 1, 1);
+	GtkWidget* pw_opt_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_box_pack_start(GTK_BOX(pw_opt_row), show_pw, TRUE, TRUE, 0);
+	gtk_box_pack_end(GTK_BOX(pw_opt_row), qr_btn, FALSE, FALSE, 0);
+	gtk_grid_attach(GTK_GRID(grid), pw_opt_row, 1, 1, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), auto_chk, 1, 2, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), gtk_label_new("IPv4 Method:"), 0, 3, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), ip_cb, 1, 3, 1, 1);
@@ -7070,6 +7155,20 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			GtkWidget* nvb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6); gtk_container_set_border_width(GTK_CONTAINER(nvb), 10); gtk_widget_set_size_request(nvb, 300, -1);
 			GtkWidget* hdr_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 			GtkWidget* wf_sw = gtk_check_button_new_with_label("Enable Wi-Fi");
+			GtkWidget* info_btn = gtk_button_new();
+			gtk_button_set_relief(GTK_BUTTON(info_btn), GTK_RELIEF_NONE);
+			gtk_widget_set_tooltip_text(info_btn, "Click to copy connection details");
+			GtkWidget* info_lbl = gtk_label_new("Checking link...");
+			gtk_widget_set_halign(info_lbl, GTK_ALIGN_START);
+			gtk_widget_set_opacity(info_lbl, 0.85);
+			gtk_label_set_ellipsize(GTK_LABEL(info_lbl), PANGO_ELLIPSIZE_END);
+			gtk_container_add(GTK_CONTAINER(info_btn), info_lbl);
+			g_signal_connect(info_btn, "clicked", G_CALLBACK(+[](GtkButton* b, gpointer) {
+				if (const char* tip = gtk_widget_get_tooltip_text(GTK_WIDGET(b))) {
+					gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), tip, -1);
+					if (g_panel && g_panel->app) show_desktop_osd(g_panel->app, "Copied connection info to clipboard");
+				}
+			}), nullptr);
 			GtkWidget* rescan_btn = gtk_button_new_from_icon_name("view-refresh-symbolic", GTK_ICON_SIZE_MENU);
 			gtk_button_set_relief(GTK_BUTTON(rescan_btn), GTK_RELIEF_NONE);
 			gtk_widget_set_tooltip_text(rescan_btn, "Rescan Wi-Fi Networks");
@@ -7107,14 +7206,23 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				close_active_panel_popup();
 				show_network_monitor_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr);
 			})), nullptr);
+			GtkWidget* hid_btn = gtk_button_new_with_label("Connect to Hidden Wi-Fi...");
+			g_signal_connect(hid_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
+				close_active_panel_popup();
+				show_hidden_wifi_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr);
+			}), nullptr);
 			gtk_box_pack_start(GTK_BOX(nvb), hdr_row, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(nvb), info_btn, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(nvb), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 			gtk_box_pack_start(GTK_BOX(nvb), nsc, TRUE, TRUE, 0);
 			gtk_box_pack_start(GTK_BOX(nvb), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
+			gtk_box_pack_start(GTK_BOX(nvb), hid_btn, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(nvb), nm_btn, FALSE, FALSE, 0);
 			GtkWidget* npop = make_panel_popup_window(nvb);
 			g_object_set_data_full(G_OBJECT(pr->net_btn), "npop", npop, reinterpret_cast<GDestroyNotify>(gtk_widget_destroy));
 			g_object_set_data(G_OBJECT(npop), "wf_sw", wf_sw); g_object_set_data(G_OBJECT(npop), "net_list", net_list);
+			g_object_set_data(G_OBJECT(npop), "info_lbl", info_lbl);
+			g_object_set_data(G_OBJECT(npop), "info_btn", info_btn);
 			auto trigger_wifi_scan = +[](GtkWidget* pop_w, bool rescan) {
 				if (rescan) {
 					if (GtkWidget* lb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(pop_w), "net_list"))) {
@@ -7155,20 +7263,34 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					}
 					gchar* combo_out = nullptr;
 					std::string rs_flag = rescan ? "yes" : "no";
-					std::string wcmd = std::string("T=\"\"; command -v timeout >/dev/null 2>&1 && T=\"timeout 3.0\"; "
-					                               "echo \"===RADIO===\"; $T nmcli radio wifi 2>/dev/null; "
-					                               "echo \"===SAVED===\"; $T nmcli -t -f NAME,TYPE connection show 2>/dev/null; "
-					                               "echo \"===LIST===\"; $T nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan ") + rs_flag + " 2>/dev/null";
-					g_spawn_command_line_sync(wcmd.c_str(), &combo_out, nullptr, nullptr, nullptr);
+					std::string wcmd = std::string("export LC_ALL=C PATH=\"$PATH:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"; "
+					                               "T=\"\"; command -v timeout >/dev/null 2>&1 && T=\"timeout 8\"; "
+					                               "printf '===RADIO===\n'; $T nmcli radio wifi 2>/dev/null; "
+					                               "printf '===INFO===\n'; "
+					                               "IF=$(ip -br -4 addr 2>/dev/null | awk '$1!=\"lo\" && $2==\"UP\"{print $1; exit}'); "
+					                               "if [ -n \"$IF\" ]; then "
+					                               "  IP4=$(ip -br -4 addr show dev \"$IF\" 2>/dev/null | awk '{print $3; exit}'); "
+					                               "  MAC=$(cat /sys/class/net/\"$IF\"/address 2>/dev/null); "
+					                               "  SPD=$(cat /sys/class/net/\"$IF\"/speed 2>/dev/null); "
+					                               "  GW=$(ip route show default dev \"$IF\" 2>/dev/null | awk '/default/{print $3; exit}'); "
+					                               "  DNS=$( ($T nmcli -t -f IP4.DNS dev show \"$IF\" 2>/dev/null | cut -d: -f2; awk '/^nameserver/{print $2}' /etc/resolv.conf 2>/dev/null) | awk '!seen[$0]++' | paste -sd ',' - ); "
+					                               "  printf 'META\t%s\t%s\t%s\t%s\t%s\n' \"$IF\" \"$IP4\" \"$GW\" \"$DNS\" \"$MAC\"; "
+					                               "  [ -n \"$SPD\" ] && [ \"$SPD\" -gt 0 ] 2>/dev/null && printf 'SPD\t%s Mb/s\n' \"$SPD\"; "
+					                               "fi; "
+					                               "$T nmcli -t -f ACTIVE,FREQ,CHAN,RATE dev wifi list --rescan no 2>/dev/null | awk -F: '$1==\"yes\"{print \"BAND\t\" $2 \"\t\" $3 \"\t\" $4; exit}'; "
+					                               "printf '===SAVED===\n'; $T nmcli -t -f NAME,TYPE,DEVICE connection show 2>/dev/null; "
+					                               "printf '===LIST===\n'; $T nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan ") + rs_flag + " 2>/dev/null";
+					gchar* w_av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(wcmd.c_str()), nullptr };
+					g_spawn_sync(nullptr, w_av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &combo_out, nullptr, nullptr, nullptr);
 					std::string all_s = combo_out ? combo_out : ""; g_free(combo_out);
+					size_t p_rd = all_s.find("===RADIO===\n"), p_in = all_s.find("===INFO===\n");
 					size_t p_sv = all_s.find("===SAVED===\n"), p_ls = all_s.find("===LIST===\n");
-					std::string r_s = (p_sv != std::string::npos) ? all_s.substr(12, p_sv - 12) : "";
-					std::string s_s = (p_sv != std::string::npos && p_ls != std::string::npos) ? all_s.substr(p_sv + 12, p_ls - (p_sv + 12)) : "";
+					std::string r_s = (p_rd != std::string::npos && p_in != std::string::npos && p_in >= p_rd + 12) ? all_s.substr(p_rd + 12, p_in - (p_rd + 12)) : "";
+					std::string i_s = (p_in != std::string::npos && p_sv != std::string::npos && p_sv >= p_in + 11) ? all_s.substr(p_in + 11, p_sv - (p_in + 11)) : "";
+					std::string s_s = (p_sv != std::string::npos && p_ls != std::string::npos && p_ls >= p_sv + 12) ? all_s.substr(p_sv + 12, p_ls - (p_sv + 12)) : "";
 					std::string l_s = (p_ls != std::string::npos) ? all_s.substr(p_ls + 11) : "";
-					gchar *ro = g_strdup(r_s.c_str()), *so = g_strdup(s_s.c_str()), *wo = g_strdup(l_s.c_str());
-					struct NetRes { GtkWidget* pop; std::string radio, list, saved; ~NetRes() { if (pop) g_object_unref(pop); } };
-					auto* nr = new NetRes{pop, ro ? ro : "", wo ? wo : "", so ? so : ""};
-					g_free(ro); g_free(wo); g_free(so);
+					struct NetRes { GtkWidget* pop; std::string radio, info, list, saved; ~NetRes() { if (pop) g_object_unref(pop); } };
+					auto* nr = new NetRes{pop, std::move(r_s), std::move(i_s), std::move(l_s), std::move(s_s)};
 					g_idle_add(+[](gpointer p) -> gboolean {
 						std::unique_ptr<NetRes> r(static_cast<NetRes*>(p));
 						if (!g_panel || !GTK_IS_WINDOW(r->pop) || !gtk_widget_get_visible(r->pop)) return G_SOURCE_REMOVE;
@@ -7179,11 +7301,53 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 							gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sw), wifi_on);
 							g_object_set_data(G_OBJECT(sw), "sync_lock", nullptr);
 						}
+						if (GtkWidget* il = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(r->pop), "info_lbl"))) {
+							std::istringstream iss_i(r->info); std::string ln_i, if_s, ip_s, gw_s, dns_s, mac_s, band_s, spd_s;
+							while (std::getline(iss_i, ln_i)) {
+								std::vector<std::string> p; std::stringstream ss(ln_i); std::string tok;
+								while (std::getline(ss, tok, '\t')) p.push_back(tok);
+								if (p.size() >= 2 && p[0] == "META") {
+									if_s = p[1]; if (p.size() > 2) ip_s = p[2]; if (p.size() > 3) gw_s = p[3];
+									if (p.size() > 4) dns_s = p[4];
+									if (p.size() > 5) mac_s = p[5];
+								} else if (p.size() >= 2 && p[0] == "SPD") spd_s = p[1];
+								else if (p.size() >= 2 && p[0] == "BAND") {
+									int mhz = std::atoi(p[1].c_str());
+									band_s = (mhz >= 5900) ? "6 GHz" : ((mhz >= 4900) ? "5 GHz" : ((mhz > 0) ? "2.4 GHz" : ""));
+									if (p.size() > 2 && !p[2].empty()) band_s += " (Ch " + p[2] + ")";
+									if (p.size() > 3 && !p[3].empty()) spd_s = p[3];
+								}
+							}
+							std::string summary = ip_s.empty() ? "Disconnected"
+								: (if_s + ": " + ip_s + (band_s.empty() ? "" : (" • " + band_s)) + (spd_s.empty() ? "" : (" • " + spd_s)));
+							gtk_label_set_text(GTK_LABEL(il), summary.c_str());
+							if (GtkWidget* ib = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(r->pop), "info_btn"))) {
+								std::string tip = ip_s.empty() ? "No active IPv4 connection"
+									: ("Interface: " + if_s + (mac_s.empty() ? "" : (" (" + mac_s + ")")) + "\nIPv4: " + ip_s +
+									   (gw_s.empty() ? "" : ("\nGateway: " + gw_s)) + (dns_s.empty() ? "" : ("\nDNS: " + dns_s)) +
+									   (band_s.empty() ? "" : ("\nBand: " + band_s)) + (spd_s.empty() ? "" : ("\nLink Speed: " + spd_s)) +
+									   "\n(Click to copy)");
+								gtk_widget_set_tooltip_text(ib, tip.c_str());
+							}
+						}
 						std::unordered_set<std::string> saved_ssids;
+						struct OtherConn { std::string name, kind; bool active; };
+						std::vector<OtherConn> other_conns;
 						{ std::istringstream sss(r->saved); std::string sl;
 						  while (std::getline(sss, sl)) {
-							size_t c = sl.rfind(':');
-							if (c != std::string::npos && sl.substr(c + 1).find("wireless") != std::string::npos) saved_ssids.insert(sl.substr(0, c));
+							while (!sl.empty() && (sl.back() == '\r' || sl.back() == '\n')) sl.pop_back();
+							std::vector<std::string> f; std::string cur;
+							for (size_t k = 0; k < sl.size(); ++k) {
+								if (sl[k] == '\\' && k + 1 < sl.size()) cur += sl[++k];
+								else if (sl[k] == ':') { f.push_back(std::move(cur)); cur.clear(); }
+								else cur += sl[k];
+							}
+							f.push_back(std::move(cur));
+							if (f.size() < 2 || f[0].empty()) continue;
+							bool act_c = (f.size() >= 3 && !f[2].empty() && f[2] != "--");
+							if (f[1].find("wireless") != std::string::npos) saved_ssids.insert(f[0]);
+							else if (f[1].find("ethernet") != std::string::npos) other_conns.push_back({f[0], "Wired", act_c});
+							else if (f[1].find("vpn") != std::string::npos || f[1].find("wireguard") != std::string::npos) other_conns.push_back({f[0], "VPN", act_c});
 						  }
 						}
 						if (GtkWidget* lb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(r->pop), "net_list"))) {
@@ -7265,7 +7429,36 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 									g_object_set_data(G_OBJECT(row), "is_saved", GINT_TO_POINTER(1));
 									gtk_list_box_insert(GTK_LIST_BOX(lb), row, -1);
 								}
+								for (const auto& oc : other_conns) {
+									GtkWidget* row = gtk_list_box_row_new();
+									GtkWidget* rh = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+									const char* ico = (oc.kind == "VPN") ? "network-vpn-symbolic" : "network-wired-symbolic";
+									gtk_box_pack_start(GTK_BOX(rh), gtk_image_new_from_icon_name(ico, GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
+									GtkWidget* lbl = gtk_label_new((std::string(oc.active ? "✓ " : "") + oc.name + " [" + oc.kind + "]").c_str());
+									gtk_widget_set_halign(lbl, GTK_ALIGN_START); gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+									gtk_box_pack_start(GTK_BOX(rh), lbl, TRUE, TRUE, 0);
+									GtkWidget* tbtn = gtk_button_new_with_label(oc.active ? "Off" : "On");
+									auto* act_p = new std::pair<std::string, bool>(oc.name, oc.active);
+									g_signal_connect_data(tbtn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+										auto* x = static_cast<std::pair<std::string, bool>*>(d);
+										gchar* qs = g_shell_quote(x->first.c_str());
+										spawn_detached_cmd(std::string("nmcli connection ") + (x->second ? "down " : "up ") + qs);
+										g_free(qs); close_active_panel_popup();
+									})), act_p, [](gpointer d, GClosure*) { delete static_cast<std::pair<std::string, bool>*>(d); }, static_cast<GConnectFlags>(0));
+									gtk_box_pack_end(GTK_BOX(rh), tbtn, FALSE, FALSE, 0);
+									gtk_container_add(GTK_CONTAINER(row), rh);
+									gtk_list_box_insert(GTK_LIST_BOX(lb), row, -1);
+								}
+								if (seen.empty() && other_conns.empty()) {
+									GtkWidget* erow = gtk_list_box_row_new();
+									GtkWidget* elbl = gtk_label_new("No Wi-Fi networks found (click refresh to scan)");
+									gtk_widget_set_opacity(elbl, 0.72);
+									gtk_widget_set_margin_top(elbl, 8); gtk_widget_set_margin_bottom(elbl, 8);
+									gtk_container_add(GTK_CONTAINER(erow), elbl);
+									gtk_list_box_insert(GTK_LIST_BOX(lb), erow, -1);
+								}
 								gtk_widget_show_all(lb);
+								reposition_panel_popup_window(r->pop);
 						}
 						return G_SOURCE_REMOVE;
 					}, nr);
@@ -7285,8 +7478,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					}
 				}
 				auto* fn = reinterpret_cast<void(*)(GtkWidget*, bool)>(g_object_get_data(G_OBJECT(d), "scan_fn"));
-				bool not_connected = (g_net_state.load() == 0);
-				if (fn) fn(GTK_WIDGET(d), not_connected);
+				if (fn) { fn(GTK_WIDGET(d), false); if (g_net_state.load() == 0) fn(GTK_WIDGET(d), true); }
 				toggle_panel_popup_window(GTK_WIDGET(b), GTK_WIDGET(d));
 			})), npop);
 			gtk_box_pack_start(GTK_BOX(pr->box), pr->net_btn, FALSE, FALSE, 0);
