@@ -147,8 +147,8 @@ set(CPACK_PACKAGE_CONTACT "Mayur-hot <https://github.com/Mayur-hot/Thunar->")
 set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "openbox | icewm | fluxbox, procps, dbus-x11 | dbus-user-session")
-set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gvfs, x11-xserver-utils, xfce4-terminal | x-terminal-emulator, 7zip | p7zip-full, unzip, lxtask, picom | xcompmgr")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "libgtk-3-0, libglib2.0-0, libx11-6, openbox | icewm | fluxbox, procps, dbus-x11 | dbus-user-session")
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gvfs, gvfs-backends, x11-xserver-utils, xfce4-terminal | x-terminal-emulator, 7zip | p7zip-full, unzip, lxtask, picom | xcompmgr, mpv")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/postinst" [=[#!/bin/sh
@@ -232,14 +232,8 @@ set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
 )
 target_compile_definitions(thunarcpp PRIVATE THUNAR_CPP_VERSION="${PROJECT_VERSION}")
 
-set(CPACK_PACKAGE_NAME "thunarcpp")
 set(CPACK_DEBIAN_PACKAGE_REPLACES "thunar-cpp")
 set(CPACK_DEBIAN_PACKAGE_CONFLICTS "thunar-cpp")
-set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Lightweight C++17 / GTK3 file manager, desktop shell & multi-WM X11 session")
-set(CPACK_PACKAGE_CONTACT "Thunar++ Maintainers")
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "libgtk-3-0, libglib2.0-0, libx11-6")
-set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gvfs, gvfs-backends, openbox, xfce4-terminal, mpv")
-set(CPACK_RPM_PACKAGE_REQUIRES "gtk3, glib2, libX11")
+set(CPACK_RPM_PACKAGE_AUTOREQ ON)
 include(CPack)
 
