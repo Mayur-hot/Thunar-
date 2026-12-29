@@ -497,27 +497,10 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			open_new_window_for_path("computer:///");
 		})), nullptr, "computer-symbolic");
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-		auto detect_sess = []() -> std::string {
-			static std::string cached_sess;
-			if (!cached_sess.empty()) return cached_sess;
-			const char* xdg = std::getenv("XDG_CURRENT_DESKTOP");
-			const char* dsk = std::getenv("DESKTOP_SESSION");
-			std::string env = to_lower(std::string(xdg ? xdg : "") + " " + (dsk ? dsk : ""));
-			auto procs = scan_running_proc_comms();
-			if (env.find("xfce") != std::string::npos || procs.count("xfce4-session")) return cached_sess = "XFCE";
-			if (env.find("lxde") != std::string::npos || procs.count("lxsession")) return cached_sess = "LXDE";
-			if (env.find("openbox") != std::string::npos || procs.count("openbox")) return cached_sess = "Openbox";
-			if (env.find("fluxbox") != std::string::npos || procs.count("fluxbox")) return cached_sess = "Fluxbox";
-			if (env.find("mate") != std::string::npos || procs.count("mate-session")) return cached_sess = "MATE";
-			if (env.find("i3") != std::string::npos || procs.count("i3")) return cached_sess = "i3";
-			return cached_sess = "Session";
-		};
-		std::string sess_name = detect_sess();
-		std::string lo_lbl = "Logout (" + sess_name + ")...";
 		struct LogoutCtx { AppState* app; };
 		auto* lctx = new LogoutCtx{app};
 		g_object_set_data_full(G_OBJECT(menu), "logout_ctx", lctx, [](gpointer d) { delete static_cast<LogoutCtx*>(d); });
-		add_menu_item(menu, lo_lbl.c_str(), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+		add_menu_item(menu, tr("Logout..."), G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
 			auto* c = static_cast<LogoutCtx*>(d);
 			show_desktop_logout_dialog(c->app && c->app->window ? GTK_WINDOW(c->app->window) : nullptr);
 		})), lctx, "system-log-out-symbolic");

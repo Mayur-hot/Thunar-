@@ -1204,7 +1204,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_combo), "Solid Color");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_combo), "None");
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_combo), "Spotlight (Change on Login)");
-	int m_idx = (app->desktop_wp_mode == "center") ? 0 : (app->desktop_wp_mode == "stretch" ? 1 : (app->desktop_wp_mode == "color" ? 3 : (app->desktop_wp_mode == "none" ? 4 : (app->desktop_wp_mode == "spotlight" ? 5 : 2))));
+	int m_idx = (app->service_spotlight || app->desktop_wp_mode == "spotlight") ? 5 : ((app->desktop_wp_mode == "center") ? 0 : (app->desktop_wp_mode == "stretch" ? 1 : (app->desktop_wp_mode == "color" ? 3 : (app->desktop_wp_mode == "none" ? 4 : 2))));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(mode_combo), m_idx);
 	GdkRGBA init_col{0.11, 0.14, 0.19, 1.0};
 	gdk_rgba_parse(&init_col, app->desktop_bg_color.c_str());
@@ -1243,17 +1243,17 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	g_signal_connect(mode_combo, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		int idx = gtk_combo_box_get_active(cb);
-		const char* modes[6] = {"center", "stretch", "fit", "color", "none", "spotlight"};
-		if (idx >= 0 && idx < 6) {
+		const char* modes[5] = {"center", "stretch", "fit", "color", "none"};
+		if (idx == 5 && a) {
+			a->service_spotlight = true;
+			if (a->desktop_wp_mode == "color" || a->desktop_wp_mode == "none" || a->desktop_wp_mode == "spotlight")
+				set_desktop_wallpaper_mode_live(a, "fit");
+			spotlight_next_wallpaper(a);
+			persist_desktop_prefs_and_refresh(a);
+		} else if (idx >= 0 && idx < 5 && a) {
+			a->service_spotlight = false;
 			set_desktop_wallpaper_mode_live(a, modes[idx]);
-			if (idx == 5 && a) {
-				a->service_spotlight = true;
-				spotlight_next_wallpaper(a);
-				persist_desktop_prefs_and_refresh(a);
-			} else if (idx >= 0 && idx < 5 && a && a->service_spotlight) {
-				a->service_spotlight = false;
-				persist_desktop_prefs_and_refresh(a);
-			}
+			persist_desktop_prefs_and_refresh(a);
 		}
 		if (GtkWidget* cbtn = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(cb), "col_btn")))
 			gtk_widget_set_sensitive(cbtn, idx != 4);
@@ -1863,7 +1863,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (GtkWidget* ue = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_url"))) gtk_widget_set_sensitive(ue, en && (a->service_spotlight_source == "custom" || a->service_spotlight_source == "custom1"));
 		if (GtkWidget* ue2 = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "spot_url2"))) gtk_widget_set_sensitive(ue2, en && a->service_spotlight_source == "custom2");
 		if (en) {
-			if (a->desktop_wp_mode == "color" || a->desktop_wp_mode == "none") set_desktop_wallpaper_mode_live(a, "fit");
+			if (a->desktop_wp_mode == "color" || a->desktop_wp_mode == "none" || a->desktop_wp_mode == "spotlight") set_desktop_wallpaper_mode_live(a, "fit");
 			spotlight_next_wallpaper(a);
 		} else if (a->desktop_wp_mode == "spotlight") {
 			set_desktop_wallpaper_mode_live(a, "fit");

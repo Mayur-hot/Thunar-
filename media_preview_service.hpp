@@ -409,12 +409,8 @@ struct MpvPreviewPlayer {
 		if (pid > 0) {
 			GPid old_pid = pid;
 			pid = 0;
-			kill(old_pid, SIGTERM);
-			g_timeout_add(350, +[](gpointer d) -> gboolean {
-				GPid p = static_cast<GPid>(GPOINTER_TO_INT(d));
-				if (p > 0 && kill(p, 0) == 0) kill(p, SIGKILL);
-				return G_SOURCE_REMOVE;
-			}, GINT_TO_POINTER(old_pid));
+			kill(old_pid, SIGKILL);
+			waitpid(old_pid, nullptr, WNOHANG);
 		}
 		active_backend.clear();
 		if (!sock_path.empty()) { unlink(sock_path.c_str()); sock_path.clear(); }
@@ -462,7 +458,7 @@ struct MpvPreviewPlayer {
 	void play_track(int idx) {
 		if (playlist.empty() || !media_preview_service::is_ready()) return;
 		if (this != &tray_singleton() && tray_singleton().minimized_to_tray) return;
-		if (active_player() && active_player() != this && !active_player()->minimized_to_tray) active_player()->stop();
+		if (active_player() && active_player() != this) active_player()->stop();
 		active_player() = this;
 		cur_idx = (idx + static_cast<int>(playlist.size())) % static_cast<int>(playlist.size());
 		const std::string& path = playlist[cur_idx];
@@ -507,7 +503,8 @@ struct MpvPreviewPlayer {
 				        "--extraintf=rc", "--rc-unix=" + sock_path, path};
 				if (paused) args.insert(args.begin() + 1, "--start-paused");
 			} else {
-				args = {"mpv", "--no-config", "--input-default-bindings=no", "--vo=xv,x11,gpu", "--hwdec=auto-safe", "--idle=yes", "--keep-open=always",
+				args = {"mpv", "--no-config", "--input-default-bindings=no", "--ao=pulse,pipewire,alsa", "--audio-client-name=Thunar++",
+				        "--vo=xv,x11,gpu", "--hwdec=auto-safe", "--idle=yes", "--keep-open=always",
 				        paused ? "--pause=yes" : "--pause=no", "--wid=" + std::to_string(xid),
 				        "--input-ipc-server=" + sock_path, "--", path};
 			}

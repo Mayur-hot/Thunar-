@@ -787,6 +787,16 @@ inline void Win7DesktopGrid::reload() {
 					if (!b->alive || !*b->alive) break;
 					GdkPixbuf* pb = gdk_pixbuf_new_from_file_at_scale(path.c_str(), b->sz, b->sz, TRUE, nullptr);
 					if (!pb) continue;
+					std::string tp = get_freedesktop_thumb_path(path, b->sz > 128);
+					if (!tp.empty()) {
+						std::error_code tec;
+						fs::create_directories(fs::path(tp).parent_path(), tec);
+						std::string tmp_tp = tp + ".tmp." + std::to_string(getpid());
+						if (gdk_pixbuf_save(pb, tmp_tp.c_str(), "png", nullptr, nullptr)) {
+							fs::rename(tmp_tp, tp, tec);
+							if (tec) fs::remove(tmp_tp, tec);
+						}
+					}
 					struct OneRes { std::shared_ptr<bool> alive; std::string path; uint64_t gen; GdkPixbuf* pb; };
 					auto* res = new OneRes{b->alive, path, b->gen, pb};
 					g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {

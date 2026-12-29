@@ -3713,6 +3713,8 @@ static void update_preview_pane(AppState* app, const std::string& filepath) {
 					for (size_t k = 0; k < sibs.size(); ++k) if (sibs[k] == filepath) { start_i = static_cast<int>(k); break; }
 					app->media_player.playlist = sibs.empty() ? std::vector<std::string>{filepath} : std::move(sibs);
 					g_object_set_data(G_OBJECT(app->window), "mpv_cancel_deb", nullptr);
+					guint old_tid = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(app->window), "mpv_deb_tid"));
+					if (old_tid != 0) { g_source_remove(old_tid); g_object_set_data(G_OBJECT(app->window), "mpv_deb_tid", nullptr); }
 					static guint mpv_deb_tid = 0;
 					if (mpv_deb_tid != 0) { g_source_remove(mpv_deb_tid); mpv_deb_tid = 0; }
 					struct MpvStartReq { AppState* app; GtkWidget* win; std::string fp; int idx; };
@@ -4291,6 +4293,7 @@ static void activate_model_item_at_path(AppState* app, TabContext* tab, GtkTreeP
 		} else {
 			if (app) {
 				g_object_set_data(G_OBJECT(app->window), "mpv_cancel_deb", GINT_TO_POINTER(1));
+				if (guint t = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(app->window), "mpv_deb_tid"))) { g_source_remove(t); g_object_set_data(G_OBJECT(app->window), "mpv_deb_tid", nullptr); }
 				app->media_player.stop();
 			}
 			launch_local_file_uri(fp_str);
@@ -5288,7 +5291,8 @@ void load_desktop_prefs(AppState* app) {
 			app->desktop_wallpaper = line.substr(10);
 		} else if (line.rfind("wp_mode=", 0) == 0) {
 			std::string wm = line.substr(8);
-			if (wm == "center" || wm == "stretch" || wm == "fit" || wm == "color" || wm == "none" || wm == "spotlight") app->desktop_wp_mode = wm;
+			if (wm == "spotlight") { app->service_spotlight = true; }
+			else if (wm == "center" || wm == "stretch" || wm == "fit" || wm == "color" || wm == "none") app->desktop_wp_mode = wm;
 		} else if (line.rfind("bg_color=", 0) == 0 && !line.substr(9).empty()) {
 			app->desktop_bg_color = line.substr(9);
 		} else if (line.rfind("align=", 0) == 0) {
@@ -5565,7 +5569,13 @@ void spotlight_next_wallpaper(AppState* app) {
 
 void set_desktop_wallpaper_mode_live(AppState* app, const std::string& mode) {
 	if (!app) return;
-	app->desktop_wp_mode = mode;
+	if (mode == "spotlight") {
+		app->service_spotlight = true;
+		if (app->desktop_wp_mode == "color" || app->desktop_wp_mode == "none" || app->desktop_wp_mode == "spotlight")
+			app->desktop_wp_mode = "stretch";
+	} else {
+		app->desktop_wp_mode = mode;
+	}
 	app->desktop_wp_w = 0;
 	app->desktop_wp_h = 0;
 	save_desktop_prefs(app);

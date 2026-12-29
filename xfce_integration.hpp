@@ -509,9 +509,6 @@ inline bool has_live_dbus_session() {
 }
 
 inline std::string xfce4_terminal_launch_prefix() {
-	if (std::getenv("TPP_XSESSION") && xfce4_terminal_supports_disable_server())
-		return "xfce4-terminal --disable-server";
-	if (has_live_dbus_session()) return "xfce4-terminal";
 	return xfce4_terminal_supports_disable_server() ? "xfce4-terminal --disable-server" : "xfce4-terminal";
 }
 
@@ -558,13 +555,7 @@ inline void open_terminal_in_dir(const std::string& dir) {
 	std::string tbin = resolve_terminal_bin();
 	std::string cmd;
 	if (tbin == "xfce4-terminal") {
-		std::string pfx = xfce4_terminal_launch_prefix();
-		cmd = "(" + pfx + " --working-directory=" + qwd + ")";
-		if (pfx.find("--disable-server") != std::string::npos)
-			cmd += " || (xfce4-terminal --working-directory=" + qwd + ")";
-		else if (xfce4_terminal_supports_disable_server())
-			cmd += " || (xfce4-terminal --disable-server --working-directory=" + qwd + ")";
-		cmd += " || x-terminal-emulator || xterm";
+		cmd = xfce4_terminal_launch_prefix() + " --working-directory=" + qwd;
 	} else if (tbin == "gnome-terminal" || tbin == "ptyxis" || tbin == "kgx" || tbin == "mate-terminal" || tbin == "tilix" || tbin == "terminator" || tbin == "lxterminal" || tbin == "sakura") {
 		cmd = tbin + " --working-directory=" + qwd;
 	} else if (tbin == "konsole" || tbin == "qterminal") {
@@ -589,10 +580,7 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 	auto fmt_for_bin = [&](const std::string& tbin) -> std::string {
 		if (tbin == "xfce4-terminal") {
 			std::string flags = (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + (hold ? q_raw : q_sh);
-			std::string pfx = xfce4_terminal_launch_prefix();
-			if (pfx.find("--disable-server") != std::string::npos)
-				return "(" + pfx + flags + ") || (xfce4-terminal" + flags + ")";
-			return "(xfce4-terminal" + flags + ") || (xfce4-terminal --disable-server" + flags + ")";
+			return xfce4_terminal_launch_prefix() + flags;
 		}
 		if (tbin == "konsole") return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;
 		if (tbin == "gnome-terminal") return std::string("gnome-terminal") + (title.empty() ? "" : (" --title=" + q_t)) + " -- /bin/sh -c " + q_sh;

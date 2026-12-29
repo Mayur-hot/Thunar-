@@ -5411,7 +5411,7 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 			pr->super_armed = false;
 			g_idle_add(+[](gpointer) -> gboolean {
 				if (g_panel && g_panel->win) {
-					struct PanelEdgePeek { guint tid = 0; bool peeking = false; };
+					struct PanelEdgePeek { guint tid = 0; guint watch_tid = 0; bool peeking = false; };
 					if (auto* ep = static_cast<PanelEdgePeek*>(g_object_get_data(G_OBJECT(g_panel->win), "edge_peek"))) {
 						if (ep->tid != 0) { g_source_remove(ep->tid); ep->tid = 0; }
 						ep->peeking = false;
@@ -6911,7 +6911,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				last_sd_us = now_us;
 				bool was_peeking = false;
 				if (g_panel && g_panel->win) {
-					struct PanelEdgePeek { guint tid = 0; bool peeking = false; };
+					struct PanelEdgePeek { guint tid = 0; guint watch_tid = 0; bool peeking = false; };
 					if (auto* ep = static_cast<PanelEdgePeek*>(g_object_get_data(G_OBJECT(g_panel->win), "edge_peek"))) {
 						if (ep->tid != 0) { g_source_remove(ep->tid); ep->tid = 0; }
 						was_peeking = ep->peeking;
@@ -6923,6 +6923,20 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					if (g_panel) refresh_window_buttons(g_panel, true);
 					return G_SOURCE_REMOVE;
 				}, nullptr);
+			})), nullptr);
+			gtk_widget_add_events(b, GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK | GDK_POINTER_MOTION_MASK);
+			g_signal_connect(b, "enter-notify-event", G_CALLBACK((+[](GtkWidget*, GdkEventCrossing*, gpointer) -> gboolean {
+				if (!g_panel || !g_panel->win) return FALSE;
+				auto fn = reinterpret_cast<void(*)(GtkWidget*, double, double, PanelRuntime*)>(g_object_get_data(G_OBJECT(g_panel->win), "edge_peek_fn"));
+				int aw = gtk_widget_get_allocated_width(g_panel->win), ah = gtk_widget_get_allocated_height(g_panel->win);
+				if (fn) fn(g_panel->win, aw - 2.0, ah - 2.0, g_panel);
+				return FALSE;
+			})), nullptr);
+			g_signal_connect(b, "leave-notify-event", G_CALLBACK((+[](GtkWidget*, GdkEventCrossing*, gpointer) -> gboolean {
+				if (!g_panel || !g_panel->win) return FALSE;
+				auto fn = reinterpret_cast<void(*)(GtkWidget*, double, double, PanelRuntime*)>(g_object_get_data(G_OBJECT(g_panel->win), "edge_peek_fn"));
+				if (fn) fn(g_panel->win, -100.0, -100.0, g_panel);
+				return FALSE;
 			})), nullptr);
 			gtk_box_pack_end(GTK_BOX(pr->box), b, FALSE, FALSE, 0);
 		} else if (item.id == "window_buttons") {
@@ -8399,11 +8413,12 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 	gtk_widget_add_events(pr->win, GDK_BUTTON_PRESS_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
 	pr->hidden_now = pr->cfg.autohide;
 	gtk_widget_add_events(pr->win, GDK_POINTER_MOTION_MASK);
-	struct PanelEdgePeek { guint tid = 0; bool peeking = false; };
+	struct PanelEdgePeek { guint tid = 0; guint watch_tid = 0; bool peeking = false; };
 	auto* edge_pk = new PanelEdgePeek();
 	g_object_set_data_full(G_OBJECT(pr->win), "edge_peek", edge_pk, [](gpointer d) {
 		auto* c = static_cast<PanelEdgePeek*>(d);
 		if (c->tid != 0) g_source_remove(c->tid);
+		if (c->watch_tid != 0) g_source_remove(c->watch_tid);
 		delete c;
 	});
 	auto check_edge_peek = +[](GtkWidget* w, double ex, double ey, PanelRuntime* p) {
@@ -8415,14 +8430,42 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 		bool vert = (p->cfg.position == "left" || p->cfg.position == "right");
 		bool in_zone = has_sd && p->cfg.peek_desktop_hover &&
 		               (vert ? (ey >= ah - 10 && ey <= ah + 2) : (ex >= aw - 10 && ex <= aw + 2));
-		if (in_zone) {
+		auto ptr_in_strip = []() -> bool {
+			if (!g_panel || !g_panel->win) return false;
+			GdkDisplay* gd = gdk_display_get_default();
+			GdkSeat* seat = gd ? gdk_display_get_default_seat(gd) : nullptr;
+			GdkDevice* ptr = seat ? gdk_seat_get_pointer(seat) : nullptr;
+			if (!ptr) return false;
+			gint rx = 0, ry = 0; gdk_device_get_position(ptr, nullptr, &rx, &ry);
+			int wx = 0, wy = 0; gtk_window_get_position(GTK_WINDOW(g_panel->win), &wx, &wy);
+			int w = gtk_widget_get_allocated_width(g_panel->win), h = gtk_widget_get_allocated_height(g_panel->win);
+			bool vp = (g_panel->cfg.position == "left" || g_panel->cfg.position == "right");
+			return vp ? (rx >= wx - 2 && rx <= wx + w + 2 && ry >= wy + h - 14 && ry <= wy + h + 4)
+			          : (rx >= wx + w - 14 && rx <= wx + w + 4 && ry >= wy - 2 && ry <= wy + h + 2);
+		};
+		if (in_zone || ptr_in_strip()) {
 			if (!c->peeking && c->tid == 0) {
-				c->tid = g_timeout_add(450, +[](gpointer ptr) -> gboolean {
+				c->tid = g_timeout_add(380, +[](gpointer ptr) -> gboolean {
 					auto* x = static_cast<PanelEdgePeek*>(ptr);
 					x->tid = 0;
 					if (g_panel && g_panel->cfg.peek_desktop_hover && !x->peeking && !x11_is_showing_desktop()) {
 						x->peeking = true;
 						x11_toggle_show_desktop();
+						if (x->watch_tid == 0) x->watch_tid = g_timeout_add(90, +[](gpointer wp) -> gboolean {
+							auto* st = static_cast<PanelEdgePeek*>(wp);
+							if (!st->peeking || !g_panel || !g_panel->win) { st->watch_tid = 0; return G_SOURCE_REMOVE; }
+							GdkDisplay* gd = gdk_display_get_default();
+							GdkSeat* seat = gd ? gdk_display_get_default_seat(gd) : nullptr;
+							GdkDevice* dev = seat ? gdk_seat_get_pointer(seat) : nullptr;
+							gint rx = -999, ry = -999; if (dev) gdk_device_get_position(dev, nullptr, &rx, &ry);
+							int wx = 0, wy = 0; gtk_window_get_position(GTK_WINDOW(g_panel->win), &wx, &wy);
+							int w = gtk_widget_get_allocated_width(g_panel->win), h = gtk_widget_get_allocated_height(g_panel->win);
+							bool vp = (g_panel->cfg.position == "left" || g_panel->cfg.position == "right");
+							bool inside = vp ? (rx >= wx - 2 && rx <= wx + w + 2 && ry >= wy + h - 14 && ry <= wy + h + 4)
+							                 : (rx >= wx + w - 14 && rx <= wx + w + 4 && ry >= wy - 2 && ry <= wy + h + 2);
+							if (!inside) { st->peeking = false; st->watch_tid = 0; if (x11_is_showing_desktop()) x11_toggle_show_desktop(); return G_SOURCE_REMOVE; }
+							return G_SOURCE_CONTINUE;
+						}, x);
 					}
 					return G_SOURCE_REMOVE;
 				}, c);
@@ -8717,10 +8760,7 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 	if (pr->vol_btn) {
 		start_audio_event_watcher();
 	}
-	g_timeout_add(350, +[](gpointer) -> gboolean {
-		if (g_panel && g_panel->win) { setup_super_keygrab(g_panel, false); setup_super_keygrab(g_panel, true); }
-		return G_SOURCE_REMOVE;
-	}, nullptr);
+	(void)0;
 	tick_fn(pr);
 	pr->tick_timer = g_timeout_add_seconds(2, tick_fn, pr);
 	malloc_trim(0);

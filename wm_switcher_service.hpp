@@ -147,6 +147,9 @@ inline fs::path prepare_fluxbox_config() {
 }
 
 inline void update_session_wm_icon(const std::string& target) {
+	static std::string last_wm_ico;
+	if (last_wm_ico == target) return;
+	last_wm_ico = target;
 	const char* hm = std::getenv("HOME");
 	if (!hm) return;
 	std::error_code ec;

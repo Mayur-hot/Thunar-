@@ -1,4 +1,4 @@
-# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.56)
+# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.57)
 
 ## Overview
 **Thunar++** (`thunarcpp` / `thunar-cpp`) is a lightweight, high-performance **C++17 / GTK3 / GIO** file manager, desktop icon & wallpaper shell, taskbar panel, and multi-WM X11 session (`thunarcpp-xsession`) for Ubuntu/Debian and multi-distro X11 setups. It persists all configuration in plain-text INI/XML files under `~/.config/thunar-cpp/` without touching stock `~/.config/Thunar/` or XFCE configs.
@@ -11,7 +11,7 @@
 * **`main.cpp`**: Entry point (`v1.0.56`), CLI flags (`-d`/`--desktop`, `-n`/`--new-window`, `-r`/`--reload` (`-f` for full WM/panel/desktop restart), `-driveview`, `-w`/`--wallpaper`, `-panel=<auto|override|off>`, `--safemode`, `--debug`, `--diskmon-helper`, `--notify-relogin`), single-instance `GApplication` routing, titlebar-mixed tab management, dual-pane split view (`F4`), viewport-lazy thumbnail decoding, and `dir_fd`-relative `statx` directory loading.
 * **`app_state.hpp`**: Central `AppState` and `TabContext` structs, list-store column enum (`COL_PIXBUF` through `COL_HAS_THUMB`), and LRU directory cache structures.
 * **`xfce_integration.hpp`**: Dependency-free `ThunarConfig` (`~/.config/thunar-cpp/settings.ini`), `DebouncedDiskFile` atomic persistence, `openbox_rc_path()` / `write_openbox_rc()` (with `xmllint` validation), terminal detection (`installed_terminals()`, `build_terminal_exec_cmd()`), and `scan_running_proc_comms()`.
-* **`i18n.hpp`**: Auto-generated plain-text dictionary (`~/.config/thunar-cpp/lang.ini`, `kLangVersion = "1.0.56"`) with automatic backup/upgrade migration and UTF-8 Hebrew/Arabic RTL script detection.
+* **`i18n.hpp`**: Auto-generated plain-text dictionary (`~/.config/thunar-cpp/lang.ini`, `kLangVersion = "1.0.57"`) with automatic backup/upgrade migration and UTF-8 Hebrew/Arabic RTL script detection.
 * **`win7_theme.hpp`**: Built-in Windows 7 Aero Light (`win7`), Windows 7 Aero Dark (`win7_dark`), and System Default (`system`) GTK3 CSS themes.
 
 ### 2. Desktop Shell, Panel & Multi-WM Session
@@ -86,6 +86,10 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 - `main.cpp` / `desktop_panel.cpp`: Guarded `save_session_tabs_now()` during startup restore and single-folder CLI windows so saved multi-tab sessions aren't overwritten, persisted active tab indices (`#active\t<pane0>\t<pane1>`) and `archive://`/`network:///` URIs in `session.ini`, and hardened `prompt_root_auth_password()` / `show_root_auth_and_run()` with `GTK_IS_WINDOW` validation and human-readable action labels.
 
 ## Changelog
+- **v1.0.57**:
+  - **Multi-WM `xfce4-terminal` & Zero-CPU Session Supervisor (`thunarcpp-xsession.in`, `xfce_integration.hpp`, `uca_and_plugins_ui.hpp`, `wm_switcher_service.hpp`)**: Synced `DBUS_SESSION_BUS_ADDRESS` and `DISPLAY` after session D-Bus startup, removed `||` fallback chaining so non-zero shell exits never spawn duplicate terminal windows, cached WM icon updates, and fixed the `thunarcpp-xsession` supervisor loop so adopted post-reload PIDs sleep cleanly at 0.0% CPU instead of polling `/proc`.
+  - **DSP Latency Reporting, Non-Blocking Sink Routing & Single `mpv` Guard (`tpp_eq_ladspa.cpp`, `eq_dsp_service.hpp`, `media_preview_service.hpp`, `main.cpp`)**: Exposed a LADSPA `latency` control port for `.irs` convolver / STFT denoiser A/V sync in browsers and video players, retired old DSP buffers off the real-time audio thread, configured low-latency `512/48000` PipeWire quantum, and cancelled stale `mpv` debounce timers to prevent duplicate miniplayer sessions.
+  - **Wallpaper Scaling Preservation, Cached Desktop Thumbnails, Aero Peek Strip & Computer Logout (`main.cpp`, `desktop_props.hpp`, `desktop_grid.hpp`, `desktop_panel.cpp`, `context_menu.cpp`, `i18n.hpp`)**: Preserved `fit`/`center`/`stretch` wallpaper scaling when toggling Spotlight, persisted Freedesktop `~/.cache/thumbnails` for Desktop grid images, hooked pointer enter/leave + root coordinate polling directly on the Show Desktop edge strip, and replaced `Logout (XFCE)...` with `Logout...` (`lang.ini` v1.0.57).
   - **Per-Monitor Panel & Single-Pass Wi-Fi Scan (`desktop_panel.hpp`, `desktop_panel.cpp`)**: Added `monitor_index` configuration (`panel.ini`) and a Monitor selector (`Primary Monitor` / `Monitor 1..N`) in *Panel Preferences*, plus collapsed Wi-Fi popup `nmcli` probes into a single shell pass.
   - **Desktop Icon Lock & Auto-Align (`desktop_grid.hpp`, `context_menu.cpp`)**: Added *Lock Icon Positions* (`lock_icons` drag guard) and *Auto-Align Icons to Grid* options to the desktop background right-click menu.
   - **Encrypted Archive Password Prompt & `Ctrl+I` Quick Filter (`archive_ui.hpp`, `main.cpp`)**: Added automatic modal password prompt and retry (`prompt_archive_password_ui`) when extracting encrypted archives returns 0 items, and bound `Ctrl+I` to the current-folder pattern filter dialog.

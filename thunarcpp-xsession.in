@@ -50,6 +50,10 @@ if [ "$need_dbus" = "1" ]; then
         eval "$(dbus-launch --sh-syntax --exit-with-session </dev/null 2>/dev/null)"
     fi
 fi
+if command -v dbus-update-activation-environment >/dev/null 2>&1 && [ -n "$DBUS_SESSION_BUS_ADDRESS" ]; then
+    dbus-update-activation-environment --systemd DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR PATH >/dev/null 2>&1 || \
+    dbus-update-activation-environment DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR PATH >/dev/null 2>&1 || true
+fi
 
 
 
@@ -269,9 +273,16 @@ if [ "$AERO_ENABLED" = "true" ]; then
 fi
 
 CRASH_CNT=0
+IS_CHILD=1
 while true; do
     RC=0
-    wait "$TPP_PID" 2>/dev/null || RC=$?
+    if [ "$IS_CHILD" = "1" ]; then
+        wait "$TPP_PID" 2>/dev/null || RC=$?
+    else
+        while kill -0 "$TPP_PID" 2>/dev/null; do
+            sleep 1
+        done
+    fi
     sleep 0.25
     NEW_PID=""
     for p in /proc/[0-9]*; do
@@ -287,12 +298,14 @@ while true; do
     done
     if [ -n "$NEW_PID" ]; then
         TPP_PID="$NEW_PID"
+        IS_CHILD=0
         continue
     fi
     if [ "$RC" -ne 0 ] && [ "$RC" -ne 143 ] && [ "$CRASH_CNT" -lt 10 ]; then
         CRASH_CNT=$((CRASH_CNT + 1))
         "$TPP_BIN" -d --no-autostart "$@" >>"$XDG_CACHE_HOME/thunar-cpp/xsession.log" 2>&1 &
         TPP_PID=$!
+        IS_CHILD=1
         continue
     fi
     break

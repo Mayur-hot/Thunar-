@@ -11,7 +11,7 @@
 
 namespace i18n {
 
-inline constexpr const char* kLangVersion = "1.0.56";
+inline constexpr const char* kLangVersion = "1.0.57";
 
 inline std::unordered_map<std::string, std::string>& map_ref() {
 	static std::unordered_map<std::string, std::string> m;
@@ -236,7 +236,8 @@ inline const std::vector<std::string>& i18n::default_keys() {
 		"Hide percentage when full",
 		"Peek at desktop on hover",
 		"Show Desktop (Right-click for Peek option)",
-		"Peek at Desktop on mouse hover (Show Desktop edge strip)"
+		"Peek at Desktop on mouse hover (Show Desktop edge strip)",
+		"Logout..."
 	};
 	return keys;
 }

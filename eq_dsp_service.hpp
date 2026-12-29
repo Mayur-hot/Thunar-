@@ -270,7 +270,7 @@ inline void sync_backend(bool bump_dsp = false) {
 	     << "  { name = libpipewire-module-client-device }\n  { name = libpipewire-module-adapter }\n  { name = libpipewire-module-metadata }\n  { name = libpipewire-module-session-manager }\n"
 	     << "  { name = libpipewire-module-filter-chain args = { node.description = \"Thunar++ Equalizer\" media.name = \"Thunar++ Equalizer\"\n"
 	     << "      filter.graph = { nodes = [ { type = ladspa name = eq plugin = \"" << plugin_path << "\" label = tpp_eq } ] }\n"
-	     << "      capture.props = { node.name = \"tpp_eq_sink\" media.class = Audio/Sink audio.rate = 48000 audio.channels = 2 audio.position = [ FL FR ] node.always-process = true node.pause-on-idle = false session.suspend-timeout-seconds = 0 }\n"
+	     << "      capture.props = { node.name = \"tpp_eq_sink\" media.class = Audio/Sink audio.rate = 48000 audio.channels = 2 audio.position = [ FL FR ] node.latency = \"512/48000\" node.always-process = true node.pause-on-idle = false session.suspend-timeout-seconds = 0 }\n"
 	     << "      playback.props = { node.name = \"tpp_eq_out\" node.passive = true node.always-process = true node.pause-on-idle = false session.suspend-timeout-seconds = 0 audio.rate = 48000 audio.channels = 2 audio.position = [ FL FR ]"
 	     << (hw_sink_ref().empty() ? "" : (" node.target = \"" + hw_sink_ref() + "\" target.object = \"" + hw_sink_ref() + "\"")) << " } } }\n]\n";
 	atomic_write_file(cfg_dir / "tpp-eq-client.conf", conf.str());
@@ -283,7 +283,7 @@ inline void sync_backend(bool bump_dsp = false) {
 	g_strfreev(envp);
 	if (ok) {
 		gchar* qhw = g_shell_quote(hw_sink_ref().c_str());
-		std::string sh = std::string("for _ in $(seq 1 30); do pactl list sinks short 2>/dev/null | grep -q 'tpp_eq_sink' && break; sleep 0.05; done; pactl set-default-sink tpp_eq_sink >/dev/null 2>&1 || true; pactl set-sink-volume tpp_eq_sink 100% >/dev/null 2>&1 || true; pactl set-sink-mute tpp_eq_sink 0 >/dev/null 2>&1 || true; ")
+		std::string sh = std::string("for _ in $(seq 1 30); do pactl list sinks short 2>/dev/null | grep -q 'tpp_eq_sink' && break; sleep 0.05; done; sleep 0.12; pactl set-default-sink tpp_eq_sink >/dev/null 2>&1 || true; pactl set-sink-volume tpp_eq_sink 100% >/dev/null 2>&1 || true; pactl set-sink-mute tpp_eq_sink 0 >/dev/null 2>&1 || true; ")
 			+ R"SH(eq_out_ids=$(pactl list sink-inputs 2>/dev/null | awk '/^Sink Input #/{id=$3; sub("#","",id)} /node\.name = "tpp_eq_out"|media\.name = "Thunar\+\+ Equalizer"|application\.process\.binary = "(pipewire|pw-loopback)"/{if(id!="")print id}'); )SH"
 			+ "if [ -n " + (qhw ? qhw : "''") + " ]; then for eid in $eq_out_ids; do pactl set-sink-input-volume \"$eid\" 100% >/dev/null 2>&1 || true; pactl set-sink-input-mute \"$eid\" 0 >/dev/null 2>&1 || true; pactl move-sink-input \"$eid\" " + (qhw ? qhw : "''") + " >/dev/null 2>&1 || true; done; fi; "
 			+ "pactl list sink-inputs short 2>/dev/null | awk '{print $1}' | while read -r sid; do skip=0; for eid in $eq_out_ids; do [ \"$sid\" = \"$eid\" ] && skip=1; done; [ \"$skip\" -eq 0 ] && pactl move-sink-input \"$sid\" tpp_eq_sink >/dev/null 2>&1 || true; done";

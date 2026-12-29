@@ -321,10 +321,11 @@ struct AsyncDspPayload {
 };
 
 struct EqInst {
-	double sr = 48000.0; LADSPA_Data *in_l = nullptr, *in_r = nullptr, *out_l = nullptr, *out_r = nullptr, *ctrl[11] = {nullptr};
+	double sr = 48000.0; LADSPA_Data *in_l = nullptr, *in_r = nullptr, *out_l = nullptr, *out_r = nullptr, *ctrl[11] = {nullptr}, *latency_port = nullptr;
 	Biquad flt_l[10], flt_r[10]; std::vector<Biquad> vdc_l, vdc_r; FftConvolver conv; StftDenoiser denoiser;
 	float last_vals[11] = {999.0f}; float cur_pre_lin = 1.0f, cur_gl_lin = 1.0f, cur_gr_lin = 1.0f; uint32_t last_dsp_gen = 0; EqShm* shm = nullptr;
 	std::atomic<AsyncDspPayload*> pending_dsp{nullptr};
+	std::atomic<AsyncDspPayload*> retire_dsp{nullptr};
 	std::atomic<bool> loading_dsp{false};
 };
 
@@ -355,7 +356,7 @@ static LADSPA_Handle eq_instantiate(const LADSPA_Descriptor*, unsigned long sr) 
 }
 static void eq_connect_port(LADSPA_Handle inst, unsigned long port, LADSPA_Data* loc) {
 	auto* st = static_cast<EqInst*>(inst);
-	if (port == 0) st->in_l = loc; else if (port == 1) st->in_r = loc; else if (port == 2) st->out_l = loc; else if (port == 3) st->out_r = loc; else if (port >= 4 && port < 15) st->ctrl[port - 4] = loc;
+	if (port == 0) st->in_l = loc; else if (port == 1) st->in_r = loc; else if (port == 2) st->out_l = loc; else if (port == 3) st->out_r = loc; else if (port >= 4 && port < 15) st->ctrl[port - 4] = loc; else if (port == 15) st->latency_port = loc;
 }
 static void eq_run(LADSPA_Handle inst, unsigned long n) {
 	auto* st = static_cast<EqInst*>(inst); if (!st->in_l || !st->out_l) return;
@@ -363,9 +364,10 @@ static void eq_run(LADSPA_Handle inst, unsigned long n) {
 		st->shm = tpp_open_eq_shm(false);
 	}
 	if (AsyncDspPayload* ready_p = st->pending_dsp.exchange(nullptr)) {
-		st->vdc_l = std::move(ready_p->vdc_l); st->vdc_r = std::move(ready_p->vdc_r);
-		st->conv = std::move(ready_p->conv);
-		delete ready_p;
+		std::swap(st->vdc_l, ready_p->vdc_l); std::swap(st->vdc_r, ready_p->vdc_r);
+		std::swap(st->conv, ready_p->conv);
+		AsyncDspPayload* prev = st->retire_dsp.exchange(ready_p);
+		if (prev) std::thread([prev]() { delete prev; }).detach();
 	}
 	static constexpr double kFreqs[10] = {60.0, 170.0, 310.0, 600.0, 1000.0, 3000.0, 6000.0, 12000.0, 14000.0, 16000.0};
 	float vals[11] = {0.0f};
@@ -413,10 +415,11 @@ static void eq_run(LADSPA_Handle inst, unsigned long n) {
 		if (!std::isfinite(r)) r = 0.0f;
 		st->out_l[s] = std::clamp(l, -1.0f, 1.0f); if (st->out_r) st->out_r[s] = std::clamp(r, -1.0f, 1.0f);
 	}
+	if (st->latency_port) *st->latency_port = static_cast<LADSPA_Data>((st->conv.ready ? FftConvolver::kPart : 0) + (st->denoiser.active ? StftDenoiser::kN : 0));
 }
-static void eq_cleanup(LADSPA_Handle inst) { auto* st = static_cast<EqInst*>(inst); while (st->loading_dsp.load()) usleep(1000); delete st->pending_dsp.exchange(nullptr); if (st->shm) munmap(st->shm, sizeof(EqShm)); delete st; }
-static const LADSPA_PortDescriptor kPortDesc[15] = { 1|8, 1|8, 2|8, 2|8, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2 };
-static const char* const kPortNames[15] = { "Input L","Input R","Output L","Output R","Preamp","60Hz","170Hz","310Hz","600Hz","1kHz","3kHz","6kHz","12kHz","14kHz","16kHz" };
-static const LADSPA_PortRangeHint kHints[15] = { {0,0,0},{0,0,0},{0,0,0},{0,0,0},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12} };
-static const LADSPA_Descriptor kDesc = { 0x54504551UL,"tpp_eq",4,"Thunar++ 10-Band Equalizer & DSP","Thunar++","GPL-2.0",15,kPortDesc,kPortNames,kHints,nullptr,eq_instantiate,eq_connect_port,nullptr,eq_run,nullptr,nullptr,nullptr,eq_cleanup };
+static void eq_cleanup(LADSPA_Handle inst) { auto* st = static_cast<EqInst*>(inst); while (st->loading_dsp.load()) usleep(1000); delete st->pending_dsp.exchange(nullptr); delete st->retire_dsp.exchange(nullptr); if (st->shm) munmap(st->shm, sizeof(EqShm)); delete st; }
+static const LADSPA_PortDescriptor kPortDesc[16] = { 1|8, 1|8, 2|8, 2|8, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 1|2, 2|2 };
+static const char* const kPortNames[16] = { "Input L","Input R","Output L","Output R","Preamp","60Hz","170Hz","310Hz","600Hz","1kHz","3kHz","6kHz","12kHz","14kHz","16kHz","latency" };
+static const LADSPA_PortRangeHint kHints[16] = { {0,0,0},{0,0,0},{0,0,0},{0,0,0},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{3,-12,12},{0,0,0} };
+static const LADSPA_Descriptor kDesc = { 0x54504551UL,"tpp_eq",4,"Thunar++ 10-Band Equalizer & DSP","Thunar++","GPL-2.0",16,kPortDesc,kPortNames,kHints,nullptr,eq_instantiate,eq_connect_port,nullptr,eq_run,nullptr,nullptr,nullptr,eq_cleanup };
 extern "C" __attribute__((visibility("default"))) const LADSPA_Descriptor* ladspa_descriptor(unsigned long i) { return (i == 0) ? &kDesc : nullptr; }
