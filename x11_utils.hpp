@@ -145,22 +145,29 @@ inline void x11_toggle_show_desktop() {
 }
 
 inline void x11_activate_or_min_window(Window target) {
+	if (target == None) return;
 	GdkDisplay* gd = gdk_display_get_default();
 	if (!GDK_IS_X11_DISPLAY(gd)) return;
 	gdk_x11_display_error_trap_push(gd);
 	Display* dpy = gdk_x11_display_get_xdisplay(gd);
 	Window root = DefaultRootWindow(dpy);
+	XWindowAttributes twa{};
+	if (!XGetWindowAttributes(dpy, target, &twa)) {
+		gdk_x11_display_error_trap_pop_ignored(gd);
+		return;
+	}
 	static Display* act_dpy = nullptr;
-	static Atom a_act = None, a_st = None, a_hid = None, a_wd = None;
+	static Atom a_act = None, a_st = None, a_hid = None, a_wd = None, a_curd = None;
 	if (act_dpy != dpy) {
 		act_dpy = dpy;
 		a_act = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
 		a_st = XInternAtom(dpy, "_NET_WM_STATE", False);
 		a_hid = XInternAtom(dpy, "_NET_WM_STATE_HIDDEN", False);
 		a_wd = XInternAtom(dpy, "_NET_WM_DESKTOP", False);
+		a_curd = XInternAtom(dpy, "_NET_CURRENT_DESKTOP", False);
 	}
 	Atom act_t; int fmt; unsigned long n, af; unsigned char* dt = nullptr;
-	Window cur_act = None; bool is_hid = false;
+	Window cur_act = None; bool is_hid = (twa.map_state != IsViewable);
 	if (XGetWindowProperty(dpy, root, a_act, 0, 1, False, XA_WINDOW, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
 		if (n > 0) cur_act = *reinterpret_cast<Window*>(dt);
 		XFree(dt); dt = nullptr;
@@ -168,29 +175,27 @@ inline void x11_activate_or_min_window(Window target) {
 	if (XGetWindowProperty(dpy, target, a_st, 0, 16, False, XA_ATOM, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
 		Atom* sts = reinterpret_cast<Atom*>(dt);
 		for (unsigned long k = 0; k < n; ++k) if (sts[k] == a_hid) is_hid = true;
-		XFree(dt);
+		XFree(dt); dt = nullptr;
 	}
 	if (cur_act == target && !is_hid) {
 		XIconifyWindow(dpy, target, DefaultScreen(dpy));
 	} else {
-		if (cur_act != None && cur_act != target) {
-			Atom a_fs = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False);
-			if (XGetWindowProperty(dpy, cur_act, a_st, 0, 16, False, XA_ATOM, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
-				Atom* sts = reinterpret_cast<Atom*>(dt);
-				for (unsigned long k = 0; k < n; ++k) if (sts[k] == a_fs) { XIconifyWindow(dpy, cur_act, DefaultScreen(dpy)); break; }
-				XFree(dt); dt = nullptr;
-			}
+		unsigned long cur_d = 0xFFFFFFFFUL, win_d = 0xFFFFFFFFUL;
+		if (XGetWindowProperty(dpy, root, a_curd, 0, 1, False, XA_CARDINAL, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
+			if (n > 0) cur_d = *reinterpret_cast<unsigned long*>(dt);
+			XFree(dt); dt = nullptr;
 		}
 		if (XGetWindowProperty(dpy, target, a_wd, 0, 1, False, XA_CARDINAL, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
-			unsigned long wd = n ? *reinterpret_cast<unsigned long*>(dt) : 0xFFFFFFFFUL; XFree(dt); dt = nullptr;
-			if (wd != 0xFFFFFFFFUL) {
-				XEvent dev{}; dev.xclient.type = ClientMessage; dev.xclient.window = root;
-				dev.xclient.message_type = XInternAtom(dpy, "_NET_CURRENT_DESKTOP", False);
-				dev.xclient.format = 32; dev.xclient.data.l[0] = wd; dev.xclient.data.l[1] = CurrentTime;
-				XSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &dev);
-			}
+			if (n > 0) win_d = *reinterpret_cast<unsigned long*>(dt);
+			XFree(dt); dt = nullptr;
 		}
-		XMapRaised(dpy, target);
+		if (win_d != 0xFFFFFFFFUL && win_d != cur_d) {
+			XEvent dev{}; dev.xclient.type = ClientMessage; dev.xclient.window = root;
+			dev.xclient.message_type = a_curd; dev.xclient.format = 32;
+			dev.xclient.data.l[0] = win_d; dev.xclient.data.l[1] = CurrentTime;
+			XSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &dev);
+		}
+		if (is_hid) XMapRaised(dpy, target);
 		XEvent ev{}; ev.xclient.type = ClientMessage; ev.xclient.window = target;
 		ev.xclient.message_type = a_act; ev.xclient.format = 32;
 		ev.xclient.data.l[0] = 2; ev.xclient.data.l[1] = CurrentTime;

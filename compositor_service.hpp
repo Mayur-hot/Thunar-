@@ -11,7 +11,6 @@
 #include <unistd.h>
 #include "xfce_integration.hpp"
 
-namespace fs = std::filesystem;
 
 namespace compositor_service {
 

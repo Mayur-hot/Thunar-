@@ -13,10 +13,8 @@
 #include "i18n.hpp"
 #include "desktop_props.hpp"
 #include "desktop_panel.hpp"
-#include "archive_vfs.hpp"
 #include "archive_ui.hpp"
 #include "deb_installer.hpp"
-#include "folder_color_service.hpp"
 
 GtkWidget* add_menu_item(GtkWidget* menu, const char* label, GCallback cb, gpointer data, const char* icon_name = nullptr);
 bool should_show_menu_icons();
@@ -432,7 +430,7 @@ void show_compress_dialog_win(AppState* app, GtkWindow* parent, GtkStatusbar* st
 			if (ext == ".zip") {
 				if (!z7.empty() && (!archive_vfs::has_cli("zip") || (!pw.empty() && use_aes))) {
 					std::string pflag = pw.empty() ? "" : (" -mem=AES256 " + shell_quote_arg("-p" + pw));
-					cmd = z7 + " a -tzip -mx=" + std::to_string(zl) + pflag + " " + q_out + " --" + items_arg;
+					cmd = shell_quote_arg(z7) + " a -tzip -mx=" + std::to_string(zl) + pflag + " " + q_out + " --" + items_arg;
 				} else {
 					std::string pflag = pw.empty() ? "" : (" -P " + shell_quote_arg(pw));
 					cmd = (same_parent ? "zip -r -" : "zip -rj -") + std::to_string(zl) + pflag + " " + q_out + " --" + items_arg;
@@ -449,7 +447,7 @@ void show_compress_dialog_win(AppState* app, GtkWindow* parent, GtkStatusbar* st
 				cmd = (same_parent ? "rar a -r -m" : "rar a -r -ep1 -m") + std::to_string(kRarLvl[std::clamp(lvl_idx, 0, 4)]) + pflag + " " + q_out + " --" + items_arg;
 			} else {
 				std::string pflag = pw.empty() ? "" : ((hide_names ? " -mhe=on " : " ") + shell_quote_arg("-p" + pw));
-				cmd = z7 + " a -mx=" + std::to_string(zl) + pflag + " " + q_out + " --" + items_arg;
+				cmd = shell_quote_arg(z7) + " a -mx=" + std::to_string(zl) + pflag + " " + q_out + " --" + items_arg;
 			}
 			if (!pw.empty()) archive_vfs::set_archive_password(out_archive, pw);
 			secure_wipe_string(pw);
@@ -460,6 +458,7 @@ void show_compress_dialog_win(AppState* app, GtkWindow* parent, GtkStatusbar* st
 			                  out_archive);
 		}
 	}
+	gtk_entry_set_text(GTK_ENTRY(pw_entry), "");
 	gtk_widget_destroy(dlg);
 }
 
@@ -870,7 +869,7 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 						for (const auto& fp : sd->paths) items_arg += " " + shell_quote_arg(same_par ? fs::path(fp).filename().string() : fp);
 						std::string cmd = archive_vfs::has_cli("zip")
 							? ((same_par ? "zip -r " : "zip -rj ") + shell_quote_arg(out_zip.string()) + " --" + items_arg)
-							: (z7 + " a -tzip " + shell_quote_arg(out_zip.string()) + " --" + items_arg);
+							: (shell_quote_arg(z7) + " a -tzip " + shell_quote_arg(out_zip.string()) + " --" + items_arg);
 						spawn_archive_cmd(sd->app, GTK_STATUSBAR(sd->app->statusbar), sd->app->status_ctx, parent_dir.string(), cmd,
 						                  "Compressing to " + out_zip.filename().string() + "...",
 						                  "Created " + out_zip.filename().string(),
@@ -1262,8 +1261,8 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), lock_it);
 			add_menu_item(menu, "Auto-Align Icons to Grid", G_CALLBACK(+[](GtkMenuItem*, gpointer) {
 				if (!g_win7_desk) return;
-				g_win7_desk->save_coords();
 				g_win7_desk->reposition_all_widgets();
+				g_win7_desk->save_coords();
 				g_win7_desk->show_osd("Desktop Icons Aligned to Grid");
 			}), nullptr, "view-grid-symbolic");
 		}

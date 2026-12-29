@@ -10,7 +10,6 @@
 #include <functional>
 #include "xfce_integration.hpp"
 
-namespace fs = std::filesystem;
 
 struct StartupEntryItem {
 	std::string id;          // filename e.g. "polkit-gnome-authentication-agent-1.desktop"

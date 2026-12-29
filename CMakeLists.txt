@@ -171,7 +171,7 @@ case "$1" in
       
         printf '\n========================================================================\n'
         printf ' Thunar++ installed/updated successfully.\n'
-        printf ' Please log out and log back in (or run: thunarcpp --reload)\n'
+        printf ' Please log out and log back in to load the new version\n'
         printf ' for all desktop & session changes to take effect.\n'
         printf '========================================================================\n\n'
         if command -v pgrep >/dev/null 2>&1; then

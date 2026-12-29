@@ -41,16 +41,13 @@ namespace fs = std::filesystem;
 #include "desktop_panel.hpp"
 #include "unity_service.hpp"
 #include "window_snap_service.hpp"
-#include "folder_color_service.hpp"
 #include "network_service.hpp"
 #include "clipboard_service.hpp"
 #include "eq_dsp_service.hpp"
-#include "filemanager1_service.hpp"
 #include "wm_switcher_service.hpp"
 #include "task_manager_service.hpp"
 #include "compositor_service.hpp"
 #include "drive_view.hpp"
-#include "archive_vfs.hpp"
 #include "archive_ui.hpp"
 #include "deb_installer.hpp"
 #include "disk_monitor.hpp"
@@ -9542,6 +9539,7 @@ int main(int argc, char* argv[]) {
 	bool desktop_mode = false;
 	bool drive_view_mode = false;
 	bool reload_mode = false;
+	bool full_reload = false;
 	bool debug_mode = false;
 	bool safe_mode = false;
 	bool no_autostart = false;
@@ -9564,20 +9562,15 @@ int main(int argc, char* argv[]) {
 			int g_ac = 1; char* g_av_b[] = { argv[0], nullptr }; char** g_av = g_av_b;
 			gtk_init(&g_ac, &g_av);
 			GtkWidget* dlg = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
-				"Thunar++ (v%s) has been installed/updated.\n\nPlease log out and log back in for all session changes to take effect.", THUNAR_CPP_VERSION);
-			gtk_window_set_title(GTK_WINDOW(dlg), "Thunar++ Updated");
+				"Thunar++ (v%s) has been installed/updated.\n\nPlease log out and log back in to load the new version and session updates.", THUNAR_CPP_VERSION);
+			gtk_window_set_title(GTK_WINDOW(dlg), "Thunar++ Updated — Re-login Required");
 			gtk_window_set_icon_name(GTK_WINDOW(dlg), "system-file-manager");
 			gtk_window_set_position(GTK_WINDOW(dlg), GTK_WIN_POS_CENTER);
 			gtk_window_set_keep_above(GTK_WINDOW(dlg), TRUE);
-			gtk_dialog_add_buttons(GTK_DIALOG(dlg), "_Cancel", GTK_RESPONSE_CANCEL, "_Reload Now", 1, nullptr);
+			gtk_dialog_add_button(GTK_DIALOG(dlg), "_OK", GTK_RESPONSE_CANCEL);
 			gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_CANCEL);
-			gint r = gtk_dialog_run(GTK_DIALOG(dlg));
+			gtk_dialog_run(GTK_DIALOG(dlg));
 			gtk_widget_destroy(dlg);
-			if (r == 1) {
-				std::string self = get_self_exe_path();
-				gchar* av[] = { const_cast<gchar*>(self.c_str()), const_cast<gchar*>("--reload"), nullptr };
-				g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
-			}
 			return 0;
 		}
 		if (parse_opts && (a == "--help" || a == "-h")) {
@@ -9589,7 +9582,7 @@ int main(int argc, char* argv[]) {
 			            "  -panel=<mode>     Desktop panel mode: auto, override, off\n"
 			            "  -h, --help        Show help\n"
 			            "  -n, --new-window  Open in a new window\n"
-			            "  -r, --reload      Restart running Thunar++ using this binary\n"
+			            "  -r, --reload      Hot-reload running Thunar++ (add -f to restart WM, Panel & Desktop)\n"
 			            "  --safemode        Load desktop with clean default settings\n"
 			            "  -V, --version     Show version\n", argv[0]);
 			return 0;
@@ -9603,6 +9596,10 @@ int main(int argc, char* argv[]) {
 		}
 		if (parse_opts && (a == "-r" || a == "--reload")) {
 			reload_mode = true;
+			continue;
+		}
+		if (parse_opts && (a == "-f" || a == "--full")) {
+			full_reload = true;
 			continue;
 		}
 		if (parse_opts && (a == "-n" || a == "--new-window")) {
@@ -9640,11 +9637,11 @@ int main(int argc, char* argv[]) {
 	if (reload_mode) {
 		int g_ac = 1; char* g_av_b[] = { argv[0], nullptr }; char** g_av = g_av_b;
 		gtk_init(&g_ac, &g_av);
-		GApplication* probe = g_application_new("org.thunarcpp.FileManager", static_cast<GApplicationFlags>(0));
-		if (g_application_register(probe, nullptr, nullptr) && g_application_get_is_remote(probe)) {
+		GApplication* probe = full_reload ? nullptr : g_application_new("org.thunarcpp.FileManager", static_cast<GApplicationFlags>(0));
+		if (probe && g_application_register(probe, nullptr, nullptr) && g_application_get_is_remote(probe)) {
 			g_action_group_activate_action(G_ACTION_GROUP(probe), "reload", nullptr);
 			g_main_context_iteration(nullptr, FALSE);
-			g_object_unref(probe);
+			if (probe) g_object_unref(probe);
 			return 0;
 		}
 		g_object_unref(probe);
@@ -9733,6 +9730,13 @@ int main(int argc, char* argv[]) {
 			if (!cli_panel_mode.empty()) fallback.push_back("-panel=" + cli_panel_mode);
 			for (const auto& cp : cli_paths) fallback.push_back(cp);
 			relaunch_cmds.push_back(std::move(fallback));
+		}
+		if (full_reload) {
+			AppState tmp_cfg; load_desktop_prefs(&tmp_cfg);
+			std::string wmt = tmp_cfg.service_window_manager;
+			if (wmt == "auto" || wmt.empty()) wmt = wm_switcher_service::detect_running_wm();
+			if (!wmt.empty()) wm_switcher_service::switch_to_wm(wmt, true);
+			usleep(250000);
 		}
 		for (size_t idx = 0; idx < relaunch_cmds.size(); ++idx) {
 			std::vector<char*> cargv;

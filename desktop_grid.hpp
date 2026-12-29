@@ -18,7 +18,6 @@
 #include "app_state.hpp"
 #include "x11_utils.hpp"
 #include "drive_view.hpp"
-#include "folder_color_service.hpp"
 #include "archive_ui.hpp"
 void get_desktop_panel_insets(int* top, int* bottom, int* left, int* right);
 void get_desktop_panel_visible_insets(int* top, int* bottom, int* left, int* right);

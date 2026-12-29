@@ -7,7 +7,6 @@
 #include <functional>
 #include "xfce_integration.hpp"
 
-namespace fs = std::filesystem;
 
 namespace wm_switcher_service {
 

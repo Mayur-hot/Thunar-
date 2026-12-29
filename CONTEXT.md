@@ -23,7 +23,7 @@
 
 ### 3. Virtual Filesystems, Drive View & File Operations
 * **`drive_view.hpp` / `drive_view.cpp`**: `computer:///` Windows 7 style drive & NTFS partition view with `statvfs` capacity bars and Cairo used/free pie chart in the Preview Pane.
-* **`archive_vfs.hpp` / `archive_vfs.cpp` & `archive_ui.hpp`**: In-place `archive://` browsing for `.zip`, `.tar*`, `.deb`, `.7z`, `.rar`, `.iso`, and `.squashfs`/`.sb`, plus writable archive operations (`.zip`, `.tar`, `.tar.gz`/`.tgz`) and async extraction/compression.
+* **`archive_ui.hpp` & `archive_vfs.cpp`**: In-place `archive://` browsing for `.zip`, `.tar*`, `.deb`, `.7z`, `.rar`, `.iso`, and `.squashfs`/`.sb`, plus writable archive operations (`.zip`, `.tar`, `.tar.gz`/`.tgz`) and async extraction/compression.
 * **`deb_installer.hpp`**: Built-in `.deb` metadata inspector and `pkexec apt-get install` GUI wrapper.
 * **`file_transfer.hpp` / `file_transfer.cpp`**: Background worker thread using `copy_file_range` + 128 KB POSIX I/O, conflict resolution dialog (*Overwrite/Merge*, *Rename*, *Skip*, *Cancel*), job queue, and debug speed throttling (`1–1024 KB/s`).
 * **`bulk_rename.hpp`**: Atomic two-phase bulk renamer with rollback protection and `ThunarxRenamer` support.
@@ -38,13 +38,13 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 3. **Window Compositor Service (`compositor_service.hpp`)**: Live `picom` / `xcompmgr` / custom compositor backend with visual presets.
 4. **Aero Window Snapping (`window_snap_service.hpp`)**: Edge/corner mouse drag snapping and `Super+Left/Right/Up/Down` tiling with translucent Cairo snap previews.
 5. **System Monitor (`desktop_panel.cpp` & `task_manager_service.hpp`)**, **Live DiskMon (`disk_monitor.hpp`)**, and **Live NetMon (`net_monitor.hpp`)**: Taskbar resource graphs, `pkexec` `fanotify` filesystem monitor (`--diskmon-helper`), and `/proc/net/{tcp,tcp6,udp,udp6}` socket monitor with async reverse DNS.
-6. **Folder Color Tags (`folder_color_service.hpp`)**: Per-folder color tinting stored in `folder_colors.ini`.
+6. **Folder Color Tags (`xfce_integration.hpp`)**: Per-folder color tinting stored in `folder_colors.ini`.
 7. **Media Preview Player (`media_preview_service.hpp`)**: Embedded `mpv` / `vlc` IPC player with system tray mini-player, Picture-in-Picture window, and global media keybindings.
-8. **FileManager1 D-Bus Service (`filemanager1_service.hpp`)**: Implements `org.freedesktop.FileManager1` (`ShowFolders`, `ShowItems`, `ShowItemProperties`) for browser *Show in Folder* integration.
+8. **FileManager1 D-Bus Service (`xfce_integration.hpp`)**: Implements `org.freedesktop.FileManager1` (`ShowFolders`, `ShowItems`, `ShowItemProperties`) for browser *Show in Folder* integration.
 9. **Network Browsing (`network_service.hpp`)**: `network:///` GVfs discovery and *Connect to Server* mount helper.
 10. **`libunity` LauncherEntry (`unity_service.hpp` & `unity_shim.c`)**: Custom `libunity.so.9` shim + D-Bus listener rendering progress bars on taskbar buttons.
 11. **Clipboard History (`clipboard_service.hpp`)**: Taskbar clipboard history popup and persistence.
-12. **Equalizer & DSP (`eq_dsp_service.hpp`, `tpp_eq_ladspa.cpp`, `tpp_eq_shm.hpp`)**: Lock-free `/dev/shm/tpp_eq_<uid>.bin` shared-memory LADSPA plugin (`libtpp_eq.so`) running inside a dedicated 48 kHz PipeWire filter-chain instance with 10-band peaking EQ, `.vdc` biquad DDC, `.irs` FFT convolver, and STFT denoiser.
+12. **Equalizer & DSP (`eq_dsp_service.hpp`, `tpp_eq_ladspa.cpp`)**: Lock-free `/dev/shm/tpp_eq_<uid>.bin` shared-memory LADSPA plugin (`libtpp_eq.so`) running inside a dedicated 48 kHz PipeWire filter-chain instance with 10-band peaking EQ, `.vdc` biquad DDC, `.irs` FFT convolver, and STFT denoiser.
 13. **Thunarx-3 Plugins Service (`service_thunarx`, `thunarx_host.hpp/.cpp`)**: Opt-in loader for native `libthunarx-3` `.so` extensions and the *Thunarx Plugins* settings tab.
 
 ## Latest Session Updates

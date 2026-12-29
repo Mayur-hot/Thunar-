@@ -22,7 +22,6 @@
 #include "xfce_integration.hpp"
 #include "x11_utils.hpp"
 
-namespace fs = std::filesystem;
 
 inline bool is_mpv_media_ext(const std::string& ext_in) {
 	std::string e = to_lower(ext_in);

@@ -11,7 +11,7 @@
 #include "task_manager_service.hpp"
 #include "wm_switcher_service.hpp"
 #include "disk_monitor.hpp"
-#include "archive_vfs.hpp"
+#include "archive_ui.hpp"
 #include "net_monitor.hpp"
 #include <gdk/gdkx.h>
 #include <X11/Xlib.h>

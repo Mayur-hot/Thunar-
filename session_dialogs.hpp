@@ -20,7 +20,6 @@
 #include "xfce_integration.hpp"
 #include "x11_utils.hpp"
 
-namespace fs = std::filesystem;
 
 inline GtkWidget*& lock_win_ref() { static GtkWidget* w = nullptr; return w; }
 inline void destroy_lock_window() {

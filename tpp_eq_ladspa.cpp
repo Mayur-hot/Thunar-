@@ -56,7 +56,8 @@ struct Biquad {
 	}
 };
 
-#include "tpp_eq_shm.hpp"
+#define TPP_LADSPA_PLUGIN 1
+#include "eq_dsp_service.hpp"
 
 static void fft_radix2(std::vector<float>& re, std::vector<float>& im, bool inv) {
 	size_t n = re.size();

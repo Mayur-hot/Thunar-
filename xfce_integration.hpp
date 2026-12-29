@@ -19,6 +19,7 @@
 #include <unistd.h>
 #include <glib.h>
 #include <gtk/gtk.h>
+#include <gio/gio.h>
 
 namespace fs = std::filesystem;
 
@@ -866,3 +867,160 @@ struct ThunarConfig {
 	}
 };
 
+namespace filemanager1_service {
+
+inline guint& owner_id_ref() { static guint id = 0; return id; }
+inline guint& reg_id_ref() { static guint id = 0; return id; }
+inline GDBusConnection*& bus_ref() { static GDBusConnection* c = nullptr; return c; }
+inline std::function<void(const std::string& dir, const std::string& select_file)>& open_cb_ref() {
+	static std::function<void(const std::string&, const std::string&)> cb;
+	return cb;
+}
+
+inline void stop() {
+	if (reg_id_ref() && bus_ref()) { g_dbus_connection_unregister_object(bus_ref(), reg_id_ref()); reg_id_ref() = 0; }
+	if (owner_id_ref()) { g_bus_unown_name(owner_id_ref()); owner_id_ref() = 0; }
+	if (bus_ref()) { g_object_unref(bus_ref()); bus_ref() = nullptr; }
+}
+
+inline void set_enabled(bool en) {
+	fs::path svc_file = fs::path(g_get_user_data_dir()) / "dbus-1/services/org.freedesktop.FileManager1.service";
+	std::error_code ec;
+	if (!en) {
+		stop();
+		fs::remove(svc_file, ec);
+		return;
+	}
+	std::string bin = get_self_exe_path();
+	std::string qbin = (bin.find(' ') != std::string::npos) ? ("\"" + bin + "\"") : bin;
+	atomic_write_file(svc_file, "[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=" + qbin + " %U\n");
+	if (owner_id_ref() != 0) return;
+	owner_id_ref() = g_bus_own_name(G_BUS_TYPE_SESSION, "org.freedesktop.FileManager1",
+		static_cast<GBusNameOwnerFlags>(G_BUS_NAME_OWNER_FLAGS_ALLOW_REPLACEMENT | G_BUS_NAME_OWNER_FLAGS_REPLACE),
+		+[](GDBusConnection* conn, const gchar*, gpointer) {
+			static const gchar* xml =
+				"<node><interface name='org.freedesktop.FileManager1'>"
+				"<method name='ShowFolders'><arg type='as' direction='in'/><arg type='s' direction='in'/></method>"
+				"<method name='ShowItems'><arg type='as' direction='in'/><arg type='s' direction='in'/></method>"
+				"<method name='ShowItemProperties'><arg type='as' direction='in'/><arg type='s' direction='in'/></method>"
+				"</interface></node>";
+			GDBusNodeInfo* ni = g_dbus_node_info_new_for_xml(xml, nullptr);
+			if (!ni) return;
+			static const GDBusInterfaceVTable vt = {
+				+[](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar* method, GVariant* params, GDBusMethodInvocation* inv, gpointer) {
+					GVariantIter* it = nullptr; const gchar* sid = nullptr;
+					g_variant_get(params, "(as&s)", &it, &sid);
+					std::vector<std::string> paths;
+					const gchar* u = nullptr;
+					while (it && g_variant_iter_loop(it, "&s", &u)) {
+						if (g_str_has_prefix(u, "file://")) {
+							if (gchar* lp = g_filename_from_uri(u, nullptr, nullptr)) { paths.emplace_back(lp); g_free(lp); }
+						} else if (u && *u == '/') paths.emplace_back(u);
+					}
+					if (it) g_variant_iter_free(it);
+					bool select_item = (g_strcmp0(method, "ShowItems") == 0);
+					for (const auto& p : paths) {
+						std::error_code lec;
+						if (select_item && fs::exists(p, lec) && !fs::is_directory(p, lec)) {
+							if (open_cb_ref()) open_cb_ref()(fs::path(p).parent_path().string(), p);
+						} else {
+							if (open_cb_ref()) open_cb_ref()(p, "");
+						}
+					}
+					g_dbus_method_invocation_return_value(inv, nullptr);
+				}, nullptr, nullptr, {nullptr}
+			};
+			if (bus_ref()) g_object_unref(bus_ref());
+			bus_ref() = G_DBUS_CONNECTION(g_object_ref(conn));
+			reg_id_ref() = g_dbus_connection_register_object(conn, "/org/freedesktop/FileManager1", ni->interfaces[0], &vt, nullptr, nullptr, nullptr);
+			g_dbus_node_info_unref(ni);
+		}, nullptr, nullptr, nullptr, nullptr);
+}
+
+} // namespace filemanager1_service
+
+namespace folder_color_service {
+
+inline bool& enabled_ref() { static bool e = false; return e; }
+inline bool& loaded_ref() { static bool l = false; return l; }
+inline std::unordered_map<std::string, std::string>& colors_map() {
+	static std::unordered_map<std::string, std::string> m;
+	return m;
+}
+inline DebouncedDiskFile& disk_file() { static DebouncedDiskFile f; return f; }
+
+inline fs::path ini_path() {
+	return ThunarConfig::get_ini_path().parent_path() / "folder_colors.ini";
+}
+
+inline void load() {
+	colors_map().clear();
+	loaded_ref() = true;
+	std::ifstream in(ini_path());
+	std::string line;
+	while (std::getline(in, line)) {
+		while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+		size_t tab = line.find('\t');
+		if (tab == std::string::npos || tab == 0) continue;
+		std::string col = line.substr(0, tab), p = line.substr(tab + 1);
+		if (!col.empty() && !p.empty()) colors_map()[p] = col;
+	}
+}
+
+inline void save() {
+	std::ostringstream out;
+	for (const auto& kv : colors_map()) out << kv.second << "\t" << kv.first << "\n";
+	disk_file().queue(ini_path(), out.str());
+}
+
+inline void set_enabled(bool en) {
+	enabled_ref() = en;
+	if (en && !loaded_ref()) load();
+	if (!en) { colors_map().clear(); loaded_ref() = false; }
+}
+
+inline std::string get_color(const std::string& path) {
+	if (!enabled_ref()) return "";
+	if (!loaded_ref()) load();
+	auto it = colors_map().find(path);
+	return (it != colors_map().end()) ? it->second : "";
+}
+
+inline void set_color(const std::string& path, const std::string& color) {
+	if (!enabled_ref() || path.empty()) return;
+	if (!loaded_ref()) load();
+	if (color.empty()) colors_map().erase(path);
+	else colors_map()[path] = color;
+	save();
+}
+
+inline GdkPixbuf* tint_folder_pixbuf(GdkPixbuf* base, const std::string& color) {
+	if (!base || color.empty()) return nullptr;
+	double tr = 1.0, tg = 1.0, tb = 1.0;
+	if (color == "blue")        { tr = 0.28; tg = 0.58; tb = 0.96; }
+	else if (color == "green")  { tr = 0.24; tg = 0.78; tb = 0.48; }
+	else if (color == "orange") { tr = 0.96; tg = 0.56; tb = 0.16; }
+	else if (color == "purple") { tr = 0.68; tg = 0.36; tb = 0.88; }
+	else if (color == "red")    { tr = 0.92; tg = 0.28; tb = 0.30; }
+	else return nullptr;
+	GdkPixbuf* out = gdk_pixbuf_copy(base);
+	if (!out) return nullptr;
+	int w = gdk_pixbuf_get_width(out), h = gdk_pixbuf_get_height(out);
+	int rs = gdk_pixbuf_get_rowstride(out), nc = gdk_pixbuf_get_n_channels(out);
+	guchar* px = gdk_pixbuf_get_pixels(out);
+	for (int y = 0; y < h; ++y) {
+		guchar* row = px + y * rs;
+		for (int x = 0; x < w; ++x) {
+			guchar* p = row + x * nc;
+			if (nc == 4 && p[3] == 0) continue;
+			double lum = (0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]) / 255.0;
+			double boost = std::min(1.0, lum * 1.25);
+			p[0] = static_cast<guchar>(std::clamp(boost * tr * 255.0, 0.0, 255.0));
+			p[1] = static_cast<guchar>(std::clamp(boost * tg * 255.0, 0.0, 255.0));
+			p[2] = static_cast<guchar>(std::clamp(boost * tb * 255.0, 0.0, 255.0));
+		}
+	}
+	return out;
+}
+
+} // namespace folder_color_service

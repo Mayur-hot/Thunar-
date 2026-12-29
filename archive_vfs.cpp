@@ -1,4 +1,4 @@
-#include "archive_vfs.hpp"
+#include "archive_ui.hpp"
 #include "xfce_integration.hpp"
 #include <gio/gio.h>
 #include <zlib.h>

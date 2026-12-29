@@ -22,7 +22,6 @@
 #include <filesystem>
 #include "xfce_integration.hpp"
 
-namespace fs = std::filesystem;
 
 inline void emit_diskmon_line(pid_t pid, const char* op, const std::string& fpath) {
 	if (fpath.empty() || fpath.rfind("/proc/", 0) == 0 || fpath.rfind("/sys/", 0) == 0 ||

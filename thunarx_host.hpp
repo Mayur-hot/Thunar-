@@ -8,7 +8,6 @@
 #include <unordered_map>
 #include "xfce_integration.hpp"
 
-namespace fs = std::filesystem;
 
 typedef struct _ThunarxFileInfo ThunarxFileInfo;
 typedef struct _ThunarxProviderPlugin ThunarxProviderPlugin;

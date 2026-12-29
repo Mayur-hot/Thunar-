@@ -8,7 +8,6 @@
 #include <filesystem>
 #include "xfce_integration.hpp"
 
-namespace fs = std::filesystem;
 
 namespace i18n {
 

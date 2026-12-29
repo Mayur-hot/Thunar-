@@ -9,7 +9,6 @@
 #include <malloc.h>
 #include "xfce_integration.hpp"
 
-namespace fs = std::filesystem;
 
 struct WmThemeEntry {
 	std::string label;

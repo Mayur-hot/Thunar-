@@ -12,7 +12,6 @@
 #include "thunarx_host.hpp"
 #include "xfce_integration.hpp"
 
-namespace fs = std::filesystem;
 
 struct BulkRenameCtx {
 	std::vector<std::string> paths;
