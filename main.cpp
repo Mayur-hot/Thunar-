@@ -498,34 +498,44 @@ static void populate_trash_directory(AppState* app, TabContext* tab) {
 
 	if (seen_names.empty()) {
 		GFile* trash_root = g_file_new_for_uri("trash:///");
-		GFileEnumerator* enumerator = g_file_enumerate_children(trash_root, "standard::name,standard::display-name,standard::size,standard::type,standard::icon,trash::*", G_FILE_QUERY_INFO_NONE, nullptr, nullptr);
-		if (enumerator) {
-			GFileInfo* info = nullptr;
-			while ((info = g_file_enumerator_next_file(enumerator, nullptr, nullptr)) != nullptr) {
+		struct TrashAsyncCtx { AppState* app; GtkWidget* win; uint64_t tid; };
+		auto* tc = new TrashAsyncCtx{app, app->window, tab->id};
+		if (tc->win) g_object_add_weak_pointer(G_OBJECT(tc->win), reinterpret_cast<gpointer*>(&tc->win));
+		g_file_enumerate_children_async(trash_root, "standard::name,standard::display-name,standard::size,standard::type,standard::icon,trash::*",
+			G_FILE_QUERY_INFO_NONE, G_PRIORITY_DEFAULT, nullptr, +[](GObject* src, GAsyncResult* res, gpointer d) {
+			std::unique_ptr<TrashAsyncCtx> h(static_cast<TrashAsyncCtx*>(d));
+			if (h->win) g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win));
+			GFileEnumerator* en = g_file_enumerate_children_finish(G_FILE(src), res, nullptr);
+			if (!en) return;
+			if (!h->win || !h->app || h->app->window != h->win) { g_object_unref(en); return; }
+			auto it = h->app->tabs_by_id.find(h->tid);
+			TabContext* t = (it != h->app->tabs_by_id.end()) ? it->second : nullptr;
+			if (!t || t->current_path != "trash:///") { g_object_unref(en); return; }
+			GtkIconTheme* th = gtk_icon_theme_get_default();
+			int sm_s = get_small_icon_size(h->app->config.icon_size);
+			while (GFileInfo* info = g_file_enumerator_next_file(en, nullptr, nullptr)) {
 				const char* raw_name = g_file_info_get_name(info);
 				const char* disp_name = g_file_info_get_display_name(info);
 				std::string name = disp_name ? disp_name : (raw_name ? raw_name : "Item");
 				bool is_dir = (g_file_info_get_file_type(info) == G_FILE_TYPE_DIRECTORY);
 				goffset sz = g_file_info_get_size(info);
-				GFile* child_gf = g_file_enumerator_get_child(enumerator, info);
+				GFile* child_gf = g_file_enumerator_get_child(en, info);
 				char* exact_uri = child_gf ? g_file_get_uri(child_gf) : nullptr;
 				std::string trash_uri = exact_uri ? exact_uri : ("trash:///" + std::string(raw_name ? raw_name : ""));
 				g_free(exact_uri);
 				if (child_gf) g_object_unref(child_gf);
 				GIcon* gicon = g_file_info_get_icon(info);
-				GdkPixbuf* pix = nullptr; GdkPixbuf* small_pix = nullptr;
+				GdkPixbuf *pix = nullptr, *small_pix = nullptr;
 				if (gicon) {
-					GtkIconInfo* il = gtk_icon_theme_lookup_by_gicon(theme, gicon, app->config.icon_size, GTK_ICON_LOOKUP_USE_BUILTIN);
-					if (il) { pix = gtk_icon_info_load_icon(il, nullptr); g_object_unref(il); }
-					GtkIconInfo* is = gtk_icon_theme_lookup_by_gicon(theme, gicon, sm_sz, GTK_ICON_LOOKUP_USE_BUILTIN);
-					if (is) { small_pix = gtk_icon_info_load_icon(is, nullptr); g_object_unref(is); }
+					if (auto* il = gtk_icon_theme_lookup_by_gicon(th, gicon, h->app->config.icon_size, GTK_ICON_LOOKUP_USE_BUILTIN)) { pix = gtk_icon_info_load_icon(il, nullptr); g_object_unref(il); }
+					if (auto* is = gtk_icon_theme_lookup_by_gicon(th, gicon, sm_s, GTK_ICON_LOOKUP_USE_BUILTIN)) { small_pix = gtk_icon_info_load_icon(is, nullptr); g_object_unref(is); }
 				}
-				std::string size_str = is_dir ? "--" : (std::to_string(sz / 1024) + " KB");
+				std::string size_str = is_dir ? "--" : format_compact_file_size(sz);
 				const char* del_date = g_file_info_get_attribute_string(info, "trash::deletion-date");
 				GtkTreeIter iter;
-				gtk_list_store_insert_with_values(tab->store, &iter, -1,
+				gtk_list_store_insert_with_values(t->store, &iter, -1,
 					COL_PIXBUF, pix, COL_SMALL_PIXBUF, small_pix,
-					COL_NAME, name.c_str(), COL_ICON_NAME, make_icon_label(name, std::max(72, app->config.icon_size + 44)).c_str(),
+					COL_NAME, name.c_str(), COL_ICON_NAME, make_icon_label(name, std::max(72, h->app->config.icon_size + 44)).c_str(),
 					COL_SIZE_STR, size_str.c_str(), COL_DATE_STR, del_date ? del_date : "",
 					COL_PATH, trash_uri.c_str(), COL_IS_DIR, is_dir,
 					COL_RAW_SIZE, static_cast<guint64>(is_dir ? 0 : sz), -1);
@@ -533,8 +543,9 @@ static void populate_trash_directory(AppState* app, TabContext* tab) {
 				if (small_pix) g_object_unref(small_pix);
 				g_object_unref(info);
 			}
-			g_object_unref(enumerator);
-		}
+			g_object_unref(en);
+			update_empty_folder_overlay(h->app, t);
+		}, tc);
 		g_object_unref(trash_root);
 	}
 
@@ -6726,7 +6737,11 @@ static void cleanup_fm_app_state(AppState* a) {
 	trim_dir_cache(a);
 	clear_app_icon_cache(a);
 	if (a->preview_raw_pixbuf) { g_object_unref(a->preview_raw_pixbuf); a->preview_raw_pixbuf = nullptr; }
-	if (a->volume_monitor) { g_object_unref(a->volume_monitor); a->volume_monitor = nullptr; }
+	if (a->volume_monitor) {
+		g_signal_handlers_disconnect_by_data(a->volume_monitor, a);
+		g_object_unref(a->volume_monitor);
+		a->volume_monitor = nullptr;
+	}
 	malloc_trim(0);
 }
 
@@ -9712,14 +9727,19 @@ int main(int argc, char* argv[]) {
 			if (!targets.empty()) usleep(20000);
 		}
 		for (pid_t pid : targets) { kill(pid, SIGKILL); usleep(10000); }
-		bool want_desk = seen_desk_cmd || desktop_mode || xsession_running ||
+		bool want_desk = full_reload || seen_desk_cmd || desktop_mode || xsession_running ||
 		                 (std::getenv("DESKTOP_SESSION") && std::string(std::getenv("DESKTOP_SESSION")).find("thunarcpp") != std::string::npos);
 		if (!seen_desk_cmd && want_desk) {
 			std::vector<std::string> dcmd = {self_bin.string(), "-d", "--no-autostart"};
 			if (debug_mode) dcmd.push_back("--debug");
 			if (!cli_wallpaper.empty()) dcmd.push_back("--wallpaper=" + cli_wallpaper);
-			if (!cli_panel_mode.empty()) dcmd.push_back("-panel=" + cli_panel_mode);
+			std::string pmode = !cli_panel_mode.empty() ? cli_panel_mode : (full_reload ? "override" : "");
+			if (!pmode.empty()) dcmd.push_back("-panel=" + pmode);
 			relaunch_cmds.insert(relaunch_cmds.begin(), std::move(dcmd));
+		} else if (seen_desk_cmd && full_reload && !relaunch_cmds.empty()) {
+			bool has_pmode = false;
+			for (const auto& arg : relaunch_cmds[0]) if (arg.rfind("-panel=", 0) == 0 || arg.rfind("--panel=", 0) == 0) has_pmode = true;
+			if (!has_pmode) relaunch_cmds[0].push_back("-panel=" + (cli_panel_mode.empty() ? std::string("override") : cli_panel_mode));
 		}
 		if (relaunch_cmds.empty()) {
 			std::vector<std::string> fallback = {self_bin.string()};
@@ -9736,7 +9756,7 @@ int main(int argc, char* argv[]) {
 			std::string wmt = tmp_cfg.service_window_manager;
 			if (wmt == "auto" || wmt.empty()) wmt = wm_switcher_service::detect_running_wm();
 			if (!wmt.empty()) wm_switcher_service::switch_to_wm(wmt, true);
-			usleep(250000);
+			usleep(450000);
 		}
 		for (size_t idx = 0; idx < relaunch_cmds.size(); ++idx) {
 			std::vector<char*> cargv;
@@ -9766,9 +9786,7 @@ int main(int argc, char* argv[]) {
 			return G_LOG_WRITER_HANDLED;
 		return g_log_writer_default(level, fields, n_fields, nullptr);
 	}, nullptr, nullptr);
-	static bool g_sig_exit = false; (void)g_sig_exit;
 	auto on_unix_sig = +[](gpointer) -> gboolean {
-		g_sig_exit = true;
 		DebouncedDiskFile::flush_all();
 		if (gtk_main_level() > 0) gtk_main_quit();
 		return G_SOURCE_REMOVE;
@@ -9836,8 +9854,8 @@ int main(int argc, char* argv[]) {
 			return G_SOURCE_REMOVE;
 		}, &app);
 	}
-		const char* want_xdg = app.service_libunity ? "Unity" : "XFCE";
-		if (!xdg_cur || !*xdg_cur || std::strcmp(xdg_cur, "XFCE") == 0 || std::strcmp(xdg_cur, "Unity") == 0) {
+		const char* want_xdg = app.service_libunity ? "Unity:Thunar++:XFCE" : "Thunar++:XFCE";
+		if (!xdg_cur || !*xdg_cur || std::strcmp(xdg_cur, "XFCE") == 0 || std::strcmp(xdg_cur, "Unity") == 0 || std::strstr(xdg_cur, "Thunar++") != nullptr) {
 			setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
 			g_spawn_command_line_async("dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH 2>/dev/null; [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH", nullptr);
 		}
@@ -9929,9 +9947,9 @@ int main(int argc, char* argv[]) {
 	GApplication* desk_guard = nullptr;
 	if (desktop_mode) {
 		desk_guard = g_application_new("org.thunarcpp.Desktop", static_cast<GApplicationFlags>(0));
-		for (int attempt = 0; attempt < 60; ++attempt) {
+		for (int attempt = 0; attempt < 10; ++attempt) {
 			if (!g_application_register(desk_guard, nullptr, nullptr) || !g_application_get_is_remote(desk_guard)) break;
-			g_usleep(35000);
+			g_usleep(25000);
 		}
 		if (g_application_get_is_remote(desk_guard)) {
 			g_object_unref(desk_guard);
@@ -9940,9 +9958,9 @@ int main(int argc, char* argv[]) {
 	}
 	if (!new_window || desktop_mode) {
 		single_app = g_application_new("org.thunarcpp.FileManager", G_APPLICATION_HANDLES_OPEN);
-		for (int attempt = 0; attempt < 15; ++attempt) {
+		for (int attempt = 0; attempt < 6; ++attempt) {
 			if (!g_application_register(single_app, nullptr, nullptr) || !g_application_get_is_remote(single_app)) break;
-			g_usleep(30000);
+			g_usleep(25000);
 		}
 		if (g_application_get_is_remote(single_app)) {
 			std::vector<GFile*> files;

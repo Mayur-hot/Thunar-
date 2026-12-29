@@ -911,8 +911,24 @@ bool add_paths_to_archive(const std::string& arc_path, const std::string& inner_
 		fs::path p(sp);
 		ec.clear();
 		if (fs::symlink_status(p, ec).type() == fs::file_type::not_found) continue;
+		auto st = fs::symlink_status(p, ec);
+		if (ec || st.type() == fs::file_type::not_found || st.type() == fs::file_type::fifo || st.type() == fs::file_type::socket) continue;
 		fs::path dst = target_sub / p.filename();
-		fs::copy(p, dst, fs::copy_options::recursive | fs::copy_options::copy_symlinks | fs::copy_options::overwrite_existing, ec);
+		if (st.type() == fs::file_type::directory) {
+			fs::create_directories(dst, ec);
+			for (auto it = fs::recursive_directory_iterator(p, fs::directory_options::skip_permission_denied, ec);
+			     it != fs::recursive_directory_iterator(); it.increment(ec)) {
+				if (ec) { ec.clear(); continue; }
+				auto cst = it->symlink_status(ec);
+				if (ec || cst.type() == fs::file_type::fifo || cst.type() == fs::file_type::socket) { ec.clear(); continue; }
+				fs::path rel = fs::relative(it->path(), p, ec);
+				if (cst.type() == fs::file_type::directory) fs::create_directories(dst / rel, ec);
+				else fs::copy_file(it->path(), dst / rel, fs::copy_options::overwrite_existing, ec);
+			}
+			ec.clear();
+		} else {
+			fs::copy(p, dst, fs::copy_options::copy_symlinks | fs::copy_options::overwrite_existing, ec);
+		}
 		if (!ec) top_names.push_back(safe_inner.empty() ? p.filename().string() : (safe_inner + "/" + p.filename().string()));
 	}
 	bool ok = false;

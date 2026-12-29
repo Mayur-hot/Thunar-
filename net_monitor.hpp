@@ -282,6 +282,20 @@ inline void show_network_monitor_dialog(GtkWindow* parent) {
 		bool force_ui = (g_object_get_data(G_OBJECT(c->st), "force_ui") != nullptr);
 		if (force_ui) g_object_set_data(G_OBJECT(c->st), "force_ui", nullptr);
 		if (!force_ui && (c->menu_open || gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->cp)))) return G_SOURCE_CONTINUE;
+		static std::atomic<bool> scanning{false};
+		if (scanning.exchange(true)) return G_SOURCE_CONTINUE;
+		auto* wp = new std::shared_ptr<NmCtx>(c);
+		std::thread([wp]() {
+			auto rows = scan_network_connections();
+			auto cur_io = read_iface_net_bytes();
+			struct NmBatch { std::shared_ptr<NmCtx> c; std::vector<NetConnRow> rows; std::unordered_map<std::string, std::pair<uint64_t, uint64_t>> io; };
+			auto* nb = new NmBatch{std::move(*wp), std::move(rows), std::move(cur_io)};
+			delete wp;
+			g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
+				std::unique_ptr<NmBatch> h(static_cast<NmBatch*>(d));
+				scanning.store(false);
+				auto& c = h->c;
+				if (!c->alive || !GTK_IS_LIST_STORE(c->st)) return G_SOURCE_REMOVE;
 		double saved_vscroll = 0.0;
 		if (GtkWidget* sw = GTK_IS_TREE_VIEW(c->tv) ? gtk_widget_get_parent(c->tv) : nullptr; GTK_IS_SCROLLED_WINDOW(sw))
 			if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw))) saved_vscroll = gtk_adjustment_get_value(va);
@@ -294,8 +308,8 @@ inline void show_network_monitor_dialog(GtkWindow* parent) {
 				g_free(sl); g_free(sr);
 			}
 		}
-		auto rows = scan_network_connections();
-		auto cur_io = read_iface_net_bytes();
+		auto& rows = h->rows;
+		auto& cur_io = h->io;
 		std::vector<std::string> if_names;
 		for (const auto& kv : cur_io) if_names.push_back(kv.first);
 		std::sort(if_names.begin(), if_names.end());
@@ -340,6 +354,9 @@ inline void show_network_monitor_dialog(GtkWindow* parent) {
 				gtk_adjustment_set_value(va, std::min(saved_vscroll, std::max(0.0, gtk_adjustment_get_upper(va) - gtk_adjustment_get_page_size(va))));
 		std::string status = "Connections: " + std::to_string(shown) + " / " + std::to_string(rows.size()) + (if_summary.empty() ? "" : ("   |   " + if_summary));
 		gtk_label_set_text(GTK_LABEL(c->stat_lbl), status.c_str());
+		return G_SOURCE_REMOVE;
+		}, nb);
+		}).detach();
 		return G_SOURCE_CONTINUE;
 	};
 	auto* t_holder = new std::shared_ptr<NmCtx>(ctx);

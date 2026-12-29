@@ -380,9 +380,9 @@ inline void apply_wm_decoration_theme(const std::string& preferred, bool dark_fa
 			for (const auto& d : ic_dirs) if (fs::is_regular_file(d / cand, fec)) { hit = true; break; }
 			if (hit) {
 				atomic_write_file(ic_dir / "theme", std::string("Theme=\"") + cand + "\"\n");
-				std::string rcmd = "pgrep -x icewm >/dev/null 2>&1 && ICEWM_PRIVCFG=" + shell_quote_arg(ic_dir.string()) + " icewm --restart >/dev/null 2>&1 &";
+				std::string rcmd = "pgrep -u $(id -u) -x icewm >/dev/null 2>&1 && ICEWM_PRIVCFG=" + shell_quote_arg(ic_dir.string()) + " pkill -u $(id -u) -HUP -x icewm >/dev/null 2>&1 || true";
 				gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(rcmd.c_str()), nullptr };
-				g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+				g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 				break;
 			}
 		}
@@ -506,8 +506,8 @@ inline void save_and_apply_gtk_appearance(const std::string& gtk_thm, const std:
 	                 + "if [ -f \"$HOME/.Xresources\" ]; then sed -i '/^Xcursor\\.theme:/d' \"$HOME/.Xresources\"; fi; "
 	                 + "printf 'Xcursor.theme: %s\\n' " + qc + " >> \"$HOME/.Xresources\"; "
 	                 + "XCURSOR_THEME=" + std::string(qc) + " xsetroot -cursor_name left_ptr 2>/dev/null; "
-	                 + "if pgrep -x icewm >/dev/null 2>&1; then ICEWM_PRIVCFG=" + shell_quote_arg(wm_switcher_service::icewm_isolated_dir().string()) + " XCURSOR_THEME=" + std::string(qc) + " icewm --restart >/dev/null 2>&1 & fi; "
-	                 + "pgrep -x openbox >/dev/null 2>&1 && openbox --reconfigure 2>/dev/null || true";
+	                 + "if pgrep -u $(id -u) -x icewm >/dev/null 2>&1; then ICEWM_PRIVCFG=" + shell_quote_arg(wm_switcher_service::icewm_isolated_dir().string()) + " XCURSOR_THEME=" + std::string(qc) + " pkill -u $(id -u) -HUP -x icewm >/dev/null 2>&1 || true; fi; "
+	                 + "pgrep -u $(id -u) -x openbox >/dev/null 2>&1 && openbox --reconfigure 2>/dev/null || true";
 	g_free(qg); g_free(qi); g_free(qc);
 	gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(xcmd.c_str()), nullptr };
 	g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
@@ -548,6 +548,33 @@ inline GtkWidget* build_about_pc_tab() {
 		GList* ch = gtk_container_get_children(GTK_CONTAINER(stack));
 		for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
 		g_list_free(ch);
+		g_object_set_data_full(G_OBJECT(outer), "about_pc_report", g_strdup("Probing system hardware..."), g_free);
+		GtkWidget* load_lbl = gtk_label_new("Probing system hardware...");
+		gtk_stack_add_titled(GTK_STACK(stack), load_lbl, "pc_loading", "Loading...");
+		gtk_widget_show_all(stack);
+		g_object_ref(stack); g_object_ref(outer);
+		std::thread([stack, outer, run_cmd]() {
+			std::string gpus = run_cmd("lspci 2>/dev/null | grep -iE 'vga|3d|display' | sed 's/^[^:]*: //'");
+			std::string glr = run_cmd("glxinfo -B 2>/dev/null | awk -F': ' '/OpenGL renderer string|OpenGL version string/{print $2}' | paste -sd ' | ' -");
+			std::string xr = run_cmd("xrandr --query 2>/dev/null | awk '/ connected/{print $1 \" \" $3}' | paste -sd ', ' -");
+			std::string disks = run_cmd("lsblk -dn -o NAME,SIZE,MODEL 2>/dev/null | grep -v '^loop'");
+			std::string ips = run_cmd("ip -br -4 addr 2>/dev/null | awk '$1!=\"lo\"{print $1 \": \" $3}' | paste -sd ', ' -");
+			std::string pa = run_cmd("pactl info 2>/dev/null | awk -F': ' '/Server Name|Default Sink/{print $2}' | paste -sd ' — ' -");
+			struct ProbeRes { GtkWidget *stack, *outer; std::string gpus, glr, xr, disks, ips, pa; };
+			auto* pr = new ProbeRes{stack, outer, std::move(gpus), std::move(glr), std::move(xr), std::move(disks), std::move(ips), std::move(pa)};
+			g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
+				std::unique_ptr<ProbeRes> h(static_cast<ProbeRes*>(d));
+				if (!GTK_IS_STACK(h->stack) || !GTK_IS_WIDGET(h->outer)) {
+					if (h->stack) g_object_unref(h->stack);
+					if (h->outer) g_object_unref(h->outer);
+					return G_SOURCE_REMOVE;
+				}
+				GtkWidget *stack = h->stack, *outer = h->outer;
+				std::string gpus = std::move(h->gpus), glr = std::move(h->glr), xr = std::move(h->xr);
+				std::string disks = std::move(h->disks), ips = std::move(h->ips), pa = std::move(h->pa);
+				GList* ch2 = gtk_container_get_children(GTK_CONTAINER(stack));
+				for (GList* l = ch2; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
+				g_list_free(ch2);
 		struct utsname uts{}; uname(&uts);
 		std::string os_name = "Linux";
 		if (std::ifstream f("/etc/os-release"); f) {
@@ -575,17 +602,11 @@ inline GtkWidget* build_about_pc_tab() {
 			std::string k, u; uint64_t v = 0;
 			while (f >> k >> v >> u) { if (k == "MemTotal:") mtot = v * 1024ULL; else if (k == "MemAvailable:") mavail = v * 1024ULL; else if (k == "SwapTotal:") stot = v * 1024ULL; else if (k == "SwapFree:") sfree = v * 1024ULL; }
 		}
-		std::string gpus = run_cmd("lspci 2>/dev/null | grep -iE 'vga|3d|display' | sed 's/^[^:]*: //'");
-		std::string glr = run_cmd("glxinfo -B 2>/dev/null | awk -F': ' '/OpenGL renderer string|OpenGL version string/{print $2}' | paste -sd ' | ' -");
-		std::string xr = run_cmd("xrandr --query 2>/dev/null | awk '/ connected/{print $1 " " $3}' | paste -sd ', ' -");
-		std::string disks = run_cmd("lsblk -dn -o NAME,SIZE,MODEL 2>/dev/null | grep -v '^loop'");
 		struct statvfs vfs{}; std::string root_u = "N/A";
 		if (statvfs("/", &vfs) == 0 && vfs.f_blocks > 0) {
 			uint64_t tot = static_cast<uint64_t>(vfs.f_blocks) * vfs.f_frsize, fb = static_cast<uint64_t>(vfs.f_bavail) * vfs.f_frsize;
 			root_u = format_compact_file_size(tot - fb) + " used / " + format_compact_file_size(tot) + " (" + format_compact_file_size(fb) + " free)";
 		}
-		std::string ips = run_cmd("ip -br -4 addr 2>/dev/null | awk \'$1!=\"lo\"{print $1 \": \" $3}\' | paste -sd \', \' -");
-		std::string pa = run_cmd("pactl info 2>/dev/null | awk -F': ' '/Server Name|Default Sink/{print $2}' | paste -sd ' — ' -");
 		std::vector<std::pair<std::string, std::string>> bat_rows;
 		std::error_code bec;
 		if (fs::is_directory("/sys/class/power_supply", bec)) {
@@ -645,6 +666,10 @@ inline GtkWidget* build_about_pc_tab() {
 		}
 		g_object_set_data_full(G_OBJECT(outer), "about_pc_report", g_strdup(rep.str().c_str()), g_free);
 		gtk_widget_show_all(stack);
+		g_object_unref(stack); g_object_unref(outer);
+		return G_SOURCE_REMOVE;
+		}, pr);
+		}).detach();
 	};
 	populate();
 	auto* pop_fn = new std::function<void()>(populate);
@@ -1644,9 +1669,9 @@ inline void show_desktop_properties_dialog(AppState* app) {
 				if (!hm) return;
 				fs::path icd = wm_switcher_service::prepare_icewm_config();
 				atomic_write_file(icd / "theme", "Theme=\"" + chosen.value + "\"\n");
-				std::string rcmd = "ICEWM_PRIVCFG=" + shell_quote_arg(icd.string()) + " icewm --restart >/dev/null 2>&1 &";
+				std::string rcmd = "ICEWM_PRIVCFG=" + shell_quote_arg(icd.string()) + " pkill -u $(id -u) -HUP -x icewm >/dev/null 2>&1 || true";
 				gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(rcmd.c_str()), nullptr };
-				g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+				g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 			});
 		})), nullptr);
 		gtk_grid_attach(GTK_GRID(app_grid), ic_btn, 1, wm_slot_row, 1, 1);

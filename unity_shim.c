@@ -29,9 +29,14 @@ static void u_entry_class_init(UEntryClass* k) { G_OBJECT_CLASS(k)->finalize = u
 static void u_entry_init(UEntry* e) { e->uri = NULL; e->prog = 0.0; e->pvis = FALSE; e->urg = FALSE; e->cnt = 0; e->cvis = FALSE; }
 
 static GHashTable* tab = NULL;
+static GDBusConnection* cached_bus = NULL;
 static void emit_upd(UEntry* e) {
-	GDBusConnection* b = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
-	if (!b || !e->uri) return;
+	if (!e || !e->uri) return;
+	if (!cached_bus || g_dbus_connection_is_closed(cached_bus)) {
+		if (cached_bus) { g_object_unref(cached_bus); cached_bus = NULL; }
+		cached_bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+	}
+	if (!cached_bus) return;
 	GVariantBuilder vb;
 	g_variant_builder_init(&vb, G_VARIANT_TYPE("a{sv}"));
 	g_variant_builder_add(&vb, "{sv}", "progress", g_variant_new_double(e->prog));
@@ -39,8 +44,7 @@ static void emit_upd(UEntry* e) {
 	g_variant_builder_add(&vb, "{sv}", "urgent", g_variant_new_boolean(e->urg));
 	g_variant_builder_add(&vb, "{sv}", "count", g_variant_new_int64(e->cnt));
 	g_variant_builder_add(&vb, "{sv}", "count-visible", g_variant_new_boolean(e->cvis));
-	g_dbus_connection_emit_signal(b, NULL, "/com/canonical/unity/launcherentry/1", "com.canonical.Unity.LauncherEntry", "Update", g_variant_new("(sa{sv})", e->uri, &vb), NULL);
-	g_object_unref(b);
+	g_dbus_connection_emit_signal(cached_bus, NULL, "/com/canonical/unity/launcherentry/1", "com.canonical.Unity.LauncherEntry", "Update", g_variant_new("(sa{sv})", e->uri, &vb), NULL);
 }
 
 UEntry* unity_launcher_entry_get_for_desktop_id(const gchar* id) {

@@ -326,6 +326,14 @@ void FileTransferManager::ensure_dialog(GtkWindow* parent) {
 				self->cancel_job_id_ = self->active_job_id_;
 				self->cancelled_ = true;
 				self->snap_.paused = false;
+				if (self->active_conflict_dlg_ && GTK_IS_DIALOG(self->active_conflict_dlg_))
+					gtk_dialog_response(GTK_DIALOG(self->active_conflict_dlg_), GTK_RESPONSE_CANCEL);
+				if (self->active_req_) {
+					std::lock_guard<std::mutex> rlk(self->active_req_->done_mtx);
+					self->active_req_->choice = ConflictAction::CANCEL;
+					self->active_req_->finished = true;
+					self->active_req_->done_cv.notify_all();
+				}
 			}
 			self->cv_.notify_all();
 			return TRUE;
@@ -481,26 +489,21 @@ ConflictAction FileTransferManager::ask_user_conflict(const fs::path& src, const
 			gtk_container_add(GTK_CONTAINER(content), vbox);
 			gtk_widget_show_all(dlg);
 			if (holder->alive->load()) holder->self->active_conflict_dlg_ = dlg;
-
-			auto alive_guard = holder->alive;
-			gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
-			bool is_alive = alive_guard->load();
-			if (is_alive && holder->self->active_conflict_dlg_ == dlg) {
-				holder->self->active_conflict_dlg_ = nullptr;
-			}
-			r->apply_to_all = is_alive ? gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(apply_chk)) : false;
-			if (!is_alive || resp == GTK_RESPONSE_CANCEL || resp == GTK_RESPONSE_DELETE_EVENT) r->choice = ConflictAction::CANCEL;
-			else if (resp == 3) r->choice = ConflictAction::OVERWRITE;
-			else if (resp == 2) r->choice = ConflictAction::RENAME;
-			else r->choice = ConflictAction::SKIP;
-
-			if (GTK_IS_WIDGET(dlg)) gtk_widget_destroy(dlg);
-
-			{
-				std::lock_guard<std::mutex> lk(r->done_mtx);
-				r->finished = true;
-			}
-			r->done_cv.notify_one();
+			struct RespCtx { FileTransferManager* self; std::shared_ptr<std::atomic<bool>> alive; std::shared_ptr<ConflictPromptReq> req; GtkWidget* chk; };
+			auto* rc = new RespCtx{holder->self, holder->alive, r, apply_chk};
+			g_signal_connect_data(dlg, "response", G_CALLBACK(+[](GtkDialog* d, gint resp, gpointer p) {
+				auto* c = static_cast<RespCtx*>(p);
+				bool is_alive = c->alive->load();
+				if (is_alive && c->self->active_conflict_dlg_ == GTK_WIDGET(d)) c->self->active_conflict_dlg_ = nullptr;
+				c->req->apply_to_all = (is_alive && GTK_IS_TOGGLE_BUTTON(c->chk)) ? gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->chk)) : false;
+				if (!is_alive || resp == GTK_RESPONSE_CANCEL || resp == GTK_RESPONSE_DELETE_EVENT) c->req->choice = ConflictAction::CANCEL;
+				else if (resp == 3) c->req->choice = ConflictAction::OVERWRITE;
+				else if (resp == 2) c->req->choice = ConflictAction::RENAME;
+				else c->req->choice = ConflictAction::SKIP;
+				{ std::lock_guard<std::mutex> lk(c->req->done_mtx); c->req->finished = true; }
+				c->req->done_cv.notify_one();
+				gtk_widget_destroy(GTK_WIDGET(d));
+			}), rc, [](gpointer p, GClosure*) { delete static_cast<RespCtx*>(p); }, static_cast<GConnectFlags>(0));
 			return G_SOURCE_REMOVE;
 		}, inv);
 

@@ -37,7 +37,8 @@ inline std::string classify_autostart_category(const std::string& fn, const std:
 	    low_fn.find("plasma") != std::string::npos) {
 		return "KDE Services";
 	}
-	return is_user_only ? "User Startup" : "User Startup";
+	(void)is_user_only;
+	return "User Startup";
 }
 
 inline std::vector<StartupEntryItem> scan_xdg_autostart_entries() {
@@ -81,7 +82,6 @@ inline std::vector<StartupEntryItem> scan_xdg_autostart_entries() {
 			it.user_file = de.path();
 			if (has_sys) it.sys_file = sys_cand;
 			it.is_user_only = !has_sys;
-			if (it.is_user_only && it.category == "User Startup") it.category = "User Startup";
 			out.push_back(std::move(it));
 		}
 	}

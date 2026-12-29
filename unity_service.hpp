@@ -132,7 +132,7 @@ inline bool has_button_progress(GtkWidget* btn) {
 
 inline void refresh_task_buttons_visuals() {
 	GtkWidget* tb = task_box_ref();
-	if (!tb || !GTK_IS_CONTAINER(tb)) return;
+	if (!tb || !GTK_IS_WIDGET(tb) || !GTK_IS_CONTAINER(tb)) { task_box_ref() = nullptr; return; }
 	std::unordered_set<uintptr_t> alive_xids;
 	GList* ch = gtk_container_get_children(GTK_CONTAINER(tb));
 	for (GList* l = ch; l; l = l->next) {

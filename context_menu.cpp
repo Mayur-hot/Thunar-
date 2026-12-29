@@ -185,7 +185,7 @@ static bool archive_needs_password_prompt(const std::string& arc_path, const std
 	std::string z7 = archive_vfs::detect_7z_cli();
 	if (!z7.empty() && (ends_with_ci(low, ".7z") || ends_with_ci(low, ".zip") || ends_with_ci(low, ".rar"))) {
 		gchar *qz = g_shell_quote(z7.c_str()), *qa = g_shell_quote(arc_path.c_str());
-		std::string chk = std::string(qz) + " l -slt -p- -- " + qa + " 2>&1";
+		std::string chk = std::string("if command -v timeout >/dev/null 2>&1; then timeout 1.5 ") + qz + "; else " + qz + "; fi l -slt -p- -- " + qa + " 2>&1";
 		g_free(qz); g_free(qa);
 		gchar* out = nullptr; gint st = 0;
 		bool ran = g_spawn_command_line_sync(chk.c_str(), &out, nullptr, &st, nullptr);

@@ -432,10 +432,7 @@ void DesktopPanelConfig::flush_now() { DebouncedDiskFile::flush_all(); }
 
 static void stop_external_panels() {
 	if (!is_external_panel_running()) return;
-	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"),
-		const_cast<gchar*>("for p in xfce4-panel lxpanel tint2 polybar fbpanel mate-panel plank cairo-dock wingpanel; do pkill -TERM -x \"$p\" >/dev/null 2>&1 || true; done"), nullptr };
-	g_spawn_sync(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
-	g_usleep(120000);
+	spawn_detached_cmd("for p in xfce4-panel lxpanel tint2 polybar fbpanel mate-panel plank cairo-dock wingpanel; do pkill -TERM -x \"$p\" >/dev/null 2>&1 || true; done");
 }
 
 bool is_external_panel_running() {
@@ -1360,6 +1357,8 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 			if (!alive_wins.count(*it)) it = pr->prop_watched_wins.erase(it);
 			else ++it;
 		}
+		if (pr->prop_watched_wins.size() > 512) pr->prop_watched_wins.clear();
+		if (wcls_cache.size() > 512) { wcls_cache.clear(); wcls_cache.rehash(0); }
 		for (const auto& it : items) {
 			if (std::find(pr->task_order.begin(), pr->task_order.end(), it.w) == pr->task_order.end()) pr->task_order.push_back(it.w);
 		}
@@ -1458,17 +1457,27 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 				GtkWidget* b = GTK_WIDGET(l->data);
 				bool want = (items[idx].w == active_w);
 				GtkStyleContext* sc = gtk_widget_get_style_context(b);
-				if (want) gtk_style_context_add_class(sc, "tpp-task-active");
-				else gtk_style_context_remove_class(sc, "tpp-task-active");
+				if (want) {
+					gtk_style_context_add_class(sc, "tpp-task-active");
+					gtk_style_context_remove_class(sc, "tpp-task-urgent");
+				} else {
+					gtk_style_context_remove_class(sc, "tpp-task-active");
+					if (items[idx].urgent) gtk_style_context_add_class(sc, "tpp-task-urgent");
+					else gtk_style_context_remove_class(sc, "tpp-task-urgent");
+				}
 				std::string dt = (inst_num[idx] > 0) ? ("#" + std::to_string(inst_num[idx]) + " " + items[idx].title) : items[idx].title;
 				g_object_set_data_full(G_OBJECT(b), "win_title", g_strdup(items[idx].title.c_str()), g_free);
 				g_object_set_data(G_OBJECT(b), "inst_num", GINT_TO_POINTER(inst_num[idx]));
+				struct TaskData { Window w; std::string wm_class; std::vector<PanelRuntime::TrackedWin> group_wins; };
+				auto* td_ptr = static_cast<TaskData*>(g_object_get_data(G_OBJECT(b), "task_data"));
 				if (auto git = grp_map.find(items[idx].w); git != grp_map.end() && git->second.wins.size() > 1) {
+					if (td_ptr) { td_ptr->w = items[idx].w; td_ptr->group_wins = git->second.wins; }
 					auto* gxids = new std::vector<uintptr_t>();
 					gxids->reserve(git->second.wins.size());
 					for (const auto& gw : git->second.wins) gxids->push_back(static_cast<uintptr_t>(gw.w));
 					g_object_set_data_full(G_OBJECT(b), "group_xids", gxids, +[](gpointer d) { delete static_cast<std::vector<uintptr_t>*>(d); });
 				} else {
+					if (td_ptr) { td_ptr->w = items[idx].w; td_ptr->group_wins.clear(); }
 					g_object_set_data(G_OBJECT(b), "group_xids", nullptr);
 				}
 				if (!unity_service::has_button_progress(b)) gtk_widget_set_tooltip_text(b, dt.c_str());
@@ -2478,6 +2487,10 @@ static void show_audio_mixer_dialog() {
 			gtk_box_pack_start(GTK_BOX(c->out), gtk_label_new("pactl not found (install pulseaudio-utils or pipewire-pulse)"), FALSE, FALSE, 8);
 			gtk_widget_show_all(c->out); return;
 		}
+		struct MixAsync { GtkWidget *pb, *out, *in; std::string raw, b_out; bool bt_on = false, has_card = false; };
+		auto* ma = new MixAsync{c->pb, c->out, c->in, {}, {}, false, false};
+		g_object_ref(ma->pb); g_object_ref(ma->out); g_object_ref(ma->in);
+		std::thread([ma]() {
 		gchar* raw = nullptr;
 		const char* sh = R"SH(export LC_ALL=C
 def_s=$(pactl get-default-sink 2>/dev/null)
@@ -2516,7 +2529,29 @@ function flush_a(){ if(id!=""){ a=(app!=""?app:(bin!=""?bin:"Audio Stream")); pr
 END{flush_a()}'
 )SH";
 		gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(sh), nullptr };
-		if (g_spawn_sync(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &raw, nullptr, nullptr, nullptr) && raw) {
+		if (g_spawn_sync(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &raw, nullptr, nullptr, nullptr) && raw) ma->raw = raw;
+		g_free(raw);
+		ma->bt_on = query_bluetooth_radio_enabled();
+		if (ma->bt_on) {
+			gchar* bo = nullptr;
+			const char* fast_bt = R"SH(pactl list cards 2>/dev/null | awk 'function f(){if(b&&m!=""){printf "%s\t1\t%s\n",m,(d!=""?d:m)}b=0;m="";d=""} /^Card #/{f()} /^[[:space:]]*Name:[[:space:]]*bluez_card\./{b=1;sub(/^[[:space:]]*Name:[[:space:]]*bluez_card\./,"");gsub(/_/,":");m=$0} /device\.description =/{sub(/^.*= "/,"");sub(/"$/,"");d=$0} END{f()}')SH";
+			gchar* b_av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(fast_bt), nullptr };
+			if (g_spawn_sync(nullptr, b_av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &bo, nullptr, nullptr, nullptr) && bo) ma->b_out = bo;
+			g_free(bo);
+			gchar* bc_out = nullptr;
+			if (g_spawn_command_line_sync("pactl list cards short", &bc_out, nullptr, nullptr, nullptr) && bc_out && std::strstr(bc_out, "bluez_card.")) ma->has_card = true;
+			g_free(bc_out);
+		}
+		g_main_context_invoke(nullptr, +[](gpointer ptr) -> gboolean {
+			std::unique_ptr<MixAsync> h(static_cast<MixAsync*>(ptr));
+			if (!GTK_IS_BOX(h->pb) || !GTK_IS_BOX(h->out) || !GTK_IS_BOX(h->in) || !gtk_widget_get_parent(h->pb)) {
+				g_object_unref(h->pb); g_object_unref(h->out); g_object_unref(h->in);
+				return G_SOURCE_REMOVE;
+			}
+			MixCtx local_c{h->pb, h->out, h->in};
+			MixCtx* c = &local_c;
+			gchar* raw = !h->raw.empty() ? g_strdup(h->raw.c_str()) : nullptr;
+			if (raw) {
 			std::istringstream iss(raw); std::string ln; int app_cnt = 0, src_cnt = 0;
 			while (std::getline(iss, ln)) {
 				std::vector<std::string> f; std::stringstream ss(ln); std::string tok;
@@ -2627,23 +2662,16 @@ END{flush_a()}'
 				gtk_box_pack_start(GTK_BOX(target_box), card, FALSE, FALSE, 4);
 				gtk_box_pack_start(GTK_BOX(target_box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
 			}
-			bool bt_radio_on = query_bluetooth_radio_enabled();
+			bool bt_radio_on = h->bt_on;
 			std::vector<BtAudioDevice> bt_list;
-			if (bt_radio_on) {
-				gchar* b_out = nullptr;
-				const char* fast_bt = R"SH(pactl list cards 2>/dev/null | awk 'function f(){if(b&&m!=""){printf "%s\t1\t%s\n",m,(d!=""?d:m)}b=0;m="";d=""} /^Card #/{f()} /^[[:space:]]*Name:[[:space:]]*bluez_card\./{b=1;sub(/^[[:space:]]*Name:[[:space:]]*bluez_card\./,"");gsub(/_/,":");m=$0} /device\.description =/{sub(/^.*= "/,"");sub(/"$/,"");d=$0} END{f()}')SH";
-				gchar* b_av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(fast_bt), nullptr };
-				if (g_spawn_sync(nullptr, b_av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &b_out, nullptr, nullptr, nullptr) && b_out) {
-					std::istringstream bss(b_out); std::string bln;
-					while (std::getline(bss, bln)) {
-						size_t t1 = bln.find('\t'), t2 = (t1 == std::string::npos) ? std::string::npos : bln.find('\t', t1 + 1);
-						if (t2 != std::string::npos) bt_list.push_back({bln.substr(0, t1), bln.substr(t2 + 1), true});
-					}
+			if (bt_radio_on && !h->b_out.empty()) {
+				std::istringstream bss(h->b_out); std::string bln;
+				while (std::getline(bss, bln)) {
+					size_t t1 = bln.find('\t'), t2 = (t1 == std::string::npos) ? std::string::npos : bln.find('\t', t1 + 1);
+					if (t2 != std::string::npos) bt_list.push_back({bln.substr(0, t1), bln.substr(t2 + 1), true});
 				}
-				g_free(b_out);
 			}
-			bool has_bt_card = false;
-			if (bt_radio_on) { gchar* bc_out = nullptr; if (g_spawn_command_line_sync("pactl list cards short", &bc_out, nullptr, nullptr, nullptr) && bc_out && std::strstr(bc_out, "bluez_card.")) has_bt_card = true; g_free(bc_out); }
+			bool has_bt_card = h->has_card;
 			if (bt_radio_on && (!bt_list.empty() || has_bt_card)) {
 				GtkWidget* c_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 				gtk_box_pack_start(GTK_BOX(c_row), gtk_label_new("Preferred Bluetooth Codec:"), FALSE, FALSE, 0);
@@ -2738,6 +2766,10 @@ END{flush_a()}'
 		}
 		g_free(raw);
 		for (GtkWidget* bx : {c->pb, c->out, c->in}) gtk_widget_show_all(bx);
+		g_object_unref(h->pb); g_object_unref(h->out); g_object_unref(h->in);
+		return G_SOURCE_REMOVE;
+		}, ma);
+		}).detach();
 	};
 	populate_mixer(mctx);
 	g_object_set_data(G_OBJECT(dlg), "pop_fn", reinterpret_cast<gpointer>(+populate_mixer));
@@ -5312,19 +5344,34 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 			pr->super_armed = false;
 		}
 	} else if (ev->type == PropertyNotify) {
-		static Atom a_cur = None, a_act = None, a_list = None, a_num = None, a_wname = None;
-		if (a_cur == None) {
-			a_cur = XInternAtom(ev->xproperty.display, "_NET_CURRENT_DESKTOP", False);
-			a_act = XInternAtom(ev->xproperty.display, "_NET_ACTIVE_WINDOW", False);
-			a_list = XInternAtom(ev->xproperty.display, "_NET_CLIENT_LIST", False);
-			a_num = XInternAtom(ev->xproperty.display, "_NET_NUMBER_OF_DESKTOPS", False);
-			a_wname = XInternAtom(ev->xproperty.display, "_NET_WM_NAME", False);
+		static Display* p_dpy = nullptr;
+		static Atom a_cur = None, a_act = None, a_list = None, a_num = None, a_wname = None, a_wicon = None;
+		if (p_dpy != ev->xproperty.display) {
+			p_dpy = ev->xproperty.display;
+			a_cur = XInternAtom(p_dpy, "_NET_CURRENT_DESKTOP", False);
+			a_act = XInternAtom(p_dpy, "_NET_ACTIVE_WINDOW", False);
+			a_list = XInternAtom(p_dpy, "_NET_CLIENT_LIST", False);
+			a_num = XInternAtom(p_dpy, "_NET_NUMBER_OF_DESKTOPS", False);
+			a_wname = XInternAtom(p_dpy, "_NET_WM_NAME", False);
+			a_wicon = XInternAtom(p_dpy, "_NET_WM_ICON", False);
+		}
+		if (ev->xproperty.atom == a_wicon && pr->task_box) {
+			Window iw = ev->xproperty.window;
+			auto& ic = x11_win_icon_cache();
+			for (auto it = ic.begin(); it != ic.end(); ) {
+				if (static_cast<Window>(it->first >> 16) == iw) {
+					if (it->second) g_object_unref(it->second);
+					it = ic.erase(it);
+				} else ++it;
+			}
+			pr->last_task_sig.clear();
 		}
 		if (ev->xproperty.atom == a_num && pr->ws_box) {
 			g_idle_add(+[](gpointer)->gboolean{ if(g_panel && g_panel->win) rebuild_panel_widgets(g_panel); return G_SOURCE_REMOVE; }, nullptr);
 		}
 		if ((ev->xproperty.atom == a_act || ev->xproperty.atom == a_list || ev->xproperty.atom == a_cur ||
-		     ev->xproperty.atom == a_wname || ev->xproperty.atom == XA_WM_NAME) && pr->task_box) {
+		     ev->xproperty.atom == a_wname || ev->xproperty.atom == XA_WM_NAME ||
+		     ev->xproperty.atom == a_wicon || ev->xproperty.atom == XA_WM_HINTS) && pr->task_box) {
 			static guint task_deb_id = 0;
 			if (task_deb_id == 0) task_deb_id = g_timeout_add(45, +[](gpointer) -> gboolean {
 				task_deb_id = 0;
@@ -5343,10 +5390,10 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 				if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), a_c, 0, 1, False, XA_CARDINAL, &act, &fmt, &n, &af, &dt) == Success && dt) {
 					long cur = n ? *reinterpret_cast<long*>(dt) : 0; XFree(dt);
 					GList* wch = gtk_container_get_children(GTK_CONTAINER(g_panel->ws_box));
-					long idx = 0;
-					for (GList* l = wch; l; l = l->next, ++idx) {
+					for (GList* l = wch; l; l = l->next) {
+						long widx = static_cast<long>(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(l->data), "ws_idx")));
 						GtkStyleContext* sc = gtk_widget_get_style_context(GTK_WIDGET(l->data));
-						if (idx == cur) gtk_style_context_add_class(sc, "tpp-ws-active");
+						if (widx == cur) gtk_style_context_add_class(sc, "tpp-ws-active");
 						else gtk_style_context_remove_class(sc, "tpp-ws-active");
 					}
 					g_list_free(wch);
@@ -5355,22 +5402,7 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 				return G_SOURCE_REMOVE;
 			}, nullptr);
 		}
-		if (false) {
-		if (ev->xproperty.atom == a_cur) {
-			Atom act; int fmt; unsigned long n, af; unsigned char* dt = nullptr;
-			if (XGetWindowProperty(ev->xproperty.display, DefaultRootWindow(ev->xproperty.display), a_cur, 0, 1, False, XA_CARDINAL, &act, &fmt, &n, &af, &dt) == Success && dt) {
-				long cur = n ? *reinterpret_cast<long*>(dt) : 0; XFree(dt);
-				GList* ch = gtk_container_get_children(GTK_CONTAINER(pr->ws_box));
-				for (GList* l = ch; l; l = l->next) {
-					bool want = (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(l->data), "ws_idx")) == cur);
-					GtkStyleContext* sc = gtk_widget_get_style_context(GTK_WIDGET(l->data));
-					if (want) gtk_style_context_add_class(sc, "tpp-ws-active");
-					else gtk_style_context_remove_class(sc, "tpp-ws-active");
-				}
-				g_list_free(ch);
-			}
-		}
-	}
+
 	} else if (ev->type == KeyRelease) {
 		KeySym ks = XLookupKeysym(&ev->xkey, 0);
 		if ((ks == XK_Super_L || ks == XK_Super_R) && pr->super_armed) {
@@ -6847,11 +6879,20 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 						if (GdkDisplay* g = gdk_display_get_default(); g && GDK_IS_X11_DISPLAY(g)) {
 							gdk_x11_display_error_trap_push(g);
 							Display* dp = gdk_x11_display_get_xdisplay(g);
-							XEvent ev{}; ev.xclient.type = ClientMessage; ev.xclient.window = DefaultRootWindow(dp);
-							ev.xclient.message_type = XInternAtom(dp, "_NET_CURRENT_DESKTOP", False);
-							ev.xclient.format = 32; ev.xclient.data.l[0] = idx; ev.xclient.data.l[1] = CurrentTime;
-							XSendEvent(dp, DefaultRootWindow(dp), False, SubstructureRedirectMask | SubstructureNotifyMask, &ev); XFlush(dp);
+							Window rt = DefaultRootWindow(dp);
+							Atom a_cd = XInternAtom(dp, "_NET_CURRENT_DESKTOP", False);
+							guint32 ts = gtk_get_current_event_time();
+							XEvent ev{}; ev.xclient.type = ClientMessage; ev.xclient.window = rt;
+							ev.xclient.message_type = a_cd;
+							ev.xclient.format = 32; ev.xclient.data.l[0] = idx;
+							ev.xclient.data.l[1] = ts ? static_cast<long>(ts) : CurrentTime;
+							XSendEvent(dp, rt, False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+							XFlush(dp);
 							gdk_x11_display_error_trap_pop_ignored(g);
+							g_timeout_add(90, +[](gpointer) -> gboolean {
+								if (g_panel && g_panel->task_box) refresh_window_buttons(g_panel, true);
+								return G_SOURCE_REMOVE;
+							}, nullptr);
 						}
 					})), reinterpret_cast<gpointer>(static_cast<intptr_t>(i)));
 					int r = vert ? static_cast<int>(i / rows) : static_cast<int>(i % rows);
@@ -6859,6 +6900,46 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					gtk_grid_attach(GTK_GRID(pr->ws_box), wb, c, r, 1, 1);
 				}
 			}
+			gtk_widget_add_events(pr->ws_box, GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
+			g_signal_connect(pr->ws_box, "scroll-event", G_CALLBACK((+[](GtkWidget*, GdkEventScroll* ev, gpointer) -> gboolean {
+				int step = 0;
+				if (ev->direction == GDK_SCROLL_UP || ev->direction == GDK_SCROLL_LEFT) step = -1;
+				else if (ev->direction == GDK_SCROLL_DOWN || ev->direction == GDK_SCROLL_RIGHT) step = 1;
+				else if (ev->direction == GDK_SCROLL_SMOOTH && std::abs(ev->delta_y) >= 0.25) step = (ev->delta_y > 0) ? 1 : -1;
+				if (step == 0) return FALSE;
+				GdkDisplay* gd = gdk_display_get_default();
+				if (!gd || !GDK_IS_X11_DISPLAY(gd)) return FALSE;
+				Display* dp = gdk_x11_display_get_xdisplay(gd);
+				Window rt = DefaultRootWindow(dp);
+				Atom act; int fmt; unsigned long n = 0, af = 0; unsigned char* dt = nullptr;
+				long cnt = 1, cur = 0;
+				if (XGetWindowProperty(dp, rt, XInternAtom(dp, "_NET_NUMBER_OF_DESKTOPS", False), 0, 1, False, XA_CARDINAL, &act, &fmt, &n, &af, &dt) == Success && dt) {
+					if (n) cnt = std::clamp(*reinterpret_cast<long*>(dt), 1L, 8L);
+					XFree(dt); dt = nullptr;
+				}
+				if (XGetWindowProperty(dp, rt, XInternAtom(dp, "_NET_CURRENT_DESKTOP", False), 0, 1, False, XA_CARDINAL, &act, &fmt, &n, &af, &dt) == Success && dt) {
+					if (n) cur = *reinterpret_cast<long*>(dt);
+					XFree(dt);
+				}
+				if (cnt <= 1) return TRUE;
+				long nxt = (cur + cnt + step) % cnt;
+				XEvent xev{}; xev.xclient.type = ClientMessage; xev.xclient.window = rt;
+				xev.xclient.message_type = XInternAtom(dp, "_NET_CURRENT_DESKTOP", False);
+				xev.xclient.format = 32; xev.xclient.data.l[0] = nxt; xev.xclient.data.l[1] = CurrentTime;
+				XSendEvent(dp, rt, False, SubstructureRedirectMask | SubstructureNotifyMask, &xev);
+				XFlush(dp);
+				if (g_panel && g_panel->ws_box && GTK_IS_CONTAINER(g_panel->ws_box)) {
+					GList* wch = gtk_container_get_children(GTK_CONTAINER(g_panel->ws_box));
+					for (GList* l = wch; l; l = l->next) {
+						long widx = static_cast<long>(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(l->data), "ws_idx")));
+						GtkStyleContext* sc = gtk_widget_get_style_context(GTK_WIDGET(l->data));
+						if (widx == nxt) gtk_style_context_add_class(sc, "tpp-ws-active");
+						else gtk_style_context_remove_class(sc, "tpp-ws-active");
+					}
+					g_list_free(wch);
+				}
+				return TRUE;
+			})), nullptr);
 			gtk_box_pack_start(GTK_BOX(pr->box), pr->ws_box, FALSE, FALSE, 2);
 		} else if (item.id == "network") {
 			pr->net_btn = gtk_button_new(); gtk_button_set_relief(GTK_BUTTON(pr->net_btn), GTK_RELIEF_NONE);
@@ -7225,7 +7306,8 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				if (GtkWidget* mmb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "mic_mbtn")))
 					gtk_button_set_image(GTK_BUTTON(mmb), gtk_image_new_from_icon_name(mm ? "microphone-sensitivity-muted-symbolic" : "audio-input-microphone-symbolic", GTK_ICON_SIZE_MENU));
 				if (GtkWidget* btb = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "bt_box"))) {
-					if (!query_bluetooth_radio_enabled()) {
+					bool bt_on = g_file_test("/sys/class/rfkill", G_FILE_TEST_IS_DIR) ? query_bluetooth_radio_enabled() : (g_panel && g_panel->app && g_panel->app->bluetooth_enabled);
+					if (!bt_on) {
 						GList* ch = gtk_container_get_children(GTK_CONTAINER(btb));
 						for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
 						g_list_free(ch);
@@ -8071,7 +8153,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 	gtk_widget_show_all(pr->win);
 	g_idle_add(+[](gpointer d)->gboolean{ if(g_panel && g_panel == d) refresh_window_buttons(g_panel, true); return G_SOURCE_REMOVE; }, pr);
 	refresh_window_buttons(pr, true);
-	unity_service::task_box_ref() = pr->task_box;
+	unity_service::set_task_box(pr->task_box);
 	unity_service::refresh_task_buttons_visuals();
 	apply_panel_geometry(pr);
 	if (preserved_tray) {
@@ -8201,7 +8283,6 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 		g_object_unref(pcss);
 	}
 	gtk_widget_add_events(pr->win, GDK_BUTTON_PRESS_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
-	gtk_widget_add_events(pr->win, GDK_POINTER_MOTION_MASK);
 	pr->hidden_now = pr->cfg.autohide;
 	gtk_widget_add_events(pr->win, GDK_POINTER_MOTION_MASK);
 	struct PanelEdgePeek { guint tid = 0; bool peeking = false; };
@@ -8615,8 +8696,11 @@ void set_panel_peek_hover(bool enable) { if (g_panel) { g_panel->cfg.peek_deskto
 
 void resync_desktop_panel_wm() {
 	if (!g_panel || !g_panel->win) return;
-	apply_panel_geometry(g_panel);
+	static int saved_ws_cnt = 0;
+	int cur_cnt = get_x11_desktop_count();
+	if (saved_ws_cnt > 1 && cur_cnt != saved_ws_cnt) set_x11_desktop_count(saved_ws_cnt);
+	else if (cur_cnt > 0) saved_ws_cnt = cur_cnt;
+	rebuild_panel_widgets(g_panel);
 	setup_super_keygrab(g_panel, false);
 	setup_super_keygrab(g_panel, true);
-	refresh_window_buttons(g_panel, true);
 }

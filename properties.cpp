@@ -305,10 +305,11 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 		}
 		std::string size_disp = format_bytes_human(fsz);
 		std::string ext = p.extension().string();
-		if (is_supported_image(ext)) {
+		bool is_gvfs = (filepath.find("/gvfs/") != std::string::npos);
+		if (!is_gvfs && is_supported_image(ext)) {
 			std::string res = get_image_resolution(filepath);
 			if (!res.empty()) size_disp += "  [" + res + "]";
-		} else if (is_supported_audio(ext)) {
+		} else if (!is_gvfs && is_supported_audio(ext)) {
 			std::string dur = get_audio_duration(filepath);
 			if (!dur.empty()) size_disp += "  [" + dur + "]";
 		}

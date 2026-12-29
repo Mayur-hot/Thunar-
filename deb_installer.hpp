@@ -6,6 +6,7 @@
 #include <vector>
 #include <sstream>
 #include <memory>
+#include <thread>
 #include <functional>
 #include <cstring>
 #include "desktop_panel.hpp"
@@ -80,8 +81,19 @@ inline void show_deb_install_dialog(GtkWindow* parent, const std::string& deb_pa
 	GtkWidget* pkg_ico = gtk_image_new_from_icon_name("package-x-generic", GTK_ICON_SIZE_DIALOG);
 	gtk_image_set_pixel_size(GTK_IMAGE(pkg_ico), 48);
 	gtk_widget_set_valign(pkg_ico, GTK_ALIGN_START);
-	GtkWidget* info_lbl = gtk_label_new(nullptr);
-	gtk_label_set_markup(GTK_LABEL(info_lbl), query_deb_markup(abs_deb).c_str());
+	GtkWidget* info_lbl = gtk_label_new("Reading package metadata...");
+	g_object_ref(info_lbl);
+	std::thread([info_lbl, abs_deb]() {
+		std::string mk = query_deb_markup(abs_deb);
+		struct DebMetaRes { GtkWidget* lbl; std::string mk; };
+		auto* res = new DebMetaRes{info_lbl, std::move(mk)};
+		g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
+			std::unique_ptr<DebMetaRes> h(static_cast<DebMetaRes*>(d));
+			if (GTK_IS_LABEL(h->lbl)) gtk_label_set_markup(GTK_LABEL(h->lbl), h->mk.c_str());
+			g_object_unref(h->lbl);
+			return G_SOURCE_REMOVE;
+		}, res);
+	}).detach();
 	gtk_label_set_line_wrap(GTK_LABEL(info_lbl), TRUE);
 	gtk_widget_set_halign(info_lbl, GTK_ALIGN_START);
 	gtk_box_pack_start(GTK_BOX(hdr_box), pkg_ico, FALSE, FALSE, 0);

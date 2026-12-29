@@ -337,7 +337,8 @@ public:
 		}
 		gchar** argv = nullptr;
 		if (g_shell_parse_argv(cmd.c_str(), nullptr, &argv, nullptr)) {
-			g_spawn_async(work_dir.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+			const char* wd = (!work_dir.empty() && fs::is_directory(work_dir, ec)) ? work_dir.c_str() : nullptr;
+			g_spawn_async(wd, argv, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 			g_strfreev(argv);
 		}
 	}

@@ -220,21 +220,25 @@ inline bool is_valid_openbox_xml(const std::string& xml) {
 inline bool write_openbox_rc(const std::string& xml, bool reload = true) {
 	if (!is_valid_openbox_xml(xml)) return false;
 	fs::path target = openbox_rc_path();
-	fs::path chk = target.string() + ".chk." + std::to_string(g_get_monotonic_time());
-	if (!atomic_write_file(chk, xml)) return false;
-	std::error_code ec;
-	if (gchar* xl = g_find_program_in_path("xmllint")) {
-		g_free(xl);
-		gchar* av[] = { const_cast<gchar*>("xmllint"), const_cast<gchar*>("--noout"), const_cast<gchar*>(chk.c_str()), nullptr };
-		gint st = 0;
-		if (g_spawn_sync(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, &st, nullptr) && st != 0) {
-			fs::remove(chk, ec);
-			return false;
-		}
+	std::string xl_bin;
+	if (gchar* xl = g_find_program_in_path("xmllint")) { xl_bin = xl; g_free(xl); }
+	if (xl_bin.empty()) {
+		if (!atomic_write_file(target, xml)) return false;
+		if (reload) reconfigure_openbox();
+		return true;
 	}
-	fs::rename(chk, target, ec);
-	if (ec) { fs::remove(chk, ec); return false; }
-	if (reload) reconfigure_openbox();
+	std::thread([xml, target, xl_bin, reload]() {
+		fs::path chk = target.string() + ".chk." + std::to_string(g_get_monotonic_time());
+		if (!atomic_write_file(chk, xml)) return;
+		std::error_code ec;
+		gchar* av[] = { const_cast<gchar*>(xl_bin.c_str()), const_cast<gchar*>("--noout"), const_cast<gchar*>(chk.c_str()), nullptr };
+		gint st = 0;
+		bool ok = g_spawn_sync(nullptr, av, nullptr, static_cast<GSpawnFlags>(G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, nullptr, &st, nullptr) && st == 0;
+		if (!ok) { fs::remove(chk, ec); return; }
+		fs::rename(chk, target, ec);
+		if (ec) { fs::remove(chk, ec); return; }
+		if (reload) g_idle_add(+[](gpointer) -> gboolean { reconfigure_openbox(); return G_SOURCE_REMOVE; }, nullptr);
+	}).detach();
 	return true;
 }
 
@@ -264,6 +268,7 @@ struct DebouncedDiskFile {
 	bool dirty = false;
 
 	~DebouncedDiskFile() {
+		if (tid != 0) { g_source_remove(tid); tid = 0; }
 		auto& r = registry();
 		r.erase(std::remove(r.begin(), r.end(), this), r.end());
 	}
@@ -504,9 +509,9 @@ inline bool has_live_dbus_session() {
 }
 
 inline std::string xfce4_terminal_launch_prefix() {
-	if (has_live_dbus_session()) return "xfce4-terminal";
 	if (std::getenv("TPP_XSESSION") && xfce4_terminal_supports_disable_server())
 		return "xfce4-terminal --disable-server";
+	if (has_live_dbus_session()) return "xfce4-terminal";
 	return xfce4_terminal_supports_disable_server() ? "xfce4-terminal --disable-server" : "xfce4-terminal";
 }
 

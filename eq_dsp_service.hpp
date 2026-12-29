@@ -226,11 +226,20 @@ inline void write_shm(bool bump_dsp = false) {
 inline void stop_backend(bool restore_sink = true) {
 	GPid& pid = pw_pid_ref();
 	if (pid > 0) {
-		kill(pid, SIGTERM);
-		bool reaped = false;
-		for (int i = 0; i < 15; ++i) { int st = 0; if (waitpid(pid, &st, WNOHANG) == pid) { reaped = true; break; } g_usleep(20000); }
-		if (!reaped) { int st = 0; kill(pid, SIGKILL); waitpid(pid, &st, 0); }
-		g_spawn_close_pid(pid); pid = 0;
+		GPid old_p = pid;
+		pid = 0;
+		kill(old_p, SIGTERM);
+		int st = 0;
+		if (waitpid(old_p, &st, WNOHANG) == old_p) {
+			g_spawn_close_pid(old_p);
+		} else {
+			g_child_watch_add(old_p, +[](GPid p, gint, gpointer) { g_spawn_close_pid(p); }, nullptr);
+			g_timeout_add(300, +[](gpointer d) -> gboolean {
+				GPid p = static_cast<GPid>(GPOINTER_TO_INT(d));
+				if (p > 0 && kill(p, 0) == 0) kill(p, SIGKILL);
+				return G_SOURCE_REMOVE;
+			}, GINT_TO_POINTER(old_p));
+		}
 	}
 	if (!restore_sink || !has_program_in_path("pactl")) return;
 	if (hw_sink_ref().empty() || hw_sink_ref() == "tpp_eq_sink") hw_sink_ref() = detect_hw_sink();

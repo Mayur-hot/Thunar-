@@ -377,10 +377,11 @@ inline void show_wm_theme_gallery_dialog(GtkWindow* parent, const char* title,
 		GtkImage* prev_img; GtkLabel* name_lbl; GtkLabel* meta_lbl; GtkButton* rev_btn;
 		std::vector<WmThemeEntry> items; std::vector<WmDecorColors> colors; std::vector<GdkPixbuf*> thumbs;
 		std::string init_val, active_val; std::function<void(const WmThemeEntry&)> cb; bool populating = false;
+		guint apply_tid = 0; int pending_idx = -1;
 	};
 	auto* ctx = new GalCtx{st, GTK_ICON_VIEW(iv), GTK_ENTRY(search), GTK_COMBO_BOX(tone_cb), GTK_LABEL(cnt_lbl),
 		GTK_IMAGE(prev_img), GTK_LABEL(name_lbl), GTK_LABEL(meta_lbl), GTK_BUTTON(rev_btn),
-		std::move(entries), {}, {}, active_value, active_value, std::move(on_select), false};
+		std::move(entries), {}, {}, active_value, active_value, std::move(on_select), false, 0, -1};
 	for (const auto& e : ctx->items) {
 		WmDecorColors col = parse_wm_theme_colors(e.theme_file);
 		ctx->thumbs.push_back(render_wm_decor_preview(col, 1.0));
@@ -444,7 +445,15 @@ inline void show_wm_theme_gallery_dialog(GtkWindow* parent, const char* title,
 				if (idx >= 0 && idx < static_cast<int>(c->items.size())) {
 					c->active_val = c->items[idx].value;
 					if (auto* fn = static_cast<std::function<void(int)>*>(g_object_get_data(G_OBJECT(gtk_widget_get_toplevel(GTK_WIDGET(view))), "ufn"))) (*fn)(idx);
-					if (c->cb) c->cb(c->items[idx]);
+					c->pending_idx = idx;
+					if (c->apply_tid != 0) g_source_remove(c->apply_tid);
+					c->apply_tid = g_timeout_add(120, +[](gpointer ptr) -> gboolean {
+						auto* g = static_cast<GalCtx*>(ptr);
+						g->apply_tid = 0;
+						if (g->cb && g->pending_idx >= 0 && g->pending_idx < static_cast<int>(g->items.size()))
+							g->cb(g->items[g->pending_idx]);
+						return G_SOURCE_REMOVE;
+					}, c);
 				}
 			}
 			g_list_free_full(sel, reinterpret_cast<GDestroyNotify>(gtk_tree_path_free));
@@ -477,7 +486,7 @@ inline void show_wm_theme_gallery_dialog(GtkWindow* parent, const char* title,
 	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), vb, TRUE, TRUE, 0);
 	g_signal_connect(dlg, "response", G_CALLBACK(+[](GtkDialog* d, gint, gpointer) { gtk_widget_destroy(GTK_WIDGET(d)); }), nullptr);
 	g_signal_connect_data(dlg, "destroy", G_CALLBACK(+[](GtkWidget* w, gpointer) { if (active_gal == w) active_gal = nullptr; }), ctx, [](gpointer d, GClosure*) {
-		auto* c = static_cast<GalCtx*>(d); for (GdkPixbuf* pb : c->thumbs) if (pb) g_object_unref(pb); delete c; malloc_trim(0);
+		auto* c = static_cast<GalCtx*>(d); if (c->apply_tid != 0) g_source_remove(c->apply_tid); for (GdkPixbuf* pb : c->thumbs) if (pb) g_object_unref(pb); delete c; malloc_trim(0);
 	}, static_cast<GConnectFlags>(0));
 	gtk_widget_show_all(dlg);
 	gtk_window_present(GTK_WINDOW(dlg));

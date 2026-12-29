@@ -209,15 +209,15 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	std::string cmd;
 	if (target == "icewm" && has_program_in_path("icewm")) {
 		std::string qic = shell_quote_arg(prepare_icewm_config().string());
-		if (!force_launch && detect_running_wm() == "icewm") cmd = "ICEWM_PRIVCFG=" + qic + " icewm --restart >/dev/null 2>&1 || pkill -u " + uid_s + " -HUP -x icewm";
+		if (!force_launch && detect_running_wm() == "icewm") cmd = "ICEWM_PRIVCFG=" + qic + " pkill -u " + uid_s + " -HUP -x icewm >/dev/null 2>&1 || true";
 		else cmd = stop_others + "ICEWM_PRIVCFG=" + qic + " setsid icewm >/dev/null 2>&1 </dev/null &";
 	} else if (target == "fluxbox" && has_program_in_path("fluxbox")) {
 		std::string qfb = shell_quote_arg(prepare_fluxbox_config().string());
-		if (!force_launch && detect_running_wm() == "fluxbox") cmd = "pkill -u " + uid_s + " -HUP -x fluxbox >/dev/null 2>&1 || true";
+		if (!force_launch && detect_running_wm() == "fluxbox") cmd = "pkill -u " + uid_s + " -USR1 -x fluxbox >/dev/null 2>&1 || pkill -u " + uid_s + " -HUP -x fluxbox >/dev/null 2>&1 || true";
 		else cmd = stop_others + "setsid fluxbox -rc " + qfb + " >/dev/null 2>&1 </dev/null &";
 	} else if (target == "openbox" && has_program_in_path("openbox")) {
 		std::string qob = shell_quote_arg(prepare_openbox_config().string());
-		if (!force_launch && detect_running_wm() == "openbox") return;
+		if (!force_launch && detect_running_wm() == "openbox") { reconfigure_openbox(); return; }
 		cmd = stop_others + "setsid openbox --replace --config-file " + qob + " >/dev/null 2>&1 </dev/null &";
 	} else return;
 	gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };

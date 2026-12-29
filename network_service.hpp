@@ -45,33 +45,35 @@ inline void mount_and_open_uri(
 			g_error_free(err); err = nullptr; ok = true;
 		}
 		if (ok) {
-			std::string resolved_path;
-			for (int attempt = 0; attempt < 15 && resolved_path.empty(); ++attempt) {
-				if (attempt > 0) g_usleep(40000);
-				if (char* lp = g_file_get_path(f)) {
-					resolved_path = lp;
-					g_free(lp);
-				}
-				if (resolved_path.empty()) {
-					if (GMount* mnt = g_file_find_enclosing_mount(f, nullptr, nullptr)) {
+			struct FuserPoll { GtkWidget* win; GFile* f; std::string uri; std::function<void(const std::string&)> cb; int tries = 0; };
+			auto* fp = new FuserPoll{wref, G_FILE(g_object_ref(f)), std::move(c->uri), std::move(c->open_cb), 0};
+			if (fp->win) g_object_add_weak_pointer(G_OBJECT(fp->win), reinterpret_cast<gpointer*>(&fp->win));
+			g_timeout_add_full(G_PRIORITY_DEFAULT, 40, +[](gpointer d) -> gboolean {
+				auto* p = static_cast<FuserPoll*>(d);
+				std::string resolved;
+				if (char* lp = g_file_get_path(p->f)) { resolved = lp; g_free(lp); }
+				if (resolved.empty()) {
+					if (GMount* mnt = g_file_find_enclosing_mount(p->f, nullptr, nullptr)) {
 						if (GFile* rt = g_mount_get_root(mnt)) {
-							if (char* mp = g_file_get_path(rt)) { resolved_path = mp; g_free(mp); }
+							if (char* mp = g_file_get_path(rt)) { resolved = mp; g_free(mp); }
 							g_object_unref(rt);
 						}
 						g_object_unref(mnt);
 					}
 				}
-			}
-			if (!resolved_path.empty()) {
-				if (c->open_cb) c->open_cb(resolved_path);
-			} else {
-				GtkWidget* md = gtk_message_dialog_new(wref && GTK_IS_WINDOW(wref) ? GTK_WINDOW(wref) : nullptr,
+				if (!resolved.empty()) { if (p->cb) p->cb(resolved); return G_SOURCE_REMOVE; }
+				if (++p->tries < 15) return G_SOURCE_CONTINUE;
+				GtkWidget* md = gtk_message_dialog_new(p->win && GTK_IS_WINDOW(p->win) ? GTK_WINDOW(p->win) : nullptr,
 					GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK,
 					"Connected to %s, but GVFS FUSE mount path was not found.\n\nInstall gvfs-fuse (and gvfs-backends) and restart session.",
-					c->uri.c_str());
-				gtk_dialog_run(GTK_DIALOG(md));
-				gtk_widget_destroy(md);
-			}
+					p->uri.c_str());
+				gtk_dialog_run(GTK_DIALOG(md)); gtk_widget_destroy(md);
+				return G_SOURCE_REMOVE;
+			}, fp, +[](gpointer d) {
+				auto* p = static_cast<FuserPoll*>(d);
+				if (p->win) g_object_remove_weak_pointer(G_OBJECT(p->win), reinterpret_cast<gpointer*>(&p->win));
+				g_object_unref(p->f); delete p;
+			});
 		} else if (err && !g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
 			GtkWidget* md = gtk_message_dialog_new(wref && GTK_IS_WINDOW(wref) ? GTK_WINDOW(wref) : nullptr,
 				GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK,

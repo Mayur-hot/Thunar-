@@ -47,7 +47,7 @@ if [ "$need_dbus" = "1" ]; then
         export TPP_IN_DBUS_RUN=1
         exec dbus-run-session -- "$0" "$@"
     elif command -v dbus-launch >/dev/null 2>&1; then
-        eval "$(dbus-launch --sh-syntax --exit-with-session)"
+        eval "$(dbus-launch --sh-syntax --exit-with-session </dev/null 2>/dev/null)"
     fi
 fi
 

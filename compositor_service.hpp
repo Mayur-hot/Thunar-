@@ -78,13 +78,16 @@ inline void stop() {
 		child_pid_ref() = 0;
 		kill(p, SIGTERM);
 		int st = 0;
-		bool reaped = false;
-		for (int i = 0; i < 25; ++i) {
-			if (waitpid(p, &st, WNOHANG) == p) { reaped = true; break; }
-			g_usleep(20000);
+		if (waitpid(p, &st, WNOHANG) == p) {
+			g_spawn_close_pid(p);
+		} else {
+			g_child_watch_add(p, +[](GPid pid, gint, gpointer) { g_spawn_close_pid(pid); }, nullptr);
+			g_timeout_add(350, +[](gpointer d) -> gboolean {
+				GPid pid = static_cast<GPid>(GPOINTER_TO_INT(d));
+				if (pid > 0 && kill(pid, 0) == 0) kill(pid, SIGKILL);
+				return G_SOURCE_REMOVE;
+			}, GINT_TO_POINTER(p));
 		}
-		if (!reaped) { kill(p, SIGKILL); waitpid(p, &st, 0); }
-		g_spawn_close_pid(p);
 	}
 	if (!enabled_ref()) {
 		last_status_ref() = "Disabled";

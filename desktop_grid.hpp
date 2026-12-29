@@ -736,6 +736,7 @@ inline void Win7DesktopGrid::reload() {
 			if (a.is_dir != b.is_dir) return a.is_dir > b.is_dir;
 			return g_ascii_strcasecmp(a.fn.c_str(), b.fn.c_str()) < 0;
 		});
+		std::vector<std::string> thumb_jobs;
 		for (const auto& de : dentries) {
 			std::string fp = de.path.string();
 			const std::string& fn = de.fn;
@@ -757,31 +758,8 @@ inline void Win7DesktopGrid::reload() {
 					if (!pb) {
 						std::error_code sz_ec;
 						auto fsz = fs::file_size(de.path, sz_ec);
-						if (!sz_ec && fsz <= (8ULL << 20)) {
-							struct DeskThumbJob { std::shared_ptr<bool> alive; std::string path; int sz; uint64_t gen; GdkPixbuf* pb = nullptr; };
-							auto* job = new DeskThumbJob{alive, fp, ico_sz, cur_gen, nullptr};
-							std::thread([job]() {
-								job->pb = gdk_pixbuf_new_from_file_at_scale(job->path.c_str(), job->sz, job->sz, TRUE, nullptr);
-								g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
-									std::unique_ptr<DeskThumbJob> h(static_cast<DeskThumbJob*>(d));
-									if (h->pb && h->alive && *h->alive && g_win7_desk && !g_win7_desk->reloading && g_win7_desk->reload_gen == h->gen) {
-										for (auto& it : g_win7_desk->items) {
-											if (it.path == h->path && it.event_box && GTK_IS_WIDGET(it.event_box)) {
-												if (it.pixbuf) g_object_unref(it.pixbuf);
-												it.pixbuf = GDK_PIXBUF(g_object_ref(h->pb));
-												if (GtkWidget* vb = gtk_bin_get_child(GTK_BIN(it.event_box)); vb && GTK_IS_CONTAINER(vb)) {
-													GList* ch = gtk_container_get_children(GTK_CONTAINER(vb));
-													if (ch && GTK_IS_IMAGE(ch->data)) gtk_image_set_from_pixbuf(GTK_IMAGE(ch->data), h->pb);
-													g_list_free(ch);
-												}
-												break;
-											}
-										}
-									}
-									if (h->pb) g_object_unref(h->pb);
-									return G_SOURCE_REMOVE;
-								}, job);
-							}).detach();
+						if (!sz_ec && fsz <= (8ULL << 20) && thumb_jobs.size() < 64) {
+							thumb_jobs.push_back(fp);
 						}
 					}
 				}
@@ -799,6 +777,39 @@ inline void Win7DesktopGrid::reload() {
 				if (GdkPixbuf* copy = apply_symlink_emblem(pb)) { g_object_unref(pb); pb = copy; }
 			}
 			add_entry(fp, fn, is_d, pb);
+		}
+		if (!thumb_jobs.empty()) {
+			struct DeskThumbBatch { std::shared_ptr<bool> alive; std::vector<std::string> paths; int sz; uint64_t gen; };
+			auto* batch = new DeskThumbBatch{alive, std::move(thumb_jobs), ico_sz, cur_gen};
+			std::thread([batch]() {
+				std::unique_ptr<DeskThumbBatch> b(batch);
+				for (const auto& path : b->paths) {
+					if (!b->alive || !*b->alive) break;
+					GdkPixbuf* pb = gdk_pixbuf_new_from_file_at_scale(path.c_str(), b->sz, b->sz, TRUE, nullptr);
+					if (!pb) continue;
+					struct OneRes { std::shared_ptr<bool> alive; std::string path; uint64_t gen; GdkPixbuf* pb; };
+					auto* res = new OneRes{b->alive, path, b->gen, pb};
+					g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
+						std::unique_ptr<OneRes> h(static_cast<OneRes*>(d));
+						if (h->pb && h->alive && *h->alive && g_win7_desk && !g_win7_desk->reloading && g_win7_desk->reload_gen == h->gen) {
+							for (auto& it : g_win7_desk->items) {
+								if (it.path == h->path && it.event_box && GTK_IS_WIDGET(it.event_box)) {
+									if (it.pixbuf) g_object_unref(it.pixbuf);
+									it.pixbuf = GDK_PIXBUF(g_object_ref(h->pb));
+									if (GtkWidget* vb = gtk_bin_get_child(GTK_BIN(it.event_box)); vb && GTK_IS_CONTAINER(vb)) {
+										GList* ch = gtk_container_get_children(GTK_CONTAINER(vb));
+										if (ch && GTK_IS_IMAGE(ch->data)) gtk_image_set_from_pixbuf(GTK_IMAGE(ch->data), h->pb);
+										g_list_free(ch);
+									}
+									break;
+								}
+							}
+						}
+						if (h->pb) g_object_unref(h->pb);
+						return G_SOURCE_REMOVE;
+					}, res);
+				}
+			}).detach();
 		}
 	}
 

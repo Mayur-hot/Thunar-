@@ -26,18 +26,27 @@
 inline void emit_diskmon_line(pid_t pid, const char* op, const std::string& fpath) {
 	if (fpath.empty() || fpath.rfind("/proc/", 0) == 0 || fpath.rfind("/sys/", 0) == 0 ||
 	    fpath.rfind("/dev/", 0) == 0 || fpath.find(" (deleted)") != std::string::npos) return;
-	char comm_p[64], comm_buf[64], tbuf[32];
-	std::string proc = "pid:" + std::to_string(pid);
-	std::snprintf(comm_p, sizeof(comm_p), "/proc/%d/comm", pid);
-	int cfd = open(comm_p, O_RDONLY | O_CLOEXEC);
-	if (cfd >= 0) {
-		ssize_t cr = read(cfd, comm_buf, sizeof(comm_buf) - 1);
-		close(cfd);
-		if (cr > 0) {
-			while (cr > 0 && (comm_buf[cr - 1] == '\n' || comm_buf[cr - 1] == '\r')) --cr;
-			comm_buf[cr] = '\0';
-			proc = std::string(comm_buf) + " (" + std::to_string(pid) + ")";
+	static std::unordered_map<pid_t, std::string> pid_cache;
+	char tbuf[32];
+	std::string proc;
+	if (auto pit = pid_cache.find(pid); pit != pid_cache.end()) {
+		proc = pit->second;
+	} else {
+		char comm_p[64], comm_buf[64];
+		proc = "pid:" + std::to_string(pid);
+		std::snprintf(comm_p, sizeof(comm_p), "/proc/%d/comm", pid);
+		int cfd = open(comm_p, O_RDONLY | O_CLOEXEC);
+		if (cfd >= 0) {
+			ssize_t cr = read(cfd, comm_buf, sizeof(comm_buf) - 1);
+			close(cfd);
+			if (cr > 0) {
+				while (cr > 0 && (comm_buf[cr - 1] == '\n' || comm_buf[cr - 1] == '\r')) --cr;
+				comm_buf[cr] = '\0';
+				proc = std::string(comm_buf) + " (" + std::to_string(pid) + ")";
+			}
 		}
+		if (pid_cache.size() > 1024) pid_cache.clear();
+		if (pid > 0) pid_cache[pid] = proc;
 	}
 	time_t now = time(nullptr); struct tm tb{}; localtime_r(&now, &tb);
 	std::strftime(tbuf, sizeof(tbuf), "%H:%M:%S", &tb);

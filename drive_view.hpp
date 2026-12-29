@@ -117,15 +117,26 @@ inline void trigger_lazy_automount_volumes(GVolumeMonitor* shared_vmon = nullptr
 		g_signal_connect(op, "ask-question", G_CALLBACK(+[](GMountOperation* o, const gchar*, const gchar**, gpointer) {
 			g_mount_operation_reply(o, G_MOUNT_OPERATION_ABORTED);
 		}), nullptr);
-		g_volume_mount(vol, G_MOUNT_MOUNT_NONE, op, nullptr, +[](GObject* src, GAsyncResult* res, gpointer d) {
+		GCancellable* canc = g_cancellable_new();
+		guint tid = g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 8, +[](gpointer c) -> gboolean {
+			g_cancellable_cancel(G_CANCELLABLE(c));
+			return G_SOURCE_REMOVE;
+		}, g_object_ref(canc), g_object_unref);
+		struct AutoMntCtx { GVolume* vol; GCancellable* canc; guint tid; };
+		auto* amc = new AutoMntCtx{G_VOLUME(g_object_ref(vol)), canc, tid};
+		g_volume_mount(vol, G_MOUNT_MOUNT_NONE, op, canc, +[](GObject* src, GAsyncResult* res, gpointer d) {
+			auto* c = static_cast<AutoMntCtx*>(d);
+			if (c->tid != 0) g_source_remove(c->tid);
 			GError* err = nullptr;
 			if (!g_volume_mount_finish(G_VOLUME(src), res, &err) && err) {
 				if (unity_service::debug_log_ref())
 					std::fprintf(stderr, "[automount] mount error: %s\n", err->message);
 				g_error_free(err);
 			}
-			g_object_unref(G_VOLUME(d));
-		}, g_object_ref(vol));
+			g_object_unref(c->canc);
+			g_object_unref(c->vol);
+			delete c;
+		}, amc);
 		g_object_unref(op);
 	}
 	g_list_free_full(vols, g_object_unref);
