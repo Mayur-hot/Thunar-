@@ -6734,6 +6734,9 @@ static void cleanup_fm_app_state(AppState* a) {
 	if (!a) return;
 	g_open_fm_apps.erase(a);
 	if (a->trash_mon) { g_file_monitor_cancel(a->trash_mon); g_object_unref(a->trash_mon); a->trash_mon = nullptr; }
+	a->media_player.on_track_changed = nullptr;
+	a->media_player.on_autoplay_changed = nullptr;
+	a->media_player.on_repeat_changed = nullptr;
 	a->media_player.stop();
 	a->search_engine.cancel();
 	a->transfer_mgr.on_batch_finished = nullptr;
@@ -9870,11 +9873,6 @@ int main(int argc, char* argv[]) {
 	compositor_service::on_osd_ref() = [](const std::string& msg) { if (g_primary_app) show_desktop_osd(g_primary_app, msg); };
 	if (app.service_compositor) {
 		compositor_service::apply();
-		g_timeout_add(500, +[](gpointer d) -> gboolean {
-			auto* a = static_cast<AppState*>(d);
-			if (a && a->window && a->service_compositor) compositor_service::apply();
-			return G_SOURCE_REMOVE;
-		}, &app);
 	}
 		const char* want_xdg = app.service_libunity ? "Unity:Thunar++:XFCE" : "Thunar++:XFCE";
 		if (!xdg_cur || !*xdg_cur || std::strcmp(xdg_cur, "XFCE") == 0 || std::strcmp(xdg_cur, "Unity") == 0 || std::strstr(xdg_cur, "Thunar++") != nullptr) {

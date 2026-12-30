@@ -1693,10 +1693,27 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 							if (c->second == 1) XIconifyWindow(dpy, c->first, DefaultScreen(dpy));
 							else if (c->second == 2) wm("_NET_WM_STATE", 2, XInternAtom(dpy, "_NET_WM_STATE_MAXIMIZED_VERT", False), XInternAtom(dpy, "_NET_WM_STATE_MAXIMIZED_HORZ", False));
 							else if (c->second == 3) wm("_NET_WM_STATE", 2, XInternAtom(dpy, "_NET_WM_STATE_ABOVE", False));
-							else if (c->second == 4) wm("_NET_CLOSE_WINDOW", CurrentTime, 2);
+							else if (c->second == 4) {
+								Window target_w = c->first;
+								g_idle_add(+[](gpointer wp) -> gboolean {
+									Window tw = static_cast<Window>(reinterpret_cast<uintptr_t>(wp));
+									if (GdkDisplay* g = gdk_display_get_default(); g && GDK_IS_X11_DISPLAY(g)) {
+										gdk_x11_display_error_trap_push(g);
+										Display* dp = gdk_x11_display_get_xdisplay(g);
+										XEvent xev{}; xev.xclient.type = ClientMessage; xev.xclient.window = tw;
+										xev.xclient.message_type = XInternAtom(dp, "_NET_CLOSE_WINDOW", False);
+										xev.xclient.format = 32; xev.xclient.data.l[0] = CurrentTime; xev.xclient.data.l[1] = 2;
+										XSendEvent(dp, DefaultRootWindow(dp), False, SubstructureRedirectMask | SubstructureNotifyMask, &xev);
+										XFlush(dp);
+										gdk_x11_display_error_trap_pop_ignored(g);
+									}
+									g_timeout_add(180, +[](gpointer)->gboolean{ if(g_panel) refresh_window_buttons(g_panel, true); return G_SOURCE_REMOVE; }, nullptr);
+									return G_SOURCE_REMOVE;
+								}, reinterpret_cast<gpointer>(static_cast<uintptr_t>(target_w)));
+							}
 							XFlush(dpy);
 							gdk_x11_display_error_trap_pop_ignored(gd);
-							g_timeout_add(180, +[](gpointer)->gboolean{ if(g_panel) refresh_window_buttons(g_panel, true); return G_SOURCE_REMOVE; }, nullptr);
+							if (c->second != 4) g_timeout_add(180, +[](gpointer)->gboolean{ if(g_panel) refresh_window_buttons(g_panel, true); return G_SOURCE_REMOVE; }, nullptr);
 						})), ctx, [](gpointer p, GClosure*) { delete static_cast<std::pair<Window, int>*>(p); }, static_cast<GConnectFlags>(0));
 						gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
 					};

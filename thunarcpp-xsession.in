@@ -4,7 +4,13 @@ export HOME="${HOME:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6)}"
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
-export XDG_CONFIG_DIRS="${XDG_CONFIG_DIRS:-/etc/xdg}"
+for cd in /etc/xdg/xdg-ubuntu /etc/xdg; do
+    [ -d "$cd" ] || continue
+    case ":${XDG_CONFIG_DIRS}:" in
+        *":${cd}:"*) ;;
+        *) export XDG_CONFIG_DIRS="${XDG_CONFIG_DIRS:+$XDG_CONFIG_DIRS:}$cd" ;;
+    esac
+done
 for d in "$XDG_DATA_HOME" /usr/local/share /usr/share /var/lib/snapd/desktop /var/lib/flatpak/exports/share "$XDG_DATA_HOME/flatpak/exports/share"; do
     [ -d "$d" ] || continue
     case ":${XDG_DATA_DIRS}:" in
@@ -21,9 +27,9 @@ export GTK_USE_PORTAL=0
 export TPP_XSESSION=1
 
 UID_VAL="${UID:-$(id -u)}"
-if [ -z "$XDG_RUNTIME_DIR" ] || [ ! -d "$XDG_RUNTIME_DIR" ] || [ ! -w "$XDG_RUNTIME_DIR" ]; then
+if [ -z "$XDG_RUNTIME_DIR" ] || [ ! -d "$XDG_RUNTIME_DIR" ] || [ ! -w "$XDG_RUNTIME_DIR" ] || [ "$(stat -c '%u' "$XDG_RUNTIME_DIR" 2>/dev/null)" != "$UID_VAL" ]; then
     export XDG_RUNTIME_DIR="/tmp/runtime-$UID_VAL"
-    if ! mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || ! chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null; then
+    if ! mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || [ "$(stat -c '%u' "$XDG_RUNTIME_DIR" 2>/dev/null)" != "$UID_VAL" ] || ! chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null; then
         export XDG_RUNTIME_DIR="$XDG_CACHE_HOME/thunarcpp-runtime"
         mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
     fi
@@ -268,9 +274,6 @@ done
 "$TPP_BIN" -d "$@" >"$XDG_CACHE_HOME/thunar-cpp/xsession.log" 2>&1 &
 TPP_PID=$!
 start_default_wm
-if [ "$AERO_ENABLED" = "true" ]; then
-    (sleep 0.6; pgrep -u "$UID_VAL" -x picom >/dev/null 2>&1 || pgrep -u "$UID_VAL" -x xcompmgr >/dev/null 2>&1 || (command -v picom >/dev/null 2>&1 && picom --no-fading-openclose --unredir-if-possible=false -b >/dev/null 2>&1) || (command -v xcompmgr >/dev/null 2>&1 && xcompmgr -c -f -n >/dev/null 2>&1 &)) &
-fi
 
 CRASH_CNT=0
 IS_CHILD=1

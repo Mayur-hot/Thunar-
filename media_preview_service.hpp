@@ -354,7 +354,6 @@ struct MpvPreviewPlayer {
 		MpvPreviewPlayer& ts = tray_singleton();
 		if (&ts == this || pid == 0 || playlist.empty()) return;
 		double cur_pos = seek_scale ? gtk_range_get_value(GTK_RANGE(seek_scale)) : 0.0;
-		bool was_paused = paused;
 		std::string path = playlist[cur_idx];
 		bool is_vid = is_mpv_video_ext(fs::path(path).extension().string());
 		std::vector<std::string> pl = playlist;
@@ -363,7 +362,7 @@ struct MpvPreviewPlayer {
 		ts.stop();
 		ts.playlist = std::move(pl);
 		ts.cur_idx = idx;
-		ts.autoplay = !was_paused;
+		ts.autoplay = true;
 		ts.repeat_mode = repeat_mode;
 		ts.minimized_to_tray = true;
 		ts.ensure_pip_window(is_vid);
@@ -402,15 +401,19 @@ struct MpvPreviewPlayer {
 	void stop() {
 		minimized_to_tray = false;
 		ensure_pip_window(false);
-		if (&tray_singleton() == this && media_preview_service::on_tray_state_ref())
-			media_preview_service::on_tray_state_ref()(false);
+		if (&tray_singleton() == this && media_preview_service::on_tray_state_ref()) {
+			g_idle_add(+[](gpointer) -> gboolean {
+				if (media_preview_service::on_tray_state_ref())
+					media_preview_service::on_tray_state_ref()(tray_singleton().minimized_to_tray);
+				return G_SOURCE_REMOVE;
+			}, nullptr);
+		}
 		if (active_player() == this) active_player() = nullptr;
 		if (poll_id) { g_source_remove(poll_id); poll_id = 0; }
 		if (pid > 0) {
 			GPid old_pid = pid;
 			pid = 0;
 			kill(old_pid, SIGKILL);
-			waitpid(old_pid, nullptr, WNOHANG);
 		}
 		active_backend.clear();
 		if (!sock_path.empty()) { unlink(sock_path.c_str()); sock_path.clear(); }
@@ -447,6 +450,7 @@ struct MpvPreviewPlayer {
 
 	void toggle_pause() {
 		paused = !paused;
+		if (minimized_to_tray && !paused) autoplay = true;
 		if (active_backend == "vlc") ipc_cmd("pause");
 		else ipc_cmd(std::string("{\"command\":[\"set_property\",\"pause\",") + (paused ? "true" : "false") + "]}");
 		if (play_btn) gtk_button_set_image(GTK_BUTTON(play_btn),
@@ -539,8 +543,12 @@ struct MpvPreviewPlayer {
 	}
 
 	void start_poll_loop() {
-		if (!poll_id) poll_id = g_timeout_add(300, +[](gpointer d) -> gboolean {
-			auto* self = static_cast<MpvPreviewPlayer*>(d);
+		if (!poll_id) {
+			auto* pctx = new std::pair<MpvPreviewPlayer*, std::shared_ptr<bool>>(this, alive);
+			poll_id = g_timeout_add_full(G_PRIORITY_DEFAULT, 300, +[](gpointer d) -> gboolean {
+			auto* pr = static_cast<std::pair<MpvPreviewPlayer*, std::shared_ptr<bool>>*>(d);
+			if (!*pr->second) return G_SOURCE_REMOVE;
+			auto* self = pr->first;
 			if (!self->pid || self->sock_path.empty()) return G_SOURCE_CONTINUE;
 			if (!self->minimized_to_tray && (!self->container || !gtk_widget_get_visible(self->container))) return G_SOURCE_CONTINUE;
 			if (self->ipc_inflight->exchange(true)) return G_SOURCE_CONTINUE;
@@ -613,7 +621,8 @@ struct MpvPreviewPlayer {
 				}, req);
 			}).detach();
 			return G_SOURCE_CONTINUE;
-		}, this);
+		}, pctx, [](gpointer d) { delete static_cast<std::pair<MpvPreviewPlayer*, std::shared_ptr<bool>>*>(d); });
+		}
 	};
 	GtkWidget* build_widget() {
 		container = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);

@@ -1,4 +1,4 @@
-# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.58)
+# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.59)
 
 ## Overview
 **Thunar++** (`thunarcpp` / `thunar-cpp`) is a lightweight, high-performance **C++17 / GTK3 / GIO** file manager, desktop icon & wallpaper shell, taskbar panel, and multi-WM X11 session (`thunarcpp-xsession`) for Ubuntu/Debian and multi-distro X11 setups. It persists all configuration in plain-text INI/XML files under `~/.config/thunar-cpp/` without touching stock `~/.config/Thunar/` or XFCE configs.
@@ -11,7 +11,7 @@
 * **`main.cpp`**: Entry point (`v1.0.56`), CLI flags (`-d`/`--desktop`, `-n`/`--new-window`, `-r`/`--reload` (`-f` for full WM/panel/desktop restart), `-driveview`, `-w`/`--wallpaper`, `-panel=<auto|override|off>`, `--safemode`, `--debug`, `--diskmon-helper`, `--notify-relogin`), single-instance `GApplication` routing, titlebar-mixed tab management, dual-pane split view (`F4`), viewport-lazy thumbnail decoding, and `dir_fd`-relative `statx` directory loading.
 * **`app_state.hpp`**: Central `AppState` and `TabContext` structs, list-store column enum (`COL_PIXBUF` through `COL_HAS_THUMB`), and LRU directory cache structures.
 * **`xfce_integration.hpp`**: Dependency-free `ThunarConfig` (`~/.config/thunar-cpp/settings.ini`), `DebouncedDiskFile` atomic persistence, `openbox_rc_path()` / `write_openbox_rc()` (with `xmllint` validation), terminal detection (`installed_terminals()`, `build_terminal_exec_cmd()`), and `scan_running_proc_comms()`.
-* **`i18n.hpp`**: Auto-generated plain-text dictionary (`~/.config/thunar-cpp/lang.ini`, `kLangVersion = "1.0.58"`) with automatic backup/upgrade migration and UTF-8 Hebrew/Arabic RTL script detection.
+* **`i18n.hpp`**: Auto-generated plain-text dictionary (`~/.config/thunar-cpp/lang.ini`, `kLangVersion = "1.0.59"`) with automatic backup/upgrade migration and UTF-8 Hebrew/Arabic RTL script detection.
 * **`win7_theme.hpp`**: Built-in Windows 7 Aero Light (`win7`), Windows 7 Aero Dark (`win7_dark`), and System Default (`system`) GTK3 CSS themes.
 
 ### 2. Desktop Shell, Panel & Multi-WM Session
@@ -87,6 +87,11 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 - `main.cpp` / `desktop_panel.cpp`: Guarded `save_session_tabs_now()` during startup restore and single-folder CLI windows so saved multi-tab sessions aren't overwritten, persisted active tab indices (`#active\t<pane0>\t<pane1>`) and `archive://`/`network:///` URIs in `session.ini`, and hardened `prompt_root_auth_password()` / `show_root_auth_and_run()` with `GTK_IS_WINDOW` validation and human-readable action labels.
 
 ## Changelog
+- **v1.0.59**:
+  - **Ubuntu 22.04 & Multi-Distro `xfce4-terminal` / Session Hardening (`xfce_integration.hpp`, `thunarcpp-xsession.in`)**: Restored D-Bus single-instance `xfce4-terminal` reuse when a live D-Bus session is active (while preserving `--disable-server` inside `TPP_XSESSION` / bus-less environments), added `/etc/xdg/xdg-ubuntu` to `XDG_CONFIG_DIRS`, and verified `XDG_RUNTIME_DIR` UID ownership before export.
+  - **Mini-Player Autoplay & Safe Window Close (`media_preview_service.hpp`, `desktop_panel.cpp`, `main.cpp`)**: Forced `autoplay = true` when minimizing to or resuming inside the tray/volume mini-player so playlists advance continuously without altering Preview Pane settings; eliminated X11/GTK freezes when closing a File Manager window via the taskbar right-click menu while the mini-player is active by deferring `_NET_CLOSE_WINDOW` out of menu grab teardown, removing `waitpid` `ECHILD` contention with `GChildWatchSource`, and clearing player callbacks during window cleanup.
+  - **Compositor Startup Race Fix (`thunarcpp-xsession.in`, `main.cpp`, `compositor_service.hpp`)**: Removed the duplicate 0.6s `picom` launch in `thunarcpp-xsession.in` and redundant 500ms `compositor_service::apply()` timer in `main.cpp`, and synchronously reaped owned compositor processes in `stop()` so Safe Mode -> Normal Mode logins start `picom` cleanly with zero false *"Another compositor is already running"* OSD warnings.
+  - **About & Packaging Metadata (`uca_and_plugins_ui.hpp`, `CMakeLists.txt`)**: Updated the Help -> *About & Author* subtitle and package summary to reflect `Openbox | IceWM | Fluxbox`.
 - **v1.0.58**:
   - **Network Panel Plugin Upgrade (`desktop_panel.cpp`)**: Added *Connect to Hidden Wi-Fi...* dialog, instant cached-first Wi-Fi rendering (`--rescan no` followed by background `--rescan yes`), Wired Ethernet & VPN/WireGuard profile toggles (`On`/`Off`), Wi-Fi QR Code sharing (`qrencode`) inside the connection editor, and a clickable/hoverable connection diagnostics bar displaying active interface, IPv4/CIDR, Gateway, DNS, frequency band/channel, and PHY link speed (`Click to copy`).
 - **v1.0.57**:
