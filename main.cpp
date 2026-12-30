@@ -189,7 +189,7 @@ static void populate_search_results(AppState* app, TabContext* tab, const std::v
 			item.mtime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
 		std::time_t cftime = std::chrono::system_clock::to_time_t(sctp);
 		char time_buf[64] = "--";
-		if (item.has_mtime) { struct tm tb{}; localtime_r(&cftime, &tb); std::strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M", &tb); }
+		if (item.has_mtime) { std::string s = format_user_datetime(cftime); std::snprintf(time_buf, sizeof(time_buf), "%s", s.c_str()); }
 
 		GtkTreeIter iter;
 		gtk_list_store_insert_with_values(search_store, &iter, -1,
@@ -1326,7 +1326,7 @@ void update_statusbar(AppState* app, const std::string& filepath) {
 		if (statx(AT_FDCWD, filepath.c_str(), 0, STATX_MTIME, &stx) == 0 && (stx.stx_mask & STATX_MTIME)) {
 			std::time_t cftime = static_cast<std::time_t>(stx.stx_mtime.tv_sec);
 			char time_buf[64];
-			struct tm tb{}; localtime_r(&cftime, &tb); std::strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M", &tb);
+			std::string s_mod = format_user_datetime(cftime); std::snprintf(time_buf, sizeof(time_buf), "%s", s_mod.c_str());
 			status << "  |  Modified: " << time_buf;
 		}
 
@@ -1876,7 +1876,7 @@ static void render_archive_entries(AppState* app, TabContext* tab, const std::st
 		}
 		std::string sz_s = e.is_dir ? "--" : format_compact_file_size(e.size);
 		char tbuf[64] = "--";
-		if (e.mtime > 0) { struct tm tb{}; localtime_r(&e.mtime, &tb); std::strftime(tbuf, sizeof(tbuf), "%Y-%m-%d %H:%M", &tb); }
+		if (e.mtime > 0) { std::string s = format_user_datetime(e.mtime); std::snprintf(tbuf, sizeof(tbuf), "%s", s.c_str()); }
 		std::string child_uri = archive_vfs::make_archive_uri(arc_file, e.inner_path);
 		GtkTreeIter it;
 		gtk_list_store_insert_with_values(tab->store, &it, -1, COL_PIXBUF, pix, COL_SMALL_PIXBUF, spix,
@@ -2397,23 +2397,14 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		std::string size_str = item.size_ok ? format_compact_file_size(raw_sz) : "--";
 		char time_buf[64] = "";
 		if (item.mtime_sec > 0) {
-			std::time_t cftime = item.mtime_sec;
-			struct tm tm_res{};
-			localtime_r(&cftime, &tm_res);
-			snprintf(time_buf, sizeof(time_buf), "%04d-%02d-%02d %02d:%02d",
-			         tm_res.tm_year + 1900, tm_res.tm_mon + 1, tm_res.tm_mday, tm_res.tm_hour, tm_res.tm_min);
+			std::string fmt_m = format_user_datetime(item.mtime_sec);
+			snprintf(time_buf, sizeof(time_buf), "%s", fmt_m.c_str());
 		}
 
 		std::string type_str = broken_link ? "Broken Link" : (is_dir ? "Folder" : get_type_desc(ctype));
 		std::string created_str = "--";
 		if (app->config.col_show_created && item.btime > 0) {
-			time_t ct = static_cast<time_t>(item.btime);
-			struct tm ctm{};
-			localtime_r(&ct, &ctm);
-			char cbuf[64];
-			snprintf(cbuf, sizeof(cbuf), "%04d-%02d-%02d %02d:%02d",
-			         ctm.tm_year + 1900, ctm.tm_mon + 1, ctm.tm_mday, ctm.tm_hour, ctm.tm_min);
-			created_str = cbuf;
+			created_str = format_user_datetime(static_cast<time_t>(item.btime));
 		}
 		std::string perms_str = "--";
 		std::string owner_str = "--";

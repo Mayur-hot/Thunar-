@@ -3036,10 +3036,16 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 	gtk_box_pack_start(GTK_BOX(tbox), m_sp, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(tbox), s_sp, FALSE, FALSE, 0);
 	GtkWidget* fmt_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget* date_cb = gtk_combo_box_text_new();
+	for (const char* dl : {"YYYY-MM-DD (Default)", "DD/MM/YYYY", "MM/DD/YYYY", "DD Mon YYYY"})
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(date_cb), dl);
+	gtk_combo_box_set_active(GTK_COMBO_BOX(date_cb), user_date_format_ref());
 	GtkWidget* clk_cb = gtk_combo_box_text_new();
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(clk_cb), "12-Hour (AM/PM)");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(clk_cb), "24-Hour");
-	gtk_combo_box_set_active(GTK_COMBO_BOX(clk_cb), (g_panel && g_panel->cfg.clock_24h) ? 1 : 0);
+	for (const char* tl : {"12-Hour (AM/PM)", "24-Hour", "12-Hour + Seconds", "24-Hour + Seconds"})
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(clk_cb), tl);
+	int init_tf = user_time_format_ref();
+	if (init_tf == 0 && g_panel && g_panel->cfg.clock_24h) init_tf = 1;
+	gtk_combo_box_set_active(GTK_COMBO_BOX(clk_cb), init_tf);
 	GtkWidget* dt_chk = gtk_check_button_new_with_label("Show date on panel clock");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dt_chk), g_panel ? g_panel->cfg.show_date : false);
 	gtk_box_pack_start(GTK_BOX(fmt_row), gtk_label_new("Clock Format:"), FALSE, FALSE, 0);
@@ -3142,10 +3148,13 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 		int mn = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(w->m));
 		int sc = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(w->s));
 		guint y=0, mo=0, dy=0; gtk_calendar_get_date(GTK_CALENDAR(w->cal), &y, &mo, &dy);
-		bool is24 = (gtk_combo_box_get_active(GTK_COMBO_BOX(w->cb)) == 1);
-		char buf[96];
-		if (is24) std::snprintf(buf, sizeof(buf), "<b>Preview:</b> %02d:%02d:%02d  (%04u-%02u-%02u)", h24, mn, sc, y, mo+1, dy);
-		else { int h12 = (h24 % 12 == 0) ? 12 : (h24 % 12); std::snprintf(buf, sizeof(buf), "<b>Preview:</b> %02d:%02d:%02d %s  (%04u-%02u-%02u)", h12, mn, sc, h24 >= 12 ? "PM" : "AM", y, mo+1, dy); }
+		int tf = gtk_combo_box_get_active(GTK_COMBO_BOX(w->cb));
+		bool is24 = (tf == 1 || tf == 3);
+		struct tm ptb{}; ptb.tm_year = int(y) - 1900; ptb.tm_mon = int(mo); ptb.tm_mday = int(dy);
+		const char* pdfmt = (user_date_format_ref() == 1) ? "%d/%m/%Y" : (user_date_format_ref() == 2) ? "%m/%d/%Y" : (user_date_format_ref() == 3) ? "%d %b %Y" : "%Y-%m-%d";
+		char d_out[48], buf[128]; std::strftime(d_out, sizeof(d_out), pdfmt, &ptb);
+		if (is24) std::snprintf(buf, sizeof(buf), "<b>Preview:</b> %02d:%02d:%02d  (%s)", h24, mn, sc, d_out);
+		else { int h12 = (h24 % 12 == 0) ? 12 : (h24 % 12); std::snprintf(buf, sizeof(buf), "<b>Preview:</b> %02d:%02d:%02d %s  (%s)", h12, mn, sc, h24 >= 12 ? "PM" : "AM", d_out); }
 		gtk_label_set_markup(GTK_LABEL(w->prev), buf);
 		if (w->aclk && GTK_IS_WIDGET(w->aclk)) gtk_widget_queue_draw(w->aclk);
 	};
@@ -3211,9 +3220,19 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 		return G_SOURCE_CONTINUE;
 	}, dtw);
 	upd_prev(dtw);
+	g_signal_connect(date_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* w = static_cast<DtW*>(d);
+		user_date_format_ref() = std::clamp(gtk_combo_box_get_active(cb), 0, 3);
+		ThunarConfig::set_ini_int("/misc-date-format", user_date_format_ref());
+		if (g_panel) { rebuild_panel_widgets(g_panel); if (g_panel->app) { void app_refresh_active_dir(AppState*); app_refresh_active_dir(g_panel->app); } }
+		if (w->upd) w->upd(w);
+	})), dtw);
 	g_signal_connect(clk_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* w = static_cast<DtW*>(d);
-		if (g_panel) { g_panel->cfg.clock_24h = (gtk_combo_box_get_active(cb) == 1); g_panel->cfg.save(); rebuild_panel_widgets(g_panel); }
+		int tf = std::clamp(gtk_combo_box_get_active(cb), 0, 3);
+		user_time_format_ref() = tf;
+		ThunarConfig::set_ini_int("/misc-time-format", tf);
+		if (g_panel) { g_panel->cfg.clock_24h = (tf == 1 || tf == 3); g_panel->cfg.save(); rebuild_panel_widgets(g_panel); if (g_panel->app) { void app_refresh_active_dir(AppState*); app_refresh_active_dir(g_panel->app); } }
 		if (w->upd) w->upd(w);
 	})), dtw);
 	g_signal_connect(dt_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer) {
@@ -3279,6 +3298,10 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 		});
 	})), new std::shared_ptr<DtW>(dtw_sp), [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<DtW>*>(d); }, static_cast<GConnectFlags>(0));
 
+	GtkWidget* dfmt_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_box_pack_start(GTK_BOX(dfmt_row), gtk_label_new("Date Format:"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(dfmt_row), date_cb, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), dfmt_row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), fmt_row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), tz_row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
@@ -3298,25 +3321,33 @@ static void show_datetime_settings_dialog(GtkWindow*) {
 			std::string new_tz = w->tz ? gtk_entry_get_text(GTK_ENTRY(w->tz)) : "";
 			while (!new_tz.empty() && (new_tz.front() == ' ' || new_tz.front() == '\t')) new_tz.erase(0, 1);
 			while (!new_tz.empty() && (new_tz.back() == ' ' || new_tz.back() == '\t')) new_tz.pop_back();
+			std::string cur_tz;
+			if (std::ifstream tzf{"/etc/timezone"}; std::getline(tzf, cur_tz))
+				while (!cur_tz.empty() && (cur_tz.back() == '\r' || cur_tz.back() == '\n' || cur_tz.back() == ' ')) cur_tz.pop_back();
+			bool tz_changed = (!new_tz.empty() && new_tz != cur_tz && new_tz.find("..") == std::string::npos && fs::exists(fs::path("/usr/share/zoneinfo") / new_tz));
 			std::string tz_cmd;
-			if (!new_tz.empty() && new_tz.find("..") == std::string::npos && fs::exists(fs::path("/usr/share/zoneinfo") / new_tz)) {
+			if (tz_changed) {
 				gchar* qtz = g_shell_quote(new_tz.c_str());
 				tz_cmd = std::string("((command -v timedatectl >/dev/null 2>&1 && timedatectl set-timezone ") + qtz + ") || (ln -sf /usr/share/zoneinfo/" + new_tz + " /etc/localtime && printf '%s\n' " + qtz + " > /etc/timezone)); ";
 				g_free(qtz);
 				setenv("TZ", new_tz.c_str(), 1); tzset();
 			}
 			bool use_ntp = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w->ntp));
-			std::string cmd = tz_cmd + (use_ntp ? "(command -v timedatectl >/dev/null 2>&1 && timedatectl set-ntp true) || rc-service ntpd start 2>/dev/null || sv up ntpd 2>/dev/null || chronyc makestep 2>/dev/null || ntpdate -u pool.ntp.org || " + shell_quote_arg(get_self_exe_path()) + " --sntp-sync" : [&]() {
-				guint y=0, mo=0, dy=0; gtk_calendar_get_date(GTK_CALENDAR(w->cal), &y, &mo, &dy);
-				char ts[64]; std::snprintf(ts, sizeof(ts), "%04u-%02u-%02u %02d:%02d:%02d", y, mo+1, dy,
-					gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(w->h)),
-					gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(w->m)),
-					gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(w->s)));
-				return std::string("(timedatectl set-ntp false 2>/dev/null || true); timedatectl set-time '") + ts + "' 2>/dev/null || (date -s '" + ts + "' && hwclock -w)";
-			}());
-			gchar* qcmd = g_shell_quote(cmd.c_str());
-			show_root_auth_and_run(std::string("/bin/sh -c ") + qcmd, GTK_WINDOW(d));
-			g_free(qcmd);
+			bool sys_time_dirty = tz_changed || !use_ntp || gtk_widget_get_sensitive(w->cal);
+			if (sys_time_dirty) {
+				std::string cmd = tz_cmd + (use_ntp ? "(command -v timedatectl >/dev/null 2>&1 && timedatectl set-ntp true) || rc-service ntpd start 2>/dev/null || sv up ntpd 2>/dev/null || chronyc makestep 2>/dev/null || ntpdate -u pool.ntp.org || " + shell_quote_arg(get_self_exe_path()) + " --sntp-sync" : [&]() {
+					guint y=0, mo=0, dy=0; gtk_calendar_get_date(GTK_CALENDAR(w->cal), &y, &mo, &dy);
+					char ts[64]; std::snprintf(ts, sizeof(ts), "%04u-%02u-%02u %02d:%02d:%02d", y, mo+1, dy,
+						gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(w->h)),
+						gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(w->m)),
+						gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(w->s)));
+					return std::string("(timedatectl set-ntp false 2>/dev/null || true); timedatectl set-time '") + ts + "' 2>/dev/null || (date -s '" + ts + "' && hwclock -w)";
+				}());
+				gchar* qcmd = g_shell_quote(cmd.c_str());
+				show_root_auth_and_run(std::string("/bin/sh -c ") + qcmd, GTK_WINDOW(d), "Update System Date, Time & Timezone");
+				g_free(qcmd);
+			}
+			ThunarConfig::flush_ini_now();
 			g_timeout_add(400, +[](gpointer) -> gboolean { if (g_panel && g_panel->clock_lbl) { g_panel->last_clock_min = -1; gtk_widget_queue_draw(g_panel->clock_lbl); } return G_SOURCE_REMOVE; }, nullptr);
 		}
 		if (GTK_IS_WIDGET(d)) gtk_widget_destroy(GTK_WIDGET(d));
@@ -8345,19 +8376,24 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_button_set_relief(GTK_BUTTON(cb), GTK_RELIEF_NONE);
 			gtk_style_context_add_class(gtk_widget_get_style_context(cb), "tpp-clock-btn");
 			GtkWidget* da = gtk_drawing_area_new();
+			int tf0 = user_time_format_ref();
+			bool has_sec0 = (tf0 == 2 || tf0 == 3);
 			int ch = std::max(20, pr->cfg.size - 4);
 			double dh0 = std::clamp(static_cast<double>(ch - 2), 16.0, 46.0);
 			double dw0 = static_cast<int>(dh0 * 0.56 + 0.5);
 			double gap0 = std::max(3.0, dw0 * 0.28);
-			int base_w = static_cast<int>(4.0 + (dw0 + gap0) * 2.0 + gap0 * 1.5 + (dw0 + gap0) * 2.0 + gap0 * 0.5 + (pr->cfg.clock_24h ? 0.0 : (dw0 + gap0 * 1.5)) + 8.0);
+			double sec_w0 = has_sec0 ? (gap0 * 1.4 + (dw0 + gap0) * 2.0) : 0.0;
+			int base_w = static_cast<int>(4.0 + (dw0 + gap0) * 2.0 + gap0 * 1.5 + (dw0 + gap0) * 2.0 + sec_w0 + gap0 * 0.5 + (pr->cfg.clock_24h ? 0.0 : (dw0 + gap0 * 1.5)) + 8.0);
 			int date_extra_w = static_cast<int>(dh0 * 3.4 + 8.0);
 			gtk_widget_set_size_request(da, vert ? pr->cfg.size - 4 : (pr->cfg.show_date ? base_w + date_extra_w : base_w), vert ? (pr->cfg.show_date ? 58 : 44) : ch);
 			g_signal_connect(da, "draw", G_CALLBACK((+[](GtkWidget* w, cairo_t* cr, gpointer dptr) -> gboolean {
 				auto* p = static_cast<PanelRuntime*>(dptr);
 				time_t now = time(nullptr); struct tm tb{}; localtime_r(&now, &tb);
-				bool is24 = (p && p->cfg.clock_24h);
+				int tf = user_time_format_ref();
+				bool is24 = (tf == 1 || tf == 3) || (tf == 0 && p && p->cfg.clock_24h);
+				bool show_sec = (tf == 2 || tf == 3);
 				int hr = is24 ? tb.tm_hour : (tb.tm_hour % 12 == 0 ? 12 : tb.tm_hour % 12);
-				int d[4] = {hr / 10, hr % 10, tb.tm_min / 10, tb.tm_min % 10};
+				int d[6] = {hr / 10, hr % 10, tb.tm_min / 10, tb.tm_min % 10, tb.tm_sec / 10, tb.tm_sec % 10};
 				GdkRGBA fg{0.9, 0.95, 1.0, 1.0};
 				gtk_style_context_lookup_color(gtk_widget_get_style_context(w), "theme_fg_color", &fg);
 				bool is_v = (p && (p->cfg.position == "left" || p->cfg.position == "right"));
@@ -8383,14 +8419,24 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					cairo_arc(cr, x + 1.0, oy + dh * 0.68, std::max(1.4, dh * 0.075), 0, 6.283); cairo_fill(cr);
 					x += gap * 1.4;
 					put_dig(d[2], gap);
-					put_dig(d[3], gap * 1.5);
+					if (show_sec) {
+						put_dig(d[3], gap * 1.1);
+						cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, 0.95);
+						cairo_arc(cr, x + 1.0, oy + dh * 0.32, std::max(1.4, dh * 0.075), 0, 6.283);
+						cairo_arc(cr, x + 1.0, oy + dh * 0.68, std::max(1.4, dh * 0.075), 0, 6.283); cairo_fill(cr);
+						x += gap * 1.4;
+						put_dig(d[4], gap);
+						put_dig(d[5], gap * 1.5);
+					} else {
+						put_dig(d[3], gap * 1.5);
+					}
 					double text_x = x;
 					if (!is24) {
 						draw_7seg_digit(cr, x, oy, dw, dh, (tb.tm_hour >= 12) ? 11 : 10, fg);
 						text_x = x + dw + 2.0;
 					}
 					if (p && p->cfg.show_date) {
-						char dbuf[40] = ""; std::strftime(dbuf, sizeof(dbuf), is24 ? "%a %d %b" : "• %a %d %b", &tb);
+						std::string dstr = format_panel_date_str(tb, is24); const char* dbuf = dstr.c_str();
 						double fsz = std::clamp(dh * 0.45, 13.0, 20.0);
 						cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
 						cairo_set_font_size(cr, fsz);
@@ -8764,8 +8810,11 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 		auto* p = static_cast<PanelRuntime*>(d);
 		if (!p->win) return G_SOURCE_REMOVE;
 		time_t now_t = time(nullptr); struct tm cur_tm{}; localtime_r(&now_t, &cur_tm);
-		if (p->clock_lbl && cur_tm.tm_min != p->last_clock_min) {
-			p->last_clock_min = cur_tm.tm_min;
+		int cur_tf = user_time_format_ref();
+		bool want_sec = (cur_tf == 2 || cur_tf == 3);
+		int stamp = want_sec ? (cur_tm.tm_min * 60 + cur_tm.tm_sec) : cur_tm.tm_min;
+		if (p->clock_lbl && stamp != p->last_clock_min) {
+			p->last_clock_min = stamp;
 			gtk_widget_queue_draw(p->clock_lbl);
 			update_clock_tooltip(p, cur_tm);
 		}
@@ -8971,7 +9020,7 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 	}
 	(void)0;
 	tick_fn(pr);
-	pr->tick_timer = g_timeout_add_seconds(2, tick_fn, pr);
+	pr->tick_timer = g_timeout_add_seconds(1, tick_fn, pr);
 	malloc_trim(0);
 }
 

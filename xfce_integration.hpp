@@ -76,7 +76,7 @@ inline void force_menu_mnemonics_visible(GtkWidget* menu) {
 inline void safe_popup_menu_at_pointer(GtkWidget* menu, GdkEventButton* ev) {
 	if (!menu || !GTK_IS_MENU(menu)) return;
 	force_menu_mnemonics_visible(menu);
-	if (ev && ev->window && GDK_IS_WINDOW(ev->window) && !gdk_window_is_destroyed(ev->window)) {
+	if (ev && ev->window && GDK_IS_WINDOW(ev->window) && !gdk_window_is_destroyed(ev->window) && gdk_window_get_screen(ev->window)) {
 		gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent*>(ev));
 		return;
 	}
@@ -701,6 +701,47 @@ inline std::string detect_thunarx_extensions_dir() {
 	return "/usr/lib/thunarx-3";
 }
 
+inline int& user_date_format_ref() { static int f = 0; return f; }
+inline int& user_time_format_ref() { static int f = 0; return f; }
+
+inline std::string format_user_datetime(time_t t) {
+	struct tm tb{}; localtime_r(&t, &tb);
+	const char* dfmt = (user_date_format_ref() == 1) ? "%d/%m/%Y"
+	                 : (user_date_format_ref() == 2) ? "%m/%d/%Y"
+	                 : (user_date_format_ref() == 3) ? "%d %b %Y" : "%Y-%m-%d";
+	const char* tfmt = (user_time_format_ref() == 1) ? "%H:%M"
+	                 : (user_time_format_ref() == 2) ? "%I:%M:%S %p"
+	                 : (user_time_format_ref() == 3) ? "%H:%M:%S" : "%I:%M %p";
+	char d[48], tm_s[32];
+	std::strftime(d, sizeof(d), dfmt, &tb);
+	std::strftime(tm_s, sizeof(tm_s), tfmt, &tb);
+	return std::string(d) + " " + tm_s;
+}
+
+inline std::string format_panel_date_str(const struct tm& tb, bool is24) {
+	const char* dfmt = (user_date_format_ref() == 1) ? "%a %d/%m/%Y"
+	                 : (user_date_format_ref() == 2) ? "%a %m/%d/%Y"
+	                 : (user_date_format_ref() == 3) ? "%a %d %b %Y" : "%a %d %b";
+	char dbuf[48] = "";
+	std::strftime(dbuf, sizeof(dbuf), dfmt, &tb);
+	return is24 ? std::string(dbuf) : (std::string("• ") + dbuf);
+}
+
+inline std::string format_lock_datetime_markup(const struct tm& tb, bool fallback_24h) {
+	int tf = user_time_format_ref();
+	bool is24 = (tf == 1 || tf == 3) || (tf == 0 && fallback_24h);
+	bool sec = (tf == 2 || tf == 3);
+	const char* tfmt = is24 ? (sec ? "%H:%M:%S" : "%H:%M") : (sec ? "%I:%M:%S %p" : "%I:%M %p");
+	const char* dfmt = (user_date_format_ref() == 1) ? "%A, %d/%m/%Y"
+	                 : (user_date_format_ref() == 2) ? "%A, %m/%d/%Y"
+	                 : (user_date_format_ref() == 3) ? "%A, %d %b %Y" : "%A, %d %B %Y";
+	char tbuf[64], dbuf[96];
+	std::strftime(tbuf, sizeof(tbuf), tfmt, &tb);
+	std::strftime(dbuf, sizeof(dbuf), dfmt, &tb);
+	return std::string("<span size='xx-large' weight='bold' foreground='#ffffff'>") + tbuf +
+	       "</span>\n<span foreground='#cbd5e1'>" + dbuf + "</span>";
+}
+
 struct ThunarConfig {
 	bool show_hidden = false;
 	bool show_unmounted_volumes = false;
@@ -826,6 +867,8 @@ struct ThunarConfig {
 			parse_i(get_p("/misc-col-w-owner"), col_w_owner); col_w_owner = std::clamp(col_w_owner, 60, 500);
 			if (auto v = get_p("/misc-double-click-empty-go-up"); !v.empty()) double_click_empty_go_up = (v == "true");
 			if (auto v = get_p("/misc-single-click-to-open"); !v.empty()) single_click_to_open = (v == "true");
+			parse_i(get_p("/misc-date-format"), user_date_format_ref()); user_date_format_ref() = std::clamp(user_date_format_ref(), 0, 3);
+			parse_i(get_p("/misc-time-format"), user_time_format_ref()); user_time_format_ref() = std::clamp(user_time_format_ref(), 0, 3);
 			if (auto v = get_p("/last-view"); !v.empty()) {
 				if (v == "ThunarDetailsView") view_mode = "details";
 				else if (v == "ThunarCompactView") view_mode = "compact";

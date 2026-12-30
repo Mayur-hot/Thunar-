@@ -256,11 +256,8 @@ inline void show_desktop_lock_screen(GdkPixbuf* wp_scaled, const std::function<v
 		auto* c = static_cast<LockCtx*>(d);
 		if (!c->alive || !GTK_IS_LABEL(c->clk)) return G_SOURCE_REMOVE;
 		time_t now = time(nullptr); struct tm tb{}; localtime_r(&now, &tb);
-		const char* fmt = c->clock_24h
-			? "<span size='xx-large' weight='bold' foreground='#ffffff'>%H:%M</span>\n<span foreground='#cbd5e1'>%A, %d %B %Y</span>"
-			: "<span size='xx-large' weight='bold' foreground='#ffffff'>%I:%M %p</span>\n<span foreground='#cbd5e1'>%A, %d %B %Y</span>";
-		char buf[256]; std::strftime(buf, sizeof(buf), fmt, &tb);
-		gtk_label_set_markup(GTK_LABEL(c->clk), buf);
+		std::string mk = format_lock_datetime_markup(tb, c->clock_24h);
+		gtk_label_set_markup(GTK_LABEL(c->clk), mk.c_str());
 		gtk_label_set_justify(GTK_LABEL(c->clk), GTK_JUSTIFY_CENTER);
 		if (!c->busy && GTK_IS_LABEL(c->st)) {
 			GdkKeymap* km = gdk_keymap_get_for_display(gdk_display_get_default());

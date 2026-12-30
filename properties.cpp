@@ -50,9 +50,7 @@ static std::string format_bytes_human(uintmax_t bytes) {
 
 static std::string format_unix_time(time_t t) {
 	if (t == 0) return "Unknown";
-	char buf[64];
-	struct tm tb{}; localtime_r(&t, &tb); std::strftime(buf, sizeof(buf), "%a %d %b %Y %I:%M:%S %p", &tb);
-	return std::string(buf);
+	return format_user_datetime(t);
 }
 
 struct PermDialogCtx {
