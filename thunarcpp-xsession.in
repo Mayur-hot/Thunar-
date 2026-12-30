@@ -4,7 +4,7 @@ export HOME="${HOME:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6)}"
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
-for cd in /etc/xdg/xdg-ubuntu /etc/xdg; do
+for cd in /etc/xdg/xdg-ubuntu /etc/xdg/xdg-xubuntu /etc/xdg; do
     [ -d "$cd" ] || continue
     case ":${XDG_CONFIG_DIRS}:" in
         *":${cd}:"*) ;;
@@ -56,9 +56,12 @@ if [ "$need_dbus" = "1" ]; then
         eval "$(dbus-launch --sh-syntax --exit-with-session </dev/null 2>/dev/null)"
     fi
 fi
-if command -v dbus-update-activation-environment >/dev/null 2>&1 && [ -n "$DBUS_SESSION_BUS_ADDRESS" ]; then
-    dbus-update-activation-environment --systemd DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR PATH >/dev/null 2>&1 || \
-    dbus-update-activation-environment DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR PATH >/dev/null 2>&1 || true
+if [ -n "$DBUS_SESSION_BUS_ADDRESS" ]; then
+    command -v systemctl >/dev/null 2>&1 && systemctl --user import-environment DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_RUNTIME_DIR PATH >/dev/null 2>&1 || true
+    if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+        dbus-update-activation-environment --systemd DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_RUNTIME_DIR PATH >/dev/null 2>&1 || \
+        dbus-update-activation-environment DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_RUNTIME_DIR PATH >/dev/null 2>&1 || true
+    fi
 fi
 
 
@@ -271,6 +274,9 @@ mkdir -p "$XDG_CACHE_HOME/thunar-cpp"
 for lk in xfce4-screensaver light-locker xscreensaver gnome-screensaver mate-screensaver cinnamon-screensaver xfce4-power-manager mate-power-manager lxqt-powermanagement; do
     pkill -u "$UID_VAL" -TERM -x "$lk" >/dev/null 2>&1 || true
 done
+RELOAD_REQ=0
+trap 'RELOAD_REQ=1' USR1
+
 "$TPP_BIN" -d "$@" >"$XDG_CACHE_HOME/thunar-cpp/xsession.log" 2>&1 &
 TPP_PID=$!
 start_default_wm
@@ -282,12 +288,28 @@ while true; do
     if [ "$IS_CHILD" = "1" ]; then
         wait "$TPP_PID" 2>/dev/null || RC=$?
     else
-        while kill -0 "$TPP_PID" 2>/dev/null; do
+        while [ "$RELOAD_REQ" = "0" ] && kill -0 "$TPP_PID" 2>/dev/null; do
             sleep 1
         done
     fi
+    if [ "$RELOAD_REQ" = "1" ]; then
+        RELOAD_REQ=0
+        kill -TERM "$TPP_PID" 2>/dev/null || true
+        for _w in 1 2 3 4 5 6 7 8 9 10; do
+            kill -0 "$TPP_PID" 2>/dev/null || break
+            sleep 0.1
+        done
+        kill -KILL "$TPP_PID" 2>/dev/null || true
+        start_default_wm
+        "$TPP_BIN" -d --no-autostart -panel=override "$@" >>"$XDG_CACHE_HOME/thunar-cpp/xsession.log" 2>&1 &
+        TPP_PID=$!
+        IS_CHILD=1
+        continue
+    fi
     NEW_PID=""
-    for _try in $(seq 1 30); do
+    _try=0
+    while [ "$_try" -lt 30 ]; do
+        _try=$((_try + 1))
         sleep 0.2
         for p in /proc/[0-9]*; do
             [ -r "$p/cmdline" ] || continue

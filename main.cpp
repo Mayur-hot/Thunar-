@@ -9707,6 +9707,7 @@ int main(int argc, char* argv[]) {
 		std::unordered_set<std::string> seen_cmds;
 		bool seen_desk_cmd = false;
 		bool xsession_running = false;
+		std::vector<pid_t> xsession_pids;
 		if (DIR* dp = opendir("/proc")) {
 			struct dirent* de = nullptr;
 			while ((de = readdir(dp)) != nullptr) {
@@ -9730,7 +9731,7 @@ int main(int argc, char* argv[]) {
 				}
 				if (args.empty()) continue;
 				for (const auto& tok : args) {
-					if (fs::path(tok).filename() == "thunarcpp-xsession") { xsession_running = true; break; }
+					if (fs::path(tok).filename() == "thunarcpp-xsession") { xsession_running = true; xsession_pids.push_back(pid); break; }
 				}
 				std::string bname = fs::path(args[0]).filename().string();
 				if (bname != "thunarcpp" && bname != "thunar-cpp") continue;
@@ -9753,6 +9754,10 @@ int main(int argc, char* argv[]) {
 				}
 			}
 			closedir(dp);
+		}
+		if (full_reload && !xsession_pids.empty()) {
+			for (pid_t xpid : xsession_pids) kill(xpid, SIGUSR1);
+			return 0;
 		}
 		for (pid_t pid : targets) kill(pid, SIGTERM);
 		for (int w = 0; w < 50 && !targets.empty(); ++w) {

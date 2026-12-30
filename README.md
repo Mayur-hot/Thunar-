@@ -68,8 +68,8 @@
 ### 🛠️ Build & Install
 
 ```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j\$(nproc)
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build -j$(nproc)
 sudo cmake --install build
 ```
 
@@ -148,7 +148,7 @@ sudo cmake --install build
 - **v1.0.59**:
   - **Start Menu Streamlining & Single-Source Versioning**: Removed the experimental macOS / Android App Grid Start Menu mode (`start_layout`) and unified all version strings to `CMakeLists.txt`.
   - **Spotlight Cache Deduplication & Non-Blocking Terminal Launch**: Avoided re-downloading already cached Spotlight/custom wallpapers, synced thumbnail selection on *Next Wallpaper*, and added a 200 ms D-Bus check timeout for `xfce4-terminal` so a stalled session bus never freezes the UI.
-  - **Race-Free `--reload -f` Session Restart**: Added a 1.5s `/proc` PID adoption retry window in `thunarcpp-xsession` and tightened the full-reload WM settle delay so `thunarcpp -r -f` restarts the desktop, panel, and WM without dropping back to the login screen.
+  - **Race-Free `--reload -f` & Ubuntu 22.04 Multi-WM Terminal Hardening**: Routed `thunarcpp -r -f` via `SIGUSR1` directly to `thunarcpp-xsession` for seamless in-place WM/panel/desktop restarts without returning to the login screen, imported X11/XDG variables into `systemd --user` & D-Bus activation environments, and guarded `xfce4-terminal --disable-server` across multi-distro sessions.
 - **v1.0.58**:
   - **Multi-Distro & Ubuntu 22.04 `xfce4-terminal` / Session Fixes**: Preserved fast D-Bus terminal daemon reuse when a live D-Bus session is active while keeping `--disable-server` isolation inside `thunarcpp-xsession`, added `/etc/xdg/xdg-ubuntu` to `XDG_CONFIG_DIRS`, and validated `XDG_RUNTIME_DIR` ownership.
   - **Tray Mini-Player Autoplay & Freeze-Free Window Close**: Enabled continuous playlist autoplay inside the minimized tray/volume mini-player without changing Preview Pane settings, and fixed a UI hang when closing a File Manager window from the taskbar right-click menu while the mini-player is playing.
