@@ -1214,14 +1214,28 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	GtkWidget* next_sp_btn = gtk_button_new_with_label("Next Wallpaper");
 	gtk_widget_set_tooltip_text(next_sp_btn, "Pick another random Spotlight wallpaper now");
 	gtk_widget_set_no_show_all(next_sp_btn, m_idx != 5);
-	g_signal_connect(next_sp_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+	g_object_set_data(G_OBJECT(next_sp_btn), "bg_iv", bg_icon_view);
+	g_signal_connect(next_sp_btn, "clicked", G_CALLBACK(+[](GtkButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		if (!a) return;
 		spotlight_next_wallpaper(a);
-		if (!a->desktop_wallpaper.empty()) {
-			if (auto* pw = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(a->window), "tpp_props_win")))
-				if (auto* fc = static_cast<GtkFileChooser*>(g_object_get_data(G_OBJECT(pw), "wp_fc_ref")))
-					gtk_file_chooser_set_filename(fc, a->desktop_wallpaper.c_str());
+		GtkIconView* iv = GTK_ICON_VIEW(g_object_get_data(G_OBJECT(b), "bg_iv"));
+		if (iv && !a->desktop_wallpaper.empty()) {
+			GtkTreeModel* mdl = gtk_icon_view_get_model(iv);
+			GtkTreeIter it;
+			for (gboolean v = gtk_tree_model_get_iter_first(mdl, &it); v; v = gtk_tree_model_iter_next(mdl, &it)) {
+				gchar* wp = nullptr;
+				gtk_tree_model_get(mdl, &it, 2, &wp, -1);
+				bool hit = (wp && a->desktop_wallpaper == wp);
+				g_free(wp);
+				if (hit) {
+					GtkTreePath* tp = gtk_tree_model_get_path(mdl, &it);
+					gtk_icon_view_select_path(iv, tp);
+					gtk_icon_view_scroll_to_path(iv, tp, FALSE, 0.0f, 0.0f);
+					gtk_tree_path_free(tp);
+					break;
+				}
+			}
 		}
 	}), app);
 	g_object_set_data(G_OBJECT(mode_combo), "col_btn", col_btn);
@@ -1907,6 +1921,11 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (GtkWidget* ue2 = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(cb), "spot_url2"))) {
 			gtk_widget_set_no_show_all(ue2, i != 4); gtk_widget_set_visible(ue2, i == 4);
 			gtk_widget_set_sensitive(ue2, a->service_spotlight && i == 4);
+		}
+		if (a->service_spotlight && (i == 0 || i == 1 || i == 2 || i == 5 ||
+		    (i == 3 && !a->service_spotlight_custom_url.empty()) ||
+		    (i == 4 && !a->service_spotlight_custom_url2.empty()))) {
+			spotlight_next_wallpaper(a);
 		}
 		persist_desktop_prefs_and_refresh(a);
 	})), app);

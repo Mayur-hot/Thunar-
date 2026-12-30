@@ -11,7 +11,7 @@
 
 namespace i18n {
 
-inline constexpr const char* kLangVersion = "1.0.58";
+inline constexpr const char* kLangVersion = THUNAR_CPP_VERSION;
 
 inline std::unordered_map<std::string, std::string>& map_ref() {
 	static std::unordered_map<std::string, std::string> m;

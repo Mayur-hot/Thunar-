@@ -44,7 +44,6 @@ struct DesktopPanelConfig {
 	int auto_sleep_mins = 15;
 	std::string power_mode = "balanced";
 	std::string start_style = "icon"; // "icon_text", "icon", "text"
-	std::string start_layout = "list"; // "list", "grid"
 	std::string start_icon;
 	bool start_icon_round = false;
 	std::vector<std::string> quick_apps;

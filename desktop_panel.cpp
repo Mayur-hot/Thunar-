@@ -288,7 +288,6 @@ void DesktopPanelConfig::load() {
 		else if (line.rfind("auto_sleep_mins=", 0) == 0) auto_sleep_mins = std::clamp(std::atoi(line.substr(16).c_str()), 5, 60);
 		else if (line.rfind("power_mode=", 0) == 0) { std::string pm = line.substr(11); if (pm == "power-saver" || pm == "balanced") power_mode = pm; else if (pm == "performance") power_mode = "balanced"; }
 		else if (line.rfind("start_style=", 0) == 0) { std::string ss = line.substr(12); if (ss == "icon_text" || ss == "icon" || ss == "text") start_style = ss; }
-		else if (line.rfind("start_layout=", 0) == 0) { std::string sl = line.substr(13); if (sl == "list" || sl == "grid") start_layout = sl; }
 		else if (line.rfind("start_icon=", 0) == 0) start_icon = line.substr(11);
 		else if (line.rfind("start_icon_round=", 0) == 0) start_icon_round = (line.substr(17) == "1");
 		else if (line.rfind("quick_apps=", 0) == 0) { std::stringstream qs(line.substr(11)); std::string q; while (std::getline(qs, q, '|')) if (!q.empty()) { if (gchar* u = g_uri_unescape_string(q.c_str(), nullptr)) { quick_apps.emplace_back(u); g_free(u); } else quick_apps.push_back(q); } }
@@ -415,7 +414,6 @@ void DesktopPanelConfig::save() const {
 	out << "auto_sleep_mins=" << std::clamp(auto_sleep_mins, 5, 60) << "\n";
 	out << "power_mode=" << (power_mode == "performance" ? "balanced" : power_mode) << "\n";
 	out << "start_style=" << start_style << "\n";
-	out << "start_layout=" << start_layout << "\n";
 	out << "start_icon=" << start_icon << "\n";
 	out << "start_icon_round=" << (start_icon_round ? "1" : "0") << "\n";
 	out << "quick_apps="; for (size_t i=0;i<quick_apps.size();++i){ if(i) out<<"|"; gchar* e = g_uri_escape_string(quick_apps[i].c_str(), ";/", TRUE); out << (e ? e : quick_apps[i]); g_free(e); } out << "\n";
@@ -2164,7 +2162,7 @@ static void toggle_panel_popup_window(GtkWidget* btn, GtkWidget* popup_win) {
 	std::string pos = g_panel ? g_panel->cfg.position : "bottom";
 	int psz = g_panel ? g_panel->cfg.size : std::max(24, ba.height);
 	bool is_start_pop = gtk_style_context_has_class(gtk_widget_get_style_context(popup_win), "tpp-start-pop");
-	bool center_w11 = (g_panel && (g_panel->cfg.win11_style || g_panel->cfg.start_layout == "grid") && is_start_pop);
+	bool center_w11 = (g_panel && g_panel->cfg.win11_style && is_start_pop);
 	int px = center_w11 ? (mon_g.x + (mon_g.width - pw_w) / 2) : std::clamp(wx + bx, mon_g.x, std::max(mon_g.x, mon_g.x + mon_g.width - pw_w));
 	int py = (pos == "top")
 		? (mon_g.y + psz)
@@ -3381,13 +3379,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	GtkWidget* pop = make_panel_popup_window(vbox);
 	gtk_container_set_border_width(GTK_CONTAINER(vbox), 8);
 	bool is11 = (g_panel && g_panel->cfg.win11_style);
-	bool is_grid = (g_panel && g_panel->cfg.start_layout == "grid");
-	if (is_grid) {
-		GdkRectangle mg = get_primary_monitor_rect(false);
-		gtk_widget_set_size_request(vbox, std::clamp(mg.width * 64 / 100, 640, 960), std::clamp(mg.height * 68 / 100, 460, 680));
-	} else {
-		gtk_widget_set_size_request(vbox, is11 ? 520 : 450, is11 ? 450 : 390);
-	}
+	gtk_widget_set_size_request(vbox, is11 ? 520 : 450, is11 ? 450 : 390);
 
 	GtkWidget* search = gtk_search_entry_new();
 	gtk_entry_set_alignment(GTK_ENTRY(search), 0.5f);
@@ -3537,25 +3529,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 		GtkListBoxRow* only_row = nullptr;
 		int match_cnt = 0;
 
-		bool grid_mode = (g_panel && g_panel->cfg.start_layout == "grid");
-		GtkWidget* grid_fb = nullptr;
-		auto ensure_grid_fb = [&]() {
-			if (grid_fb) return;
-			GtkWidget* grow = gtk_list_box_row_new();
-			gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(grow), FALSE);
-			gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(grow), FALSE);
-			grid_fb = gtk_flow_box_new();
-			gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(grid_fb), TRUE);
-			gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(grid_fb), 4);
-			gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(grid_fb), 7);
-			gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(grid_fb), 8);
-			gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(grid_fb), 8);
-			gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(grid_fb), GTK_SELECTION_NONE);
-			gtk_container_add(GTK_CONTAINER(grow), grid_fb);
-			gtk_list_box_insert(GTK_LIST_BOX(app_list), grow, -1);
-		};
 		auto add_hdr = [&](const std::string& cat_name, const char* ico_name, size_t cnt) {
-			if (grid_mode) { grid_fb = nullptr; return; }
 			bool open = (expanded_cats->count(cat_name) > 0);
 			GtkWidget* hrow = gtk_list_box_row_new();
 			GtkWidget* hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -3573,37 +3547,6 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 			gtk_list_box_insert(GTK_LIST_BOX(app_list), hrow, -1);
 		};
 		auto add_app_row = [&](const AppDesktopItem& item, bool indent) {
-			if (grid_mode) {
-				ensure_grid_fb();
-				GtkWidget* tile = gtk_button_new();
-				gtk_button_set_relief(GTK_BUTTON(tile), GTK_RELIEF_NONE);
-				gtk_widget_set_size_request(tile, 108, 92);
-				GtkWidget* tvb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-				GtkWidget* tico = nullptr;
-				if (!item.icon.empty() && item.icon[0] == '/' && g_file_test(item.icon.c_str(), G_FILE_TEST_EXISTS)) {
-					if (GdkPixbuf* pb = gdk_pixbuf_new_from_file_at_scale(item.icon.c_str(), 48, 48, TRUE, nullptr)) { tico = gtk_image_new_from_pixbuf(pb); g_object_unref(pb); }
-				}
-				if (!tico) { tico = gtk_image_new_from_icon_name(item.icon.empty() ? "application-x-executable" : item.icon.c_str(), GTK_ICON_SIZE_DIALOG); gtk_image_set_pixel_size(GTK_IMAGE(tico), 48); }
-				GtkWidget* tlbl = gtk_label_new(item.name.c_str());
-				gtk_label_set_line_wrap(GTK_LABEL(tlbl), TRUE); gtk_label_set_lines(GTK_LABEL(tlbl), 2);
-				gtk_label_set_ellipsize(GTK_LABEL(tlbl), PANGO_ELLIPSIZE_END); gtk_label_set_max_width_chars(GTK_LABEL(tlbl), 13);
-				gtk_label_set_justify(GTK_LABEL(tlbl), GTK_JUSTIFY_CENTER);
-				gtk_box_pack_start(GTK_BOX(tvb), tico, FALSE, FALSE, 0);
-				gtk_box_pack_start(GTK_BOX(tvb), tlbl, FALSE, FALSE, 0);
-				gtk_container_add(GTK_CONTAINER(tile), tvb);
-				std::string sp = item.name + ";" + item.icon + ";" + item.exec;
-				g_object_set_data_full(G_OBJECT(tile), "exec_cmd", g_strdup(item.exec.c_str()), g_free);
-				g_object_set_data_full(G_OBJECT(tile), "pin_spec", g_strdup(sp.c_str()), g_free);
-				g_signal_connect(tile, "clicked", G_CALLBACK(+[](GtkButton* b, gpointer) {
-					const char* c = static_cast<const char*>(g_object_get_data(G_OBJECT(b), "exec_cmd"));
-					const char* s = static_cast<const char*>(g_object_get_data(G_OBJECT(b), "pin_spec"));
-					if (s && *s) record_recent_app(s);
-					close_active_panel_popup();
-					if (c && *c) { std::string cs(c); if (cs.find("thunarcpp") != std::string::npos) open_new_window_for_path(cs.find("-driveview") != std::string::npos ? "computer:///" : g_get_home_dir()); else spawn_detached_cmd(cs); }
-				}), nullptr);
-				gtk_flow_box_insert(GTK_FLOW_BOX(grid_fb), tile, -1);
-				return;
-			}
 			GtkWidget* row = gtk_list_box_row_new();
 			only_row = GTK_LIST_BOX_ROW(row);
 			++match_cnt;
@@ -3942,14 +3885,9 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 		GdkRectangle mg = get_primary_monitor_rect(false);
 		int psz = g_panel ? g_panel->cfg.size : 34;
 		std::string pos = g_panel ? g_panel->cfg.position : "bottom";
-		if (g_panel && g_panel->cfg.start_layout == "grid" && aw > 0 && ah > 0) {
-			tx = mg.x + (mg.width - aw) / 2;
-			ty = mg.y + std::max(16, (mg.height - psz - ah) / 2);
-		} else {
-			if (pos == "bottom" && ah > 0) ty = std::max(mg.y, mg.y + mg.height - psz - ah - 1);
-			else if (pos == "top") ty = mg.y + psz + 1;
-			if (aw > 0) tx = std::clamp(tx, mg.x, std::max(mg.x, mg.x + mg.width - aw));
-		}
+		if (pos == "bottom" && ah > 0) ty = std::max(mg.y, mg.y + mg.height - psz - ah - 1);
+		else if (pos == "top") ty = mg.y + psz + 1;
+		if (aw > 0) tx = std::clamp(tx, mg.x, std::max(mg.x, mg.x + mg.width - aw));
 		gtk_window_move(GTK_WINDOW(w), tx, ty);
 		if (GdkWindow* gw = gtk_widget_get_window(w)) gdk_window_move(gw, tx, ty);
 		return FALSE;
@@ -6858,18 +6796,11 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				if (ev->type == GDK_BUTTON_PRESS && ev->button == 3 && g_panel) {
 					close_active_panel_popup();
 					GtkWidget* m = create_self_unreffing_menu();
-					bool is_g = (g_panel->cfg.start_layout == "grid");
-					GtkWidget* lit = make_panel_mnem_item(m, is_g ? "Switch to Standard List Menu" : "Switch to App Grid (macOS / Android)");
-					g_signal_connect(lit, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer) {
-						if (!g_panel) return;
-						g_panel->cfg.start_layout = (g_panel->cfg.start_layout == "grid") ? "list" : "grid";
-						g_panel->cfg.save(); rebuild_panel_widgets(g_panel);
-					}), nullptr);
 					GtkWidget* iit = make_panel_mnem_item(m, "Choose Start Icon / Picture...");
 					g_signal_connect(iit, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer) {
 						show_start_icon_chooser_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr);
 					}), nullptr);
-					gtk_menu_shell_append(GTK_MENU_SHELL(m), lit); gtk_menu_shell_append(GTK_MENU_SHELL(m), iit);
+					gtk_menu_shell_append(GTK_MENU_SHELL(m), iit);
 					gtk_widget_show_all(m); safe_popup_menu_at_pointer(m, ev);
 					return TRUE;
 				}

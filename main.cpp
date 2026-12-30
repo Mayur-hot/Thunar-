@@ -5495,14 +5495,15 @@ void spotlight_prev_wallpaper(AppState* app) {
 
 static std::string build_spotlight_fetch_cmd(const std::string& src, int cache_max, const std::string& custom_url = "", const std::string& custom_url2 = "") {
 	std::string keep = std::to_string(std::clamp(cache_max, 5, 50) + 1);
-	std::string bg_host = "https://www.bing.com";
-	std::string bg = R"SH(mkdir -p "$HOME/.cache/thunar-cpp/spotlight" && j1=$(curl -fsSL -A "Mozilla/5.0" --max-time 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN" 2>/dev/null || wget -qO- -T 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN" 2>/dev/null); j2=$(curl -fsSL -A "Mozilla/5.0" --max-time 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN" 2>/dev/null || wget -qO- -T 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN" 2>/dev/null); pairs=$(printf "%s\n%s" "$j1" "$j2" | grep -o '"url":"[^"]*"[^}]*"hsh":"[^"]*"' | sed -E 's/.*"url":"([^"]*)".*"hsh":"([^"]*)".*/\2|\1/'); for item in $(printf "%s\n" "$pairs" | shuf); do h="${item%%|*}"; u="${item#*|}"; out="$HOME/.cache/thunar-cpp/spotlight/bing_${h}.jpg"; [ -n "$h" ] && [ ! -s "$out" ] || continue; (curl -fsSL -A "Mozilla/5.0" --max-time 12 ")SH" + bg_host + R"SH($u" -o "$out" 2>/dev/null || wget -q -T 12 ")SH" + bg_host + R"SH($u" -O "$out" 2>/dev/null); [ -s "$out" ] && break || rm -f "$out"; done; ls -1t "$HOME/.cache/thunar-cpp/spotlight"/*.jpg "$HOME/.cache/thunar-cpp/spotlight"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
+	std::string bg_host = "https://bing.com";
+	std::string bg = R"SH(CACHE="$HOME/.cache/thunar-cpp/spotlight"; mkdir -p "$CACHE"; j1=$(curl -fsSL -A "Mozilla/5.0" --max-time 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN" 2>/dev/null || wget -qO- -T 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN" 2>/dev/null); j2=$(curl -fsSL -A "Mozilla/5.0" --max-time 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN" 2>/dev/null || wget -qO- -T 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN" 2>/dev/null); pairs=$(printf "%s\n%s" "$j1" "$j2" | grep -o '"url":"[^"]*"[^}]*"hsh":"[^"]*"' | sed -E 's/.*"url":"([^"]*)".*"hsh":"([^"]*)".*/\2|\1/'); for item in $(printf "%s\n" "$pairs" | shuf); do h="${item%%|*}"; u="${item#*|}"; out="$CACHE/bing_${h}.jpg"; [ -n "$h" ] && [ ! -s "$out" ] || continue; if (curl -fsSL -A "Mozilla/5.0" --max-time 12 ")SH" + bg_host + R"SH($u" -o "$out.tmp" 2>/dev/null || wget -q -T 12 ")SH" + bg_host + R"SH($u" -O "$out.tmp" 2>/dev/null) && [ -s "$out.tmp" ]; then mv -f "$out.tmp" "$out"; break; else rm -f "$out.tmp"; fi; done; ls -1t "$CACHE"/*.jpg "$CACHE"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
 	auto mk_custom = [&](const std::string& url, const char* pfx) {
-		return "CACHE=\"$HOME/.cache/thunar-cpp/spotlight\"; mkdir -p \"$CACHE\"; URL=" + shell_quote_arg(url) + "; PFX=" + std::string(pfx) + R"SH(; CT=$(curl -fsSL -L -A "Mozilla/5.0" -r 0-0 -o /dev/null -w "%{content_type}" --max-time 8 "$URL" 2>/dev/null || true); if printf "%s" "$CT" | grep -qi "^image/"; then H=$(printf "%s%s" "$URL" "$(date +%s)" | md5sum | cut -d" " -f1); OUT="$CACHE/${PFX}_${H}.jpg"; curl -fsSL -L -A "Mozilla/5.0" --max-time 15 "$URL" -o "$OUT" 2>/dev/null || wget -q -T 15 "$URL" -O "$OUT" 2>/dev/null; [ ! -s "$OUT" ] && rm -f "$OUT"; else BODY=$(curl -fsSL -L -A "Mozilla/5.0" --max-time 10 "$URL" 2>/dev/null || wget -qO- -T 10 "$URL" 2>/dev/null); URLS=$(printf "%s" "$BODY" | sed 's#\\/#/#g' | grep -oE 'https?://[^"<> ]+\.(jpg|jpeg|png|webp)' | sort -u); for U in $(printf "%s\n" "$URLS" | shuf); do H=$(printf "%s" "$U" | md5sum | cut -d" " -f1); OUT="$CACHE/${PFX}_${H}.jpg"; [ -s "$OUT" ] && continue; curl -fsSL -L -A "Mozilla/5.0" --max-time 14 "$U" -o "$OUT" 2>/dev/null || wget -q -T 14 "$U" -O "$OUT" 2>/dev/null; [ -s "$OUT" ] && break || rm -f "$OUT"; done; fi; ls -1t "$CACHE"/*.jpg "$CACHE"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
+		return "CACHE=\"$HOME/.cache/thunar-cpp/spotlight\"; mkdir -p \"$CACHE\"; URL=" + shell_quote_arg(url) + "; PFX=" + std::string(pfx) + R"SH(; CT=$(curl -fsSL -L -A "Mozilla/5.0" -r 0-0 -o /dev/null -w "%{content_type}" --max-time 8 "$URL" 2>/dev/null || true); if printf "%s" "$CT" | grep -qi "^image/"; then H=$(printf "%s" "$URL" | md5sum | cut -d" " -f1); OUT="$CACHE/${PFX}_${H}.jpg"; [ -s "$OUT" ] && exit 0; if (curl -fsSL -L -A "Mozilla/5.0" --max-time 15 "$URL" -o "$OUT.tmp" 2>/dev/null || wget -q -T 15 "$URL" -O "$OUT.tmp" 2>/dev/null) && [ -s "$OUT.tmp" ]; then mv -f "$OUT.tmp" "$OUT"; else rm -f "$OUT.tmp"; fi; else BODY=$(curl -fsSL -L -A "Mozilla/5.0" --max-time 10 "$URL" 2>/dev/null || wget -qO- -T 10 "$URL" 2>/dev/null); URLS=$(printf "%s" "$BODY" | sed 's#\\/#/#g' | grep -oE 'https?://[^"<> ]+\.(jpg|jpeg|png|webp)' | sort -u); for U in $(printf "%s\n" "$URLS" | shuf); do H=$(printf "%s" "$U" | md5sum | cut -d" " -f1); OUT="$CACHE/${PFX}_${H}.jpg"; [ -s "$OUT" ] && continue; if (curl -fsSL -L -A "Mozilla/5.0" --max-time 14 "$U" -o "$OUT.tmp" 2>/dev/null || wget -q -T 14 "$U" -O "$OUT.tmp" 2>/dev/null) && [ -s "$OUT.tmp" ]; then mv -f "$OUT.tmp" "$OUT"; break; else rm -f "$OUT.tmp"; fi; done; fi; ls -1t "$CACHE"/*.jpg "$CACHE"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
 	};
 	if ((src == "custom" || src == "custom1") && !custom_url.empty()) return mk_custom(custom_url, "cust1");
 	if (src == "custom2" && !custom_url2.empty()) return mk_custom(custom_url2, "cust2");
-	std::string sp = R"SH(mkdir -p "$HOME/.cache/thunar-cpp/spotlight" && sj=$(curl -fsSL -A "WindowsShellClient/0" --max-time 10 ")SH" + tpp_base64_decode("aHR0cHM6Ly9mZC5hcGkuaXJpcy5taWNyb3NvZnQuY29tL3Y0L2FwaS9zZWxlY3Rpb24/cGxhY2VtZW50PTg4MDAwODIwJmJjbnQ9NCZjb3VudHJ5PVVTJmxvY2FsZT1lbi1VUyZmbXQ9anNvbg==") + R"SH(" 2>/dev/null || wget -qO- -T 10 ")SH" + tpp_base64_decode("aHR0cHM6Ly9mZC5hcGkuaXJpcy5taWNyb3NvZnQuY29tL3Y0L2FwaS9zZWxlY3Rpb24/cGxhY2VtZW50PTg4MDAwODIwJmJjbnQ9NCZjb3VudHJ5PVVTJmxvY2FsZT1lbi1VUyZmbXQ9anNvbg==") + R"SH(" 2>/dev/null); urls=$(printf "%s" "$sj" | sed 's#\\/#/#g; s#\\u0026#\&#g' | grep -oE 'https://[^"\\]+_1920x1080[^"\\]*\.jpg' | sort -u); for U in $(printf "%s\n" "$urls" | shuf); do H=$(printf "%s" "$U" | md5sum | cut -d" " -f1); OUT="$HOME/.cache/thunar-cpp/spotlight/spot_${H}.jpg"; [ -s "$OUT" ] && continue; (curl -fsSL -A "WindowsShellClient/0" --max-time 14 "$U" -o "$OUT" 2>/dev/null || wget -q -T 14 "$U" -O "$OUT" 2>/dev/null); [ -s "$OUT" ] && break || rm -f "$OUT"; done; ls -1t "$HOME/.cache/thunar-cpp/spotlight"/*.jpg "$HOME/.cache/thunar-cpp/spotlight"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
+	std::string sp_api = tpp_base64_decode("aHR0cHM6Ly9mZC5hcGkuaXJpcy5taWNyb3NvZnQuY29tL3Y0L2FwaS9zZWxlY3Rpb24/cGxhY2VtZW50PTg4MDAwODIwJmJjbnQ9NCZjb3VudHJ5PVVTJmxvY2FsZT1lbi1VUyZmbXQ9anNvbg==");
+	std::string sp = R"SH(CACHE="$HOME/.cache/thunar-cpp/spotlight"; mkdir -p "$CACHE"; sj=$(curl -fsSL -A "Mozilla/5.0" --max-time 10 ")SH" + sp_api + R"SH(" 2>/dev/null || wget -qO- -T 10 ")SH" + sp_api + R"SH(" 2>/dev/null); clean=$(printf "%s" "$sj" | sed 's#\\/#/#g; s#\\u0026#\&#g; s#\\"# "#g'); urls=$(printf "%s" "$clean" | grep -oE 'https://[^" <>]+1920x1080[^" <>]*\.jpg' | sort -u); [ -z "$urls" ] && urls=$(printf "%s" "$clean" | grep -oE 'https://[^" <>]+\.(jpg|jpeg)' | grep -viE 'thumb|icon|logo|360x|768x|1080x1920' | sort -u); for U in $(printf "%s\n" "$urls" | shuf); do H=$(printf "%s" "$U" | md5sum | cut -d" " -f1); OUT="$CACHE/spot_${H}.jpg"; [ -s "$OUT" ] && continue; if (curl -fsSL -A "Mozilla/5.0" --max-time 14 "$U" -o "$OUT.tmp" 2>/dev/null || wget -q -T 14 "$U" -O "$OUT.tmp" 2>/dev/null) && [ -s "$OUT.tmp" ]; then mv -f "$OUT.tmp" "$OUT"; break; else rm -f "$OUT.tmp"; fi; done; ls -1t "$CACHE"/*.jpg "$CACHE"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
 	if (src == "spotlight") return sp;
 	if (src == "mix") {
 		std::vector<std::string> cmds = {bg, sp};
@@ -5511,6 +5512,20 @@ static std::string build_spotlight_fetch_cmd(const std::string& src, int cache_m
 		return cmds[static_cast<size_t>(g_get_monotonic_time()) % cmds.size()];
 	}
 	return bg;
+}
+
+static size_t count_cached_spotlight_for_source(const std::string& source) {
+	std::error_code ec;
+	fs::path bcache = fs::path(g_get_user_cache_dir()) / "thunar-cpp/spotlight";
+	if (!fs::is_directory(bcache, ec)) return 0;
+	size_t cnt = 0;
+	for (const auto& de : fs::directory_iterator(bcache, ec)) {
+		if (!de.is_regular_file(ec) || de.file_size(ec) <= 4096) continue;
+		std::string fn = de.path().filename().string();
+		if (source == "mix" || (source == "bing" && fn.rfind("bing_", 0) == 0) || (source == "spotlight" && fn.rfind("spot_", 0) == 0) ||
+		    ((source == "custom" || source == "custom1") && fn.rfind("cust1_", 0) == 0) || (source == "custom2" && fn.rfind("cust2_", 0) == 0)) ++cnt;
+	}
+	return cnt;
 }
 
 void spotlight_next_wallpaper(AppState* app) {
@@ -5531,6 +5546,11 @@ void spotlight_next_wallpaper(AppState* app) {
 	}
 	std::string src = app->service_spotlight_source;
 	if (src == "bing" || src == "spotlight" || src == "custom" || src == "custom1" || src == "custom2" || src == "mix") {
+		std::string cached_pick = pick_random_spotlight_wallpaper(app->desktop_wallpaper, src);
+		if (!cached_pick.empty() && cached_pick != app->desktop_wallpaper && count_cached_spotlight_for_source(src) >= 2) {
+			spotlight_push_and_apply(app, cached_pick, true);
+			return;
+		}
 		show_desktop_osd(app, "Fetching Spotlight Wallpaper...");
 		struct BingFetchRes { AppState* app; GtkWidget* win; std::string src; };
 		auto* res = new BingFetchRes{app, app->window, src};
@@ -8249,9 +8269,6 @@ static void show_tb_dialog(GtkWindow* parent, GtkWidget* tb,
 	gtk_widget_destroy(dlg);
 }
 
-#ifndef THUNAR_CPP_VERSION
-#define THUNAR_CPP_VERSION "1.0.58"
-#endif
 
 void sync_desktop_props_ui(AppState* app) {
 	if (!app || !app->window) return;
@@ -10229,6 +10246,7 @@ int main(int argc, char* argv[]) {
 				auto trigger_online_spot = +[](AppState* a) {
 					if (!a || spot_fetched_online) return;
 					spot_fetched_online = true;
+					if (count_cached_spotlight_for_source(a->service_spotlight_source) >= static_cast<size_t>(std::max(1, a->service_spotlight_cache_max))) return;
 					std::string bsrc = a->service_spotlight_source;
 					int bmax = a->service_spotlight_cache_max;
 					std::string bcu = a->service_spotlight_custom_url, bcu2 = a->service_spotlight_custom_url2;
@@ -10261,7 +10279,7 @@ int main(int argc, char* argv[]) {
 				}
 				g_timeout_add(3500, +[](gpointer d) -> gboolean {
 					auto* a = static_cast<AppState*>(d);
-					if (g_primary_app == a && a->window && (a->service_spotlight_source == "bing" || a->service_spotlight_source == "custom" || a->service_spotlight_source == "custom1" || a->service_spotlight_source == "custom2") &&
+					if (g_primary_app == a && a->window && (a->service_spotlight_source == "bing" || a->service_spotlight_source == "spotlight" || a->service_spotlight_source == "custom" || a->service_spotlight_source == "custom1" || a->service_spotlight_source == "custom2" || a->service_spotlight_source == "mix") &&
 					    a->desktop_wallpaper.find("/thunar-cpp/spotlight/") == std::string::npos) {
 						std::string nw = pick_random_spotlight_wallpaper(a->desktop_wallpaper, a->service_spotlight_source);
 						if (nw.find("/thunar-cpp/spotlight/") != std::string::npos) spotlight_push_and_apply(a, nw, false);
