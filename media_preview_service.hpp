@@ -832,8 +832,8 @@ struct MpvPreviewPlayer {
 		gtk_box_pack_start(GTK_BOX(ctrl), prev_b, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(ctrl), tray_play_btn, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(ctrl), next_b, FALSE, FALSE, 0);
-		gtk_box_pack_start(GTK_BOX(ctrl), tray_rep_btn, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(ctrl), stop_b, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(ctrl), tray_rep_btn, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(ctrl), open_b, FALSE, FALSE, 0);
 
 		gtk_box_pack_start(GTK_BOX(box), top, FALSE, FALSE, 0);
