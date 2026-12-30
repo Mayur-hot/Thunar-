@@ -286,18 +286,21 @@ while true; do
             sleep 1
         done
     fi
-    sleep 0.25
     NEW_PID=""
-    for p in /proc/[0-9]*; do
-        [ -r "$p/cmdline" ] || continue
-        [ "$(stat -c '%u' "$p" 2>/dev/null)" = "$UID_VAL" ] || continue
-        cmd_str=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null || true)
-        case "$cmd_str" in
-            *thunarcpp*" -d"*|*thunarcpp*" --desktop"*|*thunar-cpp*" -d"*|*thunar-cpp*" --desktop"*)
-                NEW_PID="${p#/proc/}"
-                break
-                ;;
-        esac
+    for _try in $(seq 1 30); do
+        sleep 0.2
+        for p in /proc/[0-9]*; do
+            [ -r "$p/cmdline" ] || continue
+            [ "$(stat -c '%u' "$p" 2>/dev/null)" = "$UID_VAL" ] || continue
+            cmd_str=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null || true)
+            case "$cmd_str" in
+                *thunarcpp*" -d"*|*thunarcpp*" --desktop"*|*thunar-cpp*" -d"*|*thunar-cpp*" --desktop"*)
+                    NEW_PID="${p#/proc/}"
+                    break
+                    ;;
+            esac
+        done
+        [ -n "$NEW_PID" ] && break
     done
     if [ -n "$NEW_PID" ]; then
         TPP_PID="$NEW_PID"

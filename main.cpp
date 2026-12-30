@@ -9789,7 +9789,7 @@ int main(int argc, char* argv[]) {
 			std::string wmt = tmp_cfg.service_window_manager;
 			if (wmt == "auto" || wmt.empty()) wmt = wm_switcher_service::detect_running_wm();
 			if (!wmt.empty()) wm_switcher_service::switch_to_wm(wmt, true);
-			usleep(450000);
+			usleep(120000);
 		}
 		for (size_t idx = 0; idx < relaunch_cmds.size(); ++idx) {
 			std::vector<char*> cargv;
