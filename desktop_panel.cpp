@@ -286,7 +286,7 @@ void DesktopPanelConfig::load() {
 		else if (line.rfind("touchpad_enabled=", 0) == 0) touchpad_enabled = (line.substr(17) != "0");
 		else if (line.rfind("auto_sleep_enabled=", 0) == 0) auto_sleep_enabled = (line.substr(19) == "1");
 		else if (line.rfind("auto_sleep_mins=", 0) == 0) auto_sleep_mins = std::clamp(std::atoi(line.substr(16).c_str()), 5, 60);
-		else if (line.rfind("power_mode=", 0) == 0) { std::string pm = line.substr(11); if (pm == "power-saver" || pm == "balanced" || pm == "performance") power_mode = pm; }
+		else if (line.rfind("power_mode=", 0) == 0) { std::string pm = line.substr(11); if (pm == "power-saver" || pm == "balanced") power_mode = pm; else if (pm == "performance") power_mode = "balanced"; }
 		else if (line.rfind("start_style=", 0) == 0) { std::string ss = line.substr(12); if (ss == "icon_text" || ss == "icon" || ss == "text") start_style = ss; }
 		else if (line.rfind("start_icon=", 0) == 0) start_icon = line.substr(11);
 		else if (line.rfind("start_icon_round=", 0) == 0) start_icon_round = (line.substr(17) == "1");
@@ -412,7 +412,7 @@ void DesktopPanelConfig::save() const {
 	out << "touchpad_enabled=" << (touchpad_enabled ? "1" : "0") << "\n";
 	out << "auto_sleep_enabled=" << (auto_sleep_enabled ? "1" : "0") << "\n";
 	out << "auto_sleep_mins=" << std::clamp(auto_sleep_mins, 5, 60) << "\n";
-	out << "power_mode=" << power_mode << "\n";
+	out << "power_mode=" << (power_mode == "performance" ? "balanced" : power_mode) << "\n";
 	out << "start_style=" << start_style << "\n";
 	out << "start_icon=" << start_icon << "\n";
 	out << "start_icon_round=" << (start_icon_round ? "1" : "0") << "\n";
@@ -8168,7 +8168,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 						else if (gov == "powersave") det = "power-saver";
 						else det = "balanced";
 					}
-					g_panel->cfg.power_mode = det;
+					if (g_panel->cfg.power_mode != "performance") g_panel->cfg.power_mode = det;
 					int want_i = (det == "power-saver") ? 0 : (det == "performance" ? 2 : 1);
 					g_object_set_data(G_OBJECT(pcb), "reverting", GINT_TO_POINTER(1));
 					gtk_combo_box_set_active(GTK_COMBO_BOX(pcb), want_i);

@@ -149,6 +149,7 @@ sudo cmake --install build
   - **Multi-Distro & Ubuntu 22.04 `xfce4-terminal` / Session Fixes**: Preserved fast D-Bus terminal daemon reuse when a live D-Bus session is active while keeping `--disable-server` isolation inside `thunarcpp-xsession`, added `/etc/xdg/xdg-ubuntu` to `XDG_CONFIG_DIRS`, and validated `XDG_RUNTIME_DIR` ownership.
   - **Tray Mini-Player Autoplay & Freeze-Free Window Close**: Enabled continuous playlist autoplay inside the minimized tray/volume mini-player without changing Preview Pane settings, and fixed a UI hang when closing a File Manager window from the taskbar right-click menu while the mini-player is playing.
   - **Clean Compositor Startup (`picom`)**: Fixed a startup race when switching from Safe Mode back to Normal Mode that previously caused a false *"Another compositor is already running"* OSD warning and left `picom` stopped.
+  - **Power Manager Profile Persistence**: Kept *Game Mode (Performance)* strictly session-only in memory while persisting *Balanced* (default) and *Power Saver* across logins.
 - **v1.0.58**:
   - **Upgraded Wi-Fi & Network Panel Plugin**: Added *Connect to Hidden Wi-Fi...*, instant cached Wi-Fi list loading with background rescan, Wired Ethernet & VPN/WireGuard profile toggles, Wi-Fi QR Code generator (`qrencode`) in network settings, and an interactive connection status header showing IPv4, Gateway, DNS, frequency band/channel, and link speed (with one-click copy).
 - **v1.0.57**:
