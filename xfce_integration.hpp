@@ -488,6 +488,7 @@ inline bool xfce4_terminal_supports_disable_server() {
 	static int cached = -1;
 	if (cached != -1) return cached == 1;
 	cached = 0;
+	if (!has_program_in_path("xfce4-terminal")) return false;
 	for (const char* flag : {"--help", "--help-all"}) {
 		gchar* out = nullptr;
 		gchar* av[] = { const_cast<gchar*>("xfce4-terminal"), const_cast<gchar*>(flag), nullptr };
@@ -512,26 +513,28 @@ inline bool has_live_dbus_session() {
 }
 
 inline std::string xfce4_terminal_launch_prefix() {
+	const char* dis_flag = xfce4_terminal_supports_disable_server() ? "xfce4-terminal --disable-server" : "xfce4-terminal";
 	const char* disp = std::getenv("DISPLAY");
-	if (!disp || !*disp) return "xfce4-terminal --disable-server";
+	if (!disp || !*disp) return dis_flag;
 	const char* bus = std::getenv("DBUS_SESSION_BUS_ADDRESS");
-	if (!bus || !*bus) return "xfce4-terminal --disable-server";
+	if (!bus || !*bus || !has_live_dbus_session()) return dis_flag;
+	if (std::getenv("TPP_XSESSION")) return dis_flag;
 	static int cached_ok = -1;
 	static gint64 last_chk_us = 0;
 	gint64 now_us = g_get_monotonic_time();
 	if (cached_ok != -1 && (now_us - last_chk_us) < 5000000LL)
-		return cached_ok ? "xfce4-terminal" : "xfce4-terminal --disable-server";
+		return cached_ok ? "xfce4-terminal" : dis_flag;
 	GCancellable* cancel = g_cancellable_new();
 	g_object_ref(cancel);
-	std::atomic<bool> done{false};
-	std::thread([cancel, &done]() {
-		for (int i = 0; i < 20 && !done.load(std::memory_order_acquire); ++i) usleep(10000);
-		if (!done.load(std::memory_order_acquire)) g_cancellable_cancel(cancel);
+	auto done = std::make_shared<std::atomic<bool>>(false);
+	std::thread([cancel, done]() {
+		for (int i = 0; i < 20 && !done->load(std::memory_order_acquire); ++i) usleep(10000);
+		if (!done->load(std::memory_order_acquire)) g_cancellable_cancel(cancel);
 		g_object_unref(cancel);
 	}).detach();
 	GError* err = nullptr;
 	GDBusConnection* conn = g_bus_get_sync(G_BUS_TYPE_SESSION, cancel, &err);
-	done.store(true, std::memory_order_release);
+	done->store(true, std::memory_order_release);
 	g_object_unref(cancel);
 	last_chk_us = g_get_monotonic_time();
 	if (conn && !g_dbus_connection_is_closed(conn)) {
@@ -542,7 +545,7 @@ inline std::string xfce4_terminal_launch_prefix() {
 	if (conn) g_object_unref(conn);
 	if (err) g_error_free(err);
 	cached_ok = 0;
-	return "xfce4-terminal --disable-server";
+	return dis_flag;
 }
 
 inline std::string& preferred_terminal_ref() {
