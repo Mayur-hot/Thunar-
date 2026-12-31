@@ -300,6 +300,9 @@ while true; do
             sleep 0.1
         done
         kill -KILL "$TPP_PID" 2>/dev/null || true
+        for _w in openbox-session icewm-session startfluxbox; do pkill -u "$UID_VAL" -TERM -f "(^|/)$_w($|[[:space:]])" >/dev/null 2>&1 || true; done
+        for _w in openbox icewm icewmtray icewmbg fluxbox; do pkill -u "$UID_VAL" -TERM -x "$_w" >/dev/null 2>&1 || true; done
+        sleep 0.15
         start_default_wm
         "$TPP_BIN" -d --no-autostart -panel=override "$@" >>"$XDG_CACHE_HOME/thunar-cpp/xsession.log" 2>&1 &
         TPP_PID=$!

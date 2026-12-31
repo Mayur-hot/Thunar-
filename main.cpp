@@ -10051,15 +10051,19 @@ int main(int argc, char* argv[]) {
 		GSimpleAction* rel_act = g_simple_action_new("reload", nullptr);
 		g_signal_connect(rel_act, "activate", G_CALLBACK((+[](GSimpleAction*, GVariant*, gpointer d) {
 			auto* a = static_cast<AppState*>(d);
+			clear_app_icon_cache(a);
+			x11_clear_icon_cache();
 			i18n::init();
 			load_desktop_prefs(a);
 			apply_win7_or_system_theme(a->desktop_theme, a->desktop_mode);
 			if (a->desktop_mode) {
 				set_desktop_wallpaper_live(a, a->desktop_wallpaper);
+				resync_desktop_panel_wm();
 				show_desktop_osd(a, "Thunar++ Reloaded");
 			}
 			app_refresh_active_dir(a);
-			for (AppState* fm : g_open_fm_apps) if (fm && fm->window) app_refresh_active_dir(fm);
+			for (AppState* fm : g_open_fm_apps) if (fm && fm->window) { clear_app_icon_cache(fm); app_refresh_active_dir(fm); }
+			g_timeout_add(400, +[](gpointer) -> gboolean { malloc_trim(0); return G_SOURCE_REMOVE; }, nullptr);
 		})), &app);
 		g_action_map_add_action(G_ACTION_MAP(single_app), G_ACTION(rel_act));
 		g_object_unref(rel_act);
@@ -10424,6 +10428,13 @@ int main(int argc, char* argv[]) {
 	if (app.preview_raw_pixbuf) g_object_unref(app.preview_raw_pixbuf);
 	if (app.desktop_wp_raw) g_object_unref(app.desktop_wp_raw);
 	if (app.desktop_wp_scaled) g_object_unref(app.desktop_wp_scaled);
+	compositor_service::stop();
+	window_snap_service::stop_runtime();
+	unity_service::stop();
+	filemanager1_service::stop();
+	archive_vfs::clear_all_archive_passwords();
+	x11_clear_icon_cache();
+	DebouncedDiskFile::flush_all();
 	{
 		std::error_code tec;
 		fs::remove_all(fs::temp_directory_path(tec) / ("thunar-cpp-arc-" + std::to_string(getuid())), tec);
