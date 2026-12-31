@@ -5005,7 +5005,14 @@ static void update_battery_button(PanelRuntime* pr) {
 	else if (cap < 30 && warned_lvl >= 30) { warned_lvl = 29; if (pr->app) show_desktop_osd(pr->app, "⚠ Critical Battery (" + std::to_string(cap) + "%) — Plug in charger"); }
 	else if (cap < 40 && warned_lvl >= 40) { warned_lvl = 39; if (pr->app) show_desktop_osd(pr->app, "⚠ Battery Low (" + std::to_string(cap) + "%) — Charge recommended"); }
 	std::string state_txt = charging ? " (Charging)" : (full_ac ? " (Plugged In)" : (cap < 30 ? " (Critical — Plug in charger)" : (cap < 40 ? " (Low — Charge recommended)" : "")));
+	bool gm_on = (pr->cfg.power_mode == "performance");
+	if (GtkWidget* gml = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(pr->bat_btn), "bat_gm_lbl")))
+		gtk_widget_set_visible(gml, gm_on);
+	if (GtkWidget* prl = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(pr->bat_btn), "bat_pres_lbl")))
+		gtk_widget_set_visible(prl, g_presentation_mode);
 	std::string tip = (cap < 0) ? "Power: AC / Desktop" : ("Battery: " + std::to_string(cap) + "%" + state_txt);
+	if (gm_on) tip += "  •  ⚡ Game Mode";
+	if (g_presentation_mode) tip += "  •  🖥 Presentation Mode";
 	gtk_widget_set_tooltip_text(pr->bat_btn, tip.c_str());
 }
 
@@ -7910,6 +7917,14 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_button_set_relief(GTK_BUTTON(pr->bat_btn), GTK_RELIEF_NONE);
 			gtk_widget_set_valign(pr->bat_btn, GTK_ALIGN_CENTER);
 			GtkWidget* bhb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+			GtkWidget* bgm_lbl = gtk_label_new("⚡");
+			gtk_widget_set_valign(bgm_lbl, GTK_ALIGN_CENTER);
+			gtk_widget_set_no_show_all(bgm_lbl, TRUE);
+			g_object_set_data(G_OBJECT(pr->bat_btn), "bat_gm_lbl", bgm_lbl);
+			GtkWidget* bpres_lbl = gtk_label_new("🖥");
+			gtk_widget_set_valign(bpres_lbl, GTK_ALIGN_CENTER);
+			gtk_widget_set_no_show_all(bpres_lbl, TRUE);
+			g_object_set_data(G_OBJECT(pr->bat_btn), "bat_pres_lbl", bpres_lbl);
 			gtk_widget_set_valign(bhb, GTK_ALIGN_CENTER);
 			GtkWidget* bimg = gtk_image_new_from_icon_name("battery-full-symbolic", GTK_ICON_SIZE_MENU);
 			GtkWidget* bled = gtk_drawing_area_new();
@@ -7937,6 +7952,8 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			})), pr);
 			gtk_box_pack_start(GTK_BOX(bhb), bimg, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(bhb), bled, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(bhb), bgm_lbl, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(bhb), bpres_lbl, FALSE, FALSE, 0);
 			gtk_container_add(GTK_CONTAINER(pr->bat_btn), bhb);
 			g_object_set_data(G_OBJECT(pr->bat_btn), "bat_img", bimg);
 			g_object_set_data(G_OBJECT(pr->bat_btn), "bat_led", bled);
@@ -8064,6 +8081,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 					}
 					g_panel->cfg.power_mode = m;
 					g_panel->cfg.save();
+					update_battery_button(g_panel);
 					apply_auto_sleep_dpms(g_panel->cfg.auto_sleep_enabled, g_panel->cfg.auto_sleep_mins);
 					if (g_panel->app) {
 						const char* osd = (i == 0) ? "Power Mode: Power Saver" : (i == 2 ? "Power Mode: Game Mode (Performance)" : "Power Mode: Balanced");
@@ -8097,6 +8115,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				gtk_widget_set_sensitive(pr_w->first, allow_slp);
 				gtk_widget_set_sensitive(pr_w->second, allow_slp && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(pr_w->first)));
 				if (g_panel) {
+					update_battery_button(g_panel);
 					apply_auto_sleep_dpms(g_panel->cfg.auto_sleep_enabled, g_panel->cfg.auto_sleep_mins);
 					if (g_panel->app) show_desktop_osd(g_panel->app, g_presentation_mode ? "Presentation Mode: ON" : "Presentation Mode: OFF");
 				}
@@ -8204,8 +8223,9 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 						else if (gov == "powersave") det = "power-saver";
 						else det = "balanced";
 					}
-					if (g_panel->cfg.power_mode != "performance") g_panel->cfg.power_mode = det;
-					int want_i = (det == "power-saver") ? 0 : (det == "performance" ? 2 : 1);
+					if (det != "performance" && g_panel->cfg.power_mode != "performance") g_panel->cfg.power_mode = det;
+					const std::string& eff_pm = g_panel->cfg.power_mode;
+					int want_i = (eff_pm == "power-saver") ? 0 : (eff_pm == "performance" ? 2 : 1);
 					g_object_set_data(G_OBJECT(pcb), "reverting", GINT_TO_POINTER(1));
 					gtk_combo_box_set_active(GTK_COMBO_BOX(pcb), want_i);
 					g_object_set_data(G_OBJECT(pcb), "reverting", nullptr);

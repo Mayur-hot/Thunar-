@@ -1,6 +1,6 @@
 #pragma once
 #ifndef THUNAR_CPP_VERSION
-#define THUNAR_CPP_VERSION "1.0.59"
+#define THUNAR_CPP_VERSION "1.0.60"
 #endif
 #include <string>
 #include <mutex>

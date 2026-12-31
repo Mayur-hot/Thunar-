@@ -1,4 +1,4 @@
-# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.59)
+# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.60)
 
 ## Overview
 **Thunar++** (`thunarcpp` / `thunar-cpp`) is a lightweight, high-performance **C++17 / GTK3 / GIO** file manager, desktop icon & wallpaper shell, taskbar panel, and multi-WM X11 session (`thunarcpp-xsession`) for Ubuntu/Debian and multi-distro X11 setups. It persists all configuration in plain-text INI/XML files under `~/.config/thunar-cpp/` without touching stock `~/.config/Thunar/` or XFCE configs.
@@ -87,6 +87,8 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 - `main.cpp` / `desktop_panel.cpp`: Guarded `save_session_tabs_now()` during startup restore and single-folder CLI windows so saved multi-tab sessions aren't overwritten, persisted active tab indices (`#active\t<pane0>\t<pane1>`) and `archive://`/`network:///` URIs in `session.ini`, and hardened `prompt_root_auth_password()` / `show_root_auth_and_run()` with `GTK_IS_WINDOW` validation and human-readable action labels.
 
 ## Changelog
+- **v1.0.60**:
+  - **Power Plugin Game Mode (`⚡`) & Presentation Mode (`🖥`) Panel Badges (`desktop_panel.cpp`)**: Added live `⚡` (Game Mode / Performance) and `🖥` (Presentation Mode / Keep Awake) status badges and tooltip indicators next to the taskbar power/battery icon, and prevented boot-time BIOS/sysfs `performance` states from overriding `balanced` on startup.
 - **v1.0.59**:
   - **Start Menu Cleanup & Single-Source Versioning (`desktop_panel.hpp`, `desktop_panel.cpp`, `CMakeLists.txt`, `xfce_integration.hpp`, `i18n.hpp`, `uca_and_plugins_ui.hpp`)**: Removed the experimental macOS / Android `GtkFlowBox` App Grid Start Menu layout (`start_layout`) and wired all C++ version strings (`kLangVersion`, Help/About dialogs, CLI `--version`) to `CMakeLists.txt` (`THUNAR_CPP_VERSION`).
   - **Spotlight Wallpaper Cache Deduplication & Non-Blocking Terminal D-Bus Check (`main.cpp`, `desktop_props.hpp`, `xfce_integration.hpp`)**: Added atomic `.tmp` downloads, cache-first switching to avoid redundant network fetches, URL hash deduplication for custom URLs, thumbnail highlight sync on *Next Wallpaper*, and a 200 ms `GCancellable` D-Bus probe timeout for `xfce4-terminal`.

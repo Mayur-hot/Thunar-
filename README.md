@@ -21,7 +21,7 @@
   - **Cross-Distro `xfce4-terminal` & Session Portal/Keyring**: Added live D-Bus session verification, automatic `--disable-server` fallback for `xfce4-terminal` in multi-WM sessions, and automatic startup for `gnome-keyring-daemon` and `xdg-desktop-portal`.
   - **PAM Lock Screen & Clean Autostart**: Switched screen unlock to native `libpam` authentication (fixing locale/PTY delays), filtered duplicate screensavers/power managers from XDG autostart to eliminate double login prompts after sleep, and fixed fullscreen game `Alt+Tab` freezes (`picom` unredirect guard + fullscreen snap bypass).
   - **Taskbar Progress Bars, Hot-Reload & Multi-Monitor Wallpapers**: Fixed taskbar progress bars on grouped buttons and when `libunity` D-Bus mode is off, made `--reload` hot-reload themes/configs without closing open tabs, added per-monitor wallpaper scaling, and added hardware Volume OSD feedback.
-### ✨ Core Features (Synced with `v1.0.59` Source)
+### ✨ Core Features (Synced with `v1.0.60` Source)
 
 * **Three Fast Views & Viewport-Lazy Thumbnails**:
   * **Icon View (`Ctrl+1`)**, **Details View (`Ctrl+2`)** with toggleable *Type*, *Date Created*, *Permissions*, and *Owner* columns, and **Compact List View (`Ctrl+3`)**.
@@ -92,7 +92,7 @@ sudo cmake --install build
 | **`--safemode`** | Load Desktop Mode with clean default settings (ignores user configs & autostart) |
 | **`--debug`** | Show all GTK/GLib theme parsing warnings and `libunity` IPC debug logs |
 | **`--notify-relogin`** | Show an update notification prompt offering to reload `thunarcpp` immediately |
-| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.59`) and exit |
+| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.60`) and exit |
 | **`-h`**, **`--help`** | Display CLI usage help and exit |
 
 ---
@@ -145,6 +145,8 @@ sudo cmake --install build
 - **Overlay Scrollbar Toggle & Persistent Services**: Toggle GTK3 auto-hide overlay scrollbars and persist all desktop services (including Aero Window Snapping) across logins.
 
 ## What's New
+- **v1.0.60**:
+  - **Power Plugin Game Mode (`⚡`) & Presentation Mode (`🖥`) Indicators**: Shows live `⚡` and `🖥` status symbols alongside the taskbar power/battery icon when Game Mode or Presentation Mode is active, and keeps Game Mode strictly session-only across reboots.
 - **v1.0.59**:
   - **Start Menu Streamlining & Single-Source Versioning**: Removed the experimental macOS / Android App Grid Start Menu mode (`start_layout`) and unified all version strings to `CMakeLists.txt`.
   - **Spotlight Cache Deduplication & Non-Blocking Terminal Launch**: Avoided re-downloading already cached Spotlight/custom wallpapers, synced thumbnail selection on *Next Wallpaper*, and added a 200 ms D-Bus check timeout for `xfce4-terminal` so a stalled session bus never freezes the UI.
