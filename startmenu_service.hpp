@@ -1002,6 +1002,23 @@ inline void show_world_clock_window() {
 	gtk_entry_set_placeholder_text(GTK_ENTRY(cent), "City / Timezone (e.g. Asia/Kolkata, Europe/Paris)...");
 	const char* presets[12] = {"Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Asia/Tokyo", "Europe/London", "Europe/Paris", "Europe/Berlin", "America/New_York", "America/Chicago", "America/Los_Angeles", "Australia/Sydney", "UTC"};
 	for (const char* z : presets) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(city_cb), z);
+	{
+		GtkEntryCompletion* comp = gtk_entry_completion_new();
+		GtkListStore* cst = gtk_list_store_new(1, G_TYPE_STRING);
+		std::ifstream zin("/usr/share/zoneinfo/zone1970.tab"); std::string zln;
+		while (std::getline(zin, zln)) {
+			if (zln.empty() || zln[0] == '#') continue;
+			size_t t1 = zln.find('\t'), t2 = (t1 == std::string::npos) ? std::string::npos : zln.find('\t', t1 + 1);
+			if (t2 == std::string::npos) continue;
+			size_t t3 = zln.find('\t', t2 + 1);
+			std::string z = zln.substr(t2 + 1, (t3 == std::string::npos) ? std::string::npos : (t3 - t2 - 1));
+			if (!z.empty()) { GtkTreeIter it; gtk_list_store_insert_with_values(cst, &it, -1, 0, z.c_str(), -1); }
+		}
+		gtk_entry_completion_set_model(comp, GTK_TREE_MODEL(cst));
+		gtk_entry_completion_set_text_column(comp, 0);
+		gtk_entry_set_completion(GTK_ENTRY(cent), comp);
+		g_object_unref(cst); g_object_unref(comp);
+	}
 	GtkWidget* add_b = gtk_button_new_with_label("+ Add City");
 	gtk_box_pack_start(GTK_BOX(add_row), city_cb, TRUE, TRUE, 0);
 	gtk_box_pack_end(GTK_BOX(add_row), add_b, FALSE, FALSE, 0);
@@ -1092,8 +1109,10 @@ inline void show_translator_window() {
 	gtk_combo_box_set_active_id(GTK_COMBO_BOX(dst_cb), "en");
 	GtkWidget* tr_btn = gtk_button_new_with_label("Translate");
 	gtk_style_context_add_class(gtk_widget_get_style_context(tr_btn), "suggested-action");
+	GtkWidget* sw_btn = gtk_button_new_with_label("⇄");
+	gtk_widget_set_tooltip_text(sw_btn, "Swap Languages & Text");
 	gtk_box_pack_start(GTK_BOX(top), src_cb, TRUE, TRUE, 0);
-	gtk_box_pack_start(GTK_BOX(top), gtk_label_new("→"), FALSE, FALSE, 2);
+	gtk_box_pack_start(GTK_BOX(top), sw_btn, FALSE, FALSE, 2);
 	gtk_box_pack_start(GTK_BOX(top), dst_cb, TRUE, TRUE, 0);
 	gtk_box_pack_end(GTK_BOX(top), tr_btn, FALSE, FALSE, 0);
 
@@ -1114,6 +1133,30 @@ inline void show_translator_window() {
 
 	struct TrCtx { GtkWidget *scb, *dcb, *itv, *otv, *btn; };
 	auto* tctx = new TrCtx{src_cb, dst_cb, in_tv, out_tv, tr_btn};
+	g_signal_connect(sw_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+		auto* c = static_cast<TrCtx*>(d);
+		const char* sid = gtk_combo_box_get_active_id(GTK_COMBO_BOX(c->scb));
+		const char* did = gtk_combo_box_get_active_id(GTK_COMBO_BOX(c->dcb));
+		if (sid && did && std::strcmp(sid, "auto") != 0) {
+			std::string s_old(sid), d_old(did);
+			gtk_combo_box_set_active_id(GTK_COMBO_BOX(c->scb), d_old.c_str());
+			gtk_combo_box_set_active_id(GTK_COMBO_BOX(c->dcb), s_old.c_str());
+		}
+		GtkTextBuffer* ob = gtk_text_view_get_buffer(GTK_TEXT_VIEW(c->otv));
+		GtkTextIter s, e; gtk_text_buffer_get_bounds(ob, &s, &e);
+		gchar* out_t = gtk_text_buffer_get_text(ob, &s, &e, FALSE);
+		if (out_t && *out_t && out_t[0] != '(') {
+			gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(c->itv)), out_t, -1);
+			gtk_text_buffer_set_text(ob, "", -1);
+		}
+		g_free(out_t);
+	})), tctx);
+	g_signal_connect(in_tv, "key-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventKey* ev, gpointer d) -> gboolean {
+		if ((ev->state & GDK_CONTROL_MASK) && (ev->keyval == GDK_KEY_Return || ev->keyval == GDK_KEY_KP_Enter)) {
+			gtk_button_clicked(GTK_BUTTON(d)); return TRUE;
+		}
+		return FALSE;
+	})), tr_btn);
 	g_object_set_data_full(G_OBJECT(win), "tctx", tctx, [](gpointer d){ delete static_cast<TrCtx*>(d); });
 	g_signal_connect(tr_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto* c = static_cast<TrCtx*>(d);
@@ -1176,16 +1219,17 @@ inline void show_translator_window() {
 inline GtkWidget* build_utility_bar() {
 	if (!cfg().notes && !cfg().calculator && !cfg().alarm && !cfg().timer && !cfg().world_clock && !cfg().translator) return nullptr;
 	GtkWidget* hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-	auto add_u = [&](const char* lbl, GCallback cb, gpointer d) {
+	auto add_u = [&](const char* lbl, const char* tip, GCallback cb, gpointer d) {
 		GtkWidget* b = gtk_button_new_with_label(lbl); gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
+		gtk_widget_set_tooltip_text(b, tip);
 		g_signal_connect(b, "clicked", cb, d); gtk_box_pack_start(GTK_BOX(hb), b, FALSE, FALSE, 0);
 	};
-	if (cfg().notes) add_u("📝 Notes", G_CALLBACK((+[](GtkButton*, gpointer){ show_notes_window(); })), nullptr);
-	if (cfg().calculator) add_u("🧮 Calc", G_CALLBACK((+[](GtkButton*, gpointer){ show_calculator_window(); })), nullptr);
-	if (cfg().alarm) add_u("⏰ Alarm", G_CALLBACK((+[](GtkButton*, gpointer){ show_alarm_timer_window(false); })), nullptr);
-	if (cfg().timer) add_u("⏳ Timer", G_CALLBACK((+[](GtkButton*, gpointer){ show_alarm_timer_window(true); })), nullptr);
-	if (cfg().world_clock) add_u("🌍 World", G_CALLBACK((+[](GtkButton*, gpointer){ show_world_clock_window(); })), nullptr);
-	if (cfg().translator) add_u("🌐 Translate", G_CALLBACK((+[](GtkButton*, gpointer){ show_translator_window(); })), nullptr);
+	if (cfg().notes) add_u("📝 Notes", "Color Sticky Notes (Max 10)", G_CALLBACK((+[](GtkButton*, gpointer){ show_notes_window(); })), nullptr);
+	if (cfg().calculator) add_u("🧮 Calc", "Windows 7 Multi-Mode Calculator", G_CALLBACK((+[](GtkButton*, gpointer){ show_calculator_window(); })), nullptr);
+	if (cfg().alarm) add_u("⏰ Alarm", "Alarms (12h/24h Clock Synced)", G_CALLBACK((+[](GtkButton*, gpointer){ show_alarm_timer_window(false); })), nullptr);
+	if (cfg().timer) add_u("⏳ Timer", "Countdown Timer & Tally Counter", G_CALLBACK((+[](GtkButton*, gpointer){ show_alarm_timer_window(true); })), nullptr);
+	if (cfg().world_clock) add_u("🌍 World", "World / City Clock", G_CALLBACK((+[](GtkButton*, gpointer){ show_world_clock_window(); })), nullptr);
+	if (cfg().translator) add_u("🌐 Translate", "Quick Multi-Language Translator", G_CALLBACK((+[](GtkButton*, gpointer){ show_translator_window(); })), nullptr);
 	GtkWidget* ab = gtk_label_new(""); gtk_widget_set_no_show_all(ab, TRUE);
 	if (alarm_badge_ref() && G_IS_OBJECT(alarm_badge_ref())) g_object_remove_weak_pointer(G_OBJECT(alarm_badge_ref()), reinterpret_cast<gpointer*>(&alarm_badge_ref()));
 	alarm_badge_ref() = ab; g_object_add_weak_pointer(G_OBJECT(ab), reinterpret_cast<gpointer*>(&alarm_badge_ref()));

@@ -2216,6 +2216,12 @@ static GtkWidget* make_panel_popup_window(GtkWidget* child) {
 		return FALSE;
 	})), nullptr);
 	g_signal_connect(pw, "key-press-event", G_CALLBACK((+[](GtkWidget* w, GdkEventKey* ev, gpointer) -> gboolean {
+		if (ev->keyval == GDK_KEY_Escape) {
+			if (GtkWidget* se = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(w), "search_ent")); GTK_IS_ENTRY(se)) {
+				const char* txt = gtk_entry_get_text(GTK_ENTRY(se));
+				if (txt && *txt) { gtk_entry_set_text(GTK_ENTRY(se), ""); gtk_widget_grab_focus(se); return TRUE; }
+			}
+		}
 		if (ev->keyval == GDK_KEY_Escape || ev->keyval == GDK_KEY_Super_L || ev->keyval == GDK_KEY_Super_R) {
 			if (g_active_panel_popup == w) g_active_panel_popup = nullptr;
 			if (g_panel && g_panel->start_pop == w) {
