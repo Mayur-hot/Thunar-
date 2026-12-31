@@ -194,10 +194,6 @@ void show_root_auth_and_run(const std::string& raw_target, GtkWindow* parent, co
 	}
 }
 
-void show_root_auth_and_run(const std::string& raw_target, GtkWindow* parent) {
-	show_root_auth_and_run(raw_target, parent, "");
-}
-
 static void spawn_detached_cmd(const std::string& raw_cmd) {
 	if (raw_cmd.empty()) return;
 	std::string cmd = raw_cmd;
@@ -9464,7 +9460,6 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 	if (pr->vol_btn) {
 		start_audio_event_watcher();
 	}
-	(void)0;
 	tick_fn(pr);
 	pr->tick_timer = g_timeout_add_seconds(1, tick_fn, pr);
 	malloc_trim(0);

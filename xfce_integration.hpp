@@ -2,7 +2,6 @@
 #ifndef THUNAR_CPP_VERSION
 #define THUNAR_CPP_VERSION "1.0.62"
 #endif
-inline constexpr const char* kAppVersion = THUNAR_CPP_VERSION;
 #include <string>
 #include <mutex>
 #include <cstdint>

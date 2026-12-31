@@ -176,11 +176,6 @@ inline const char* tr(const char* key) {
 	return (it != m.end()) ? it->second.c_str() : key;
 }
 
-inline std::string tr_str(const std::string& key) {
-	auto& m = i18n::map_ref();
-	auto it = m.find(key);
-	return (it != m.end()) ? it->second : key;
-}
 
 inline const std::vector<std::string>& i18n::default_keys() {
 	static const std::vector<std::string> keys = {
