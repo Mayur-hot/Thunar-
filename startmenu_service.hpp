@@ -8,6 +8,7 @@
 #include <fstream>
 #include <cmath>
 #include <ctime>
+#include <malloc.h>
 #include "xfce_integration.hpp"
 
 namespace startmenu_service {
@@ -207,8 +208,6 @@ inline void show_notes_window() {
 	if (notes_list().empty()) load_notes();
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
-	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
-	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_title(GTK_WINDOW(win), "Sticky Notes (Max 10)");
 	gtk_window_set_icon_name(GTK_WINDOW(win), "accessories-text-editor");
 	gtk_window_set_default_size(GTK_WINDOW(win), 420, 460);
@@ -218,14 +217,11 @@ inline void show_notes_window() {
 	if (!calc_css_init) {
 		calc_css_init = true;
 		GtkCssProvider* ccss = gtk_css_provider_new();
-		gtk_css_provider_load_from_data(ccss,
-			"window.tpp-win7-calc entry { font-size: 18px; font-weight: bold; padding: 6px 8px; } "
-			"window.tpp-win7-calc button.w7-num { font-weight: bold; } "
-			"window.tpp-win7-calc button.w7-mem { font-size: 11px; opacity: 0.85; }",
-			-1, nullptr);
+		gtk_css_provider_load_from_data(ccss, "window.tpp-win7-calc entry { font-size: 18px; font-weight: bold; padding: 6px 8px; }", -1, nullptr);
 		gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(ccss), GTK_STYLE_PROVIDER_PRIORITY_USER);
 		g_object_unref(ccss);
 	}
+
 	GtkWidget* outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 	gtk_container_set_border_width(GTK_CONTAINER(outer), 8);
 	GtkWidget* top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -256,11 +252,14 @@ inline void show_notes_window() {
 		static const char* col_names[5] = {"Yellow", "Mint Green", "Sky Blue", "Rose Pink", "Lavender"};
 		for (size_t i = 0; i < nl.size(); ++i) {
 			GtkWidget* card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-			GtkCssProvider* cp = gtk_css_provider_new();
-			std::string css = "box, textview, text { background-color: " + nl[i].color + "; color: #1e293b; border-radius: 6px; padding: 4px; }";
-			gtk_css_provider_load_from_data(cp, css.c_str(), -1, nullptr);
+			static std::unordered_map<std::string, GtkCssProvider*> note_css_cache;
+			GtkCssProvider*& cp = note_css_cache[nl[i].color];
+			if (!cp) {
+				cp = gtk_css_provider_new();
+				std::string css = "box, textview, text { background-color: " + nl[i].color + "; color: #1e293b; border-radius: 6px; padding: 4px; }";
+				gtk_css_provider_load_from_data(cp, css.c_str(), -1, nullptr);
+			}
 			gtk_style_context_add_provider(gtk_widget_get_style_context(card), GTK_STYLE_PROVIDER(cp), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-			g_object_unref(cp);
 			GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
 			for (int c = 0; c < 5; ++c) {
 				bool is_cur = (nl[i].color == cols[c]);
@@ -319,8 +318,6 @@ inline void show_calculator_window() {
 	static GtkWidget* win = nullptr;
 	if (win && GTK_IS_WINDOW(win)) { gtk_window_present(GTK_WINDOW(win)); return; }
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
-	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_title(GTK_WINDOW(win), "Calculator (Win7 Style)");
 	gtk_window_set_icon_name(GTK_WINDOW(win), "accessories-calculator");
@@ -1017,8 +1014,6 @@ inline void show_alarm_timer_window(bool open_timer) {
 	if (win && GTK_IS_WINDOW(win)) { gtk_widget_destroy(win); win = nullptr; }
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
-	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
-	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_title(GTK_WINDOW(win), open_timer ? "Countdown & Counter" : "Alarms");
 	gtk_window_set_default_size(GTK_WINDOW(win), 350, 290);
 	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
@@ -1401,6 +1396,34 @@ inline GtkWidget* build_utility_bar() {
 	gtk_box_pack_end(GTK_BOX(hb), ab, FALSE, FALSE, 4);
 	sync_status_badges();
 	return hb;
+}
+
+inline void on_config_changed() {
+	bool on = cfg().enabled;
+	if (!on || !cfg().notes) {
+		save_notes();
+		std::vector<StickyNote>().swap(notes_list());
+	}
+	if (!on || !cfg().alarm) {
+		save_alarms();
+		std::vector<AlarmItem>().swap(alarms());
+	}
+	if (!on || !cfg().alarm_actions) {
+		sync_rtc_wakealarm();
+	}
+	if (!on || !cfg().world_clock) {
+		save_world_cities();
+		std::vector<WorldCity>().swap(world_cities());
+	}
+	if (!on) {
+		save_priorities();
+		app_priorities().clear();
+		countdown_run() = false;
+		countdown_sec() = 0;
+		tally_count() = 0;
+	}
+	sync_status_badges();
+	if (!on) malloc_trim(0);
 }
 } // namespace startmenu_service
 

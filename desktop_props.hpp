@@ -1869,6 +1869,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			auto* t = static_cast<std::tuple<AppState*, bool*, bool*>*>(d);
 			bool v = gtk_toggle_button_get_active(tb);
 			*std::get<1>(*t) = v; *std::get<2>(*t) = v;
+			startmenu_service::on_config_changed();
 			save_desktop_prefs_only(std::get<0>(*t));
 			resync_desktop_panel_wm();
 		})), pr, [](gpointer d, GClosure*){ delete static_cast<std::tuple<AppState*, bool*, bool*>*>(d); }, static_cast<GConnectFlags>(0));
@@ -1917,6 +1918,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		auto* t = static_cast<std::tuple<AppState*, bool*, bool*>*>(d);
 		bool v = gtk_toggle_button_get_active(tb);
 		*std::get<1>(*t) = v; *std::get<2>(*t) = v;
+		startmenu_service::on_config_changed();
 		save_desktop_prefs_only(std::get<0>(*t)); resync_desktop_panel_wm();
 	})), wc_pr, [](gpointer d, GClosure*){ delete static_cast<std::tuple<AppState*, bool*, bool*>*>(d); }, static_cast<GConnectFlags>(0));
 	GtkWidget* sm_tr_chk = gtk_check_button_new_with_label("Translator");
@@ -1939,7 +1941,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		startmenu_service::cfg().enabled = on;
 		gtk_widget_set_sensitive(c->second, on);
 		if (GtkWidget* wr = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(c->second), "web_row"))) gtk_widget_set_sensitive(wr, on);
-		if (on) { startmenu_service::load_notes(); startmenu_service::load_priorities(); }
+		if (on) { if (startmenu_service::cfg().notes) startmenu_service::load_notes(); if (startmenu_service::cfg().android_menu) startmenu_service::load_priorities(); if (startmenu_service::cfg().alarm) startmenu_service::load_alarms(); }
+		else startmenu_service::on_config_changed();
 		save_desktop_prefs_only(c->first);
 		resync_desktop_panel_wm();
 	})), sm_ctx, [](gpointer d, GClosure*){ delete static_cast<std::pair<AppState*, GtkWidget*>*>(d); }, static_cast<GConnectFlags>(0));

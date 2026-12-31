@@ -9907,6 +9907,7 @@ int main(int argc, char* argv[]) {
 	compositor_service::enabled_ref() = app.service_compositor;
 	network_service::enabled_ref() = app.service_network;
 	startmenu_service::cfg() = {app.service_startmenu, app.service_sm_notes, app.service_sm_calc, app.service_sm_alarm, app.service_sm_alarm_actions, app.service_sm_timer, app.service_sm_android, app.service_sm_web, app.service_sm_web_engine, app.service_sm_worldclock, app.service_sm_translator};
+	startmenu_service::on_config_changed();
 	startmenu_service::osd_cb() = [](const std::string& m) { if (g_primary_app) show_desktop_osd(g_primary_app, m); };
 	if (app.service_startmenu) { if (app.service_sm_notes) startmenu_service::load_notes(); if (app.service_sm_android) startmenu_service::load_priorities(); if (app.service_sm_alarm) startmenu_service::load_alarms(); }
 	{
