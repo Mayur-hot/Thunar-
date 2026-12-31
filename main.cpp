@@ -49,6 +49,7 @@ namespace fs = std::filesystem;
 #include "compositor_service.hpp"
 #include "drive_view.hpp"
 #include "archive_ui.hpp"
+#include "startmenu_service.hpp"
 
 static bool maybe_unlock_encrypted_archive_dir(AppState* app, const std::string& uri) {
 	if (!app || !archive_vfs::is_archive_uri(uri)) return false;
@@ -5277,6 +5278,12 @@ static void save_desktop_prefs(AppState* app) {
 	    << "service_network=" << (app->service_network ? "true" : "false") << "\n"
 	    << "service_thunarx=" << (app->service_thunarx ? "true" : "false") << "\n"
 	    << "service_spotlight=" << (app->service_spotlight ? "true" : "false") << "\n"
+	    << "service_startmenu=" << (app->service_startmenu ? "true" : "false") << "\n"
+	    << "service_sm_notes=" << (app->service_sm_notes ? "true" : "false") << "\n"
+	    << "service_sm_calc=" << (app->service_sm_calc ? "true" : "false") << "\n"
+	    << "service_sm_alarm=" << (app->service_sm_alarm ? "true" : "false") << "\n"
+	    << "service_sm_timer=" << (app->service_sm_timer ? "true" : "false") << "\n"
+	    << "service_sm_android=" << (app->service_sm_android ? "true" : "false") << "\n"
 	    << "our_desktop_polkit=" << (app->our_desktop_polkit ? "true" : "false") << "\n"
 	    << "service_spotlight_source=" << app->service_spotlight_source << "\n"
 	    << "service_spotlight_custom_url=" << app->service_spotlight_custom_url << "\n"
@@ -5377,6 +5384,12 @@ void load_desktop_prefs(AppState* app) {
 			app->service_thunarx = (line.substr(16) == "true");
 		} else if (line.rfind("service_spotlight=", 0) == 0) {
 			app->service_spotlight = (line.substr(18) == "true");
+		} else if (line.rfind("service_startmenu=", 0) == 0) { app->service_startmenu = (line.substr(18) == "true");
+		} else if (line.rfind("service_sm_notes=", 0) == 0) { app->service_sm_notes = (line.substr(17) == "true");
+		} else if (line.rfind("service_sm_calc=", 0) == 0) { app->service_sm_calc = (line.substr(16) == "true");
+		} else if (line.rfind("service_sm_alarm=", 0) == 0) { app->service_sm_alarm = (line.substr(17) == "true");
+		} else if (line.rfind("service_sm_timer=", 0) == 0) { app->service_sm_timer = (line.substr(17) == "true");
+		} else if (line.rfind("service_sm_android=", 0) == 0) { app->service_sm_android = (line.substr(19) == "true");
 		} else if (line.rfind("our_desktop_polkit=", 0) == 0) {
 			app->our_desktop_polkit = (line.substr(19) == "true");
 		} else if (line.rfind("service_spotlight_source=", 0) == 0) {
@@ -9890,6 +9903,9 @@ int main(int argc, char* argv[]) {
 	task_manager_service::monitors_enabled_ref() = app.service_sysmon_monitors;
 	compositor_service::enabled_ref() = app.service_compositor;
 	network_service::enabled_ref() = app.service_network;
+	startmenu_service::cfg() = {app.service_startmenu, app.service_sm_notes, app.service_sm_calc, app.service_sm_alarm, app.service_sm_timer, app.service_sm_android};
+	startmenu_service::osd_cb() = [](const std::string& m) { if (g_primary_app) show_desktop_osd(g_primary_app, m); };
+	if (app.service_startmenu) { if (app.service_sm_notes) startmenu_service::load_notes(); if (app.service_sm_android) startmenu_service::load_priorities(); if (app.service_sm_alarm) startmenu_service::load_alarms(); }
 	{
 		std::error_code bec;
 		fs::path bm_auto = fs::path(g_get_user_config_dir()) / "autostart/blueman.desktop";

@@ -13,6 +13,7 @@
 #include "disk_monitor.hpp"
 #include "archive_ui.hpp"
 #include "net_monitor.hpp"
+#include "startmenu_service.hpp"
 #include <gdk/gdkx.h>
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
@@ -3379,7 +3380,39 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	GtkWidget* pop = make_panel_popup_window(vbox);
 	gtk_container_set_border_width(GTK_CONTAINER(vbox), 8);
 	bool is11 = (g_panel && g_panel->cfg.win11_style);
-	gtk_widget_set_size_request(vbox, is11 ? 520 : 450, is11 ? 450 : 390);
+	bool is_android_fs = (startmenu_service::cfg().enabled && startmenu_service::cfg().android_menu);
+	if (is_android_fs) {
+		GdkRectangle mg = get_primary_monitor_rect(false);
+		int psz = g_panel ? g_panel->cfg.size : 34;
+		gtk_widget_set_size_request(vbox, std::max(640, mg.width - psz), std::max(480, mg.height - psz));
+		gtk_container_set_border_width(GTK_CONTAINER(vbox), 22);
+		gtk_style_context_add_class(gtk_widget_get_style_context(pop), "tpp-android-fs");
+		static bool afs_css = false;
+		if (!afs_css) {
+			afs_css = true;
+			GtkCssProvider* ac = gtk_css_provider_new();
+			gtk_css_provider_load_from_data(ac,
+				"window.tpp-android-fs frame, window.tpp-android-fs scrolledwindow, window.tpp-android-fs viewport, window.tpp-android-fs list, window.tpp-android-fs list > row, window.tpp-android-fs list > row:hover, window.tpp-android-fs flowboxchild, window.tpp-android-fs flowboxchild:hover { background-color: transparent; background-image: none; border: none; box-shadow: none; } "
+				"window.tpp-android-fs list > row.tpp-android-row button { color: #f8fafc; border-radius: 10px; padding: 6px; background-color: transparent; background-image: none; border: 1px solid transparent; } "
+				"window.tpp-android-fs list > row.tpp-android-row button:hover { background-color: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.28); }",
+				-1, nullptr);
+			gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(ac), GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
+			g_object_unref(ac);
+		}
+		gtk_widget_set_app_paintable(pop, TRUE);
+		if (GdkScreen* scr = gtk_widget_get_screen(pop))
+			if (GdkVisual* rgba = gdk_screen_get_rgba_visual(scr)) gtk_widget_set_visual(pop, rgba);
+		g_signal_connect(pop, "draw", G_CALLBACK((+[](GtkWidget* w, cairo_t* cr, gpointer) -> gboolean {
+			bool comp = gdk_screen_is_composited(gtk_widget_get_screen(w));
+			cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+			cairo_set_source_rgba(cr, 0.06, 0.09, 0.15, comp ? 0.88 : 1.0);
+			cairo_paint(cr);
+			cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+			return FALSE;
+		})), nullptr);
+	} else {
+		gtk_widget_set_size_request(vbox, is11 ? 520 : 450, is11 ? 450 : 390);
+	}
 
 	GtkWidget* search = gtk_search_entry_new();
 	gtk_entry_set_alignment(GTK_ENTRY(search), 0.5f);
@@ -3400,7 +3433,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 		GtkListBoxRow* prev = static_cast<GtkListBoxRow*>(g_object_get_data(G_OBJECT(lb), "hover_row"));
 		if (prev != rw) {
 			if (prev && GTK_IS_WIDGET(prev)) gtk_style_context_remove_class(gtk_widget_get_style_context(GTK_WIDGET(prev)), "tpp-row-hover");
-			if (rw && GTK_IS_WIDGET(rw)) gtk_style_context_add_class(gtk_widget_get_style_context(GTK_WIDGET(rw)), "tpp-row-hover");
+			if (rw && GTK_IS_WIDGET(rw) && !gtk_style_context_has_class(gtk_widget_get_style_context(GTK_WIDGET(rw)), "tpp-android-row")) gtk_style_context_add_class(gtk_widget_get_style_context(GTK_WIDGET(rw)), "tpp-row-hover");
 			g_object_set_data(G_OBJECT(lb), "hover_row", rw);
 		}
 		return FALSE;
@@ -3414,8 +3447,10 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	GtkWidget* app_sc = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(app_sc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_container_add(GTK_CONTAINER(app_sc), app_list);
+	gtk_widget_set_hexpand(hbox, TRUE);
+	gtk_widget_set_hexpand(app_sc, TRUE);
 	gtk_box_pack_start(GTK_BOX(hbox), app_sc, TRUE, TRUE, 0);
-	gtk_box_pack_start(GTK_BOX(hbox), gtk_separator_new(GTK_ORIENTATION_VERTICAL), FALSE, FALSE, 0);
+	if (!(startmenu_service::cfg().enabled && startmenu_service::cfg().android_menu)) gtk_box_pack_start(GTK_BOX(hbox), gtk_separator_new(GTK_ORIENTATION_VERTICAL), FALSE, FALSE, 0);
 
 	GtkWidget* places_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
 	gtk_widget_set_size_request(places_box, 150, -1);
@@ -3478,9 +3513,28 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	gtk_box_pack_end(GTK_BOX(places_box), sm_lk, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(places_box), pref_btn, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(places_box), run_btn, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(hbox), places_box, FALSE, FALSE, 0);
+	bool hide_places = (startmenu_service::cfg().enabled && startmenu_service::cfg().android_menu);
+	if (!hide_places) gtk_box_pack_start(GTK_BOX(hbox), places_box, FALSE, FALSE, 0);
+	else {
+		gtk_widget_destroy(places_box);
+		GtkWidget* fbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+		auto mk_fbtn = [&](const char* ico, const char* tip, GCallback cb, gpointer d) {
+			GtkWidget* b = gtk_button_new_from_icon_name(ico, GTK_ICON_SIZE_MENU);
+			gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
+			gtk_widget_set_tooltip_text(b, tip);
+			g_signal_connect(b, "clicked", cb, d);
+			gtk_box_pack_start(GTK_BOX(fbar), b, FALSE, FALSE, 0);
+		};
+		mk_fbtn("system-run-symbolic", tr("Run..."), G_CALLBACK((+[](GtkButton*, gpointer){ close_active_panel_popup(); g_idle_add(+[](gpointer)->gboolean{ show_run_command_dialog(); return G_SOURCE_REMOVE; }, nullptr); })), nullptr);
+		mk_fbtn("preferences-system-symbolic", "Panel Settings...", G_CALLBACK((+[](GtkButton*, gpointer d){ close_active_panel_popup(); show_panel_preferences_dialog(static_cast<AppState*>(d)); })), app);
+		mk_fbtn("system-lock-screen-symbolic", tr("Lock Screen"), G_CALLBACK((+[](GtkButton*, gpointer){ close_active_panel_popup(); show_desktop_lock_screen(); })), nullptr);
+		mk_fbtn("system-log-out-symbolic", tr("Log Out..."), G_CALLBACK((+[](GtkButton*, gpointer){ close_active_panel_popup(); show_kde_session_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr, 1); })), nullptr);
+		g_object_set_data(G_OBJECT(vbox), "android_fbar", fbar);
+	}
 
 	GtkWidget* srow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+	if (GtkWidget* fb_w = static_cast<GtkWidget*>(g_object_steal_data(G_OBJECT(vbox), "android_fbar")))
+		gtk_box_pack_end(GTK_BOX(srow), fb_w, FALSE, FALSE, 2);
 	GtkWidget* ref_btn = gtk_button_new_from_icon_name("view-refresh-symbolic", GTK_ICON_SIZE_MENU);
 	gtk_widget_set_valign(ref_btn, GTK_ALIGN_CENTER);
 	gtk_button_set_relief(GTK_BUTTON(ref_btn), GTK_RELIEF_NONE);
@@ -3510,8 +3564,25 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	gtk_box_pack_end(GTK_BOX(srow), ref_btn, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(srow), exp_all_btn, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(srow), add_app_btn, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(vbox), hbox, TRUE, TRUE, 0);
-	gtk_box_pack_start(GTK_BOX(vbox), srow, FALSE, FALSE, 0);
+	if (is_android_fs) {
+		gtk_widget_set_size_request(search, 460, 36);
+		GtkWidget* cls_b = gtk_button_new_from_icon_name("window-close-symbolic", GTK_ICON_SIZE_MENU);
+		gtk_button_set_relief(GTK_BUTTON(cls_b), GTK_RELIEF_NONE);
+		gtk_widget_set_tooltip_text(cls_b, "Close Launcher (Esc)");
+		g_signal_connect(cls_b, "clicked", G_CALLBACK(+[](GtkButton*, gpointer){ close_active_panel_popup(); }), nullptr);
+		gtk_box_pack_end(GTK_BOX(srow), cls_b, FALSE, FALSE, 4);
+		gtk_box_pack_start(GTK_BOX(vbox), srow, FALSE, FALSE, 6);
+		if (startmenu_service::cfg().enabled)
+			if (GtkWidget* ubar = startmenu_service::build_utility_bar())
+				gtk_box_pack_start(GTK_BOX(vbox), ubar, FALSE, FALSE, 4);
+		gtk_box_pack_start(GTK_BOX(vbox), hbox, TRUE, TRUE, 6);
+	} else {
+		if (startmenu_service::cfg().enabled)
+			if (GtkWidget* ubar = startmenu_service::build_utility_bar())
+				gtk_box_pack_start(GTK_BOX(vbox), ubar, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(vbox), hbox, TRUE, TRUE, 0);
+		gtk_box_pack_start(GTK_BOX(vbox), srow, FALSE, FALSE, 0);
+	}
 
 	auto* expanded_cats = new std::unordered_set<std::string>{"Favorites", "Recent"};
 	g_object_set_data_full(G_OBJECT(pop), "exp_cats", expanded_cats, [](gpointer d) { delete static_cast<std::unordered_set<std::string>*>(d); });
@@ -3580,7 +3651,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 			gtk_list_box_insert(GTK_LIST_BOX(app_list), row, -1);
 		};
 		const auto& all_apps = load_installed_apps();
-		if (!q.empty()) {
+		if (!q.empty() && !(startmenu_service::cfg().enabled && startmenu_service::cfg().android_menu)) {
 			std::unordered_map<std::string, int> freq_map;
 			{
 				std::ifstream rin(recent_apps_path());
@@ -3613,6 +3684,124 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 				add_app_row(*hits[hi].item, false);
 				if (hi == 0 && only_row) gtk_list_box_select_row(GTK_LIST_BOX(app_list), only_row);
 			}
+		} else if (startmenu_service::cfg().enabled && startmenu_service::cfg().android_menu) {
+			auto make_icon_tile = [](const AppDesktopItem& it, int isz) -> GtkWidget* {
+				GtkWidget* btn = gtk_button_new();
+				gtk_button_set_relief(GTK_BUTTON(btn), GTK_RELIEF_NONE);
+				gtk_widget_set_tooltip_text(btn, it.name.c_str());
+				GtkWidget* vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+				gtk_widget_set_size_request(vb, 108, 86);
+				GtkWidget* im = nullptr;
+				if (!it.icon.empty() && it.icon[0] == '/' && g_file_test(it.icon.c_str(), G_FILE_TEST_EXISTS)) {
+					if (GdkPixbuf* pb = gdk_pixbuf_new_from_file_at_scale(it.icon.c_str(), isz, isz, TRUE, nullptr)) {
+						im = gtk_image_new_from_pixbuf(pb); g_object_unref(pb);
+					}
+				}
+				if (!im) {
+					im = gtk_image_new_from_icon_name(it.icon.empty() ? "application-x-executable" : it.icon.c_str(), GTK_ICON_SIZE_DIALOG);
+					gtk_image_set_pixel_size(GTK_IMAGE(im), isz);
+				}
+				int pr_val = startmenu_service::app_priorities()[it.exec];
+				std::string disp_n = (pr_val > 0 ? "★ " : "") + it.name;
+				GtkWidget* lb = gtk_label_new(disp_n.c_str());
+				gtk_label_set_max_width_chars(GTK_LABEL(lb), 14);
+				gtk_label_set_ellipsize(GTK_LABEL(lb), PANGO_ELLIPSIZE_END);
+				gtk_box_pack_start(GTK_BOX(vb), im, FALSE, FALSE, 0);
+				gtk_box_pack_start(GTK_BOX(vb), lb, FALSE, FALSE, 0);
+				gtk_container_add(GTK_CONTAINER(btn), vb);
+				std::string spec = it.name + ";" + it.icon + ";" + it.exec;
+				gtk_widget_add_events(btn, GDK_BUTTON_PRESS_MASK);
+				auto* rdata = new std::pair<std::string, std::string>(it.exec, spec);
+				g_signal_connect_data(btn, "button-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventButton* ev, gpointer d) -> gboolean {
+					if (ev->type != GDK_BUTTON_PRESS || ev->button != 3 || !g_panel) return FALSE;
+					auto* pr = static_cast<std::pair<std::string, std::string>*>(d);
+					GtkWidget* m = create_self_unreffing_menu();
+					GtkWidget* up_p = make_panel_mnem_item(m, "Boost App Priority");
+					g_signal_connect_data(up_p, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
+						startmenu_service::app_priorities()[*static_cast<std::string*>(p)] += 10;
+						startmenu_service::save_priorities(); refresh_start_menu_list();
+					})), new std::string(pr->first), [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
+					gtk_menu_shell_append(GTK_MENU_SHELL(m), up_p);
+					if (startmenu_service::app_priorities()[pr->first] != 0) {
+						GtkWidget* rst_p = make_panel_mnem_item(m, "Reset App Priority");
+						g_signal_connect_data(rst_p, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
+							startmenu_service::app_priorities().erase(*static_cast<std::string*>(p));
+							startmenu_service::save_priorities(); refresh_start_menu_list();
+						})), new std::string(pr->first), [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
+						gtk_menu_shell_append(GTK_MENU_SHELL(m), rst_p);
+					}
+					GtkWidget* pit = make_panel_mnem_item(m, "Pin / Unpin Panel");
+					g_signal_connect_data(pit, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
+						if (!g_panel) return;
+						std::string s = *static_cast<std::string*>(p); auto& q = g_panel->cfg.quick_apps;
+						auto it = std::find(q.begin(), q.end(), s); if (it != q.end()) q.erase(it); else q.push_back(s);
+						g_panel->cfg.save(); close_active_panel_popup();
+						g_idle_add(+[](gpointer)->gboolean{ if(g_panel) rebuild_panel_widgets(g_panel); return G_SOURCE_REMOVE; }, nullptr);
+					})), new std::string(pr->second), [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
+					gtk_menu_shell_append(GTK_MENU_SHELL(m), pit);
+					gtk_widget_show_all(m); safe_popup_menu_at_pointer(m, ev); return TRUE;
+				})), rdata, [](gpointer d, GClosure*){ delete static_cast<std::pair<std::string, std::string>*>(d); }, static_cast<GConnectFlags>(0));
+				auto* ldata = new std::pair<std::string, std::string>(it.exec, spec);
+				g_signal_connect_data(btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+					auto* pr = static_cast<std::pair<std::string, std::string>*>(d);
+					record_recent_app(pr->second);
+					close_active_panel_popup();
+					spawn_detached_cmd(pr->first);
+				})), ldata, [](gpointer d, GClosure*){ delete static_cast<std::pair<std::string, std::string>*>(d); }, static_cast<GConnectFlags>(0));
+				return btn;
+			};
+			auto rec_items = load_recent_apps();
+			if (q.empty() && !rec_items.empty()) {
+				GtkWidget* rrow = gtk_list_box_row_new();
+				gtk_style_context_add_class(gtk_widget_get_style_context(rrow), "tpp-android-row");
+				gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(rrow), FALSE);
+				gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(rrow), FALSE);
+				GtkWidget* rvb_wrap = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+				GtkWidget* rtitle = gtk_label_new(nullptr);
+				gtk_label_set_markup(GTK_LABEL(rtitle), "<small><b>Recent</b></small>");
+				gtk_widget_set_halign(rtitle, GTK_ALIGN_START);
+				gtk_widget_set_opacity(rtitle, 0.72);
+				gtk_box_pack_start(GTK_BOX(rvb_wrap), rtitle, FALSE, FALSE, 0);
+				GtkWidget* rhb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+				int mon_w_now = get_primary_monitor_rect(false).width;
+				size_t max_rec = static_cast<size_t>(std::clamp((mon_w_now - 64) / 128, 4, 12));
+				for (size_t ri = 0; ri < std::min<size_t>(max_rec, rec_items.size()); ++ri)
+					gtk_box_pack_start(GTK_BOX(rhb), make_icon_tile(rec_items[ri], 44), FALSE, FALSE, 6);
+				gtk_box_pack_start(GTK_BOX(rvb_wrap), rhb, FALSE, FALSE, 0);
+				gtk_container_add(GTK_CONTAINER(rrow), rvb_wrap);
+				gtk_list_box_insert(GTK_LIST_BOX(app_list), rrow, -1);
+			}
+			std::vector<const AppDesktopItem*> sorted_apps;
+			for (const auto& it : all_apps) {
+				if (g_panel && !g_panel->cfg.show_hidden_apps && g_panel->cfg.hidden_apps.count(it.exec)) continue;
+				if (!q.empty() && to_lower(it.name).find(q) == std::string::npos && to_lower(it.exec).find(q) == std::string::npos) continue;
+				sorted_apps.push_back(&it);
+			}
+			std::stable_sort(sorted_apps.begin(), sorted_apps.end(), [](const AppDesktopItem* a, const AppDesktopItem* b) {
+				int pa = startmenu_service::app_priorities()[a->exec], pb = startmenu_service::app_priorities()[b->exec];
+				return pa != pb ? (pa > pb) : (g_ascii_strcasecmp(a->name.c_str(), b->name.c_str()) < 0);
+			});
+			GtkWidget* grow = gtk_list_box_row_new();
+			gtk_style_context_add_class(gtk_widget_get_style_context(grow), "tpp-android-row");
+			gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(grow), FALSE);
+			gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(grow), FALSE);
+			gtk_widget_set_hexpand(grow, TRUE);
+			gtk_widget_set_halign(grow, GTK_ALIGN_FILL);
+			GtkWidget* fb = gtk_flow_box_new();
+			gtk_widget_set_hexpand(fb, TRUE);
+			gtk_widget_set_halign(fb, GTK_ALIGN_FILL);
+			gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(fb), GTK_SELECTION_NONE);
+			int dyn_cols = std::clamp((get_primary_monitor_rect(false).width - 64) / 128, 4, 14);
+			gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(fb), dyn_cols);
+			gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(fb), std::min(4, dyn_cols));
+			gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(fb), 12);
+			gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(fb), 12);
+			gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(fb), TRUE);
+			gtk_widget_set_valign(fb, GTK_ALIGN_START);
+			for (const auto* it : sorted_apps)
+				gtk_flow_box_insert(GTK_FLOW_BOX(fb), make_icon_tile(*it, 48), -1);
+			gtk_container_add(GTK_CONTAINER(grow), fb);
+			gtk_list_box_insert(GTK_LIST_BOX(app_list), grow, -1);
 		} else {
 			std::vector<AppDesktopItem> fav_items;
 			const auto& favs = (g_panel && g_panel->cfg.favorites_init) ? g_panel->cfg.favorite_apps
@@ -3688,6 +3877,9 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	})), f_fn);
 	gtk_widget_add_events(app_list, GDK_BUTTON_PRESS_MASK);
 	g_signal_connect(app_list, "button-press-event", G_CALLBACK((+[](GtkWidget* lb, GdkEventButton* ev, gpointer d) -> gboolean {
+		if (ev->type == GDK_BUTTON_PRESS && ev->button == 1 && startmenu_service::cfg().enabled && startmenu_service::cfg().android_menu) {
+			close_active_panel_popup(); return TRUE;
+		}
 		if (ev->type != GDK_BUTTON_PRESS || ev->button != 3 || !g_panel) return FALSE;
 		GtkListBoxRow* rw = gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), static_cast<gint>(ev->y));
 		const char* sp = rw ? static_cast<const char*>(g_object_get_data(G_OBJECT(rw), "pin_spec")) : nullptr;
@@ -3751,6 +3943,26 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 				refresh_start_menu_list();
 			})), hcopy, [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
 			gtk_menu_shell_append(GTK_MENU_SHELL(m), hit);
+			if (startmenu_service::cfg().enabled && startmenu_service::cfg().android_menu) {
+				GtkWidget* up_p = make_panel_mnem_item(m, "Boost App Priority");
+				g_signal_connect_data(up_p, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
+					std::string c = *static_cast<std::string*>(p);
+					startmenu_service::app_priorities()[c] += 10;
+					startmenu_service::save_priorities();
+					refresh_start_menu_list();
+				})), new std::string(sm_cmd), [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
+				gtk_menu_shell_append(GTK_MENU_SHELL(m), up_p);
+				if (startmenu_service::app_priorities()[sm_cmd] != 0) {
+					GtkWidget* rst_p = make_panel_mnem_item(m, "Reset App Priority");
+					g_signal_connect_data(rst_p, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {
+						std::string c = *static_cast<std::string*>(p);
+						startmenu_service::app_priorities().erase(c);
+						startmenu_service::save_priorities();
+						refresh_start_menu_list();
+					})), new std::string(sm_cmd), [](gpointer p, GClosure*){ delete static_cast<std::string*>(p); }, static_cast<GConnectFlags>(0));
+					gtk_menu_shell_append(GTK_MENU_SHELL(m), rst_p);
+				}
+			}
 		}
 		auto& qa = g_panel->cfg.quick_apps;
 		bool is_pin = (std::find(qa.begin(), qa.end(), spec_s) != qa.end());
@@ -3870,6 +4082,15 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	})), app_list);
 	g_signal_connect(search, "activate", G_CALLBACK((+[](GtkEntry* se, gpointer d) {
 		GtkListBox* lb = GTK_LIST_BOX(d);
+		if (startmenu_service::cfg().enabled && startmenu_service::cfg().android_menu) {
+			if (GtkListBoxRow* r0 = gtk_list_box_get_row_at_index(lb, 0)) {
+				if (GtkWidget* fb = gtk_bin_get_child(GTK_BIN(r0)); fb && GTK_IS_FLOW_BOX(fb)) {
+					if (GtkFlowBoxChild* fc = gtk_flow_box_get_child_at_index(GTK_FLOW_BOX(fb), 0)) {
+						if (GtkWidget* b = gtk_bin_get_child(GTK_BIN(fc)); b && GTK_IS_BUTTON(b)) { gtk_button_clicked(GTK_BUTTON(b)); return; }
+					}
+				}
+			}
+		}
 		GtkListBoxRow* sel = gtk_list_box_get_selected_row(lb);
 		const char* q = gtk_entry_get_text(se);
 		if (!sel && q && *q) sel = gtk_list_box_get_row_at_index(lb, 0);
@@ -3878,13 +4099,22 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	gtk_style_context_add_class(gtk_widget_get_style_context(pop), "tpp-start-pop");
 	if (is11) gtk_style_context_add_class(gtk_widget_get_style_context(pop), "w11-start-pop");
 	g_signal_connect(pop, "map-event", G_CALLBACK((+[](GtkWidget* w, GdkEvent*, gpointer) -> gboolean {
-		int tx = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "target_px"));
-		int ty = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "target_py"));
-		int aw = 0, ah = 0;
-		gtk_window_get_size(GTK_WINDOW(w), &aw, &ah);
 		GdkRectangle mg = get_primary_monitor_rect(false);
 		int psz = g_panel ? g_panel->cfg.size : 34;
 		std::string pos = g_panel ? g_panel->cfg.position : "bottom";
+		if (startmenu_service::cfg().enabled && startmenu_service::cfg().android_menu) {
+			int fx = mg.x + (pos == "left" ? psz : 0);
+			int fy = mg.y + (pos == "top" ? psz : 0);
+			int fw = mg.width - ((pos == "left" || pos == "right") ? psz : 0);
+			int fh = mg.height - ((pos == "top" || pos == "bottom") ? psz : 0);
+			gtk_window_resize(GTK_WINDOW(w), std::max(320, fw), std::max(240, fh));
+			gtk_window_move(GTK_WINDOW(w), fx, fy);
+			if (GdkWindow* gw = gtk_widget_get_window(w)) gdk_window_move_resize(gw, fx, fy, std::max(320, fw), std::max(240, fh));
+			return FALSE;
+		}
+		int tx = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "target_px"));
+		int ty = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "target_py"));
+		int aw = 0, ah = 0; gtk_window_get_size(GTK_WINDOW(w), &aw, &ah);
 		if (pos == "bottom" && ah > 0) ty = std::max(mg.y, mg.y + mg.height - psz - ah - 1);
 		else if (pos == "top") ty = mg.y + psz + 1;
 		if (aw > 0) tx = std::clamp(tx, mg.x, std::max(mg.x, mg.x + mg.width - aw));
@@ -6711,7 +6941,18 @@ static void update_clock_tooltip(PanelRuntime* pr, const struct tm& tb) {
 	if (!pr || !pr->clock_btn) return;
 	char tip_buf[128];
 	std::strftime(tip_buf, sizeof(tip_buf), pr->cfg.clock_24h ? "%A, %d %B %Y  •  %H:%M" : "%A, %d %B %Y  •  %I:%M %p", &tb);
-	gtk_widget_set_tooltip_text(pr->clock_btn, tip_buf);
+	std::string full_ctip(tip_buf);
+	if (startmenu_service::cfg().enabled) {
+		if (startmenu_service::countdown_run() && startmenu_service::countdown_sec() > 0) {
+			int cs = startmenu_service::countdown_sec();
+			char cb[48]; std::snprintf(cb, sizeof(cb), "  •  ⏳ %02d:%02d", cs / 60, cs % 60);
+			full_ctip += cb;
+		}
+		for (const auto& a : startmenu_service::alarms()) if (a.enabled) {
+			full_ctip += "  •  ⏰ " + startmenu_service::format_alarm_time(a.hh, a.mm); break;
+		}
+	}
+	gtk_widget_set_tooltip_text(pr->clock_btn, full_ctip.c_str());
 }
 
 static void draw_7seg_percent(cairo_t* cr, double x, double y, double dh, const GdkRGBA& fg) {
@@ -8490,7 +8731,13 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				return FALSE;
 			})), pr);
 			pr->clock_lbl = da;
-			gtk_container_add(GTK_CONTAINER(cb), da);
+			GtkWidget* chb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
+			GtkWidget* c_badge = gtk_label_new(nullptr);
+			gtk_widget_set_no_show_all(c_badge, TRUE);
+			g_object_set_data(G_OBJECT(cb), "clk_sm_badge", c_badge);
+			gtk_box_pack_start(GTK_BOX(chb), da, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(chb), c_badge, FALSE, FALSE, 0);
+			gtk_container_add(GTK_CONTAINER(cb), chb);
 			gtk_widget_add_events(cb, GDK_BUTTON_PRESS_MASK);
 			g_signal_connect(cb, "button-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventButton* ev, gpointer d) -> gboolean {
 				if (ev->type == GDK_BUTTON_PRESS && ev->button == 3) {
@@ -8706,7 +8953,7 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 	if (!panel_css_added) {
 		panel_css_added = true;
 		GtkCssProvider* pcss = gtk_css_provider_new();
-		gtk_css_provider_load_from_data(pcss, ".tpp-panel button.tpp-show-desk { min-width: 4px; min-height: 4px; padding: 0; margin: 0; border-radius: 0; } .tpp-panel button.tpp-clock-btn { padding-top: 0; padding-bottom: 0; } .tpp-panel.tpp-lowres label { font-size: 10.5px; } .tpp-panel.tpp-lowres button { padding-left: 3px; padding-right: 3px; } .tpp-panel button.tpp-dnd-guide { border-left: 3px solid #4cc2ff; background-color: rgba(76, 194, 255, 0.24); } .tpp-panel button.tpp-task-btn { border: 1px solid transparent; } .tpp-panel list > row { border-radius: 4px; transition: background-color 80ms ease; } .tpp-panel list > row:hover, .tpp-panel list > row.tpp-row-hover { background-image: none; background-color: rgba(53, 132, 228, 0.28); } .tpp-panel button.tpp-task-urgent { background-color: rgba(245, 166, 35, 0.30); border-color: rgba(245, 166, 35, 0.85); box-shadow: inset 0 -2px 0 #f5a623; } .tpp-panel button.tpp-task-active { background-color: rgba(53, 132, 228, 0.22); border-color: rgba(53, 132, 228, 0.65); box-shadow: inset 0 -2px 0 #3584e4; } .tpp-panel button.tpp-ws-cell, .tpp-panel.w11-panel button.tpp-ws-cell { min-width: 18px; min-height: 12px; padding: 0 4px; margin: 0; font-size: 9.5px; border-radius: 3px; border: 1px solid rgba(128,128,128,0.40); opacity: 0.78; } .tpp-panel button.tpp-ws-cell.tpp-ws-active, .tpp-panel.w11-panel button.tpp-ws-cell.tpp-ws-active { background-image: none; background-color: #1e78d6; color: #ffffff; border-color: #7cc4ff; border-bottom: 2px solid #ffffff; font-weight: bold; opacity: 1.0; }", -1, nullptr);
+		gtk_css_provider_load_from_data(pcss, ".tpp-panel button.tpp-show-desk { min-width: 4px; min-height: 4px; padding: 0; margin: 0; border-radius: 0; } .tpp-panel button.tpp-clock-btn { padding-top: 0; padding-bottom: 0; } .tpp-panel.tpp-lowres label { font-size: 10.5px; } .tpp-panel.tpp-lowres button { padding-left: 3px; padding-right: 3px; } .tpp-panel button.tpp-dnd-guide { border-left: 3px solid #4cc2ff; background-color: rgba(76, 194, 255, 0.24); } .tpp-panel button.tpp-task-btn { border: 1px solid transparent; } .tpp-panel list > row { border-radius: 4px; transition: background-color 80ms ease; } .tpp-panel list > row:hover, .tpp-panel list > row.tpp-row-hover { background-image: none; background-color: rgba(53, 132, 228, 0.28); } .tpp-panel list > row.tpp-android-row, .tpp-panel list > row.tpp-android-row:hover, .tpp-panel list > row.tpp-android-row.tpp-row-hover { background-image: none; background-color: transparent; } .tpp-panel list > row.tpp-android-row button:hover { background-image: none; background-color: rgba(53, 132, 228, 0.34); border-radius: 8px; } .tpp-panel button.tpp-task-urgent { background-color: rgba(245, 166, 35, 0.30); border-color: rgba(245, 166, 35, 0.85); box-shadow: inset 0 -2px 0 #f5a623; } .tpp-panel button.tpp-task-active { background-color: rgba(53, 132, 228, 0.22); border-color: rgba(53, 132, 228, 0.65); box-shadow: inset 0 -2px 0 #3584e4; } .tpp-panel button.tpp-ws-cell, .tpp-panel.w11-panel button.tpp-ws-cell { min-width: 18px; min-height: 12px; padding: 0 4px; margin: 0; font-size: 9.5px; border-radius: 3px; border: 1px solid rgba(128,128,128,0.40); opacity: 0.78; } .tpp-panel button.tpp-ws-cell.tpp-ws-active, .tpp-panel.w11-panel button.tpp-ws-cell.tpp-ws-active { background-image: none; background-color: #1e78d6; color: #ffffff; border-color: #7cc4ff; border-bottom: 2px solid #ffffff; font-weight: bold; opacity: 1.0; }", -1, nullptr);
 		gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(pcss), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 		g_object_unref(pcss);
 	}
@@ -8867,6 +9114,23 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 		if (++slow_sync >= 5) { slow_sync = 0; update_battery_button(p); }
 		update_network_button(p);
 		update_sysmon_label(p);
+		{ int tf = user_time_format_ref(); startmenu_service::is_24h_ref() = (tf == 1 || tf == 3) || (tf == 0 && p->cfg.clock_24h); }
+		startmenu_service::tick_1s();
+		if (p->clock_btn) {
+			if (GtkWidget* cbg = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(p->clock_btn), "clk_sm_badge"))) {
+				bool has_cd = startmenu_service::cfg().enabled && (startmenu_service::countdown_run() || startmenu_service::countdown_sec() > 0);
+				bool has_al = false;
+				if (startmenu_service::cfg().enabled) for (const auto& a : startmenu_service::alarms()) if (a.enabled) { has_al = true; break; }
+				if (has_cd || has_al) {
+					int cs = startmenu_service::countdown_sec();
+					char mb[96];
+					if (has_cd) std::snprintf(mb, sizeof(mb), "<span foreground='#38bdf8' size='small' weight='bold'>⏳%02d:%02d</span>", cs / 60, cs % 60);
+					else std::snprintf(mb, sizeof(mb), "<span foreground='#f59e0b' size='small' weight='bold'>⏰</span>");
+					gtk_label_set_markup(GTK_LABEL(cbg), mb);
+					gtk_widget_show(cbg);
+				} else gtk_widget_hide(cbg);
+			}
+		}
 		if (p->vol_btn && !g_pactl_sub_active.load()) {
 			start_audio_event_watcher();
 			update_volume_button(p, false);
@@ -9082,6 +9346,7 @@ void destroy_desktop_panel() {
 	window_snap_service::stop_runtime();
 	clipboard_service::set_enabled(false);
 	eq_dsp_service::set_enabled(false);
+	startmenu_service::save_notes(); startmenu_service::save_alarms(); startmenu_service::save_priorities();
 	DesktopPanelConfig::flush_now();
 	clear_cached_root_pw();
 	x11_clear_icon_cache();

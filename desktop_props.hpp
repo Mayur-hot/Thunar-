@@ -1,4 +1,6 @@
 #pragma once
+#include "startmenu_service.hpp"
+void save_desktop_prefs_only(AppState* app);
 #include "network_service.hpp"
 #include <gtk/gtk.h>
 #include <filesystem>
@@ -674,13 +676,13 @@ inline GtkWidget* build_about_pc_tab() {
 	populate();
 	auto* pop_fn = new std::function<void()>(populate);
 	g_object_set_data_full(G_OBJECT(outer), "pop_fn", pop_fn, [](gpointer d){ delete static_cast<std::function<void()>*>(d); });
-	g_signal_connect(copy_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+	g_signal_connect(copy_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		if (const char* txt = static_cast<const char*>(g_object_get_data(G_OBJECT(d), "about_pc_report")))
 			gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), txt, -1);
-	}), outer);
-	g_signal_connect(ref_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+	})), outer);
+	g_signal_connect(ref_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		if (auto* fn = static_cast<std::function<void()>*>(g_object_get_data(G_OBJECT(d), "pop_fn"))) (*fn)();
-	}), outer);
+	})), outer);
 	return outer;
 }
 
@@ -797,9 +799,9 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_box_pack_start(GTK_BOX(gen_vbox), ico_sz_row, FALSE, FALSE, 0);
 	GtkWidget* peek_chk = gtk_check_button_new_with_label(tr("Peek at Desktop on mouse hover (Show Desktop edge strip)"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(peek_chk), get_panel_peek_hover());
-	g_signal_connect(peek_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
+	g_signal_connect(peek_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer) {
 		set_panel_peek_hover(gtk_toggle_button_get_active(b));
-	}), nullptr);
+	})), nullptr);
 	gtk_box_pack_start(GTK_BOX(gen_vbox), peek_chk, FALSE, FALSE, 0);
 	g_object_set_data(G_OBJECT(win), "peek_chk_ref", peek_chk);
 	gtk_box_pack_start(GTK_BOX(gen_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
@@ -816,14 +818,14 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	for (const auto& t : terms) gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(term_cb), t.c_str(), t.c_str());
 	gtk_combo_box_set_active_id(GTK_COMBO_BOX(term_cb), preferred_terminal_ref().c_str());
 	if (gtk_combo_box_get_active(GTK_COMBO_BOX(term_cb)) < 0) gtk_combo_box_set_active(GTK_COMBO_BOX(term_cb), 0);
-	g_signal_connect(term_cb, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+	g_signal_connect(term_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		const char* id = gtk_combo_box_get_active_id(cb);
 		if (!id) return;
 		preferred_terminal_ref() = id;
 		ThunarConfig::set_ini_string("/misc-default-terminal", id);
 		ThunarConfig::flush_ini_now();
 		if (auto* a = static_cast<AppState*>(d)) persist_desktop_prefs_and_refresh(a);
-	}), app);
+	})), app);
 	gtk_box_pack_start(GTK_BOX(term_row), term_cb, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(gen_vbox), term_row, FALSE, FALSE, 0);
 
@@ -861,7 +863,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_icon_view_set_item_width(GTK_ICON_VIEW(bg_icon_view), 130);
 	gtk_icon_view_set_selection_mode(GTK_ICON_VIEW(bg_icon_view), GTK_SELECTION_SINGLE);
 	gtk_icon_view_set_tooltip_column(GTK_ICON_VIEW(bg_icon_view), 1);
-	g_signal_connect(bg_icon_view, "button-press-event", G_CALLBACK(+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
+	g_signal_connect(bg_icon_view, "button-press-event", G_CALLBACK((+[](GtkWidget* w, GdkEventButton* ev, gpointer d) -> gboolean {
 		if (ev->type != GDK_BUTTON_PRESS || ev->button != 3) return FALSE;
 		auto* a = static_cast<AppState*>(d);
 		GtkIconView* iv = GTK_ICON_VIEW(w);
@@ -925,7 +927,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		gtk_widget_show_all(m);
 		safe_popup_menu_at_pointer(m, ev);
 		return TRUE;
-	}), app);
+	})), app);
 
 	GdkPixbuf* placeholder_pb = gtk_icon_theme_load_icon(
 		gtk_icon_theme_get_default(), "image-x-generic", 48, GTK_ICON_LOOKUP_USE_BUILTIN, nullptr);
@@ -1148,7 +1150,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		cc->scan_fn();
 	})), cat_ctx, [](gpointer d, GClosure*) { delete static_cast<CatChangeCtx*>(d); }, static_cast<GConnectFlags>(0));
 
-	g_signal_connect(bg_icon_view, "selection-changed", G_CALLBACK(+[](GtkIconView* iv, gpointer d) {
+	g_signal_connect(bg_icon_view, "selection-changed", G_CALLBACK((+[](GtkIconView* iv, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		GList* sel = gtk_icon_view_get_selected_items(iv);
 		if (sel) {
@@ -1169,7 +1171,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			}
 			g_list_free_full(sel, (GDestroyNotify)gtk_tree_path_free);
 		}
-	}), app);
+	})), app);
 
 	GtkWidget* bg_scroll = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(bg_scroll), app->desktop_overlay_scrollbars);
@@ -1182,16 +1184,16 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	auto* swrap = new ScrollWrap{bg_ctx, schedule_wp_decode};
 	g_object_set_data_full(G_OBJECT(bg_scroll), "wp_scroll_wrap", swrap, [](gpointer d) { delete static_cast<ScrollWrap*>(d); });
 	if (GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(bg_scroll))) {
-		g_signal_connect(vadj, "value-changed", G_CALLBACK(+[](GtkAdjustment* adj, gpointer d) {
+		g_signal_connect(vadj, "value-changed", G_CALLBACK((+[](GtkAdjustment* adj, gpointer d) {
 			auto* w = static_cast<ScrollWrap*>(d);
 			if (!w->ctx->idle_id) saved_bg_scroll = gtk_adjustment_get_value(adj);
 			w->sched(w->ctx);
-		}), swrap);
+		})), swrap);
 	}
-	g_signal_connect(bg_scroll, "size-allocate", G_CALLBACK(+[](GtkWidget*, GdkRectangle*, gpointer d) {
+	g_signal_connect(bg_scroll, "size-allocate", G_CALLBACK((+[](GtkWidget*, GdkRectangle*, gpointer d) {
 		auto* w = static_cast<ScrollWrap*>(d);
 		w->sched(w->ctx);
-	}), swrap);
+	})), swrap);
 	gtk_box_pack_start(GTK_BOX(bg_vbox), bg_scroll, TRUE, TRUE, 0);
 
 	GtkWidget* bg_ctrl_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -1215,7 +1217,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_widget_set_tooltip_text(next_sp_btn, "Pick another random Spotlight wallpaper now");
 	gtk_widget_set_no_show_all(next_sp_btn, m_idx != 5);
 	g_object_set_data(G_OBJECT(next_sp_btn), "bg_iv", bg_icon_view);
-	g_signal_connect(next_sp_btn, "clicked", G_CALLBACK(+[](GtkButton* b, gpointer d) {
+	g_signal_connect(next_sp_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		if (!a) return;
 		spotlight_next_wallpaper(a);
@@ -1237,7 +1239,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 				}
 			}
 		}
-	}), app);
+	})), app);
 	g_object_set_data(G_OBJECT(mode_combo), "col_btn", col_btn);
 	g_object_set_data(G_OBJECT(mode_combo), "next_sp_btn", next_sp_btn);
 	g_object_set_data(G_OBJECT(col_btn), "mode_cb", mode_combo);
@@ -1281,7 +1283,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_box_pack_start(GTK_BOX(bg_ctrl_hbox), next_sp_btn, FALSE, FALSE, 0);
 
 	GtkWidget* browse_wp_btn = gtk_button_new_with_label("Browse Other Image...");
-	g_signal_connect(browse_wp_btn, "clicked", G_CALLBACK(+[](GtkButton* btn, gpointer d) {
+	g_signal_connect(browse_wp_btn, "clicked", G_CALLBACK((+[](GtkButton* btn, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(btn));
 		GtkWidget* fc = gtk_file_chooser_dialog_new("Select Wallpaper Image",
@@ -1296,7 +1298,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			if (fn) { set_desktop_wallpaper_live(a, fn); g_free(fn); }
 		}
 		gtk_widget_destroy(fc);
-	}), app);
+	})), app);
 	gtk_box_pack_end(GTK_BOX(bg_ctrl_hbox), browse_wp_btn, FALSE, FALSE, 0);
 
 	gtk_box_pack_start(GTK_BOX(bg_vbox), bg_ctrl_hbox, FALSE, FALSE, 4);
@@ -1338,7 +1340,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	};
 	auto dctx = std::make_shared<DispCtx>(DispCtx{app, std::move(outputs), out_combo, res_combo, nullptr, nullptr, false, true});
 
-	g_signal_connect(out_combo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+	g_signal_connect(out_combo, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* c = static_cast<DispCtx*>(d);
 		if (!c->alive) return;
 		int idx = gtk_combo_box_get_active(cb);
@@ -1352,7 +1354,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			}
 			if (!o.modes.empty()) gtk_combo_box_set_active(GTK_COMBO_BOX(c->res_cb), sel);
 		}
-	}), dctx.get());
+	})), dctx.get());
 
 	GtkWidget* dpi_spin = gtk_spin_button_new_with_range(48.0, 384.0, 0.5);
 	gtk_spin_button_set_digits(GTK_SPIN_BUTTON(dpi_spin), 2);
@@ -1361,7 +1363,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 
 	GtkWidget* apply_disp_btn = gtk_button_new_with_label("Apply Resolution & DPI");
 	auto* dctx_apply = new std::shared_ptr<DispCtx>(dctx);
-	g_signal_connect_data(apply_disp_btn, "clicked", G_CALLBACK(+[](GtkButton* btn, gpointer d) {
+	g_signal_connect_data(apply_disp_btn, "clicked", G_CALLBACK((+[](GtkButton* btn, gpointer d) {
 		auto c = *static_cast<std::shared_ptr<DispCtx>*>(d);
 		if (!c || !c->alive) return;
 		int out_idx = gtk_combo_box_get_active(GTK_COMBO_BOX(c->out_cb));
@@ -1411,7 +1413,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 				}
 			});
 		}
-	}), dctx_apply, [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<DispCtx>*>(d); }, static_cast<GConnectFlags>(0));
+	})), dctx_apply, [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<DispCtx>*>(d); }, static_cast<GConnectFlags>(0));
 
 	gtk_grid_attach(GTK_GRID(disp_grid), gtk_label_new("Display Output:"), 0, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(disp_grid), out_combo, 1, 0, 1, 1);
@@ -1420,7 +1422,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	GtkWidget* dpi_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	GtkWidget* dpi_def_btn = gtk_button_new_with_label("Default (96)");
 	auto* dctx_def = new std::shared_ptr<DispCtx>(dctx);
-	g_signal_connect_data(dpi_def_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+	g_signal_connect_data(dpi_def_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto c = *static_cast<std::shared_ptr<DispCtx>*>(d);
 		if (!c || !c->alive) return;
 		gtk_spin_button_set_value(GTK_SPIN_BUTTON(c->dpi_spin), 96.0);
@@ -1429,7 +1431,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			c->app->desktop_dpi = 96.0;
 			persist_desktop_prefs_and_refresh(c->app);
 		}
-	}), dctx_def, [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<DispCtx>*>(d); }, static_cast<GConnectFlags>(0));
+	})), dctx_def, [](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<DispCtx>*>(d); }, static_cast<GConnectFlags>(0));
 	gtk_box_pack_start(GTK_BOX(dpi_box), dpi_spin, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(dpi_box), dpi_def_btn, FALSE, FALSE, 0);
 	GtkWidget* scale_cb = gtk_combo_box_text_new();
@@ -1562,7 +1564,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (app->desktop_theme == themes[i].id) active_idx = static_cast<int>(i);
 	}
 	gtk_combo_box_set_active(GTK_COMBO_BOX(thm_combo), active_idx);
-	g_signal_connect(thm_combo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+	g_signal_connect(thm_combo, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		int idx = gtk_combo_box_get_active(cb);
 		const auto& list = get_classic_themes();
@@ -1574,7 +1576,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			else apply_wm_decoration_theme(a->desktop_gtk_theme, is_dk); 
 			persist_desktop_prefs_and_refresh(a);
 		}
-	}), app);
+	})), app);
 	actx->thm_cb = thm_combo;
 
 	gtk_grid_attach(GTK_GRID(app_grid), gtk_label_new("Window / Panel Theme:"), 0, 0, 1, 1);
@@ -1590,7 +1592,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_grid_attach(GTK_GRID(app_grid), dark_chk, 1, 5, 1, 1);
 	GtkWidget* ov_scroll_chk = gtk_check_button_new_with_label("Auto-Hide Scrollbars (Overlay Scrolling)");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ov_scroll_chk), app->desktop_overlay_scrollbars);
-	g_signal_connect(ov_scroll_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+	g_signal_connect(ov_scroll_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		bool en = gtk_toggle_button_get_active(b);
 		a->desktop_overlay_scrollbars = en;
@@ -1607,7 +1609,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			gtk_container_forall(GTK_CONTAINER(top), upd_sw, GINT_TO_POINTER(en ? 1 : 0));
 		}
 		persist_desktop_prefs_and_refresh(a);
-	}), app);
+	})), app);
 	gtk_grid_attach(GTK_GRID(app_grid), ov_scroll_chk, 1, 6, 1, 1);
 	auto procs = scan_running_proc_comms();
 	bool is_xfce = procs.count("xfce4-session") || procs.count("xfwm4");
@@ -1740,7 +1742,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (b->fb && GTK_IS_WIDGET(b->fb)) { gtk_widget_set_no_show_all(b->fb, !show_fb); gtk_widget_set_visible(b->fb, show_fb); }
 	};
 	auto* wbs_h = new std::shared_ptr<WmBtnSet>(wbs);
-	g_signal_connect_data(notebook, "switch-page", G_CALLBACK(+[](GtkNotebook*, GtkWidget*, guint, gpointer d) {
+	g_signal_connect_data(notebook, "switch-page", G_CALLBACK((+[](GtkNotebook*, GtkWidget*, guint, gpointer d) {
 		auto& b = *static_cast<std::shared_ptr<WmBtnSet>*>(d);
 		auto pr = scan_running_proc_comms();
 		std::string sel = wm_switcher_service::selected_wm_ref();
@@ -1750,7 +1752,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (b->ob && GTK_IS_WIDGET(b->ob)) { gtk_widget_set_no_show_all(b->ob, !show_ob); gtk_widget_set_visible(b->ob, show_ob); }
 		if (b->ic && GTK_IS_WIDGET(b->ic)) { gtk_widget_set_no_show_all(b->ic, !show_ic); gtk_widget_set_visible(b->ic, show_ic); }
 		if (b->fb && GTK_IS_WIDGET(b->fb)) { gtk_widget_set_no_show_all(b->fb, !show_fb); gtk_widget_set_visible(b->fb, show_fb); }
-	}), wbs_h, [](gpointer d, GClosure*) {
+	})), wbs_h, [](gpointer d, GClosure*) {
 		auto* sp = static_cast<std::shared_ptr<WmBtnSet>*>(d);
 		for (GtkWidget** wp : {&(*sp)->ob, &(*sp)->ic, &(*sp)->fb})
 			if (*wp) g_object_remove_weak_pointer(G_OBJECT(*wp), reinterpret_cast<gpointer*>(wp));
@@ -1853,6 +1855,42 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_widget_set_sensitive(spot_prev_btn, app->service_spotlight && app->spotlight_hist_idx > 0);
 	gtk_widget_set_sensitive(spot_next_btn, app->service_spotlight);
 	gtk_box_pack_start(GTK_BOX(spot_row), gtk_label_new(tr("Wallpaper Source:")), FALSE, FALSE, 0);
+
+	GtkWidget* sm_chk = gtk_check_button_new_with_label("Advanced Start Menu Service (Notes, Win7 Calc, Alarm, Timer & Android Drawer)");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sm_chk), app->service_startmenu);
+	GtkWidget* sm_sub = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_widget_set_margin_start(sm_sub, 22);
+	gtk_widget_set_sensitive(sm_sub, app->service_startmenu);
+	auto mk_sm_sub = [&](const char* lbl, bool* flag, bool* cfg_ptr) {
+		GtkWidget* b = gtk_check_button_new_with_label(lbl);
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(b), *flag);
+		auto* pr = new std::tuple<AppState*, bool*, bool*>(app, flag, cfg_ptr);
+		g_signal_connect_data(b, "toggled", G_CALLBACK((+[](GtkToggleButton* tb, gpointer d) {
+			auto* t = static_cast<std::tuple<AppState*, bool*, bool*>*>(d);
+			bool v = gtk_toggle_button_get_active(tb);
+			*std::get<1>(*t) = v; *std::get<2>(*t) = v;
+			save_desktop_prefs_only(std::get<0>(*t));
+			resync_desktop_panel_wm();
+		})), pr, [](gpointer d, GClosure*){ delete static_cast<std::tuple<AppState*, bool*, bool*>*>(d); }, static_cast<GConnectFlags>(0));
+		gtk_box_pack_start(GTK_BOX(sm_sub), b, FALSE, FALSE, 0);
+	};
+	mk_sm_sub("Notes", &app->service_sm_notes, &startmenu_service::cfg().notes);
+	mk_sm_sub("Win7 Calc", &app->service_sm_calc, &startmenu_service::cfg().calculator);
+	mk_sm_sub("Alarm", &app->service_sm_alarm, &startmenu_service::cfg().alarm);
+	mk_sm_sub("Timer/Counter", &app->service_sm_timer, &startmenu_service::cfg().timer);
+	mk_sm_sub("Android Drawer", &app->service_sm_android, &startmenu_service::cfg().android_menu);
+	auto* sm_ctx = new std::pair<AppState*, GtkWidget*>(app, sm_sub);
+	g_signal_connect_data(sm_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* c = static_cast<std::pair<AppState*, GtkWidget*>*>(d);
+		bool on = gtk_toggle_button_get_active(b);
+		c->first->service_startmenu = on;
+		startmenu_service::cfg().enabled = on;
+		gtk_widget_set_sensitive(c->second, on);
+		if (on) { startmenu_service::load_notes(); startmenu_service::load_priorities(); }
+		save_desktop_prefs_only(c->first);
+		resync_desktop_panel_wm();
+	})), sm_ctx, [](gpointer d, GClosure*){ delete static_cast<std::pair<AppState*, GtkWidget*>*>(d); }, static_cast<GConnectFlags>(0));
+
 	gtk_box_pack_start(GTK_BOX(spot_row), spot_cb, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(spot_row), gtk_label_new("Max Cached:"), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(spot_row), spot_max_cb, FALSE, FALSE, 0);
@@ -1900,16 +1938,16 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	g_object_set_data(G_OBJECT(spot_chk), "spot_url2", spot_url_ent2);
 	g_object_set_data(G_OBJECT(spot_cb), "spot_url", spot_url_ent);
 	g_object_set_data(G_OBJECT(spot_cb), "spot_url2", spot_url_ent2);
-	g_signal_connect(spot_url_ent, "changed", G_CALLBACK(+[](GtkEditable* ed, gpointer d) {
+	g_signal_connect(spot_url_ent, "changed", G_CALLBACK((+[](GtkEditable* ed, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_spotlight_custom_url = gtk_entry_get_text(GTK_ENTRY(ed));
 		persist_desktop_prefs_and_refresh(a);
-	}), app);
-	g_signal_connect(spot_url_ent2, "changed", G_CALLBACK(+[](GtkEditable* ed, gpointer d) {
+	})), app);
+	g_signal_connect(spot_url_ent2, "changed", G_CALLBACK((+[](GtkEditable* ed, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_spotlight_custom_url2 = gtk_entry_get_text(GTK_ENTRY(ed));
 		persist_desktop_prefs_and_refresh(a);
-	}), app);
+	})), app);
 	g_signal_connect(spot_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		int i = gtk_combo_box_get_active(cb);
@@ -1951,6 +1989,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_row, FALSE, FALSE, 2);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_url_ent, FALSE, FALSE, 2);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_url_ent2, FALSE, FALSE, 2);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), sm_chk, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), sm_sub, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_desc, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 
@@ -2002,7 +2042,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	auto* cctx = new CompCtx{app, comp_cb, comp_pre, comp_ent, comp_stat, upd_comp_stat};
 	g_object_set_data_full(G_OBJECT(svc_vbox), "cctx", cctx, [](gpointer d) { delete static_cast<CompCtx*>(d); });
 
-	g_signal_connect(comp_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+	g_signal_connect(comp_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* c = static_cast<CompCtx*>(d);
 		bool en = gtk_toggle_button_get_active(b);
 		c->app->service_compositor = en;
@@ -2014,8 +2054,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		compositor_service::apply();
 		c->upd(c->stat);
 		persist_desktop_prefs_and_refresh(c->app);
-	}), cctx);
-	g_signal_connect(comp_cb, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+	})), cctx);
+	g_signal_connect(comp_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* c = static_cast<CompCtx*>(d);
 		int i = gtk_combo_box_get_active(cb);
 		c->app->service_compositor_backend = (i == 1) ? "picom" : (i == 2 ? "xcompmgr" : (i == 3 ? "custom" : "auto"));
@@ -2025,8 +2065,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		compositor_service::apply();
 		c->upd(c->stat);
 		persist_desktop_prefs_and_refresh(c->app);
-	}), cctx);
-	g_signal_connect(comp_pre, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+	})), cctx);
+	g_signal_connect(comp_pre, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* c = static_cast<CompCtx*>(d);
 		int i = gtk_combo_box_get_active(cb);
 		c->app->service_compositor_preset = (i == 1) ? "fade" : (i == 2 ? "minimal" : "balanced");
@@ -2034,8 +2074,8 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		compositor_service::apply();
 		c->upd(c->stat);
 		persist_desktop_prefs_and_refresh(c->app);
-	}), cctx);
-	g_signal_connect(comp_ent, "changed", G_CALLBACK(+[](GtkEditable* ed, gpointer d) {
+	})), cctx);
+	g_signal_connect(comp_ent, "changed", G_CALLBACK((+[](GtkEditable* ed, gpointer d) {
 		auto* c = static_cast<CompCtx*>(d);
 		c->app->service_compositor_cmd = gtk_entry_get_text(GTK_ENTRY(ed));
 		compositor_service::custom_cmd_ref() = c->app->service_compositor_cmd;
@@ -2044,7 +2084,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			c->upd(c->stat);
 		}
 		persist_desktop_prefs_and_refresh(c->app);
-	}), cctx);
+	})), cctx);
 
 	gtk_box_pack_start(GTK_BOX(svc_vbox), comp_chk, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), comp_row, FALSE, FALSE, 2);
@@ -2054,12 +2094,12 @@ inline void show_desktop_properties_dialog(AppState* app) {
 
 	GtkWidget* snap_chk = gtk_check_button_new_with_label("Enable Aero Window Snapping (Mouse Drag-to-Edge Half / Quarter Tiling)");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(snap_chk), app->service_window_snap || window_snap_service::is_active_on_disk());
-	g_signal_connect(snap_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+	g_signal_connect(snap_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_window_snap = gtk_toggle_button_get_active(b);
 		window_snap_service::set_enabled(a->service_window_snap);
 		persist_desktop_prefs_and_refresh(a);
-	}), app);
+	})), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), snap_chk, FALSE, FALSE, 0);
 
 	GtkWidget* snap_desc = gtk_label_new("Drag any window to the left or right screen edge for half-screen tiling, top/bottom corners for quarter tiling, or top edge to maximize (disables Openbox edge workspace switching).");
@@ -2072,12 +2112,12 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	GtkWidget* snap_key_chk = gtk_check_button_new_with_label("Enable Super + Arrow Keys Snapping (Left / Right / Up / Down)");
 	gtk_widget_set_margin_start(snap_key_chk, 22);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(snap_key_chk), app->service_window_snap_keys);
-	g_signal_connect(snap_key_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+	g_signal_connect(snap_key_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_window_snap_keys = gtk_toggle_button_get_active(b);
 		window_snap_service::key_enabled_ref() = a->service_window_snap_keys;
 		persist_desktop_prefs_and_refresh(a);
-	}), app);
+	})), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), snap_key_chk, FALSE, FALSE, 0);
 
 	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
@@ -2123,18 +2163,18 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			persist_desktop_prefs_and_refresh(pr->app);
 		}
 	})), tm_ctx, [](gpointer d, GClosure*) { delete static_cast<TmCtx*>(d); }, static_cast<GConnectFlags>(0));
-	g_signal_connect(tm_ent, "changed", G_CALLBACK(+[](GtkEditable* ed, gpointer d) {
+	g_signal_connect(tm_ent, "changed", G_CALLBACK((+[](GtkEditable* ed, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_task_manager_cmd = gtk_entry_get_text(GTK_ENTRY(ed));
 		task_manager_service::custom_cmd_ref() = a->service_task_manager_cmd;
 		persist_desktop_prefs_and_refresh(a);
-	}), app);
+	})), app);
 	gtk_box_pack_start(GTK_BOX(tm_row), tm_lbl, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(tm_row), tm_cb, FALSE, FALSE, 0);
 	GtkWidget* mon_chk = gtk_check_button_new_with_label("Show Disk & Network Activity Monitors in Panel Right-Click Menu");
 	gtk_widget_set_margin_start(mon_chk, 22);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mon_chk), app->service_sysmon_monitors);
-	g_signal_connect(mon_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+	g_signal_connect(mon_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_sysmon_monitors = gtk_toggle_button_get_active(b);
 		task_manager_service::monitors_enabled_ref() = a->service_sysmon_monitors;
@@ -2143,7 +2183,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			destroy_network_monitor_dialog();
 		}
 		persist_desktop_prefs_and_refresh(a);
-	}), app);
+	})), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), tm_row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), tm_ent, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), mon_chk, FALSE, FALSE, 0);
@@ -2158,12 +2198,12 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	}
 	GtkWidget* fcol_chk = gtk_check_button_new_with_label("Enable Folder Color Tags Service (Right-Click Folder Tinting)");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fcol_chk), app->service_folder_colors);
-	g_signal_connect(fcol_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+	g_signal_connect(fcol_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_folder_colors = gtk_toggle_button_get_active(b);
 		folder_color_service::set_enabled(a->service_folder_colors);
 		persist_desktop_prefs_and_refresh(a);
-	}), app);
+	})), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), fcol_chk, FALSE, FALSE, 0);
 
 	GtkWidget* fcol_desc = gtk_label_new("Adds a Folder Color submenu (Blue, Green, Orange, Purple, Red) when right-clicking folders in the file manager or desktop grid.");
@@ -2200,14 +2240,14 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		persist_desktop_prefs_and_refresh(pr->first);
 	})), mp_pair, [](gpointer d, GClosure*) { delete static_cast<std::pair<AppState*, GtkWidget*>*>(d); }, static_cast<GConnectFlags>(0));
 
-	g_signal_connect(mprev_cb, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer d) {
+	g_signal_connect(mprev_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		std::string be = (gtk_combo_box_get_active(cb) == 1) ? "vlc" : "mpv";
 		a->service_media_backend = be;
 		media_preview_service::backend_ref() = be;
 		if (MpvPreviewPlayer::active_player()) MpvPreviewPlayer::active_player()->stop();
 		persist_desktop_prefs_and_refresh(a);
-	}), app);
+	})), app);
 
 	GtkWidget* mprev_desc = gtk_label_new("Embeds an inline media player with seekbar and folder playlist inside the File Preview Pane using either mpv or vlc.");
 	gtk_label_set_line_wrap(GTK_LABEL(mprev_desc), TRUE);
@@ -2218,12 +2258,12 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	GtkWidget* mkeys_chk = gtk_check_button_new_with_label("Enable Multimedia Keyboard Support (Play/Pause, Next/Prev, Volume Keys)");
 	gtk_widget_set_margin_start(mkeys_chk, 22);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mkeys_chk), app->service_media_keys);
-	g_signal_connect(mkeys_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+	g_signal_connect(mkeys_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_media_keys = gtk_toggle_button_get_active(b);
 		media_preview_service::keys_enabled_ref() = a->service_media_keys;
 		persist_desktop_prefs_and_refresh(a);
-	}), app);
+	})), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), mprev_chk, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), mprev_row, FALSE, FALSE, 2);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), mkeys_chk, FALSE, FALSE, 0);
@@ -2232,12 +2272,12 @@ inline void show_desktop_properties_dialog(AppState* app) {
 
 	GtkWidget* fm1_chk = gtk_check_button_new_with_label("Enable Browser \"Show in Folder\" Service (org.freedesktop.FileManager1)");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fm1_chk), app->service_filemanager1);
-	g_signal_connect(fm1_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+	g_signal_connect(fm1_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_filemanager1 = gtk_toggle_button_get_active(b);
 		filemanager1_service::set_enabled(a->service_filemanager1);
 		persist_desktop_prefs_and_refresh(a);
-	}), app);
+	})), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), fm1_chk, FALSE, FALSE, 0);
 
 	GtkWidget* fm1_desc = gtk_label_new("Claims org.freedesktop.FileManager1 on D-Bus so browser downloads (\"Show in folder\") open in Thunar++ and highlight the downloaded file instead of stock Thunar.");
@@ -2250,13 +2290,13 @@ inline void show_desktop_properties_dialog(AppState* app) {
 
 	GtkWidget* net_chk = gtk_check_button_new_with_label("Enable Network Browsing & Connect to Server Service (SMB / SFTP / DNS-SD)");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(net_chk), app->service_network);
-	g_signal_connect(net_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+	g_signal_connect(net_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_network = gtk_toggle_button_get_active(b);
 		network_service::enabled_ref() = a->service_network;
 		if (a->sidebar_list) refresh_sidebar(a);
 		persist_desktop_prefs_and_refresh(a);
-	}), app);
+	})), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), net_chk, FALSE, FALSE, 0);
 
 	GtkWidget* net_desc = gtk_label_new("Adds Network (network:///) and Connect to Server... to the File Manager sidebar and Start Menu for browsing SMB/Windows shares, SFTP/SSH, FTP, and WebDAV via GIO/GVFS.");
@@ -2269,12 +2309,12 @@ inline void show_desktop_properties_dialog(AppState* app) {
 
 	GtkWidget* thx_chk = gtk_check_button_new_with_label(tr("Enable Thunarx-3 Plugins Service (Load .so Extensions & Settings Tab)"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(thx_chk), app->service_thunarx);
-	g_signal_connect(thx_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+	g_signal_connect(thx_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_thunarx = gtk_toggle_button_get_active(b);
 		if (a->service_thunarx) a->thunarx_host.load_directory(detect_thunarx_extensions_dir(), a->plugin_cfg.disabled_plugins);
 		persist_desktop_prefs_and_refresh(a);
-	}), app);
+	})), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), thx_chk, FALSE, FALSE, 0);
 
 	GtkWidget* thx_desc = gtk_label_new("Loads native libthunarx-3 (.so) plugins (e.g. git, media-tags, archive) and shows the Thunarx Plugins tab in Thunar++ Settings.");
@@ -2294,7 +2334,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	}
 	GtkWidget* unity_chk = gtk_check_button_new_with_label("Enable libunity LauncherEntry Service (Browser Download Progress Bars)");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(unity_chk), app->service_libunity);
-	g_signal_connect(unity_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+	g_signal_connect(unity_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* a = static_cast<AppState*>(d);
 		a->service_libunity = gtk_toggle_button_get_active(b);
 		unity_service::set_enabled(a->service_libunity);
@@ -2303,7 +2343,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
 		g_spawn_command_line_async("dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH 2>/dev/null; [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP", nullptr);
 		persist_desktop_prefs_and_refresh(a);
-	}), app);
+	})), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), unity_chk, FALSE, FALSE, 0);
 
 	GtkWidget* unity_desc = gtk_label_new("Simulates libunity.so.9 (no libunity9 package required) and listens for com.canonical.Unity.LauncherEntry D-Bus signals to render live download progress bars on browser taskbar buttons. Launch a new browser window after enabling.");
@@ -2361,17 +2401,17 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(svc_scroll), FALSE);
 	gtk_container_add(GTK_CONTAINER(svc_scroll), svc_vbox);
 	if (GtkAdjustment* sva = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(svc_scroll))) {
-		g_signal_connect(sva, "value-changed", G_CALLBACK(+[](GtkAdjustment* adj, gpointer d) {
+		g_signal_connect(sva, "value-changed", G_CALLBACK((+[](GtkAdjustment* adj, gpointer d) {
 			*static_cast<double*>(d) = gtk_adjustment_get_value(adj);
-		}), &saved_svc_scroll);
+		})), &saved_svc_scroll);
 	}
-	g_signal_connect(svc_scroll, "map", G_CALLBACK(+[](GtkWidget* sw, gpointer d) {
+	g_signal_connect(svc_scroll, "map", G_CALLBACK((+[](GtkWidget* sw, gpointer d) {
 		double target = *static_cast<double*>(d);
 		if (target > 0.0) {
 			if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw)))
 				gtk_adjustment_set_value(va, target);
 		}
-	}), &saved_svc_scroll);
+	})), &saved_svc_scroll);
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), svc_scroll, gtk_label_new(tr("Services")));
 
 	// Tab 6: Session Startup
@@ -2525,7 +2565,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		rebuild_startup_list(st_ctx);
 	});
 	g_object_set_data_full(G_OBJECT(st_vbox), "st_ref_fn", st_ref_fn, [](gpointer d){ delete static_cast<std::function<void()>*>(d); });
-	g_signal_connect(st_ref_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) { (*static_cast<std::function<void()>*>(d))(); }), st_ref_fn);
+	g_signal_connect(st_ref_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) { (*static_cast<std::function<void()>*>(d))(); })), st_ref_fn);
 	g_signal_connect(st_add_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
 		auto* ref_fn = static_cast<std::function<void()>*>(d);
 		GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
@@ -2565,10 +2605,10 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	}
 	GtkWidget* close_btn = gtk_button_new_with_label(tr("Close"));
 	g_signal_connect_swapped(close_btn, "clicked", G_CALLBACK(gtk_widget_destroy), win);
-	g_signal_connect(win, "key-press-event", G_CALLBACK(+[](GtkWidget* w, GdkEventKey* ev, gpointer) -> gboolean {
+	g_signal_connect(win, "key-press-event", G_CALLBACK((+[](GtkWidget* w, GdkEventKey* ev, gpointer) -> gboolean {
 		if (ev->keyval == GDK_KEY_Escape) { gtk_widget_destroy(w); return TRUE; }
 		return FALSE;
-	}), nullptr);
+	})), nullptr);
 	gtk_box_pack_end(GTK_BOX(btn_box), close_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(outer), btn_box, FALSE, FALSE, 0);
 
@@ -2577,7 +2617,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		std::shared_ptr<DispCtx> disp;
 	};
 	auto* wclean = new WinCleanupCtx{bg_ctx, dctx};
-	g_signal_connect_data(win, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+	g_signal_connect_data(win, "destroy", G_CALLBACK((+[](GtkWidget*, gpointer d) {
 		auto* wc = static_cast<WinCleanupCtx*>(d);
 		if (wc->disp) wc->disp->alive = false;
 		active_win = nullptr;
@@ -2589,7 +2629,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (wc->bg->store) { g_object_unref(wc->bg->store); wc->bg->store = nullptr; }
 		wc->bg->iv = nullptr;
 		malloc_trim(0);
-	}), wclean, [](gpointer d, GClosure*) { delete static_cast<WinCleanupCtx*>(d); }, static_cast<GConnectFlags>(0));
+	})), wclean, [](gpointer d, GClosure*) { delete static_cast<WinCleanupCtx*>(d); }, static_cast<GConnectFlags>(0));
 
 	gtk_widget_show_all(win);
 	sync_wm_btns(wbs);

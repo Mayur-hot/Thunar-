@@ -107,6 +107,12 @@ struct AppState {
 	bool service_network = false;
 	bool service_thunarx = false;
 	bool service_spotlight = false;
+	bool service_startmenu = false;
+	bool service_sm_notes = false;
+	bool service_sm_calc = false;
+	bool service_sm_alarm = false;
+	bool service_sm_timer = false;
+	bool service_sm_android = false;
 	bool our_desktop_polkit = true;
 	std::string service_spotlight_source = "local";
 	std::string service_spotlight_custom_url;
