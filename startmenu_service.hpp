@@ -819,10 +819,15 @@ inline void sync_rtc_wakealarm() {
 			if (best == 0 || cand < best) best = cand;
 		}
 	}
-	if (std::ofstream f0{wa}; f0) f0 << "0\n";
-	if (best > now) {
-		if (std::ofstream f1{wa}; f1) f1 << best << "\n";
-		else notify("RTC Wake: Re-login or apply udev rule for passwordless wakealarm");
+	long long rtc_now = static_cast<long long>(now);
+	if (std::ifstream se{"/sys/class/rtc/rtc0/since_epoch"}; se) se >> rtc_now;
+	long long rtc_tgt = (best > now) ? (rtc_now + (best - now)) : 0;
+	{ std::ofstream f0{wa}; if (f0) f0 << "0\n"; }
+	if (rtc_tgt > rtc_now) {
+		{ std::ofstream f1{wa}; if (f1) { f1 << rtc_tgt << "\n"; f1.flush(); } }
+		long long rb = 0;
+		if (std::ifstream chk{wa}; chk) chk >> rb;
+		if (rb != rtc_tgt) notify("RTC Wake: Reinstall or enable Wake-on-RTC in BIOS");
 	}
 }
 

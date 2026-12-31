@@ -4645,14 +4645,16 @@ static int query_gpu_usage_percent(bool* out_available = nullptr) {
 		int busy = 0;
 		if (cur_rc6 >= 0 && prev_rc6 >= 0 && now_ms > prev_ms && cur_rc6 >= prev_rc6) {
 			int64_t dt = now_ms - prev_ms, drc6 = cur_rc6 - prev_rc6;
-			busy = std::clamp(static_cast<int>(100 - (drc6 * 100) / dt), 0, 100);
+			int raw = std::clamp(static_cast<int>(100 - (drc6 * 100) / dt), 0, 100);
+			busy = (raw <= 1) ? 0 : raw; // absorb 1-jiffy RC6 sysfs tick jitter on idle
 		}
 		if (cur_rc6 >= 0) { prev_rc6 = cur_rc6; prev_ms = now_ms; }
 		return busy;
 	} else if (mode == 3) {
 		int cur = static_cast<int>(read_sys_u64(p_act));
 		int lo = std::max(0, min_mhz), hi = (max_mhz > lo) ? max_mhz : static_cast<int>(read_sys_u64(p_max));
-		return (cur > lo && hi > lo) ? std::clamp(((cur - lo) * 100) / (hi - lo), 0, 100) : 0;
+		int raw = (cur > lo && hi > lo) ? std::clamp(((cur - lo) * 100) / (hi - lo), 0, 100) : 0;
+		return (raw <= 1) ? 0 : raw;
 	} else if (mode == 4) {
 		static std::atomic<int> nv_pct{0};
 		static std::atomic<bool> nv_busy{false};
