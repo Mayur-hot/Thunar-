@@ -496,6 +496,17 @@ inline void show_calculator_window() {
 					t = (t == "0" && k != ".") ? std::string(1, ch) : (t + ch);
 					gtk_entry_set_text(GTK_ENTRY(s->disp), t.c_str()); s->fresh = false; x->sync(s, x->pv(s));
 					if (s->lazy_tid) { g_source_remove(s->lazy_tid); s->lazy_tid = 0; }
+					if (s->elbl) {
+						if (!s->op) {
+							gtk_label_set_text(GTK_LABEL(s->elbl), t.c_str());
+						} else {
+							const char* op_imm = (s->op == 'M') ? "Mod" : (s->op == 'P' ? "^" : (s->op == '<' ? "Lsh" : (s->op == '>' ? "Rsh" : nullptr)));
+							char ibuf[128];
+							if (op_imm) std::snprintf(ibuf, sizeof(ibuf), "%.8g %s %s", s->acc, op_imm, t.c_str());
+							else std::snprintf(ibuf, sizeof(ibuf), "%.8g %c %s", s->acc, s->op, t.c_str());
+							gtk_label_set_text(GTK_LABEL(s->elbl), ibuf);
+						}
+					}
 					if (s->op && s->elbl) {
 						s->lazy_tid = g_timeout_add(1000, +[](gpointer p) -> gboolean {
 							auto* st = static_cast<CalcState*>(p); st->lazy_tid = 0;
@@ -511,8 +522,8 @@ inline void show_calculator_window() {
 							else if (st->op == '>') r = static_cast<double>(ia >> ib);
 							const char* op_s = (st->op == 'M') ? "Mod" : (st->op == 'P' ? "^" : (st->op == '<' ? "Lsh" : (st->op == '>' ? "Rsh" : nullptr)));
 							char pb[128];
-							if (op_s) std::snprintf(pb, sizeof(pb), "%.8g %s  = %.10g", st->acc, op_s, r);
-							else std::snprintf(pb, sizeof(pb), "%.8g %c  = %.10g", st->acc, st->op, r);
+							if (op_s) std::snprintf(pb, sizeof(pb), "%.8g %s %.8g  = %.10g", st->acc, op_s, b, r);
+							else std::snprintf(pb, sizeof(pb), "%.8g %c %.8g  = %.10g", st->acc, st->op, b, r);
 							gtk_label_set_text(GTK_LABEL(st->elbl), pb);
 							return G_SOURCE_REMOVE;
 						}, s);
