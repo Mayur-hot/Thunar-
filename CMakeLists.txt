@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(thunarcpp VERSION 1.0.60 LANGUAGES C CXX)
+project(thunarcpp VERSION 1.0.61 LANGUAGES C CXX)
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     set(CMAKE_INSTALL_PREFIX "/usr" CACHE PATH "Install prefix" FORCE)
 endif()
@@ -119,15 +119,16 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-safemode.desktop" DESTINATI
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/90-thunarcpp-power.rules" [=[ACTION=="add|change", SUBSYSTEM=="cpu", RUN+="/bin/sh -c 'chmod 0666 /sys/devices/system/cpu/cpufreq/policy*/scaling_governor /sys/devices/system/cpu/cpufreq/policy*/energy_performance_preference 2>/dev/null || true'"
 ACTION=="add|change", SUBSYSTEM=="acpi", KERNEL=="platform_profile", RUN+="/bin/sh -c 'chmod 0666 /sys/firmware/acpi/platform_profile 2>/dev/null || true'"
-ACTION=="add|change", SUBSYSTEM=="rtc", KERNEL=="rtc0", RUN+="/bin/sh -c 'chmod 0666 /sys/class/rtc/rtc0/wakealarm 2>/dev/null || true'"
+ACTION=="add|change", SUBSYSTEM=="rtc", KERNEL=="rtc0", MODE="0666", RUN+="/bin/sh -c 'chmod 0666 /dev/rtc0 /sys/class/rtc/rtc0/wakealarm 2>/dev/null || true'"
 ]=])
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/90-thunarcpp-power.rules" DESTINATION lib/udev/rules.d)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-power.conf"
+"z /dev/rtc0 0666 root root - -\n"
 "z /sys/class/rtc/rtc0/wakealarm 0666 root root - -\n"
 "Z /sys/devices/system/cpu/cpufreq - - - - -\n"
 "z /sys/firmware/acpi/platform_profile 0666 root root - -\n")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-power.conf" DESTINATION lib/tmpfiles.d)
-install(CODE "execute_process(COMMAND /bin/sh -c \"systemd-tmpfiles --create thunarcpp-power.conf 2>/dev/null || true; chmod 0666 /sys/class/rtc/rtc0/wakealarm /sys/firmware/acpi/platform_profile /sys/devices/system/cpu/cpufreq/policy*/scaling_governor /sys/devices/system/cpu/cpufreq/policy*/energy_performance_preference 2>/dev/null || true\")")
+install(CODE "execute_process(COMMAND /bin/sh -c \"systemd-tmpfiles --create thunarcpp-power.conf 2>/dev/null || true; chmod 0666 /dev/rtc0 /sys/class/rtc/rtc0/wakealarm /sys/firmware/acpi/platform_profile /sys/devices/system/cpu/cpufreq/policy*/scaling_governor /sys/devices/system/cpu/cpufreq/policy*/energy_performance_preference 2>/dev/null || true\")")
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/90-thunarcpp-keyboard.hwdb" "# Laptop brightness keys (override vendor unknown mappings without setkeycodes)
 evdev:atkbd:dmi:*

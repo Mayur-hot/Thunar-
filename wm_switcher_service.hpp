@@ -221,7 +221,7 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	} else if (target == "openbox" && has_program_in_path("openbox")) {
 		std::string qob = shell_quote_arg(prepare_openbox_config().string());
 		if (!force_launch && detect_running_wm() == "openbox") { reconfigure_openbox(); return; }
-		cmd = stop_others + "setsid openbox --replace --config-file " + qob + " >/dev/null 2>&1 </dev/null &";
+		cmd = stop_others + "setsid /bin/sh -c 'openbox --replace --config-file \"$1\" || exec openbox --config-file \"$1\"' _ " + qob + " >/dev/null 2>&1 </dev/null &";
 	} else return;
 	gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 	g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);

@@ -881,16 +881,33 @@ inline void sync_rtc_wakealarm() {
 	long long rtc_now = static_cast<long long>(now);
 	if (std::ifstream se{"/sys/class/rtc/rtc0/since_epoch"}; se) se >> rtc_now;
 	long long rtc_tgt = (best > now) ? (rtc_now + (best - now)) : 0;
-	{ std::ofstream f0{wa}; if (f0) f0 << "0\n"; }
+	if (has_program_in_path("rtcwake") && access("/dev/rtc0", R_OK | W_OK) == 0) {
+		bool rtc_is_local = (std::llabs(rtc_now - static_cast<long long>(now)) > 900);
+		std::string cmd = (best > now)
+			? (std::string("rtcwake -m no ") + (rtc_is_local ? "--local " : "--utc ") + "-t " + std::to_string(best) + " >/dev/null 2>&1")
+			: "rtcwake -m disable >/dev/null 2>&1";
+		g_spawn_command_line_sync(cmd.c_str(), nullptr, nullptr, nullptr, nullptr);
+	} else {
+		{ std::ofstream f0{wa}; if (f0) f0 << "0\n"; }
+		if (rtc_tgt > rtc_now) { std::ofstream f1{wa}; if (f1) { f1 << rtc_tgt << "\n"; f1.flush(); } }
+	}
 	if (rtc_tgt > rtc_now) {
-		{ std::ofstream f1{wa}; if (f1) { f1 << rtc_tgt << "\n"; f1.flush(); } }
 		long long rb = 0;
 		if (std::ifstream chk{wa}; chk) chk >> rb;
-		if (rb != rtc_tgt) notify("RTC Wake: Reinstall or enable Wake-on-RTC in BIOS");
+		bool irq_yes = false;
+		if (std::ifstream rdrv{"/proc/driver/rtc"}; rdrv) {
+			std::string ln;
+			while (std::getline(rdrv, ln))
+				if (ln.find("alarm_IRQ") != std::string::npos && ln.find("yes") != std::string::npos) { irq_yes = true; break; }
+		}
+		if (rb != rtc_tgt || !irq_yes) notify("RTC Wake: Enable 'Resume by RTC Alarm' in BIOS");
 	}
 }
 
+inline bool& alarms_loaded_ref() { static bool b = false; return b; }
+
 inline void save_alarms() {
+	alarms_loaded_ref() = true;
 	sync_rtc_wakealarm();
 	if (ThunarConfig::safe_mode_ref()) return;
 	std::ostringstream out;
@@ -898,9 +915,11 @@ inline void save_alarms() {
 		out << a.hh << ":" << a.mm << ":" << (a.enabled ? 1 : 0) << ":" << (a.action.empty() ? "notify" : a.action) << "\n";
 	static DebouncedDiskFile af;
 	af.queue(data_dir() / "alarms.ini", out.str());
+	af.flush_now();
 }
 
 inline void load_alarms() {
+	alarms_loaded_ref() = true;
 	alarms().clear();
 	std::ifstream in(data_dir() / "alarms.ini");
 	std::string ln;
@@ -939,7 +958,7 @@ inline void sync_status_badges() {
 inline void tick_1s() {
 	if (!cfg().enabled) return;
 	static bool init_loaded = false;
-	if (!init_loaded) { init_loaded = true; if (alarms().empty()) load_alarms(); }
+	if (!init_loaded) { init_loaded = true; if (!alarms_loaded_ref()) load_alarms(); }
 	if (cfg().alarm && !alarms().empty()) {
 		time_t now = time(nullptr); struct tm tb{}; localtime_r(&now, &tb);
 		int day_key = tb.tm_year * 400 + tb.tm_yday;
@@ -1021,7 +1040,7 @@ inline void show_alarm_timer_window(bool open_timer) {
 	gtk_container_set_border_width(GTK_CONTAINER(vb), 12);
 	guint tid = 0;
 	if (!open_timer) {
-		if (alarms().empty()) load_alarms();
+		if (!alarms_loaded_ref()) load_alarms();
 		bool is24 = is_24h_ref();
 		GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 		GtkWidget* hsp = gtk_spin_button_new_with_range(is24 ? 0 : 1, is24 ? 23 : 12, 1);

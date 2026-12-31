@@ -348,9 +348,10 @@ void DesktopPanelConfig::load() {
 				size_t c2 = qa.rfind(';');
 				std::string cur_tbin = (c2 != std::string::npos) ? qa.substr(c2 + 1) : "";
 				std::string bin_only = cur_tbin.substr(0, cur_tbin.find(' '));
-				if (cur_tbin == "xfce4-terminal" || cur_tbin == "xfce4-terminal --disable-server") {
+				if (cur_tbin.rfind("xfce4-terminal", 0) == 0) {
 					std::string tc = detect_default_terminal_cmd();
 					if (tc == "xfce4-terminal --disable-server") tc = "xfce4-terminal --disable-server || xfce4-terminal";
+					else if (tc == "xfce4-terminal" && xfce4_terminal_supports_disable_server()) tc = "xfce4-terminal || xfce4-terminal --disable-server";
 					qa = "Terminal;utilities-terminal;" + tc;
 				}
 				else if (cur_tbin.rfind("exo-open", 0) == 0 || (!bin_only.empty() && !has_program_in_path(bin_only.c_str())))

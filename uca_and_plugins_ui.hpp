@@ -521,6 +521,13 @@ static std::vector<UcaAction> get_available_uca_templates() {
 	}
 	if (has_program_in_path("mpv")) {
 		add("mpv", "Play in mpv", "mpv %F", "Play selected media in mpv", "*", false, true, false, false, false, true);
+		add("mpv", "Enqueue in mpv",
+		    "/bin/sh -c 'SOCK=\"${XDG_RUNTIME_DIR:-/tmp}/tpp_mpv_queue.sock\"; "
+		    "if [ -S \"$SOCK\" ] && command -v socat >/dev/null 2>&1; then "
+		    "for f in \"$@\"; do p=$(printf \"%s\" \"$f\" | sed \"s/\\\\/\\\\\\\\/g; s/\\\"/\\\\\\\"/g\"); "
+		    "printf \"{\\\"command\\\":[\\\"loadfile\\\",\\\"%s\\\",\\\"append-play\\\"]}\\n\" \"$p\" | socat - \"$SOCK\" >/dev/null 2>&1 || true; done; "
+		    "else exec mpv --player-operation-mode=pseudo-gui --input-ipc-server=\"$SOCK\" \"$@\"; fi' _ %F",
+		    "Add selected media to mpv queue", "*", false, true, false, false, false, true);
 	}
 	if (has_program_in_path("audacious")) {
 		add("audacious", "Play in Audacious", "audacious %F", "Play songs in Audacious", "*", false, true, false, false, false, false);

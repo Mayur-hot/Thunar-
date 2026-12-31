@@ -18,7 +18,16 @@ for d in "$XDG_DATA_HOME" /usr/local/share /usr/share /var/lib/snapd/desktop /va
         *) export XDG_DATA_DIRS="${XDG_DATA_DIRS:+$XDG_DATA_DIRS:}$d" ;;
     esac
 done
-export XDG_CURRENT_DESKTOP="Thunar++:XFCE"
+
+LIBUNITY_ON="false"
+if [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ]; then
+    [ "$(awk -F= '/^service_libunity=/{print $2; exit}' "$INI_FILE")" = "true" ] && LIBUNITY_ON="true"
+fi
+if [ "$LIBUNITY_ON" = "true" ]; then
+    export XDG_CURRENT_DESKTOP="Unity:Thunar++:XFCE"
+else
+    export XDG_CURRENT_DESKTOP="Thunar++:XFCE"
+fi
 export XDG_SESSION_DESKTOP="thunarcpp"
 export XDG_SESSION_TYPE="x11"
 export GDK_BACKEND=x11
@@ -53,7 +62,7 @@ if [ "$need_dbus" = "1" ]; then
         export TPP_IN_DBUS_RUN=1
         exec dbus-run-session -- "$0" "$@"
     elif command -v dbus-launch >/dev/null 2>&1; then
-        eval "$(dbus-launch --sh-syntax --exit-with-session </dev/null 2>/dev/null)"
+        eval "$(dbus-launch --sh-syntax --exit-with-session --close-stderr </dev/null 2>/dev/null)"
     fi
 fi
 if [ -n "$DBUS_SESSION_BUS_ADDRESS" ]; then

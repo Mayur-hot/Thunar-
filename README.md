@@ -21,7 +21,7 @@
   - **Cross-Distro `xfce4-terminal` & Session Portal/Keyring**: Added live D-Bus session verification, automatic `--disable-server` fallback for `xfce4-terminal` in multi-WM sessions, and automatic startup for `gnome-keyring-daemon` and `xdg-desktop-portal`.
   - **PAM Lock Screen & Clean Autostart**: Switched screen unlock to native `libpam` authentication (fixing locale/PTY delays), filtered duplicate screensavers/power managers from XDG autostart to eliminate double login prompts after sleep, and fixed fullscreen game `Alt+Tab` freezes (`picom` unredirect guard + fullscreen snap bypass).
   - **Taskbar Progress Bars, Hot-Reload & Multi-Monitor Wallpapers**: Fixed taskbar progress bars on grouped buttons and when `libunity` D-Bus mode is off, made `--reload` hot-reload themes/configs without closing open tabs, added per-monitor wallpaper scaling, and added hardware Volume OSD feedback.
-### ✨ Core Features (Synced with `v1.0.60` Source)
+### ✨ Core Features (Synced with `v1.0.61` Source)
 
 * **Three Fast Views & Viewport-Lazy Thumbnails**:
   * **Icon View (`Ctrl+1`)**, **Details View (`Ctrl+2`)** with toggleable *Type*, *Date Created*, *Permissions*, and *Owner* columns, and **Compact List View (`Ctrl+3`)**.
@@ -92,7 +92,7 @@ sudo cmake --install build
 | **`--safemode`** | Load Desktop Mode with clean default settings (ignores user configs & autostart) |
 | **`--debug`** | Show all GTK/GLib theme parsing warnings and `libunity` IPC debug logs |
 | **`--notify-relogin`** | Show an update notification prompt offering to reload `thunarcpp` immediately |
-| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.60`) and exit |
+| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.61`) and exit |
 | **`-h`**, **`--help`** | Display CLI usage help and exit |
 
 ---
@@ -145,6 +145,10 @@ sudo cmake --install build
 - **Overlay Scrollbar Toggle & Persistent Services**: Toggle GTK3 auto-hide overlay scrollbars and persist all desktop services (including Aero Window Snapping) across logins.
 
 ## What's New
+- **v1.0.61**:
+  - **Ubuntu 22.04 & Cross-Distro Multi-WM Session & `xfce4-terminal` Fixes**: Dynamically sets `XDG_CURRENT_DESKTOP` (`Unity:Thunar++:XFCE` vs `Thunar++:XFCE`) from `desktop.ini` before D-Bus/portal activation, adds `--close-stderr` to `dbus-launch`, enables fast live-D-Bus `xfce4-terminal` reuse inside `TPP_XSESSION` with bidirectional `--disable-server` fallback, adds fallback execution for `openbox --replace`, and syncs `XDG_CURRENT_DESKTOP` across `systemd --user` and `--reload`.
+  - **RTC Auto Power-On / Wake (`rtcwake --local/--utc`) & Immediate Alarm Persistence (`CMakeLists.txt`, `startmenu_service.hpp`)**: Granted passwordless `0666` permissions on `/dev/rtc0`, armed hardware `RTC_AIE` (`alarm_IRQ : yes`) via `rtcwake` with automatic `--local`/`--utc` RTC clock-domain detection, and flushed `alarms.ini` immediately on add/delete.
+  - **Custom Action `Enqueue in mpv` Template**: Added an **Enqueue in mpv** preset alongside **Play in mpv**, **Play in VLC**, and **Enqueue in VLC** under *Settings / Custom Actions / Templates...* to append selected audio/video tracks to an active `mpv` IPC queue.
 - **v1.0.60**:
   - **Power Plugin Game Mode (`⚡`) & Presentation Mode (`🖥`) Indicators & Calendar Controls**: Shows Pango-styled `⚡` and `🖥` status symbols alongside the taskbar power/battery icon when Game Mode or Presentation Mode is active, keeps Game Mode strictly session-only across reboots, and adds *Today* and *Date & Time Settings...* shortcuts to the clock calendar popup.
   - **Advanced Start Menu Service (`startmenu_service.hpp`)**: Opt-in modular Start Menu suite in *Desktop Properties -> Services* featuring auto-persistent color Sticky Notes (max 10), a Windows 7 style Calculator (Standard, Scientific, Programmer, 15-category Unit Converter (including Pressure, Angle, Frequency, Power, Fuel Economy & Data Transfer Rate), 1-second idle live result preview (`= <result>`), and Birthday/Age Calculator), 12h/24h-synced persistent Alarms with optional scheduled actions (Lock, Sleep, Restart, Shut Down with 10s cancelable warning, and RTC Auto Power-On/Wake), a Countdown Timer & Counter with live taskbar clock badges, a full-screen resolution-adaptive Android/GNOME-style App Launcher, in-menu Web Search (Google, DuckDuckGo, Bing, Brave Search, Wikipedia with live suggestions), an offline World/City Clock with timezone autocomplete, a Quick Translator (English, Hindi, Gujarati, Spanish, French, German, Russian, Arabic, Japanese, Chinese with `⇄ Swap` & `Ctrl+Enter`), and two-step `Esc` search reset.

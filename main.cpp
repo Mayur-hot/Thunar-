@@ -9931,7 +9931,7 @@ int main(int argc, char* argv[]) {
 		const char* want_xdg = app.service_libunity ? "Unity:Thunar++:XFCE" : "Thunar++:XFCE";
 		if (!xdg_cur || !*xdg_cur || std::strcmp(xdg_cur, "XFCE") == 0 || std::strcmp(xdg_cur, "Unity") == 0 || std::strstr(xdg_cur, "Thunar++") != nullptr) {
 			setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
-			g_spawn_command_line_async("dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH 2>/dev/null; [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH", nullptr);
+			g_spawn_command_line_async("/bin/sh -c 'command -v systemctl >/dev/null 2>&1 && systemctl --user import-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS >/dev/null 2>&1 || true; command -v dbus-update-activation-environment >/dev/null 2>&1 && dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH DISPLAY XAUTHORITY >/dev/null 2>&1 || dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH DISPLAY XAUTHORITY >/dev/null 2>&1 || true'", nullptr);
 		}
 	}
 	app.volume_monitor = g_volume_monitor_get();
@@ -10055,6 +10055,12 @@ int main(int argc, char* argv[]) {
 			x11_clear_icon_cache();
 			i18n::init();
 			load_desktop_prefs(a);
+			if (a->desktop_mode) {
+				unity_service::set_enabled(a->service_libunity);
+				const char* rxdg = a->service_libunity ? "Unity:Thunar++:XFCE" : "Thunar++:XFCE";
+				setenv("XDG_CURRENT_DESKTOP", rxdg, 1);
+				g_spawn_command_line_async("/bin/sh -c 'dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP >/dev/null 2>&1 || dbus-update-activation-environment XDG_CURRENT_DESKTOP >/dev/null 2>&1 || true'", nullptr);
+			}
 			apply_win7_or_system_theme(a->desktop_theme, a->desktop_mode);
 			if (a->desktop_mode) {
 				set_desktop_wallpaper_live(a, a->desktop_wallpaper);
