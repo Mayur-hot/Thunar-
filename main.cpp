@@ -5435,16 +5435,8 @@ void set_desktop_wallpaper_live(AppState* app, const std::string& img_path) {
 	if (app->desktop_wp_scaled) { g_object_unref(app->desktop_wp_scaled); app->desktop_wp_scaled = nullptr; }
 	app->desktop_wp_w = 0;
 	app->desktop_wp_h = 0;
-	if (!img_path.empty()) {
-		GdkRectangle mg = get_primary_monitor_rect(false);
-		int max_w = std::max(1920, mg.width), max_h = std::max(1080, mg.height);
-		gint iw = 0, ih = 0;
-		if (gdk_pixbuf_get_file_info(img_path.c_str(), &iw, &ih) && (iw > max_w || ih > max_h)) {
-			app->desktop_wp_raw = gdk_pixbuf_new_from_file_at_scale(img_path.c_str(), max_w, max_h, TRUE, nullptr);
-		} else {
-			app->desktop_wp_raw = gdk_pixbuf_new_from_file(img_path.c_str(), nullptr);
-		}
-	}
+	// Lazy-decoded and immediately released on draw in desktop_grid.hpp (avoids duplicate full-screen pixbuf in RSS)
+	(void)img_path;
 	save_desktop_prefs(app);
 	if (g_win7_desk && g_win7_desk->fixed) gtk_widget_queue_draw(g_win7_desk->fixed);
 	if (TabContext* tab = get_active_tab(app)) {
@@ -7436,6 +7428,7 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 					if (shift) {
 						perform_delete_paths(app, real_paths, true);
 						if (g_win7_desk) g_win7_desk->reload();
+		g_timeout_add(600, +[](gpointer) -> gboolean { malloc_trim(0); return G_SOURCE_REMOVE; }, nullptr);
 					} else {
 						win7_desk_trash_with_confirm(app, real_paths);
 					}

@@ -377,9 +377,13 @@ inline void show_calculator_window() {
 	gtk_box_pack_end(GTK_BOX(base_row), base_lbl, TRUE, TRUE, 0);
 	gtk_widget_set_no_show_all(base_row, TRUE);
 
-	struct CalcState { double acc = 0, mem = 0; char op = 0; int base = 10; int bits = 64; bool rad = false; bool fresh = true; GtkWidget *disp, *blbl, *hcb, *elbl, *pgrid; };
-	auto* cs = new CalcState{0, 0, 0, 10, 64, false, true, disp, base_lbl, hist_cb, expr_lbl, nullptr};
-	g_object_set_data_full(G_OBJECT(win), "cs", cs, [](gpointer d){ delete static_cast<CalcState*>(d); });
+	struct CalcState { double acc = 0, mem = 0; char op = 0; int base = 10; int bits = 64; bool rad = false; bool fresh = true; guint lazy_tid = 0; GtkWidget *disp, *blbl, *hcb, *elbl, *pgrid; };
+	auto* cs = new CalcState{0, 0, 0, 10, 64, false, true, 0, disp, base_lbl, hist_cb, expr_lbl, nullptr};
+	g_object_set_data_full(G_OBJECT(win), "cs", cs, [](gpointer d){
+		auto* c = static_cast<CalcState*>(d);
+		if (c->lazy_tid) { g_source_remove(c->lazy_tid); c->lazy_tid = 0; }
+		delete c;
+	});
 
 	auto parse_val = +[](CalcState* s) -> double {
 		const char* txt = gtk_entry_get_text(GTK_ENTRY(s->disp));
@@ -491,7 +495,29 @@ inline void show_calculator_window() {
 					if (k == "." && t.find('.') != std::string::npos) return;
 					t = (t == "0" && k != ".") ? std::string(1, ch) : (t + ch);
 					gtk_entry_set_text(GTK_ENTRY(s->disp), t.c_str()); s->fresh = false; x->sync(s, x->pv(s));
-				} else if (k == "C" || k == "CE") { s->acc = 0; s->op = 0; s->fresh = true; if (s->elbl) gtk_label_set_text(GTK_LABEL(s->elbl), ""); x->sync(s, 0); }
+					if (s->lazy_tid) { g_source_remove(s->lazy_tid); s->lazy_tid = 0; }
+					if (s->op && s->elbl) {
+						s->lazy_tid = g_timeout_add(1000, +[](gpointer p) -> gboolean {
+							auto* st = static_cast<CalcState*>(p); st->lazy_tid = 0;
+							if (!st->op || st->fresh || !GTK_IS_ENTRY(st->disp) || !GTK_IS_LABEL(st->elbl)) return G_SOURCE_REMOVE;
+							const char* tx = gtk_entry_get_text(GTK_ENTRY(st->disp));
+							double b = (st->base == 10) ? std::atof(tx) : static_cast<double>(std::strtoll(tx, nullptr, st->base));
+							double r = st->acc; long long ia = static_cast<long long>(st->acc), ib = static_cast<long long>(b);
+							if (st->op == '+') r += b; else if (st->op == '-') r -= b; else if (st->op == '*') r *= b;
+							else if (st->op == '/' && b != 0) r /= b; else if (st->op == '%') r = st->acc * b / 100.0;
+							else if (st->op == 'M' && ib != 0) r = static_cast<double>(ia % ib); else if (st->op == 'P') r = std::pow(st->acc, b);
+							else if (st->op == '&') r = static_cast<double>(ia & ib); else if (st->op == '|') r = static_cast<double>(ia | ib);
+							else if (st->op == '^') r = static_cast<double>(ia ^ ib); else if (st->op == '<') r = static_cast<double>(ia << ib);
+							else if (st->op == '>') r = static_cast<double>(ia >> ib);
+							const char* op_s = (st->op == 'M') ? "Mod" : (st->op == 'P' ? "^" : (st->op == '<' ? "Lsh" : (st->op == '>' ? "Rsh" : nullptr)));
+							char pb[128];
+							if (op_s) std::snprintf(pb, sizeof(pb), "%.8g %s  = %.10g", st->acc, op_s, r);
+							else std::snprintf(pb, sizeof(pb), "%.8g %c  = %.10g", st->acc, st->op, r);
+							gtk_label_set_text(GTK_LABEL(st->elbl), pb);
+							return G_SOURCE_REMOVE;
+						}, s);
+					}
+				} else if (k == "C" || k == "CE") { if (s->lazy_tid) { g_source_remove(s->lazy_tid); s->lazy_tid = 0; } s->acc = 0; s->op = 0; s->fresh = true; if (s->elbl) gtk_label_set_text(GTK_LABEL(s->elbl), ""); x->sync(s, 0); }
 				else if (k == "←") { std::string t = gtk_entry_get_text(GTK_ENTRY(s->disp)); if (t.size() > 1) t.pop_back(); else t = "0"; gtk_entry_set_text(GTK_ENTRY(s->disp), t.c_str()); x->sync(s, x->pv(s)); }
 				else if (k == "Deg") s->rad = false; else if (k == "Rad") s->rad = true;
 				else if (k == "Qword" || k == "Dword" || k == "Word" || k == "Byte") { s->bits = (k == "Byte") ? 8 : (k == "Word" ? 16 : (k == "Dword" ? 32 : 64)); x->sync(s, cur); }
@@ -515,7 +541,7 @@ inline void show_calculator_window() {
 						else if (s->op == '&') s->acc = static_cast<double>(ia & ib); else if (s->op == '|') s->acc = static_cast<double>(ia | ib);
 						else if (s->op == '^') s->acc = static_cast<double>(ia ^ ib); else if (s->op == '<') s->acc = static_cast<double>(ia << ib);
 						else if (s->op == '>') s->acc = static_cast<double>(ia >> ib);
-						if (k == "=") {
+						if (k == "=") { if (s->lazy_tid) { g_source_remove(s->lazy_tid); s->lazy_tid = 0; }
 							char hb[128]; std::snprintf(hb, sizeof(hb), "%.8g %c %.8g =", prev_a, s->op, cur);
 							if (s->elbl) gtk_label_set_text(GTK_LABEL(s->elbl), hb);
 							if (s->hcb) { char fhb[160]; std::snprintf(fhb, sizeof(fhb), "%s %.10g", hb, s->acc); gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s->hcb), fhb); }
@@ -543,7 +569,7 @@ inline void show_calculator_window() {
 	// Unit Conversion Tab ("3") — Multi-Category From/To Converter
 	GtkWidget* uvb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	GtkWidget* ucat = gtk_combo_box_text_new();
-	const char* ucats[9] = {"Length", "Weight / Mass", "Temperature", "Data Size", "Area", "Volume", "Speed", "Time", "Energy"};
+	const char* ucats[15] = {"Length", "Weight / Mass", "Temperature", "Data Size", "Area", "Volume", "Speed", "Time", "Energy", "Pressure", "Angle", "Frequency", "Power", "Fuel Economy", "Data Transfer Rate"};
 	for (const char* c : ucats) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ucat), c);
 	GtkWidget* ufrom = gtk_combo_box_text_new();
 	GtkWidget* uto = gtk_combo_box_text_new();
@@ -575,11 +601,20 @@ inline void show_calculator_window() {
 			{0.001, 1.0, 0.0295735, 3.78541},                              // Volume -> L
 			{1.0, 0.277778, 0.44704, 0.514444},                            // Speed -> m/s
 			{1.0, 60.0, 3600.0, 86400.0, 604800.0},                        // Time -> s
-			{1.0, 1000.0, 4.184, 4184.0, 3600000.0}                        // Energy -> J
+			{1.0, 1000.0, 4.184, 4184.0, 3600000.0},                       // Energy -> J
+			{1.0, 1000.0, 100000.0, 6894.757, 101325.0},                   // Pressure -> Pa
+			{1.0, 57.295779513, 0.9},                                      // Angle -> deg
+			{1.0, 1000.0, 1e6, 1e9},                                       // Freq -> Hz
+			{1.0, 1000.0, 1e6, 745.69987, 0.29307107},                     // Power -> W
+			{0, 0, 0, 0},                                                  // Fuel (special)
+			{1.0, 1000.0, 1e6, 1e9, 8000000.0}                             // Bitrate -> bps
 		};
 		if (cat == 2) {
 			double cel = (fi == 0) ? v : (fi == 1 ? (v - 32.0) * 5.0 / 9.0 : v - 273.15);
 			r = (ti == 0) ? cel : (ti == 1 ? (cel * 9.0 / 5.0 + 32.0) : cel + 273.15);
+		} else if (cat == 13) {
+			double kml = (v <= 0) ? 0.0 : (fi == 0 ? v : (fi == 1 ? 100.0 / v : (fi == 2 ? v * 0.425144 : v * 0.354006)));
+			r = (kml <= 0) ? 0.0 : (ti == 0 ? kml : (ti == 1 ? 100.0 / kml : (ti == 2 ? kml / 0.425144 : kml / 0.354006)));
 		} else if (cat < (int)f.size() && fi < (int)f[cat].size() && ti < (int)f[cat].size()) {
 			r = (v * f[cat][fi]) / f[cat][ti];
 		}
@@ -597,7 +632,13 @@ inline void show_calculator_window() {
 			{"Milliliter (mL)", "Liter (L)", "Fluid Ounce (fl oz)", "US Gallon (gal)"},
 			{"Meters/sec (m/s)", "Kilometers/hr (km/h)", "Miles/hr (mph)", "Knots (kn)"},
 			{"Second (s)", "Minute (min)", "Hour (hr)", "Day", "Week"},
-			{"Joule (J)", "Kilojoule (kJ)", "Calorie (cal)", "Kilocalorie (kcal)", "Kilowatt-hour (kWh)"}
+			{"Joule (J)", "Kilojoule (kJ)", "Calorie (cal)", "Kilocalorie (kcal)", "Kilowatt-hour (kWh)"},
+			{"Pascal (Pa)", "Kilopascal (kPa)", "Bar", "PSI (psi)", "Atmosphere (atm)"},
+			{"Degree (°)", "Radian (rad)", "Gradian (grad)"},
+			{"Hertz (Hz)", "Kilohertz (kHz)", "Megahertz (MHz)", "Gigahertz (GHz)"},
+			{"Watt (W)", "Kilowatt (kW)", "Megawatt (MW)", "Horsepower (hp)", "BTU/hour"},
+			{"Kilometers/Liter (km/L)", "Liters/100km (L/100km)", "Miles/Gallon US (mpg)", "Miles/Gallon UK (mpg)"},
+			{"Bits/sec (bps)", "Kilobits/sec (Kbps)", "Megabits/sec (Mbps)", "Gigabits/sec (Gbps)", "Megabytes/sec (MB/s)"}
 		};
 		int cat = gtk_combo_box_get_active(GTK_COMBO_BOX(c->cat));
 		gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(c->fr));
@@ -642,6 +683,11 @@ inline void show_calculator_window() {
 	gtk_box_pack_end(GTK_BOX(res_row), cpy_b, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(uvb), uin, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(uvb), res_row, FALSE, FALSE, 4);
+	g_signal_connect(uin, "activate", G_CALLBACK(+[](GtkEntry*, gpointer d) { gtk_button_clicked(GTK_BUTTON(d)); }), cpy_b);
+	g_signal_connect(uin, "key-press-event", G_CALLBACK(+[](GtkWidget* w, GdkEventKey* ev, gpointer) -> gboolean {
+		if (ev->keyval == GDK_KEY_Escape) { gtk_entry_set_text(GTK_ENTRY(w), "1"); gtk_editable_set_position(GTK_EDITABLE(w), -1); return TRUE; }
+		return FALSE;
+	}), nullptr);
 	g_object_set_data(G_OBJECT(stack), "unit_in", uin);
 	gtk_stack_add_named(GTK_STACK(stack), uvb, "3");
 
@@ -722,7 +768,12 @@ inline void show_calculator_window() {
 			return TRUE;
 		}
 		if (ev->keyval == GDK_KEY_BackSpace) {
-			gtk_entry_set_text(e, cur.size() > 1 ? cur.substr(0, cur.size() - 1).c_str() : "0"); return TRUE;
+			if (GtkWidget* pg = stk ? gtk_stack_get_visible_child(GTK_STACK(stk)) : nullptr; pg && GTK_IS_CONTAINER(pg)) {
+				GList* list = gtk_container_get_children(GTK_CONTAINER(pg));
+				for (GList* l = list; l; l = l->next) if (GTK_IS_BUTTON(l->data) && g_strcmp0(gtk_button_get_label(GTK_BUTTON(l->data)), "←") == 0) { gtk_button_clicked(GTK_BUTTON(l->data)); break; }
+				g_list_free(list);
+			}
+			return TRUE;
 		}
 		if (ev->keyval == GDK_KEY_Escape) { gtk_entry_set_text(e, "0"); if (auto* s = static_cast<CalcState*>(g_object_get_data(G_OBJECT(e), "calc_cs"))) { s->acc = 0; s->op = 0; s->fresh = true; if (s->elbl) gtk_label_set_text(GTK_LABEL(s->elbl), ""); } return TRUE; }
 		const char* sym = (ev->keyval == GDK_KEY_plus || ev->keyval == GDK_KEY_KP_Add) ? "+"
