@@ -10395,6 +10395,7 @@ int main(int argc, char* argv[]) {
 	}
 	if (startup_idle_id != 0) g_source_remove(startup_idle_id);
 	filemanager1_service::stop();
+	MpvPreviewPlayer::tray_singleton().stop();
 	compositor_service::stop();
 	if (desktop_mode) {
 		if (GdkDisplay* gd = gdk_display_get_default(); gd && GDK_IS_X11_DISPLAY(gd)) {
