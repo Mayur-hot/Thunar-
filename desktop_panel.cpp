@@ -622,6 +622,56 @@ static std::vector<AppDesktopItem> load_installed_apps(bool force_reload = false
 	return g_apps_cache;
 }
 
+static size_t remove_invalid_recent_apps() {
+	std::ifstream in(recent_apps_path());
+	if (!in) return 0;
+	std::unordered_set<std::string> valid_execs;
+	for (const auto& ap : load_installed_apps()) {
+		if (!ap.exec.empty()) valid_execs.insert(ap.exec);
+	}
+	auto is_cmd_valid = [&](const std::string& raw_cmd) -> bool {
+		if (raw_cmd.empty()) return false;
+		if (valid_execs.count(raw_cmd)) return true;
+		gchar** argv = nullptr;
+		if (!g_shell_parse_argv(raw_cmd.c_str(), nullptr, &argv, nullptr) || !argv) return false;
+		std::string bin;
+		for (int i = 0; argv[i]; ++i) {
+			std::string tok = argv[i];
+			if (tok == "env" || tok == "pkexec" || tok == "sudo" || tok == "/bin/sh" || tok == "sh" || tok == "-c") continue;
+			if (tok.find('=') != std::string::npos && tok[0] != '/') continue;
+			bin = std::move(tok);
+			break;
+		}
+		g_strfreev(argv);
+		if (bin.empty()) return false;
+		if (bin[0] == '/') return access(bin.c_str(), X_OK) == 0;
+		return has_program_in_path(bin.c_str());
+	};
+	std::vector<std::string> kept;
+	size_t removed = 0;
+	std::string ln;
+	while (std::getline(in, ln)) {
+		while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+		size_t tab = ln.find('\t');
+		if (tab == std::string::npos || tab == 0) continue;
+		std::string spec = ln.substr(tab + 1);
+		size_t t1 = spec.find(';'), t2 = (t1 == std::string::npos) ? std::string::npos : spec.find(';', t1 + 1);
+		std::string cmd = (t2 != std::string::npos) ? spec.substr(t2 + 1) : "";
+		if (is_cmd_valid(cmd)) kept.push_back(ln);
+		else ++removed;
+	}
+	if (removed > 0) {
+		std::error_code ec;
+		if (kept.empty()) fs::remove(recent_apps_path(), ec);
+		else {
+			std::ostringstream out;
+			for (const auto& k : kept) out << k << "\n";
+			atomic_write_file(recent_apps_path(), out.str());
+		}
+	}
+	return removed;
+}
+
 struct PanelRuntime {
 	AppState* app = nullptr;
 	DesktopPanelConfig cfg;
@@ -4086,7 +4136,18 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 		}
 		std::error_code rec_ec; if (fs::is_regular_file(recent_apps_path(), rec_ec)) {
 			gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-			GtkWidget* cl_it = make_panel_mnem_item(m, "Clear Recent Apps");
+			GtkWidget* inv_it = make_panel_mnem_item(m, tr("Remove Invalid Recent"));
+			g_signal_connect(inv_it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
+				size_t n = remove_invalid_recent_apps();
+				refresh_start_menu_list();
+				if (g_panel && g_panel->app) {
+					show_desktop_osd(g_panel->app, n > 0
+						? ("Removed " + std::to_string(n) + " invalid recent app(s)")
+						: "All recent apps are valid");
+				}
+			})), nullptr);
+			gtk_menu_shell_append(GTK_MENU_SHELL(m), inv_it);
+			GtkWidget* cl_it = make_panel_mnem_item(m, tr("Clear Recent Apps"));
 			g_signal_connect(cl_it, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer) {
 				std::error_code ec; fs::remove(recent_apps_path(), ec);
 				refresh_start_menu_list();

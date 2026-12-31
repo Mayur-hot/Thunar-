@@ -237,7 +237,9 @@ inline const std::vector<std::string>& i18n::default_keys() {
 		"Peek at desktop on hover",
 		"Show Desktop (Right-click for Peek option)",
 		"Peek at Desktop on mouse hover (Show Desktop edge strip)",
-		"Logout..."
+		"Logout...",
+		"Remove Invalid Recent",
+		"Clear Recent Apps"
 	};
 	return keys;
 }
