@@ -17,6 +17,7 @@ struct Config {
 	bool notes = false;
 	bool calculator = false;
 	bool alarm = false;
+	bool alarm_actions = false;
 	bool timer = false;
 	bool android_menu = false;
 	bool web_search = false;
@@ -36,6 +37,7 @@ inline std::string format_alarm_time(int hh, int mm) {
 }
 inline std::function<void(const std::string&)>& osd_cb() { static std::function<void(const std::string&)> f; return f; }
 inline std::function<void(const std::string&)>& launch_cb() { static std::function<void(const std::string&)> f; return f; }
+inline std::function<void(const std::string&)>& action_cb() { static std::function<void(const std::string&)> f; return f; }
 inline void notify(const std::string& m) { if (osd_cb()) osd_cb()(m); }
 
 struct StickyNote { std::string color = "#fef08a"; std::string text; };
@@ -786,18 +788,50 @@ inline void show_calculator_window() {
 	gtk_widget_show_all(win);
 }
 
-struct AlarmItem { int hh = 8, mm = 0; bool enabled = true; int last_fired_day = -1; };
+struct AlarmItem { int hh = 8, mm = 0; bool enabled = true; int last_fired_day = -1; std::string action = "notify"; };
 inline std::vector<AlarmItem>& alarms() { static std::vector<AlarmItem> v; return v; }
 inline int& countdown_sec() { static int s = 0; return s; }
 inline bool& countdown_run() { static bool r = false; return r; }
 inline int& tally_count() { static int c = 0; return c; }
 
 
+inline std::string alarm_action_label(const std::string& act) {
+	if (act == "lock") return "Lock Screen";
+	if (act == "sleep") return "Sleep / Suspend";
+	if (act == "reboot") return "Restart System";
+	if (act == "poweroff") return "Shut Down System";
+	if (act == "wake") return "Auto Power-On / Wake (RTC)";
+	return "Notify Only";
+}
+
+inline void sync_rtc_wakealarm() {
+	fs::path wa("/sys/class/rtc/rtc0/wakealarm");
+	std::error_code ec;
+	if (!fs::exists(wa, ec)) return;
+	time_t now = time(nullptr), best = 0;
+	if (cfg().enabled && cfg().alarm && cfg().alarm_actions) {
+		for (const auto& a : alarms()) {
+			if (!a.enabled || a.action != "wake") continue;
+			struct tm tb{}; localtime_r(&now, &tb);
+			tb.tm_hour = a.hh; tb.tm_min = a.mm; tb.tm_sec = 0;
+			time_t cand = mktime(&tb);
+			if (cand <= now) cand += 86400;
+			if (best == 0 || cand < best) best = cand;
+		}
+	}
+	if (std::ofstream f0{wa}; f0) f0 << "0\n";
+	if (best > now) {
+		if (std::ofstream f1{wa}; f1) f1 << best << "\n";
+		else notify("RTC Wake: Re-login or apply udev rule for passwordless wakealarm");
+	}
+}
+
 inline void save_alarms() {
+	sync_rtc_wakealarm();
 	if (ThunarConfig::safe_mode_ref()) return;
 	std::ostringstream out;
 	for (const auto& a : alarms())
-		out << a.hh << ":" << a.mm << ":" << (a.enabled ? 1 : 0) << "\n";
+		out << a.hh << ":" << a.mm << ":" << (a.enabled ? 1 : 0) << ":" << (a.action.empty() ? "notify" : a.action) << "\n";
 	static DebouncedDiskFile af;
 	af.queue(data_dir() / "alarms.ini", out.str());
 }
@@ -807,10 +841,12 @@ inline void load_alarms() {
 	std::ifstream in(data_dir() / "alarms.ini");
 	std::string ln;
 	while (std::getline(in, ln)) {
-		int h = 0, m = 0, en = 1;
-		if (std::sscanf(ln.c_str(), "%d:%d:%d", &h, &m, &en) >= 2)
-			alarms().push_back({std::clamp(h, 0, 23), std::clamp(m, 0, 59), en != 0, -1});
+		while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+		int h = 0, m = 0, en = 1; char act[32] = "notify";
+		if (std::sscanf(ln.c_str(), "%d:%d:%d:%31s", &h, &m, &en, act) >= 2)
+			alarms().push_back({std::clamp(h, 0, 23), std::clamp(m, 0, 59), en != 0, -1, act});
 	}
+	sync_rtc_wakealarm();
 }
 
 inline GtkWidget*& alarm_badge_ref() { static GtkWidget* w = nullptr; return w; }
@@ -865,6 +901,36 @@ inline void tick_1s() {
 					delete w;
 				});
 				gtk_widget_show_all(md);
+				if (cfg().alarm_actions && !a.action.empty() && a.action != "notify" && a.action != "wake") {
+					if (a.action == "lock") { if (action_cb()) action_cb()("lock"); }
+					else {
+						std::string act = a.action;
+						GtkWidget* cd_dlg = gtk_message_dialog_new(nullptr, GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_WARNING, GTK_BUTTONS_CANCEL,
+							"Scheduled Alarm Action: %s in 10 seconds...", alarm_action_label(act).c_str());
+						gtk_window_set_keep_above(GTK_WINDOW(cd_dlg), TRUE);
+						struct ActCd { GtkWidget* dlg; std::string act; int rem; };
+						auto* ac = new ActCd{cd_dlg, act, 10};
+						g_object_add_weak_pointer(G_OBJECT(cd_dlg), reinterpret_cast<gpointer*>(&ac->dlg));
+						g_signal_connect(cd_dlg, "response", G_CALLBACK(+[](GtkDialog* d, gint, gpointer) { gtk_widget_destroy(GTK_WIDGET(d)); }), nullptr);
+						g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 1, +[](gpointer d) -> gboolean {
+							auto* c = static_cast<ActCd*>(d);
+							if (!c->dlg || !GTK_IS_WIDGET(c->dlg)) return G_SOURCE_REMOVE;
+							if (--c->rem <= 0) {
+								std::string go = c->act;
+								gtk_widget_destroy(c->dlg);
+								if (action_cb()) action_cb()(go);
+								return G_SOURCE_REMOVE;
+							}
+							gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(c->dlg), "Executing in %d second(s). Click Cancel to abort.", c->rem);
+							return G_SOURCE_CONTINUE;
+						}, ac, [](gpointer d) {
+							auto* c = static_cast<ActCd*>(d);
+							if (c->dlg) g_object_remove_weak_pointer(G_OBJECT(c->dlg), reinterpret_cast<gpointer*>(&c->dlg));
+							delete c;
+						});
+						gtk_widget_show_all(cd_dlg);
+					}
+				}
 			}
 		}
 	}
@@ -905,10 +971,15 @@ inline void show_alarm_timer_window(bool open_timer) {
 		gtk_spin_button_set_value(GTK_SPIN_BUTTON(hsp), is24 ? tb.tm_hour : ((tb.tm_hour % 12 == 0) ? 12 : (tb.tm_hour % 12)));
 		gtk_spin_button_set_value(GTK_SPIN_BUTTON(msp), (tb.tm_min + 1) % 60);
 		gtk_combo_box_set_active(GTK_COMBO_BOX(ap_cb), tb.tm_hour >= 12 ? 1 : 0);
+		GtkWidget* act_cb = gtk_combo_box_text_new();
+		const char* a_ids[6] = {"notify", "lock", "sleep", "reboot", "poweroff", "wake"};
+		const char* a_lbls[6] = {"Notify Only", "Lock Screen", "Sleep / Suspend", "Restart", "Shut Down", "Auto Power-On (RTC)"};
+		for (int k = 0; k < 6; ++k) gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(act_cb), a_ids[k], a_lbls[k]);
+		gtk_combo_box_set_active(GTK_COMBO_BOX(act_cb), 0);
 		GtkWidget* addb = gtk_button_new_with_label("+ Add Alarm");
 		GtkWidget* alist = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-		struct AlUI { GtkWidget *h, *m, *ap, *list; bool is24; void(*ref)(AlUI*) = nullptr; };
-		auto* aui = new AlUI{hsp, msp, ap_cb, alist, is24, nullptr};
+		struct AlUI { GtkWidget *h, *m, *ap, *act, *list; bool is24; void(*ref)(AlUI*) = nullptr; };
+		auto* aui = new AlUI{hsp, msp, ap_cb, act_cb, alist, is24, nullptr};
 		g_object_set_data_full(G_OBJECT(win), "aui", aui, [](gpointer d){ delete static_cast<AlUI*>(d); });
 		aui->ref = +[](AlUI* u) {
 			GList* ch = gtk_container_get_children(GTK_CONTAINER(u->list));
@@ -916,7 +987,10 @@ inline void show_alarm_timer_window(bool open_timer) {
 			g_list_free(ch);
 			for (size_t i = 0; i < alarms().size(); ++i) {
 				GtkWidget* r = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-				std::string b_str = format_alarm_time(alarms()[i].hh, alarms()[i].mm); const char* b = b_str.c_str();
+				std::string b_str = format_alarm_time(alarms()[i].hh, alarms()[i].mm);
+				if (cfg().alarm_actions && !alarms()[i].action.empty() && alarms()[i].action != "notify")
+					b_str += "  [" + alarm_action_label(alarms()[i].action) + "]";
+				const char* b = b_str.c_str();
 				GtkWidget* chk = gtk_check_button_new_with_label(b);
 				gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk), alarms()[i].enabled);
 				g_signal_connect_data(chk, "toggled", G_CALLBACK((+[](GtkToggleButton* tb, gpointer p) {
@@ -942,11 +1016,13 @@ inline void show_alarm_timer_window(bool open_timer) {
 				bool pm = (gtk_combo_box_get_active(GTK_COMBO_BOX(u->ap)) == 1);
 				h = (h % 12) + (pm ? 12 : 0);
 			}
-			alarms().push_back({h, m, true, -1});
+			const char* aid = cfg().alarm_actions ? gtk_combo_box_get_active_id(GTK_COMBO_BOX(u->act)) : "notify";
+			alarms().push_back({h, m, true, -1, aid ? aid : "notify"});
 			save_alarms(); u->ref(u);
 		})), aui);
 		aui->ref(aui);
 		gtk_box_pack_start(GTK_BOX(row), hsp, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(row), msp, FALSE, FALSE, 0); if (!is24) gtk_box_pack_start(GTK_BOX(row), ap_cb, FALSE, FALSE, 0); else gtk_widget_destroy(ap_cb);
+		if (cfg().alarm_actions) gtk_box_pack_start(GTK_BOX(row), act_cb, FALSE, FALSE, 0); else gtk_widget_destroy(act_cb);
 		gtk_box_pack_end(GTK_BOX(row), addb, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(vb), row, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(vb), alist, TRUE, TRUE, 0);
 	} else {

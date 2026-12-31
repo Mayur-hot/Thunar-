@@ -120,6 +120,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/thunarcpp-safemode.desktop" DESTINATI
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/90-thunarcpp-power.rules" [=[ACTION=="add|change", SUBSYSTEM=="cpu", ATTR{cpufreq/scaling_governor}=="*", TAG+="uaccess", MODE="0664"
 ACTION=="add|change", SUBSYSTEM=="cpu", ATTR{cpufreq/energy_performance_preference}=="*", TAG+="uaccess", MODE="0664"
 ACTION=="add|change", SUBSYSTEM=="acpi", KERNEL=="platform_profile", TAG+="uaccess", MODE="0664"
+ACTION=="add|change", SUBSYSTEM=="rtc", ATTR{wakealarm}=="*", TAG+="uaccess", MODE="0664"
 ]=])
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/90-thunarcpp-power.rules" DESTINATION lib/udev/rules.d)
 
@@ -168,7 +169,7 @@ case "$1" in
         if command -v udevadm >/dev/null 2>&1; then
             command -v systemd-hwdb >/dev/null 2>&1 && systemd-hwdb update >/dev/null 2>&1 || true
             udevadm control --reload-rules >/dev/null 2>&1 || true
-            udevadm trigger --subsystem-match=cpu --subsystem-match=acpi --subsystem-match=input >/dev/null 2>&1 || true
+            udevadm trigger --subsystem-match=cpu --subsystem-match=acpi --subsystem-match=rtc --subsystem-match=input >/dev/null 2>&1 || true
         fi
         command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
       

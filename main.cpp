@@ -5282,6 +5282,7 @@ static void save_desktop_prefs(AppState* app) {
 	    << "service_sm_notes=" << (app->service_sm_notes ? "true" : "false") << "\n"
 	    << "service_sm_calc=" << (app->service_sm_calc ? "true" : "false") << "\n"
 	    << "service_sm_alarm=" << (app->service_sm_alarm ? "true" : "false") << "\n"
+	    << "service_sm_alarm_actions=" << (app->service_sm_alarm_actions ? "true" : "false") << "\n"
 	    << "service_sm_timer=" << (app->service_sm_timer ? "true" : "false") << "\n"
 	    << "service_sm_android=" << (app->service_sm_android ? "true" : "false") << "\n"
 	    << "service_sm_web=" << (app->service_sm_web ? "true" : "false") << "\n"
@@ -5392,6 +5393,7 @@ void load_desktop_prefs(AppState* app) {
 		} else if (line.rfind("service_sm_notes=", 0) == 0) { app->service_sm_notes = (line.substr(17) == "true");
 		} else if (line.rfind("service_sm_calc=", 0) == 0) { app->service_sm_calc = (line.substr(16) == "true");
 		} else if (line.rfind("service_sm_alarm=", 0) == 0) { app->service_sm_alarm = (line.substr(17) == "true");
+		} else if (line.rfind("service_sm_alarm_actions=", 0) == 0) { app->service_sm_alarm_actions = (line.substr(25) == "true");
 		} else if (line.rfind("service_sm_timer=", 0) == 0) { app->service_sm_timer = (line.substr(17) == "true");
 		} else if (line.rfind("service_sm_android=", 0) == 0) { app->service_sm_android = (line.substr(19) == "true");
 		} else if (line.rfind("service_sm_web=", 0) == 0) { app->service_sm_web = (line.substr(15) == "true");
@@ -9911,7 +9913,7 @@ int main(int argc, char* argv[]) {
 	task_manager_service::monitors_enabled_ref() = app.service_sysmon_monitors;
 	compositor_service::enabled_ref() = app.service_compositor;
 	network_service::enabled_ref() = app.service_network;
-	startmenu_service::cfg() = {app.service_startmenu, app.service_sm_notes, app.service_sm_calc, app.service_sm_alarm, app.service_sm_timer, app.service_sm_android, app.service_sm_web, app.service_sm_web_engine, app.service_sm_worldclock, app.service_sm_translator};
+	startmenu_service::cfg() = {app.service_startmenu, app.service_sm_notes, app.service_sm_calc, app.service_sm_alarm, app.service_sm_alarm_actions, app.service_sm_timer, app.service_sm_android, app.service_sm_web, app.service_sm_web_engine, app.service_sm_worldclock, app.service_sm_translator};
 	startmenu_service::osd_cb() = [](const std::string& m) { if (g_primary_app) show_desktop_osd(g_primary_app, m); };
 	if (app.service_startmenu) { if (app.service_sm_notes) startmenu_service::load_notes(); if (app.service_sm_android) startmenu_service::load_priorities(); if (app.service_sm_alarm) startmenu_service::load_alarms(); }
 	{

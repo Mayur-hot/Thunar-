@@ -1877,6 +1877,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	mk_sm_sub("Notes", &app->service_sm_notes, &startmenu_service::cfg().notes);
 	mk_sm_sub("Win7 Calc", &app->service_sm_calc, &startmenu_service::cfg().calculator);
 	mk_sm_sub("Alarm", &app->service_sm_alarm, &startmenu_service::cfg().alarm);
+	mk_sm_sub("Alarm Actions", &app->service_sm_alarm_actions, &startmenu_service::cfg().alarm_actions);
 	mk_sm_sub("Timer/Counter", &app->service_sm_timer, &startmenu_service::cfg().timer);
 	mk_sm_sub("Android Drawer", &app->service_sm_android, &startmenu_service::cfg().android_menu);
 	GtkWidget* sm_web_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);

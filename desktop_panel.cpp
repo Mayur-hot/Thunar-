@@ -9182,6 +9182,12 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 		update_network_button(p);
 		update_sysmon_label(p);
 		{ int tf = user_time_format_ref(); startmenu_service::is_24h_ref() = (tf == 1 || tf == 3) || (tf == 0 && p->cfg.clock_24h); }
+		if (!startmenu_service::action_cb()) startmenu_service::action_cb() = [](const std::string& act) {
+			if (act == "lock") show_desktop_lock_screen();
+			else if (act == "sleep") { show_desktop_lock_screen(); g_timeout_add(250, +[](gpointer)->gboolean{ spawn_detached_cmd("systemctl suspend 2>/dev/null || loginctl suspend 2>/dev/null || zzz 2>/dev/null || pm-suspend"); return G_SOURCE_REMOVE; }, nullptr); }
+			else if (act == "reboot") spawn_detached_cmd("systemctl reboot 2>/dev/null || loginctl reboot 2>/dev/null || reboot");
+			else if (act == "poweroff") spawn_detached_cmd("systemctl poweroff 2>/dev/null || loginctl poweroff 2>/dev/null || poweroff");
+		};
 		startmenu_service::tick_1s();
 		if (p->clock_btn) {
 			if (GtkWidget* cbg = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(p->clock_btn), "clk_sm_badge"))) {

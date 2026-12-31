@@ -111,6 +111,7 @@ struct AppState {
 	bool service_sm_notes = false;
 	bool service_sm_calc = false;
 	bool service_sm_alarm = false;
+	bool service_sm_alarm_actions = false;
 	bool service_sm_timer = false;
 	bool service_sm_android = false;
 	bool service_sm_web = false;
