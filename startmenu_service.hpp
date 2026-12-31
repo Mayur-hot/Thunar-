@@ -375,8 +375,8 @@ inline void show_calculator_window() {
 	gtk_box_pack_end(GTK_BOX(base_row), base_lbl, TRUE, TRUE, 0);
 	gtk_widget_set_no_show_all(base_row, TRUE);
 
-	struct CalcState { double acc = 0, mem = 0; char op = 0; int base = 10; int bits = 64; bool rad = false; bool fresh = true; GtkWidget *disp, *blbl, *hcb, *elbl; };
-	auto* cs = new CalcState{0, 0, 0, 10, 64, false, true, disp, base_lbl, hist_cb, expr_lbl};
+	struct CalcState { double acc = 0, mem = 0; char op = 0; int base = 10; int bits = 64; bool rad = false; bool fresh = true; GtkWidget *disp, *blbl, *hcb, *elbl, *pgrid; };
+	auto* cs = new CalcState{0, 0, 0, 10, 64, false, true, disp, base_lbl, hist_cb, expr_lbl, nullptr};
 	g_object_set_data_full(G_OBJECT(win), "cs", cs, [](gpointer d){ delete static_cast<CalcState*>(d); });
 
 	auto parse_val = +[](CalcState* s) -> double {
@@ -404,6 +404,21 @@ inline void show_calculator_window() {
 			if (!gtk_toggle_button_get_active(t)) return;
 			auto* x = static_cast<BChg*>(d);
 			double v = x->pv(x->s); x->s->base = x->b; x->sd(x->s, v);
+			if (x->s->pgrid && GTK_IS_CONTAINER(x->s->pgrid)) {
+				GList* ch = gtk_container_get_children(GTK_CONTAINER(x->s->pgrid));
+				for (GList* l = ch; l; l = l->next) {
+					const char* id = static_cast<const char*>(g_object_get_data(G_OBJECT(l->data), "calc_bid"));
+					if (!id) continue;
+					std::string k(id);
+					if (k == ".") gtk_widget_set_sensitive(GTK_WIDGET(l->data), x->b == 10);
+					else if ((k.size() == 1 && ((k[0] >= '0' && k[0] <= '9') || (k[0] >= 'A' && k[0] <= 'F'))) || k == "C_hex") {
+						char ch_d = (k == "C_hex") ? 'C' : k[0];
+						int dig = (ch_d >= '0' && ch_d <= '9') ? (ch_d - '0') : (10 + ch_d - 'A');
+						gtk_widget_set_sensitive(GTK_WIDGET(l->data), dig < x->b);
+					}
+				}
+				g_list_free(ch);
+			}
 		})), new BChg{cs, bval, parse_val, sync_disp}, [](gpointer d, GClosure*){ delete static_cast<BChg*>(d); }, static_cast<GConnectFlags>(0));
 	};
 	bind_base(rb_hex, 16); bind_base(rb_dec, 10); bind_base(rb_oct, 8); bind_base(rb_bin, 2);
@@ -447,6 +462,7 @@ inline void show_calculator_window() {
 
 		for (const auto& b : btns) {
 			GtkWidget* btn = gtk_button_new_with_label(b.lbl);
+			g_object_set_data_full(G_OBJECT(btn), "calc_bid", g_strdup(b.id), g_free);
 			GtkStyleContext* bsc = gtk_widget_get_style_context(btn);
 			std::string bid(b.id);
 			const char* bcss = "button { background-image: none; background-color: alpha(@theme_selected_bg_color, 0.16); }";
@@ -518,7 +534,9 @@ inline void show_calculator_window() {
 	};
 	gtk_stack_add_named(GTK_STACK(stack), make_win7_grid(0), "0");
 	gtk_stack_add_named(GTK_STACK(stack), make_win7_grid(1), "1");
-	gtk_stack_add_named(GTK_STACK(stack), make_win7_grid(2), "2");
+	cs->pgrid = make_win7_grid(2);
+	gtk_stack_add_named(GTK_STACK(stack), cs->pgrid, "2");
+	g_signal_emit_by_name(rb_dec, "toggled");
 
 	// Unit Conversion Tab ("3") — Multi-Category From/To Converter
 	GtkWidget* uvb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
