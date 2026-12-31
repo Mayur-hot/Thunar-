@@ -113,6 +113,10 @@ struct AppState {
 	bool service_sm_alarm = false;
 	bool service_sm_timer = false;
 	bool service_sm_android = false;
+	bool service_sm_web = false;
+	std::string service_sm_web_engine = "google";
+	bool service_sm_worldclock = false;
+	bool service_sm_translator = false;
 	bool our_desktop_polkit = true;
 	std::string service_spotlight_source = "local";
 	std::string service_spotlight_custom_url;

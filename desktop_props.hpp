@@ -1879,6 +1879,57 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	mk_sm_sub("Alarm", &app->service_sm_alarm, &startmenu_service::cfg().alarm);
 	mk_sm_sub("Timer/Counter", &app->service_sm_timer, &startmenu_service::cfg().timer);
 	mk_sm_sub("Android Drawer", &app->service_sm_android, &startmenu_service::cfg().android_menu);
+	GtkWidget* sm_web_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	gtk_widget_set_margin_start(sm_web_row, 22);
+	gtk_widget_set_sensitive(sm_web_row, app->service_startmenu);
+	GtkWidget* sm_web_chk = gtk_check_button_new_with_label("Web Search:");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sm_web_chk), app->service_sm_web);
+	GtkWidget* sm_eng_cb = gtk_combo_box_text_new();
+	const char* eng_ids[5] = {"google", "duckduckgo", "bing", "brave", "wikipedia"};
+	const char* eng_lbls[5] = {"Google", "DuckDuckGo", "Bing", "Brave Search", "Wikipedia"};
+	int sel_eng = 0;
+	for (int ei = 0; ei < 5; ++ei) {
+		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(sm_eng_cb), eng_ids[ei], eng_lbls[ei]);
+		if (app->service_sm_web_engine == eng_ids[ei]) sel_eng = ei;
+	}
+	gtk_combo_box_set_active(GTK_COMBO_BOX(sm_eng_cb), sel_eng);
+	gtk_widget_set_sensitive(sm_eng_cb, app->service_startmenu && app->service_sm_web);
+	auto* wchk_ctx = new std::tuple<AppState*, GtkWidget*>(app, sm_eng_cb);
+	g_signal_connect_data(sm_web_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* c = static_cast<std::tuple<AppState*, GtkWidget*>*>(d);
+		bool v = gtk_toggle_button_get_active(b);
+		std::get<0>(*c)->service_sm_web = v; startmenu_service::cfg().web_search = v;
+		gtk_widget_set_sensitive(std::get<1>(*c), v);
+		save_desktop_prefs_only(std::get<0>(*c)); resync_desktop_panel_wm();
+	})), wchk_ctx, [](gpointer d, GClosure*){ delete static_cast<std::tuple<AppState*, GtkWidget*>*>(d); }, static_cast<GConnectFlags>(0));
+	g_signal_connect(sm_eng_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		const char* id = gtk_combo_box_get_active_id(cb);
+		if (id) { a->service_sm_web_engine = id; startmenu_service::cfg().web_engine = id; save_desktop_prefs_only(a); }
+	})), app);
+	gtk_box_pack_start(GTK_BOX(sm_web_row), sm_web_chk, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(sm_web_row), sm_eng_cb, FALSE, FALSE, 0);
+	GtkWidget* sm_wc_chk = gtk_check_button_new_with_label("World Clock");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sm_wc_chk), app->service_sm_worldclock);
+	auto* wc_pr = new std::tuple<AppState*, bool*, bool*>(app, &app->service_sm_worldclock, &startmenu_service::cfg().world_clock);
+	g_signal_connect_data(sm_wc_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* tb, gpointer d) {
+		auto* t = static_cast<std::tuple<AppState*, bool*, bool*>*>(d);
+		bool v = gtk_toggle_button_get_active(tb);
+		*std::get<1>(*t) = v; *std::get<2>(*t) = v;
+		save_desktop_prefs_only(std::get<0>(*t)); resync_desktop_panel_wm();
+	})), wc_pr, [](gpointer d, GClosure*){ delete static_cast<std::tuple<AppState*, bool*, bool*>*>(d); }, static_cast<GConnectFlags>(0));
+	GtkWidget* sm_tr_chk = gtk_check_button_new_with_label("Translator");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sm_tr_chk), app->service_sm_translator);
+	auto* tr_pr = new std::tuple<AppState*, bool*, bool*>(app, &app->service_sm_translator, &startmenu_service::cfg().translator);
+	g_signal_connect_data(sm_tr_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* tb, gpointer d) {
+		auto* t = static_cast<std::tuple<AppState*, bool*, bool*>*>(d);
+		bool v = gtk_toggle_button_get_active(tb);
+		*std::get<1>(*t) = v; *std::get<2>(*t) = v;
+		save_desktop_prefs_only(std::get<0>(*t)); resync_desktop_panel_wm();
+	})), tr_pr, [](gpointer d, GClosure*){ delete static_cast<std::tuple<AppState*, bool*, bool*>*>(d); }, static_cast<GConnectFlags>(0));
+	gtk_box_pack_start(GTK_BOX(sm_web_row), sm_wc_chk, FALSE, FALSE, 4);
+	gtk_box_pack_start(GTK_BOX(sm_web_row), sm_tr_chk, FALSE, FALSE, 0);
+	g_object_set_data(G_OBJECT(sm_sub), "web_row", sm_web_row);
 	auto* sm_ctx = new std::pair<AppState*, GtkWidget*>(app, sm_sub);
 	g_signal_connect_data(sm_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
 		auto* c = static_cast<std::pair<AppState*, GtkWidget*>*>(d);
@@ -1886,6 +1937,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		c->first->service_startmenu = on;
 		startmenu_service::cfg().enabled = on;
 		gtk_widget_set_sensitive(c->second, on);
+		if (GtkWidget* wr = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(c->second), "web_row"))) gtk_widget_set_sensitive(wr, on);
 		if (on) { startmenu_service::load_notes(); startmenu_service::load_priorities(); }
 		save_desktop_prefs_only(c->first);
 		resync_desktop_panel_wm();
@@ -1991,6 +2043,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_url_ent2, FALSE, FALSE, 2);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), sm_chk, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), sm_sub, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(svc_vbox), sm_web_row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), spot_desc, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 

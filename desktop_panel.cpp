@@ -3833,8 +3833,59 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 				if (expanded_cats->count(c.first)) for (const auto* it : grp) add_app_row(*it, true);
 			}
 		}
+		if (!q_raw.empty() && startmenu_service::cfg().enabled && startmenu_service::cfg().web_search) {
+			auto add_web_row = [&](const std::string& term, bool is_sugg) {
+				GtkWidget* wrow = gtk_list_box_row_new();
+				if (match_cnt == 0 && !is_sugg) only_row = GTK_LIST_BOX_ROW(wrow);
+				GtkWidget* wh = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+				gtk_container_set_border_width(GTK_CONTAINER(wh), 5);
+				gtk_box_pack_start(GTK_BOX(wh), gtk_image_new_from_icon_name(is_sugg ? "edit-find-symbolic" : "web-browser-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
+				std::string eng = startmenu_service::web_engine_label(startmenu_service::cfg().web_engine);
+				std::string lbl_txt = is_sugg ? (term + "  —  Search " + eng) : ("Search " + eng + " for \"" + term + "\"");
+				GtkWidget* wl = gtk_label_new(lbl_txt.c_str());
+				gtk_widget_set_halign(wl, GTK_ALIGN_START);
+				gtk_label_set_ellipsize(GTK_LABEL(wl), PANGO_ELLIPSIZE_END);
+				gtk_box_pack_start(GTK_BOX(wh), wl, TRUE, TRUE, 0);
+				gtk_container_add(GTK_CONTAINER(wrow), wh);
+				g_object_set_data_full(G_OBJECT(wrow), "web_query", g_strdup(term.c_str()), g_free);
+				gtk_list_box_insert(GTK_LIST_BOX(app_list), wrow, -1);
+			};
+			add_web_row(q_raw, false);
+			static std::atomic<uint64_t> web_gen{0};
+			uint64_t my_g = ++web_gen;
+			std::string qcopy = q_raw;
+			GtkWidget* lb_ref = GTK_WIDGET(g_object_ref(app_list));
+			std::thread([lb_ref, my_g, qcopy]() {
+				usleep(220000);
+				if (web_gen.load() != my_g) { g_idle_add(+[](gpointer x)->gboolean{ g_object_unref(x); return G_SOURCE_REMOVE; }, lb_ref); return; }
+				auto sugs = startmenu_service::fetch_web_suggestions(qcopy);
+				struct WebRes { GtkWidget* lb; uint64_t g; std::vector<std::string> list; };
+				auto* wr = new WebRes{lb_ref, my_g, std::move(sugs)};
+				g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
+					std::unique_ptr<WebRes> h(static_cast<WebRes*>(d));
+					if (web_gen.load() == h->g && GTK_IS_LIST_BOX(h->lb) && gtk_widget_get_visible(h->lb)) {
+						std::string eng = startmenu_service::web_engine_label(startmenu_service::cfg().web_engine);
+						for (const auto& s : h->list) {
+							GtkWidget* r = gtk_list_box_row_new();
+							GtkWidget* hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+							gtk_container_set_border_width(GTK_CONTAINER(hb), 4);
+							gtk_box_pack_start(GTK_BOX(hb), gtk_image_new_from_icon_name("edit-find-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
+							GtkWidget* l = gtk_label_new((s + "  —  " + eng).c_str());
+							gtk_widget_set_halign(l, GTK_ALIGN_START);
+							gtk_box_pack_start(GTK_BOX(hb), l, TRUE, TRUE, 0);
+							gtk_container_add(GTK_CONTAINER(r), hb);
+							g_object_set_data_full(G_OBJECT(r), "web_query", g_strdup(s.c_str()), g_free);
+							gtk_list_box_insert(GTK_LIST_BOX(h->lb), r, -1);
+						}
+						gtk_widget_show_all(h->lb);
+					}
+					g_object_unref(h->lb);
+					return G_SOURCE_REMOVE;
+				}, wr);
+			}).detach();
+		}
 		gtk_widget_show_all(app_list);
-		if (match_cnt == 1 && only_row) gtk_list_box_select_row(GTK_LIST_BOX(app_list), only_row);
+		if (only_row) gtk_list_box_select_row(GTK_LIST_BOX(app_list), only_row);
 	};
 
 	fill_apps("");
@@ -3878,7 +3929,10 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	gtk_widget_add_events(app_list, GDK_BUTTON_PRESS_MASK);
 	g_signal_connect(app_list, "button-press-event", G_CALLBACK((+[](GtkWidget* lb, GdkEventButton* ev, gpointer d) -> gboolean {
 		if (ev->type == GDK_BUTTON_PRESS && ev->button == 1 && startmenu_service::cfg().enabled && startmenu_service::cfg().android_menu) {
-			close_active_panel_popup(); return TRUE;
+			if (!gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), static_cast<gint>(ev->y))) {
+				close_active_panel_popup();
+			}
+			return TRUE;
 		}
 		if (ev->type != GDK_BUTTON_PRESS || ev->button != 3 || !g_panel) return FALSE;
 		GtkListBoxRow* rw = gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), static_cast<gint>(ev->y));
@@ -4037,6 +4091,12 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 	})), pop);
 	g_signal_connect(app_list, "row-activated", G_CALLBACK((+[](GtkListBox*, GtkListBoxRow* r, gpointer d) {
 		GObject* p = G_OBJECT(d);
+		if (const char* wq = static_cast<const char*>(g_object_get_data(G_OBJECT(r), "web_query"))) {
+			std::string qstr(wq);
+			close_active_panel_popup();
+			startmenu_service::open_web_search(qstr);
+			return;
+		}
 		if (const char* tc = static_cast<const char*>(g_object_get_data(G_OBJECT(r), "toggle_cat"))) {
 			auto* ec = static_cast<std::unordered_set<std::string>*>(g_object_get_data(p, "exp_cats"));
 			auto* fn = static_cast<decltype(fill_apps)*>(g_object_get_data(p, "fill_fn"));
@@ -4090,6 +4150,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 					}
 				}
 			}
+			if (GtkListBoxRow* r1 = gtk_list_box_get_row_at_index(lb, 1)) { gtk_widget_activate(GTK_WIDGET(r1)); return; }
 		}
 		GtkListBoxRow* sel = gtk_list_box_get_selected_row(lb);
 		const char* q = gtk_entry_get_text(se);

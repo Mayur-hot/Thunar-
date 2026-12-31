@@ -19,6 +19,10 @@ struct Config {
 	bool alarm = false;
 	bool timer = false;
 	bool android_menu = false;
+	bool web_search = false;
+	std::string web_engine = "google";
+	bool world_clock = false;
+	bool translator = false;
 };
 
 inline Config& cfg() { static Config c; return c; }
@@ -37,6 +41,69 @@ inline void notify(const std::string& m) { if (osd_cb()) osd_cb()(m); }
 struct StickyNote { std::string color = "#fef08a"; std::string text; };
 inline std::vector<StickyNote>& notes_list() { static std::vector<StickyNote> v; return v; }
 inline std::unordered_map<std::string, int>& app_priorities() { static std::unordered_map<std::string, int> m; return m; }
+
+
+inline std::string web_engine_label(const std::string& id) {
+	if (id == "duckduckgo") return "DuckDuckGo";
+	if (id == "bing") return "Bing";
+	if (id == "brave") return "Brave Search";
+	if (id == "wikipedia") return "Wikipedia";
+	return "Google";
+}
+
+inline std::string build_web_search_url(const std::string& query) {
+	gchar* esc = g_uri_escape_string(query.c_str(), nullptr, TRUE);
+	std::string q = esc ? esc : query; g_free(esc);
+	const std::string& eng = cfg().web_engine;
+	if (eng == "duckduckgo") return tpp_base64_decode("aHR0cHM6Ly9kdWNrZHVja2dvLmNvbS8/cT0=") + q;
+	if (eng == "bing")       return tpp_base64_decode("aHR0cHM6Ly93d3cuYmluZy5jb20vc2VhcmNoP3E9") + q;
+	if (eng == "brave")      return tpp_base64_decode("aHR0cHM6Ly9zZWFyY2guYnJhdmUuY29tL3NlYXJjaD9xPQ==") + q;
+	if (eng == "wikipedia")  return tpp_base64_decode("aHR0cHM6Ly9lbi53aWtpcGVkaWEub3JnL3cvaW5kZXgucGhwP3NlYXJjaD0=") + q;
+	return tpp_base64_decode("aHR0cHM6Ly93d3cuZ29vZ2xlLmNvbS9zZWFyY2g/cT0=") + q;
+}
+
+inline void open_web_search(const std::string& query) {
+	if (query.empty()) return;
+	std::string url = build_web_search_url(query);
+	if (!g_app_info_launch_default_for_uri(url.c_str(), nullptr, nullptr)) {
+		gchar* qu = g_shell_quote(url.c_str());
+		g_spawn_command_line_async((std::string("xdg-open ") + (qu ? qu : url)).c_str(), nullptr);
+		g_free(qu);
+	}
+}
+
+inline std::vector<std::string> fetch_web_suggestions(const std::string& query) {
+	std::vector<std::string> out;
+	if (query.size() < 2) return out;
+	gchar* esc = g_uri_escape_string(query.c_str(), nullptr, TRUE);
+	std::string q = esc ? esc : query; g_free(esc);
+	std::string api = (cfg().web_engine == "duckduckgo")
+		? (tpp_base64_decode("aHR0cHM6Ly9kdWNrZHVja2dvLmNvbS9hYy8/cT0=") + q + "&type=list")
+		: (tpp_base64_decode("aHR0cHM6Ly9zdWdnZXN0cXVlcmllcy5nb29nbGUuY29tL2NvbXBsZXRlL3NlYXJjaD9jbGllbnQ9ZmlyZWZveCZxPQ==") + q);
+	gchar* qa = g_shell_quote(api.c_str());
+	std::string cmd = std::string("curl -fsSL --max-time 2 ") + (qa ? qa : api) + " 2>/dev/null || wget -qO- -T 2 " + (qa ? qa : api) + " 2>/dev/null";
+	g_free(qa);
+	gchar* raw = nullptr;
+	if (g_spawn_command_line_sync(("/bin/sh -c " + shell_quote_arg(cmd)).c_str(), &raw, nullptr, nullptr, nullptr) && raw) {
+		std::string s(raw);
+		size_t b1 = s.find('[');
+		size_t b2 = (b1 != std::string::npos) ? s.find('[', b1 + 1) : std::string::npos;
+		size_t e2 = (b2 != std::string::npos) ? s.find(']', b2) : std::string::npos;
+		if (b2 != std::string::npos && e2 != std::string::npos) {
+			std::string arr = s.substr(b2 + 1, e2 - b2 - 1);
+			size_t pos = 0;
+			while (out.size() < 4 && (pos = arr.find('"', pos)) != std::string::npos) {
+				size_t endq = arr.find('"', pos + 1);
+				if (endq == std::string::npos) break;
+				std::string item = arr.substr(pos + 1, endq - pos - 1);
+				if (!item.empty() && item != query) out.push_back(std::move(item));
+				pos = endq + 1;
+			}
+		}
+	}
+	g_free(raw);
+	return out;
+}
 
 inline fs::path data_dir() { return ThunarConfig::get_ini_path().parent_path(); }
 
@@ -75,6 +142,52 @@ inline void save_priorities() {
 	pf.queue(data_dir() / "app_priority.ini", out.str());
 }
 
+
+struct WorldCity { std::string label; std::string tz; };
+inline std::vector<WorldCity>& world_cities() { static std::vector<WorldCity> v; return v; }
+
+inline void save_world_cities() {
+	if (ThunarConfig::safe_mode_ref()) return;
+	std::ostringstream out;
+	for (const auto& c : world_cities()) out << c.label << "\t" << c.tz << "\n";
+	static DebouncedDiskFile wf;
+	wf.queue(data_dir() / "world_clocks.ini", out.str());
+}
+
+inline void load_world_cities() {
+	world_cities().clear();
+	std::ifstream in(data_dir() / "world_clocks.ini");
+	std::string ln;
+	while (std::getline(in, ln)) {
+		while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+		size_t tab = ln.find('\t');
+		if (tab != std::string::npos && tab > 0)
+			world_cities().push_back({ln.substr(0, tab), ln.substr(tab + 1)});
+	}
+	if (world_cities().empty()) {
+		world_cities() = {
+			{"Ahmedabad / India", "Asia/Kolkata"},
+			{"London", "Europe/London"},
+			{"New York", "America/New_York"},
+			{"Tokyo", "Asia/Tokyo"}
+		};
+	}
+}
+
+inline std::string format_city_time(const std::string& tz) {
+	const char* old_tz = std::getenv("TZ");
+	std::string saved_tz = old_tz ? old_tz : "";
+	bool had_tz = (old_tz != nullptr);
+	setenv("TZ", tz.c_str(), 1); tzset();
+	time_t now = time(nullptr); struct tm tb{}; localtime_r(&now, &tb);
+	char tbuf[64], zbuf[32];
+	std::strftime(tbuf, sizeof(tbuf), is_24h_ref() ? "%H:%M:%S  (%a, %d %b)" : "%I:%M:%S %p  (%a, %d %b)", &tb);
+	std::strftime(zbuf, sizeof(zbuf), "UTC%z", &tb);
+	if (had_tz) setenv("TZ", saved_tz.c_str(), 1); else unsetenv("TZ");
+	tzset();
+	return std::string(tbuf) + "  •  " + zbuf;
+}
+
 inline void load_priorities() {
 	app_priorities().clear();
 	std::ifstream in(data_dir() / "app_priority.ini");
@@ -91,6 +204,9 @@ inline void show_notes_window() {
 	if (win && GTK_IS_WINDOW(win)) { gtk_window_present(GTK_WINDOW(win)); return; }
 	if (notes_list().empty()) load_notes();
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
+	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
+	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_title(GTK_WINDOW(win), "Sticky Notes (Max 10)");
 	gtk_window_set_icon_name(GTK_WINDOW(win), "accessories-text-editor");
 	gtk_window_set_default_size(GTK_WINDOW(win), 420, 460);
@@ -201,6 +317,9 @@ inline void show_calculator_window() {
 	static GtkWidget* win = nullptr;
 	if (win && GTK_IS_WINDOW(win)) { gtk_window_present(GTK_WINDOW(win)); return; }
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
+	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
+	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_title(GTK_WINDOW(win), "Calculator (Win7 Style)");
 	gtk_window_set_icon_name(GTK_WINDOW(win), "accessories-calculator");
 	gtk_window_set_default_size(GTK_WINDOW(win), 340, 440);
@@ -217,10 +336,21 @@ inline void show_calculator_window() {
 	GtkWidget* hist_cb = gtk_combo_box_text_new();
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(hist_cb), "History Tape (Select to recall)...");
 	gtk_combo_box_set_active(GTK_COMBO_BOX(hist_cb), 0);
+	GtkWidget* disp_box = gtk_frame_new(nullptr);
+	GtkWidget* disp_vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	GtkWidget* expr_lbl = gtk_label_new("");
+	gtk_widget_set_halign(expr_lbl, GTK_ALIGN_END);
+	gtk_widget_set_margin_end(expr_lbl, 8);
+	gtk_widget_set_margin_top(expr_lbl, 4);
+	gtk_widget_set_opacity(expr_lbl, 0.68);
 	GtkWidget* disp = gtk_entry_new();
+	gtk_entry_set_has_frame(GTK_ENTRY(disp), FALSE);
 	gtk_entry_set_alignment(GTK_ENTRY(disp), 1.0f);
 	gtk_entry_set_text(GTK_ENTRY(disp), "0");
 	gtk_editable_set_editable(GTK_EDITABLE(disp), FALSE);
+	gtk_box_pack_start(GTK_BOX(disp_vb), expr_lbl, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(disp_vb), disp, TRUE, TRUE, 0);
+	gtk_container_add(GTK_CONTAINER(disp_box), disp_vb);
 	g_signal_connect(hist_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		if (gtk_combo_box_get_active(cb) <= 0) return;
 		gchar* txt = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(cb));
@@ -245,8 +375,8 @@ inline void show_calculator_window() {
 	gtk_box_pack_end(GTK_BOX(base_row), base_lbl, TRUE, TRUE, 0);
 	gtk_widget_set_no_show_all(base_row, TRUE);
 
-	struct CalcState { double acc = 0, mem = 0; char op = 0; int base = 10; int bits = 64; bool rad = false; bool fresh = true; GtkWidget *disp, *blbl, *hcb; };
-	auto* cs = new CalcState{0, 0, 0, 10, 64, false, true, disp, base_lbl, hist_cb};
+	struct CalcState { double acc = 0, mem = 0; char op = 0; int base = 10; int bits = 64; bool rad = false; bool fresh = true; GtkWidget *disp, *blbl, *hcb, *elbl; };
+	auto* cs = new CalcState{0, 0, 0, 10, 64, false, true, disp, base_lbl, hist_cb, expr_lbl};
 	g_object_set_data_full(G_OBJECT(win), "cs", cs, [](gpointer d){ delete static_cast<CalcState*>(d); });
 
 	auto parse_val = +[](CalcState* s) -> double {
@@ -255,8 +385,9 @@ inline void show_calculator_window() {
 		return static_cast<double>(std::strtoll(txt, nullptr, s->base));
 	};
 	auto sync_disp = +[](CalcState* s, double v) {
+		double clamped_v = std::isfinite(v) ? std::clamp(v, -9.0e18, 9.0e18) : 0.0;
 		uint64_t mask = (s->bits == 8) ? 0xFFULL : (s->bits == 16 ? 0xFFFFULL : (s->bits == 32 ? 0xFFFFFFFFULL : ~0ULL));
-		long long iv = static_cast<long long>(static_cast<uint64_t>(static_cast<long long>(v)) & mask);
+		long long iv = static_cast<long long>(static_cast<uint64_t>(static_cast<long long>(clamped_v)) & mask);
 		if (s->base != 10) v = static_cast<double>(iv);
 		char b[64];
 		if (s->base == 16) std::snprintf(b, sizeof(b), "%llX", iv);
@@ -342,7 +473,7 @@ inline void show_calculator_window() {
 					if (k == "." && t.find('.') != std::string::npos) return;
 					t = (t == "0" && k != ".") ? std::string(1, ch) : (t + ch);
 					gtk_entry_set_text(GTK_ENTRY(s->disp), t.c_str()); s->fresh = false; x->sync(s, x->pv(s));
-				} else if (k == "C" || k == "CE") { s->acc = 0; s->op = 0; s->fresh = true; x->sync(s, 0); }
+				} else if (k == "C" || k == "CE") { s->acc = 0; s->op = 0; s->fresh = true; if (s->elbl) gtk_label_set_text(GTK_LABEL(s->elbl), ""); x->sync(s, 0); }
 				else if (k == "←") { std::string t = gtk_entry_get_text(GTK_ENTRY(s->disp)); if (t.size() > 1) t.pop_back(); else t = "0"; gtk_entry_set_text(GTK_ENTRY(s->disp), t.c_str()); x->sync(s, x->pv(s)); }
 				else if (k == "Deg") s->rad = false; else if (k == "Rad") s->rad = true;
 				else if (k == "Qword" || k == "Dword" || k == "Word" || k == "Byte") { s->bits = (k == "Byte") ? 8 : (k == "Word" ? 16 : (k == "Dword" ? 32 : 64)); x->sync(s, cur); }
@@ -350,7 +481,7 @@ inline void show_calculator_window() {
 				else if (k == "³√x") x->sync(s, std::cbrt(cur)); else if (k == "1/x") x->sync(s, cur != 0 ? 1.0 / cur : 0);
 				else if (k == "x²") x->sync(s, cur * cur); else if (k == "x³") x->sync(s, cur * cur * cur);
 				else if (k == "10^x") x->sync(s, std::pow(10.0, cur)); else if (k == "Int") x->sync(s, std::trunc(cur));
-				else if (k == "n!") { double f = 1; for (int i = 2; i <= std::min(170, int(cur)); ++i) f *= i; x->sync(s, f); }
+				else if (k == "n!") { int n = (std::isfinite(cur) && cur >= 0.0) ? std::min(170, static_cast<int>(cur)) : 0; double f = 1; for (int i = 2; i <= n; ++i) f *= i; x->sync(s, f); }
 				else if (k == "π") { x->sync(s, M_PI); s->fresh = true; } else if (k == "e") { x->sync(s, M_E); s->fresh = true; }
 				else if (k == "sin") x->sync(s, std::sin(ang)); else if (k == "cos") x->sync(s, std::cos(ang)); else if (k == "tan") x->sync(s, std::tan(ang));
 				else if (k == "sinh") x->sync(s, std::sinh(cur)); else if (k == "cosh") x->sync(s, std::cosh(cur)); else if (k == "tanh") x->sync(s, std::tanh(cur));
@@ -366,10 +497,18 @@ inline void show_calculator_window() {
 						else if (s->op == '&') s->acc = static_cast<double>(ia & ib); else if (s->op == '|') s->acc = static_cast<double>(ia | ib);
 						else if (s->op == '^') s->acc = static_cast<double>(ia ^ ib); else if (s->op == '<') s->acc = static_cast<double>(ia << ib);
 						else if (s->op == '>') s->acc = static_cast<double>(ia >> ib);
-						if (k == "=" && s->hcb) { char hb[128]; std::snprintf(hb, sizeof(hb), "%.8g %c %.8g = %.10g", prev_a, s->op, cur, s->acc); gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s->hcb), hb); }
+						if (k == "=") {
+							char hb[128]; std::snprintf(hb, sizeof(hb), "%.8g %c %.8g =", prev_a, s->op, cur);
+							if (s->elbl) gtk_label_set_text(GTK_LABEL(s->elbl), hb);
+							if (s->hcb) { char fhb[160]; std::snprintf(fhb, sizeof(fhb), "%s %.10g", hb, s->acc); gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s->hcb), fhb); }
+						}
 					} else s->acc = cur;
 					x->sync(s, s->acc);
 					s->op = (k == "=") ? 0 : (k == "And" ? '&' : (k == "Or" ? '|' : (k == "Xor" ? '^' : (k == "Lsh" ? '<' : (k == "Rsh" ? '>' : (k == "Mod" ? 'M' : (k == "x^y" ? 'P' : k[0])))))));
+					if (k != "=" && s->elbl) {
+						char eb[96]; std::snprintf(eb, sizeof(eb), "%.10g %s", s->acc, k.c_str());
+						gtk_label_set_text(GTK_LABEL(s->elbl), eb);
+					}
 					s->fresh = true;
 				}
 			})), new KeyCtx{cs, b.id, parse_val, sync_disp}, [](gpointer d, GClosure*){ delete static_cast<KeyCtx*>(d); }, static_cast<GConnectFlags>(0));
@@ -505,7 +644,7 @@ inline void show_calculator_window() {
 	gtk_stack_add_named(GTK_STACK(stack), bvb, "4");
 
 	g_object_set_data(G_OBJECT(stack), "base_row", base_row);
-	g_object_set_data(G_OBJECT(stack), "disp_w", disp);
+	g_object_set_data(G_OBJECT(stack), "disp_w", disp_box);
 	g_object_set_data(G_OBJECT(stack), "hist_w", hist_cb);
 	g_signal_connect(mode_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		int idx = gtk_combo_box_get_active(cb);
@@ -532,21 +671,40 @@ inline void show_calculator_window() {
 	})), stack);
 	gtk_box_pack_start(GTK_BOX(vb), mode_cb, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vb), hist_cb, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(vb), disp, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(vb), disp_box, FALSE, FALSE, 0);
 	g_signal_connect(win, "key-press-event", G_CALLBACK((+[](GtkWidget*, GdkEventKey* ev, gpointer d) -> gboolean {
 		GtkEntry* e = GTK_ENTRY(d);
 		GtkWidget* stk = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(e), "calc_stack"));
 		const char* vname = stk ? gtk_stack_get_visible_child_name(GTK_STACK(stk)) : "0";
 		if (vname && (vname[0] == '3' || vname[0] == '4')) return FALSE;
 		std::string cur = gtk_entry_get_text(e);
-		if (ev->keyval >= GDK_KEY_0 && ev->keyval <= GDK_KEY_9) {
-			char ch = char('0' + (ev->keyval - GDK_KEY_0));
-			gtk_entry_set_text(e, (cur == "0" ? std::string(1, ch) : cur + ch).c_str()); return TRUE;
+		bool ctrl = (ev->state & GDK_CONTROL_MASK) != 0;
+		if (ctrl && (ev->keyval == GDK_KEY_c || ev->keyval == GDK_KEY_C)) {
+			gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), cur.c_str(), -1);
+			notify("Copied: " + cur); return TRUE;
+		}
+		if (ctrl && (ev->keyval == GDK_KEY_v || ev->keyval == GDK_KEY_V)) {
+			if (auto* fn = reinterpret_cast<void(*)(GtkEntry*)>(g_object_get_data(G_OBJECT(e), "paste_fn"))) fn(e);
+			return TRUE;
+		}
+		char ch = 0;
+		if (ev->keyval >= GDK_KEY_0 && ev->keyval <= GDK_KEY_9) ch = char('0' + (ev->keyval - GDK_KEY_0));
+		else if (ev->keyval >= GDK_KEY_KP_0 && ev->keyval <= GDK_KEY_KP_9) ch = char('0' + (ev->keyval - GDK_KEY_KP_0));
+		else if (!ctrl && ev->keyval >= GDK_KEY_a && ev->keyval <= GDK_KEY_f) ch = char('A' + (ev->keyval - GDK_KEY_a));
+		else if (!ctrl && ev->keyval >= GDK_KEY_A && ev->keyval <= GDK_KEY_F) ch = char('A' + (ev->keyval - GDK_KEY_A));
+		if (ch != 0) {
+			char lbl[2] = {ch, '\0'};
+			if (GtkWidget* pg = stk ? gtk_stack_get_visible_child(GTK_STACK(stk)) : nullptr; pg && GTK_IS_CONTAINER(pg)) {
+				GList* list = gtk_container_get_children(GTK_CONTAINER(pg));
+				for (GList* l = list; l; l = l->next) if (GTK_IS_BUTTON(l->data) && g_strcmp0(gtk_button_get_label(GTK_BUTTON(l->data)), lbl) == 0) { gtk_button_clicked(GTK_BUTTON(l->data)); break; }
+				g_list_free(list);
+			}
+			return TRUE;
 		}
 		if (ev->keyval == GDK_KEY_BackSpace) {
 			gtk_entry_set_text(e, cur.size() > 1 ? cur.substr(0, cur.size() - 1).c_str() : "0"); return TRUE;
 		}
-		if (ev->keyval == GDK_KEY_Escape) { gtk_entry_set_text(e, "0"); return TRUE; }
+		if (ev->keyval == GDK_KEY_Escape) { gtk_entry_set_text(e, "0"); if (auto* s = static_cast<CalcState*>(g_object_get_data(G_OBJECT(e), "calc_cs"))) { s->acc = 0; s->op = 0; s->fresh = true; if (s->elbl) gtk_label_set_text(GTK_LABEL(s->elbl), ""); } return TRUE; }
 		const char* sym = (ev->keyval == GDK_KEY_plus || ev->keyval == GDK_KEY_KP_Add) ? "+"
 		                : (ev->keyval == GDK_KEY_minus || ev->keyval == GDK_KEY_KP_Subtract) ? "-"
 		                : (ev->keyval == GDK_KEY_asterisk || ev->keyval == GDK_KEY_KP_Multiply) ? "*"
@@ -565,6 +723,45 @@ inline void show_calculator_window() {
 		return FALSE;
 	})), disp);
 	g_object_set_data(G_OBJECT(disp), "calc_stack", stack);
+	g_object_set_data(G_OBJECT(disp), "calc_cs", cs);
+	auto paste_into_calc = +[](GtkEntry* e) {
+		gchar* clip = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+		if (!clip) return;
+		std::string raw(clip); g_free(clip);
+		auto* s = static_cast<CalcState*>(g_object_get_data(G_OBJECT(e), "calc_cs"));
+		int base = s ? s->base : 10;
+		std::string clean;
+		for (size_t i = 0; i < raw.size(); ++i) {
+			char c = static_cast<char>(g_ascii_toupper(raw[i]));
+			if (c == ',' || c == ' ' || c == '_') continue;
+			if (c == '-' && clean.empty() && base == 10) { clean += c; continue; }
+			if (c == '.' && base == 10 && clean.find('.') == std::string::npos) { clean += c; continue; }
+			int d = (c >= '0' && c <= '9') ? (c - '0') : ((c >= 'A' && c <= 'F') ? (10 + c - 'A') : -1);
+			if (d >= 0 && d < base) clean += c;
+		}
+		if (!clean.empty() && clean != "-" && clean != ".") {
+			gtk_entry_set_text(e, clean.c_str());
+			if (s) {
+				s->fresh = false;
+				double v = (s->base == 10) ? std::atof(clean.c_str()) : static_cast<double>(std::strtoll(clean.c_str(), nullptr, s->base));
+				uint64_t mask = (s->bits == 8) ? 0xFFULL : (s->bits == 16 ? 0xFFFFULL : (s->bits == 32 ? 0xFFFFFFFFULL : ~0ULL));
+				long long iv = static_cast<long long>(static_cast<uint64_t>(static_cast<long long>(std::clamp(v, -9.0e18, 9.0e18))) & mask);
+				char bb[128]; std::snprintf(bb, sizeof(bb), "HEX:%llX  DEC:%lld  OCT:%llo", iv, iv, iv);
+				gtk_label_set_text(GTK_LABEL(s->blbl), bb);
+			}
+		}
+	};
+	g_object_set_data(G_OBJECT(disp), "paste_fn", reinterpret_cast<gpointer>(+paste_into_calc));
+	g_signal_connect(disp, "populate-popup", G_CALLBACK((+[](GtkEntry* e, GtkMenu* menu, gpointer) {
+		GtkWidget* pit = gtk_menu_item_new_with_label("Paste Number (Ctrl+V)");
+		g_signal_connect(pit, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {
+			GtkEntry* ent = GTK_ENTRY(d);
+			if (auto* fn = reinterpret_cast<void(*)(GtkEntry*)>(g_object_get_data(G_OBJECT(ent), "paste_fn"))) fn(ent);
+		})), e);
+		gtk_menu_shell_prepend(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+		gtk_menu_shell_prepend(GTK_MENU_SHELL(menu), pit);
+		gtk_widget_show_all(GTK_WIDGET(menu));
+	})), nullptr);
 	gtk_box_pack_start(GTK_BOX(vb), base_row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vb), stack, TRUE, TRUE, 0);
 	gtk_container_add(GTK_CONTAINER(win), vb);
@@ -634,9 +831,21 @@ inline void tick_1s() {
 				std::string msg_s = "⏰ Alarm (" + format_alarm_time(a.hh, a.mm) + ")!"; const char* buf = msg_s.c_str();
 				notify(buf);
 				g_spawn_command_line_async("canberra-gtk-play -i alarm-clock-elapsed >/dev/null 2>&1 || paplay /usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga >/dev/null 2>&1 || printf '\\a'", nullptr);
-				GtkWidget* md = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_OK, "%s", buf);
+				GtkWidget* md = gtk_message_dialog_new(nullptr, GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO, GTK_BUTTONS_OK, "%s", buf);
+				gtk_window_set_type_hint(GTK_WINDOW(md), GDK_WINDOW_TYPE_HINT_NOTIFICATION);
 				gtk_window_set_keep_above(GTK_WINDOW(md), TRUE);
 				g_signal_connect(md, "response", G_CALLBACK(gtk_widget_destroy), nullptr);
+				GtkWidget** mref = new GtkWidget*(md);
+				g_object_add_weak_pointer(G_OBJECT(md), reinterpret_cast<gpointer*>(mref));
+				g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 15, +[](gpointer d) -> gboolean {
+					GtkWidget** w = static_cast<GtkWidget**>(d);
+					if (*w && GTK_IS_WIDGET(*w)) gtk_widget_destroy(*w);
+					return G_SOURCE_REMOVE;
+				}, mref, [](gpointer d) {
+					GtkWidget** w = static_cast<GtkWidget**>(d);
+					if (*w) g_object_remove_weak_pointer(G_OBJECT(*w), reinterpret_cast<gpointer*>(w));
+					delete w;
+				});
 				gtk_widget_show_all(md);
 			}
 		}
@@ -656,6 +865,9 @@ inline void show_alarm_timer_window(bool open_timer) {
 	static GtkWidget* win = nullptr;
 	if (win && GTK_IS_WINDOW(win)) { gtk_widget_destroy(win); win = nullptr; }
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
+	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
+	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_title(GTK_WINDOW(win), open_timer ? "Countdown & Counter" : "Alarms");
 	gtk_window_set_default_size(GTK_WINDOW(win), 350, 290);
 	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
@@ -770,8 +982,199 @@ inline void show_alarm_timer_window(bool open_timer) {
 	gtk_container_add(GTK_CONTAINER(win), vb); gtk_widget_show_all(win);
 }
 
+
+inline void show_world_clock_window() {
+	static GtkWidget* win = nullptr;
+	if (win && GTK_IS_WINDOW(win)) { gtk_window_present(GTK_WINDOW(win)); return; }
+	if (world_cities().empty()) load_world_cities();
+	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
+	gtk_window_set_title(GTK_WINDOW(win), "World / City Clock");
+	gtk_window_set_icon_name(GTK_WINDOW(win), "preferences-system-time");
+	gtk_window_set_default_size(GTK_WINDOW(win), 430, 380);
+	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
+
+	GtkWidget* vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(vb), 10);
+	GtkWidget* add_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	GtkWidget* city_cb = gtk_combo_box_text_new_with_entry();
+	GtkWidget* cent = gtk_bin_get_child(GTK_BIN(city_cb));
+	gtk_entry_set_placeholder_text(GTK_ENTRY(cent), "City / Timezone (e.g. Asia/Kolkata, Europe/Paris)...");
+	const char* presets[12] = {"Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Asia/Tokyo", "Europe/London", "Europe/Paris", "Europe/Berlin", "America/New_York", "America/Chicago", "America/Los_Angeles", "Australia/Sydney", "UTC"};
+	for (const char* z : presets) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(city_cb), z);
+	GtkWidget* add_b = gtk_button_new_with_label("+ Add City");
+	gtk_box_pack_start(GTK_BOX(add_row), city_cb, TRUE, TRUE, 0);
+	gtk_box_pack_end(GTK_BOX(add_row), add_b, FALSE, FALSE, 0);
+
+	GtkWidget* list_vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+	GtkWidget* sc = gtk_scrolled_window_new(nullptr, nullptr);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_container_add(GTK_CONTAINER(sc), list_vb);
+
+	struct WcUI { GtkWidget *list, *ent; std::vector<std::pair<GtkWidget*, std::string>> rows; void(*rebuild)(WcUI*) = nullptr; };
+	auto* ui = new WcUI{list_vb, cent, {}, nullptr};
+	g_object_set_data_full(G_OBJECT(win), "wcui", ui, [](gpointer d){ delete static_cast<WcUI*>(d); });
+
+	ui->rebuild = +[](WcUI* u) {
+		u->rows.clear();
+		GList* ch = gtk_container_get_children(GTK_CONTAINER(u->list));
+		for (GList* l = ch; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
+		g_list_free(ch);
+		for (size_t i = 0; i < world_cities().size(); ++i) {
+			GtkWidget* r = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+			GtkWidget* nm = gtk_label_new(nullptr);
+			gchar* esc = g_markup_escape_text(world_cities()[i].label.c_str(), -1);
+			gchar* mk = g_strdup_printf("<b>%s</b>", esc); gtk_label_set_markup(GTK_LABEL(nm), mk);
+			g_free(esc); g_free(mk); gtk_widget_set_halign(nm, GTK_ALIGN_START);
+			GtkWidget* tm = gtk_label_new(format_city_time(world_cities()[i].tz).c_str());
+			GtkWidget* del = gtk_button_new_from_icon_name("user-trash-symbolic", GTK_ICON_SIZE_MENU);
+			gtk_button_set_relief(GTK_BUTTON(del), GTK_RELIEF_NONE);
+			struct DelC { WcUI* u; size_t idx; };
+			g_signal_connect_data(del, "clicked", G_CALLBACK((+[](GtkButton*, gpointer p) {
+				auto* x = static_cast<DelC*>(p);
+				if (x->idx < world_cities().size()) { world_cities().erase(world_cities().begin() + x->idx); save_world_cities(); x->u->rebuild(x->u); }
+			})), new DelC{u, i}, [](gpointer d, GClosure*){ delete static_cast<DelC*>(d); }, static_cast<GConnectFlags>(0));
+			gtk_box_pack_start(GTK_BOX(r), nm, TRUE, TRUE, 0);
+			gtk_box_pack_start(GTK_BOX(r), tm, FALSE, FALSE, 0);
+			gtk_box_pack_end(GTK_BOX(r), del, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(u->list), r, FALSE, FALSE, 2);
+			u->rows.emplace_back(tm, world_cities()[i].tz);
+		}
+		gtk_widget_show_all(u->list);
+	};
+	g_signal_connect(add_b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+		auto* u = static_cast<WcUI*>(d);
+		std::string z = gtk_entry_get_text(GTK_ENTRY(u->ent));
+		if (!z.empty() && z.find("..") == std::string::npos && fs::exists(fs::path("/usr/share/zoneinfo") / z)) {
+			std::string lbl = fs::path(z).filename().string();
+			for (char& c : lbl) if (c == '_') c = ' ';
+			world_cities().push_back({lbl, z}); save_world_cities(); u->rebuild(u);
+		} else notify("Invalid timezone (use Area/City, e.g. Asia/Kolkata)");
+	})), ui);
+	ui->rebuild(ui);
+	guint tid = g_timeout_add_seconds(1, +[](gpointer d) -> gboolean {
+		auto* u = static_cast<WcUI*>(d);
+		for (auto& pr : u->rows) if (GTK_IS_LABEL(pr.first)) gtk_label_set_text(GTK_LABEL(pr.first), format_city_time(pr.second).c_str());
+		return G_SOURCE_CONTINUE;
+	}, ui);
+	g_signal_connect_data(win, "destroy", G_CALLBACK((+[](GtkWidget*, gpointer d) {
+		guint id = GPOINTER_TO_UINT(d); if (id) g_source_remove(id); win = nullptr;
+	})), GUINT_TO_POINTER(tid), nullptr, static_cast<GConnectFlags>(0));
+	gtk_box_pack_start(GTK_BOX(vb), add_row, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(vb), sc, TRUE, TRUE, 0);
+	gtk_container_add(GTK_CONTAINER(win), vb); gtk_widget_show_all(win);
+}
+
+
+inline void show_translator_window() {
+	static GtkWidget* win = nullptr;
+	if (win && GTK_IS_WINDOW(win)) { gtk_window_present(GTK_WINDOW(win)); return; }
+	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
+	gtk_window_set_title(GTK_WINDOW(win), "Quick Translator");
+	gtk_window_set_icon_name(GTK_WINDOW(win), "accessories-dictionary");
+	gtk_window_set_default_size(GTK_WINDOW(win), 440, 340);
+	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
+	g_signal_connect(win, "destroy", G_CALLBACK((+[](GtkWidget*, gpointer) { win = nullptr; })), nullptr);
+
+	GtkWidget* vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(vb), 10);
+	GtkWidget* top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	GtkWidget* src_cb = gtk_combo_box_text_new();
+	GtkWidget* dst_cb = gtk_combo_box_text_new();
+	const char* codes[10] = {"auto", "en", "hi", "gu", "es", "fr", "de", "ar", "ja", "zh-CN"};
+	const char* names[10] = {"Auto-Detect", "English", "Hindi", "Gujarati", "Spanish", "French", "German", "Arabic", "Japanese", "Chinese"};
+	for (int i = 0; i < 10; ++i) {
+		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(src_cb), codes[i], names[i]);
+		if (i > 0) gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(dst_cb), codes[i], names[i]);
+	}
+	gtk_combo_box_set_active(GTK_COMBO_BOX(src_cb), 0);
+	gtk_combo_box_set_active_id(GTK_COMBO_BOX(dst_cb), "en");
+	GtkWidget* tr_btn = gtk_button_new_with_label("Translate");
+	gtk_style_context_add_class(gtk_widget_get_style_context(tr_btn), "suggested-action");
+	gtk_box_pack_start(GTK_BOX(top), src_cb, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(top), gtk_label_new("→"), FALSE, FALSE, 2);
+	gtk_box_pack_start(GTK_BOX(top), dst_cb, TRUE, TRUE, 0);
+	gtk_box_pack_end(GTK_BOX(top), tr_btn, FALSE, FALSE, 0);
+
+	GtkWidget* in_tv = gtk_text_view_new(); gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(in_tv), GTK_WRAP_WORD_CHAR);
+	GtkWidget* out_tv = gtk_text_view_new(); gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(out_tv), GTK_WRAP_WORD_CHAR);
+	gtk_text_view_set_editable(GTK_TEXT_VIEW(out_tv), FALSE);
+	GtkWidget* sc1 = gtk_scrolled_window_new(nullptr, nullptr); gtk_container_add(GTK_CONTAINER(sc1), in_tv);
+	GtkWidget* sc2 = gtk_scrolled_window_new(nullptr, nullptr); gtk_container_add(GTK_CONTAINER(sc2), out_tv);
+
+	GtkWidget* cpy_b = gtk_button_new_with_label("Copy Translation");
+	g_signal_connect(cpy_b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+		GtkTextBuffer* b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(d));
+		GtkTextIter s, e; gtk_text_buffer_get_bounds(b, &s, &e);
+		gchar* t = gtk_text_buffer_get_text(b, &s, &e, FALSE);
+		if (t && *t) { gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), t, -1); notify("Translation copied"); }
+		g_free(t);
+	})), out_tv);
+
+	struct TrCtx { GtkWidget *scb, *dcb, *itv, *otv, *btn; };
+	auto* tctx = new TrCtx{src_cb, dst_cb, in_tv, out_tv, tr_btn};
+	g_object_set_data_full(G_OBJECT(win), "tctx", tctx, [](gpointer d){ delete static_cast<TrCtx*>(d); });
+	g_signal_connect(tr_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
+		auto* c = static_cast<TrCtx*>(d);
+		GtkTextBuffer* ib = gtk_text_view_get_buffer(GTK_TEXT_VIEW(c->itv));
+		GtkTextIter s, e; gtk_text_buffer_get_bounds(ib, &s, &e);
+		gchar* raw = gtk_text_buffer_get_text(ib, &s, &e, FALSE);
+		std::string txt = raw ? raw : ""; g_free(raw);
+		if (txt.empty()) return;
+		const char* sl_p = gtk_combo_box_get_active_id(GTK_COMBO_BOX(c->scb));
+		const char* tl_p = gtk_combo_box_get_active_id(GTK_COMBO_BOX(c->dcb));
+		std::string sl = sl_p ? sl_p : "auto", tl = tl_p ? tl_p : "en";
+		gtk_widget_set_sensitive(c->btn, FALSE);
+		GtkWidget* oref = GTK_WIDGET(g_object_ref(c->otv));
+		GtkWidget* bref = GTK_WIDGET(g_object_ref(c->btn));
+		std::thread([txt, sl, tl, oref, bref]() {
+			gchar* esc = g_uri_escape_string(txt.c_str(), nullptr, TRUE);
+			std::string url = tpp_base64_decode("aHR0cHM6Ly90cmFuc2xhdGUuZ29vZ2xlYXBpcy5jb20vdHJhbnNsYXRlX2Evc2luZ2xlP2NsaWVudD1ndHgmc2w9") + sl + "&tl=" + tl + "&dt=t&q=" + (esc ? esc : "");
+			g_free(esc);
+			gchar* qu = g_shell_quote(url.c_str());
+			std::string cmd = std::string("curl -fsSL --max-time 5 ") + (qu ? qu : url) + " 2>/dev/null || wget -qO- -T 5 " + (qu ? qu : url) + " 2>/dev/null";
+			g_free(qu);
+			gchar* out = nullptr; std::string res_txt;
+			if (g_spawn_command_line_sync(("/bin/sh -c " + shell_quote_arg(cmd)).c_str(), &out, nullptr, nullptr, nullptr) && out) {
+				std::string raw_j(out);
+				size_t pos = raw_j.find("[[[\"");
+				if (pos != std::string::npos) {
+					pos += 4;
+					while (pos < raw_j.size()) {
+						size_t eq = pos;
+						while (eq < raw_j.size() && !(raw_j[eq] == '"' && raw_j[eq - 1] != '\\')) ++eq;
+						if (eq >= raw_j.size()) break;
+						res_txt += raw_j.substr(pos, eq - pos);
+						size_t nxt = raw_j.find("],[\"", eq);
+						if (nxt == std::string::npos) break;
+						pos = nxt + 4;
+					}
+				}
+			}
+			g_free(out);
+			if (res_txt.empty()) res_txt = "(Translation unavailable — check internet connection)";
+			struct DoneT { GtkWidget *otv, *btn; std::string text; };
+			auto* dt = new DoneT{oref, bref, std::move(res_txt)};
+			g_main_context_invoke(nullptr, +[](gpointer p) -> gboolean {
+				std::unique_ptr<DoneT> h(static_cast<DoneT*>(p));
+				if (GTK_IS_TEXT_VIEW(h->otv)) gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(h->otv)), h->text.c_str(), -1);
+				if (GTK_IS_WIDGET(h->btn)) gtk_widget_set_sensitive(h->btn, TRUE);
+				g_object_unref(h->otv); g_object_unref(h->btn);
+				return G_SOURCE_REMOVE;
+			}, dt);
+		}).detach();
+	})), tctx);
+
+	gtk_box_pack_start(GTK_BOX(vb), top, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(vb), sc1, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(vb), sc2, TRUE, TRUE, 0);
+	gtk_box_pack_end(GTK_BOX(vb), cpy_b, FALSE, FALSE, 0);
+	gtk_container_add(GTK_CONTAINER(win), vb); gtk_widget_show_all(win);
+}
+
 inline GtkWidget* build_utility_bar() {
-	if (!cfg().notes && !cfg().calculator && !cfg().alarm && !cfg().timer) return nullptr;
+	if (!cfg().notes && !cfg().calculator && !cfg().alarm && !cfg().timer && !cfg().world_clock && !cfg().translator) return nullptr;
 	GtkWidget* hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
 	auto add_u = [&](const char* lbl, GCallback cb, gpointer d) {
 		GtkWidget* b = gtk_button_new_with_label(lbl); gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
@@ -781,11 +1184,13 @@ inline GtkWidget* build_utility_bar() {
 	if (cfg().calculator) add_u("🧮 Calc", G_CALLBACK((+[](GtkButton*, gpointer){ show_calculator_window(); })), nullptr);
 	if (cfg().alarm) add_u("⏰ Alarm", G_CALLBACK((+[](GtkButton*, gpointer){ show_alarm_timer_window(false); })), nullptr);
 	if (cfg().timer) add_u("⏳ Timer", G_CALLBACK((+[](GtkButton*, gpointer){ show_alarm_timer_window(true); })), nullptr);
+	if (cfg().world_clock) add_u("🌍 World", G_CALLBACK((+[](GtkButton*, gpointer){ show_world_clock_window(); })), nullptr);
+	if (cfg().translator) add_u("🌐 Translate", G_CALLBACK((+[](GtkButton*, gpointer){ show_translator_window(); })), nullptr);
 	GtkWidget* ab = gtk_label_new(""); gtk_widget_set_no_show_all(ab, TRUE);
-	if (alarm_badge_ref()) g_object_remove_weak_pointer(G_OBJECT(alarm_badge_ref()), reinterpret_cast<gpointer*>(&alarm_badge_ref()));
+	if (alarm_badge_ref() && G_IS_OBJECT(alarm_badge_ref())) g_object_remove_weak_pointer(G_OBJECT(alarm_badge_ref()), reinterpret_cast<gpointer*>(&alarm_badge_ref()));
 	alarm_badge_ref() = ab; g_object_add_weak_pointer(G_OBJECT(ab), reinterpret_cast<gpointer*>(&alarm_badge_ref()));
 	GtkWidget* tb = gtk_label_new(""); gtk_widget_set_no_show_all(tb, TRUE);
-	if (timer_badge_ref()) g_object_remove_weak_pointer(G_OBJECT(timer_badge_ref()), reinterpret_cast<gpointer*>(&timer_badge_ref()));
+	if (timer_badge_ref() && G_IS_OBJECT(timer_badge_ref())) g_object_remove_weak_pointer(G_OBJECT(timer_badge_ref()), reinterpret_cast<gpointer*>(&timer_badge_ref()));
 	timer_badge_ref() = tb; g_object_add_weak_pointer(G_OBJECT(tb), reinterpret_cast<gpointer*>(&timer_badge_ref()));
 	gtk_box_pack_end(GTK_BOX(hb), tb, FALSE, FALSE, 4);
 	gtk_box_pack_end(GTK_BOX(hb), ab, FALSE, FALSE, 4);
