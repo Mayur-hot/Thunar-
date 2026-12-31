@@ -48,6 +48,8 @@ void set_desktop_wallpaper_mode_live(AppState* app, const std::string& mode);
 void set_desktop_bg_color_live(AppState* app, const std::string& hex_col);
 void spotlight_prev_wallpaper(AppState* app);
 void spotlight_next_wallpaper(AppState* app);
+char get_spotlight_pref(const std::string& path);
+void set_spotlight_pref(const std::string& path, char vote);
 std::string pick_random_spotlight_wallpaper(const std::string& exclude_path, const std::string& source = "local");
 void load_desktop_prefs(AppState* app);
 void persist_desktop_prefs_and_refresh(AppState* app);
@@ -905,6 +907,34 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		add_it("Copy Image Path", [wp_path]() {
 			gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), wp_path.c_str(), -1);
 		});
+		if (a && a->service_spotlight) {
+			gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
+			char cur_v = get_spotlight_pref(wp_path);
+			add_it(cur_v == 'L' ? "♥ Liked Wallpaper (Clear)" : "♥ Like Wallpaper", [a, wp_path]() {
+				char nxt = (get_spotlight_pref(wp_path) == 'L') ? 0 : 'L';
+				set_spotlight_pref(wp_path, nxt);
+				show_desktop_osd(a, nxt == 'L' ? "Spotlight: Liked Wallpaper" : "Spotlight: Preference Cleared");
+			});
+			add_it("✕ Dislike & Skip Wallpaper", [a, iv, wp_path]() {
+				set_spotlight_pref(wp_path, 'D');
+				if (wp_path.find("/thunar-cpp/spotlight/") != std::string::npos) {
+					std::error_code ec;
+					fs::remove(wp_path, ec);
+				}
+				GtkTreeModel* md = gtk_icon_view_get_model(iv);
+				GtkTreeIter it;
+				for (gboolean v = gtk_tree_model_get_iter_first(md, &it); v; ) {
+					gchar* rp = nullptr;
+					gtk_tree_model_get(md, &it, 2, &rp, -1);
+					bool match = (rp && wp_path == rp);
+					g_free(rp);
+					if (match) { v = gtk_list_store_remove(GTK_LIST_STORE(md), &it); break; }
+					else v = gtk_tree_model_iter_next(md, &it);
+				}
+				show_desktop_osd(a, "Spotlight: Disliked & Skipped");
+				if (a->desktop_wallpaper == wp_path) spotlight_next_wallpaper(a);
+			});
+		}
 		std::string spot_dir = (fs::path(g_get_user_cache_dir()) / "thunar-cpp/spotlight").string();
 		if (wp_path.rfind(spot_dir, 0) == 0) {
 			gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
@@ -1125,6 +1155,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 			if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".bmp" && ext != ".svg") continue;
 
 			std::string fpath = fp.string();
+			if (get_spotlight_pref(fpath) == 'D') continue;
 			GtkTreeIter iter;
 			gtk_list_store_append(c->store, &iter);
 			gtk_list_store_set(c->store, &iter, 0, c->placeholder, 1, fp.filename().c_str(), 2, fpath.c_str(), 3, FALSE, -1);

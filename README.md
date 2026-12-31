@@ -21,7 +21,7 @@
   - **Cross-Distro `xfce4-terminal` & Session Portal/Keyring**: Added live D-Bus session verification, automatic `--disable-server` fallback for `xfce4-terminal` in multi-WM sessions, and automatic startup for `gnome-keyring-daemon` and `xdg-desktop-portal`.
   - **PAM Lock Screen & Clean Autostart**: Switched screen unlock to native `libpam` authentication (fixing locale/PTY delays), filtered duplicate screensavers/power managers from XDG autostart to eliminate double login prompts after sleep, and fixed fullscreen game `Alt+Tab` freezes (`picom` unredirect guard + fullscreen snap bypass).
   - **Taskbar Progress Bars, Hot-Reload & Multi-Monitor Wallpapers**: Fixed taskbar progress bars on grouped buttons and when `libunity` D-Bus mode is off, made `--reload` hot-reload themes/configs without closing open tabs, added per-monitor wallpaper scaling, and added hardware Volume OSD feedback.
-### ✨ Core Features (Synced with `v1.0.61` Source)
+### ✨ Core Features (Synced with `v1.0.62` Source)
 
 * **Three Fast Views & Viewport-Lazy Thumbnails**:
   * **Icon View (`Ctrl+1`)**, **Details View (`Ctrl+2`)** with toggleable *Type*, *Date Created*, *Permissions*, and *Owner* columns, and **Compact List View (`Ctrl+3`)**.
@@ -92,7 +92,7 @@ sudo cmake --install build
 | **`--safemode`** | Load Desktop Mode with clean default settings (ignores user configs & autostart) |
 | **`--debug`** | Show all GTK/GLib theme parsing warnings and `libunity` IPC debug logs |
 | **`--notify-relogin`** | Show an update notification prompt offering to reload `thunarcpp` immediately |
-| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.61`) and exit |
+| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.62`) and exit |
 | **`-h`**, **`--help`** | Display CLI usage help and exit |
 
 ---
@@ -145,6 +145,11 @@ sudo cmake --install build
 - **Overlay Scrollbar Toggle & Persistent Services**: Toggle GTK3 auto-hide overlay scrollbars and persist all desktop services (including Aero Window Snapping) across logins.
 
 ## What's New
+- **v1.0.62**:
+  - **Ubuntu 22.04 & Cross-Distro Multi-WM Session & `xfce4-terminal` Fixes**: Fixed `XDG_CURRENT_DESKTOP` detection order on login, prevented `dbus-update-activation-environment --all` from exporting transient shell variables, stripped `Theme=` in IceWM startup preferences, preferred `xfce4-terminal --disable-server` inside `TPP_XSESSION` with bidirectional fallback, and fixed space-safe `%f` quoting in custom action terminal templates.
+  - **Full-Screen Browser Video & Compositor Stability**: Enabled `unredir-if-possible = true` on `picom` (`xrender` backend) so full-screen videos bypass the compositor with 0% idle CPU/GPU, bypassed Aero snap polling on full-screen windows, and aligned dock panel stacking with EWMH full-screen layers so YouTube/browser full-screen playback never freezes.
+  - **Busy Cursor Feedback on Slow Disks & Launches**: Displays an immediate `"watch"` busy cursor during directory loads, archive extraction/browsing, drive mounts, and network connections (plus a `"progress"` launch pulse on double-click) so sleeping drives never leave clicks feeling unresponsive.
+  - **Resolution-Aware Spotlight & Like / Dislike Voting (`spotlight_prefs.ini`)**: Fetches UHD/1080p/portrait Spotlight & Bing wallpapers matched to your display resolution, adds **♥ Like Wallpaper** (3× rotation weight) and **✕ Dislike & Skip Wallpaper** (permanent skip & cache removal) in *Desktop Properties -> Backgrounds* when Spotlight is enabled.
 - **v1.0.61**:
   - **Ubuntu 22.04 & Cross-Distro Multi-WM Session & `xfce4-terminal` Fixes**: Dynamically sets `XDG_CURRENT_DESKTOP` (`Unity:Thunar++:XFCE` vs `Thunar++:XFCE`) from `desktop.ini` before D-Bus/portal activation, adds `--close-stderr` to `dbus-launch`, enables fast live-D-Bus `xfce4-terminal` reuse inside `TPP_XSESSION` with bidirectional `--disable-server` fallback, adds fallback execution for `openbox --replace`, and syncs `XDG_CURRENT_DESKTOP` across `systemd --user` and `--reload`.
   - **RTC Auto Power-On / Wake (`rtcwake --local/--utc`) & Immediate Alarm Persistence (`CMakeLists.txt`, `startmenu_service.hpp`)**: Granted passwordless `0666` permissions on `/dev/rtc0`, armed hardware `RTC_AIE` (`alarm_IRQ : yes`) via `rtcwake` with automatic `--local`/`--utc` RTC clock-domain detection, and flushed `alarms.ini` immediately on add/delete.

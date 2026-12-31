@@ -1939,6 +1939,7 @@ static void populate_archive_directory(AppState* app, TabContext* tab, const std
 	}
 	uint64_t gen = ++app->archive_load_gen;
 	uint64_t tid = tab->id;
+	set_window_busy_cursor(app->window, true);
 	struct ArcLoadRes { AppState* app; GtkWidget* win; uint64_t gen; uint64_t tid; std::string uri; std::string arc; std::string inner; std::vector<ArchiveEntry> items; };
 	auto* res = new ArcLoadRes{app, app->window, gen, tid, uri, arc_file, inner_dir, {}};
 	if (res->win) g_object_add_weak_pointer(G_OBJECT(res->win), reinterpret_cast<gpointer*>(&res->win));
@@ -1947,6 +1948,7 @@ static void populate_archive_directory(AppState* app, TabContext* tab, const std
 		g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
 			std::unique_ptr<ArcLoadRes> h(static_cast<ArcLoadRes*>(d));
 			if (h->win) {
+				set_window_busy_cursor(h->win, false);
 				g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win));
 				if (h->app && h->app->window == h->win && h->app->archive_load_gen == h->gen) {
 					auto it = h->app->tabs_by_id.find(h->tid);
@@ -1965,6 +1967,9 @@ static void populate_archive_directory(AppState* app, TabContext* tab, const std
 }
 
 void populate_directory(AppState* app, TabContext* tab, const std::string& path) {
+	GtkWidget* busy_win = (app && !app->desktop_mode) ? app->window : nullptr;
+	set_window_busy_cursor(busy_win, true);
+	struct DirBusyGuard { GtkWidget* w; ~DirBusyGuard() { set_window_busy_cursor(w, false); } } _dbg{busy_win};
 	if (path == "computer:///") {
 		tab->current_path = "computer:///";
 		if (app && app->window) stamp_x11_launch_uri(app->window, "computer:///", 12);
@@ -4299,11 +4304,13 @@ static void activate_model_item_at_path(AppState* app, TabContext* tab, GtkTreeP
 			if (app->desktop_mode) open_new_window_for_path(fp_str);
 			else navigate_to(app, tab, fp_str);
 		} else if (archive_vfs::is_archive_uri(fp_str)) {
+			if (app) pulse_window_launch_cursor(app->window);
 			open_archive_entry_external(app, tab, fp_str);
 		} else if (!app->desktop_mode && archive_vfs::is_browsable_archive(fp_str)) {
 			navigate_to(app, tab, archive_vfs::make_archive_uri(fp_str));
 		} else {
 			if (app) {
+				pulse_window_launch_cursor(app->window);
 				g_object_set_data(G_OBJECT(app->window), "mpv_cancel_deb", GINT_TO_POINTER(1));
 				if (guint t = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(app->window), "mpv_deb_tid"))) { g_source_remove(t); g_object_set_data(G_OBJECT(app->window), "mpv_deb_tid", nullptr); }
 				app->media_player.stop();
@@ -5451,7 +5458,53 @@ void set_desktop_bg_color_live(AppState* app, const std::string& hex_col) {
 	if (g_win7_desk && g_win7_desk->fixed) gtk_widget_queue_draw(g_win7_desk->fixed);
 }
 
+fs::path spotlight_prefs_ini_path() {
+	return ThunarConfig::get_ini_path().parent_path() / "spotlight_prefs.ini";
+}
+
+std::unordered_map<std::string, char>& spotlight_prefs_map() {
+	static std::unordered_map<std::string, char> m;
+	static bool loaded = false;
+	if (!loaded) {
+		loaded = true;
+		std::ifstream in(spotlight_prefs_ini_path());
+		std::string ln;
+		while (std::getline(in, ln)) {
+			while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+			if (ln.size() >= 3 && (ln[0] == 'L' || ln[0] == 'D') && ln[1] == ' ')
+				m[ln.substr(2)] = ln[0];
+		}
+	}
+	return m;
+}
+
+char get_spotlight_pref(const std::string& path) {
+	auto& m = spotlight_prefs_map();
+	auto it = m.find(path);
+	if (it != m.end()) return it->second;
+	std::string fn = fs::path(path).filename().string();
+	auto it2 = m.find(fn);
+	return (it2 != m.end()) ? it2->second : 0;
+}
+
+void set_spotlight_pref(const std::string& path, char vote) {
+	if (path.empty()) return;
+	auto& m = spotlight_prefs_map();
+	std::string fn = fs::path(path).filename().string();
+	bool is_cache = (path.find("/thunar-cpp/spotlight/") != std::string::npos);
+	if (vote == 0) { m.erase(path); if (is_cache) m.erase(fn); }
+	else { m[path] = vote; if (is_cache && !fn.empty()) m[fn] = vote; }
+	if (!ThunarConfig::safe_mode_ref()) {
+		std::ostringstream out;
+		out << "# Thunar++ Spotlight Wallpaper Preferences (L = Like, D = Dislike)\n";
+		for (const auto& kv : m) out << kv.second << " " << kv.first << "\n";
+		atomic_write_file(spotlight_prefs_ini_path(), out.str());
+	}
+}
+
 std::string pick_random_spotlight_wallpaper(const std::string& exclude_path, const std::string& source = "local") {
+	GdkRectangle mon = get_primary_monitor_rect(false);
+	bool want_portrait = (mon.height > mon.width);
 	std::vector<std::string> bing_pool, local_pool;
 	std::error_code ec;
 	fs::path bcache = fs::path(g_get_user_cache_dir()) / "thunar-cpp/spotlight";
@@ -5465,6 +5518,7 @@ std::string pick_random_spotlight_wallpaper(const std::string& exclude_path, con
 				fs::remove(de.path(), ec);
 				continue;
 			}
+			if (get_spotlight_pref(fp) == 'D') continue;
 			all_c.push_back(fp);
 			if ((source == "bing" && fn.rfind("bing_", 0) == 0) || (source == "spotlight" && fn.rfind("spot_", 0) == 0) || ((source == "custom" || source == "custom1") && fn.rfind("cust1_", 0) == 0) || (source == "custom2" && fn.rfind("cust2_", 0) == 0))
 				bing_pool.push_back(fp);
@@ -5483,22 +5537,35 @@ std::string pick_random_spotlight_wallpaper(const std::string& exclude_path, con
 				if (ec) { ec.clear(); continue; }
 				if (!it->is_regular_file(ec)) { ec.clear(); continue; }
 				std::string ext = to_lower(it->path().extension().string());
-				if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".webp")
-					local_pool.push_back(it->path().string());
+				if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".bmp" && ext != ".webp") continue;
+				std::string fp = it->path().string();
+				if (get_spotlight_pref(fp) != 'D') local_pool.push_back(std::move(fp));
 			}
 		}
 	}
-	std::vector<std::string> pool;
-	if ((source == "bing" || source == "spotlight" || source == "custom" || source == "custom1" || source == "custom2") && !bing_pool.empty()) pool = std::move(bing_pool);
+	std::vector<std::string> raw_pool;
+	if ((source == "bing" || source == "spotlight" || source == "custom" || source == "custom1" || source == "custom2") && !bing_pool.empty()) raw_pool = std::move(bing_pool);
 	else if (source == "mix") {
-		pool = std::move(bing_pool);
-		pool.insert(pool.end(), local_pool.begin(), local_pool.end());
-	} else pool = std::move(local_pool);
-	if (pool.empty()) return exclude_path;
-	if (pool.size() > 1 && !exclude_path.empty())
-		pool.erase(std::remove(pool.begin(), pool.end(), exclude_path), pool.end());
-	size_t idx = static_cast<size_t>(g_get_real_time() ^ getpid()) % pool.size();
-	return pool[idx];
+		raw_pool = std::move(bing_pool);
+		raw_pool.insert(raw_pool.end(), local_pool.begin(), local_pool.end());
+	} else raw_pool = std::move(local_pool);
+	if (raw_pool.empty()) return exclude_path;
+	if (raw_pool.size() > 1 && !exclude_path.empty())
+		raw_pool.erase(std::remove(raw_pool.begin(), raw_pool.end(), exclude_path), raw_pool.end());
+	std::vector<std::string> pool;
+	pool.reserve(raw_pool.size() * 2);
+	for (const auto& item : raw_pool) {
+		pool.push_back(item);
+		if (get_spotlight_pref(item) == 'L') { pool.push_back(item); pool.push_back(item); }
+	}
+	size_t base_idx = static_cast<size_t>(g_get_real_time() ^ getpid());
+	for (size_t attempt = 0; attempt < std::min<size_t>(pool.size(), 8); ++attempt) {
+		const std::string& cand = pool[(base_idx + attempt) % pool.size()];
+		gint iw = 0, ih = 0;
+		if (gdk_pixbuf_get_file_info(cand.c_str(), &iw, &ih) && iw > 0 && ih > 0 && ((ih > iw) == want_portrait))
+			return cand;
+	}
+	return pool[base_idx % pool.size()];
 }
 
 void spotlight_push_and_apply(AppState* app, const std::string& wp, bool show_osd = true) {
@@ -5529,16 +5596,24 @@ void spotlight_prev_wallpaper(AppState* app) {
 }
 
 static std::string build_spotlight_fetch_cmd(const std::string& src, int cache_max, const std::string& custom_url = "", const std::string& custom_url2 = "") {
+	GdkRectangle mon = get_primary_monitor_rect(false);
+	bool want_uhd = (mon.width > 1920 || mon.height > 1200);
+	bool want_port = (mon.height > mon.width);
+	std::string sp_res = want_port ? "1080x1920" : (want_uhd ? "3840x2160" : "1920x1080");
+	std::string sp_fb = want_port ? "1080x1920" : "1920x1080";
+	std::string prefs_q = shell_quote_arg(spotlight_prefs_ini_path().string());
+	std::string skip_chk = "PREFS=" + prefs_q + R"SH(; is_disliked() { [ -f "$PREFS" ] && grep -Fqx "D $1" "$PREFS"; }; )SH";
 	std::string keep = std::to_string(std::clamp(cache_max, 5, 50) + 1);
 	std::string bg_host = "https://bing.com";
-	std::string bg = R"SH(CACHE="$HOME/.cache/thunar-cpp/spotlight"; mkdir -p "$CACHE"; j1=$(curl -fsSL -A "Mozilla/5.0" --max-time 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN" 2>/dev/null || wget -qO- -T 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN" 2>/dev/null); j2=$(curl -fsSL -A "Mozilla/5.0" --max-time 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN" 2>/dev/null || wget -qO- -T 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN" 2>/dev/null); pairs=$(printf "%s\n%s" "$j1" "$j2" | grep -o '"url":"[^"]*"[^}]*"hsh":"[^"]*"' | sed -E 's/.*"url":"([^"]*)".*"hsh":"([^"]*)".*/\2|\1/'); for item in $(printf "%s\n" "$pairs" | shuf); do h="${item%%|*}"; u="${item#*|}"; out="$CACHE/bing_${h}.jpg"; [ -n "$h" ] && [ ! -s "$out" ] || continue; if (curl -fsSL -A "Mozilla/5.0" --max-time 12 ")SH" + bg_host + R"SH($u" -o "$out.tmp" 2>/dev/null || wget -q -T 12 ")SH" + bg_host + R"SH($u" -O "$out.tmp" 2>/dev/null) && [ -s "$out.tmp" ]; then mv -f "$out.tmp" "$out"; break; else rm -f "$out.tmp"; fi; done; ls -1t "$CACHE"/*.jpg "$CACHE"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
+	std::string bg_uhd = want_uhd ? "1" : "0";
+	std::string bg = skip_chk + "WANT_UHD=" + bg_uhd + R"SH(; CACHE="$HOME/.cache/thunar-cpp/spotlight"; mkdir -p "$CACHE"; j1=$(curl -fsSL -A "Mozilla/5.0" --max-time 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN" 2>/dev/null || wget -qO- -T 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN" 2>/dev/null); j2=$(curl -fsSL -A "Mozilla/5.0" --max-time 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN" 2>/dev/null || wget -qO- -T 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN" 2>/dev/null); pairs=$(printf "%s\n%s" "$j1" "$j2" | grep -o '"url":"[^"]*"[^}]*"hsh":"[^"]*"' | sed -E 's/.*"url":"([^"]*)".*"hsh":"([^"]*)".*/\2|\1/'); for item in $(printf "%s\n" "$pairs" | shuf); do h="${item%%|*}"; u="${item#*|}"; out="$CACHE/bing_${h}.jpg"; [ -n "$h" ] && [ ! -s "$out" ] && ! is_disliked "bing_${h}.jpg" || continue; dl_u="$u"; [ "$WANT_UHD" = "1" ] && dl_u=$(printf "%s" "$u" | sed 's/_1920x1080\.jpg/_UHD.jpg/'); if (curl -fsSL -A "Mozilla/5.0" --max-time 12 ")SH" + bg_host + R"SH($dl_u" -o "$out.tmp" 2>/dev/null || wget -q -T 12 ")SH" + bg_host + R"SH($dl_u" -O "$out.tmp" 2>/dev/null || curl -fsSL -A "Mozilla/5.0" --max-time 12 ")SH" + bg_host + R"SH($u" -o "$out.tmp" 2>/dev/null) && [ -s "$out.tmp" ]; then mv -f "$out.tmp" "$out"; break; else rm -f "$out.tmp"; fi; done; ls -1t "$CACHE"/*.jpg "$CACHE"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
 	auto mk_custom = [&](const std::string& url, const char* pfx) {
-		return "CACHE=\"$HOME/.cache/thunar-cpp/spotlight\"; mkdir -p \"$CACHE\"; URL=" + shell_quote_arg(url) + "; PFX=" + std::string(pfx) + R"SH(; CT=$(curl -fsSL -L -A "Mozilla/5.0" -r 0-0 -o /dev/null -w "%{content_type}" --max-time 8 "$URL" 2>/dev/null || true); if printf "%s" "$CT" | grep -qi "^image/"; then H=$(printf "%s" "$URL" | md5sum | cut -d" " -f1); OUT="$CACHE/${PFX}_${H}.jpg"; [ -s "$OUT" ] && exit 0; if (curl -fsSL -L -A "Mozilla/5.0" --max-time 15 "$URL" -o "$OUT.tmp" 2>/dev/null || wget -q -T 15 "$URL" -O "$OUT.tmp" 2>/dev/null) && [ -s "$OUT.tmp" ]; then mv -f "$OUT.tmp" "$OUT"; else rm -f "$OUT.tmp"; fi; else BODY=$(curl -fsSL -L -A "Mozilla/5.0" --max-time 10 "$URL" 2>/dev/null || wget -qO- -T 10 "$URL" 2>/dev/null); URLS=$(printf "%s" "$BODY" | sed 's#\\/#/#g' | grep -oE 'https?://[^"<> ]+\.(jpg|jpeg|png|webp)' | sort -u); for U in $(printf "%s\n" "$URLS" | shuf); do H=$(printf "%s" "$U" | md5sum | cut -d" " -f1); OUT="$CACHE/${PFX}_${H}.jpg"; [ -s "$OUT" ] && continue; if (curl -fsSL -L -A "Mozilla/5.0" --max-time 14 "$U" -o "$OUT.tmp" 2>/dev/null || wget -q -T 14 "$U" -O "$OUT.tmp" 2>/dev/null) && [ -s "$OUT.tmp" ]; then mv -f "$OUT.tmp" "$OUT"; break; else rm -f "$OUT.tmp"; fi; done; fi; ls -1t "$CACHE"/*.jpg "$CACHE"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
+		return skip_chk + "CACHE=\"$HOME/.cache/thunar-cpp/spotlight\"; mkdir -p \"$CACHE\"; URL=" + shell_quote_arg(url) + "; PFX=" + std::string(pfx) + R"SH(; CT=$(curl -fsSL -L -A "Mozilla/5.0" -r 0-0 -o /dev/null -w "%{content_type}" --max-time 8 "$URL" 2>/dev/null || true); if printf "%s" "$CT" | grep -qi "^image/"; then H=$(printf "%s" "$URL" | md5sum | cut -d" " -f1); OUT="$CACHE/${PFX}_${H}.jpg"; { [ -s "$OUT" ] || is_disliked "${PFX}_${H}.jpg"; } && exit 0; if (curl -fsSL -L -A "Mozilla/5.0" --max-time 15 "$URL" -o "$OUT.tmp" 2>/dev/null || wget -q -T 15 "$URL" -O "$OUT.tmp" 2>/dev/null) && [ -s "$OUT.tmp" ]; then mv -f "$OUT.tmp" "$OUT"; else rm -f "$OUT.tmp"; fi; else BODY=$(curl -fsSL -L -A "Mozilla/5.0" --max-time 10 "$URL" 2>/dev/null || wget -qO- -T 10 "$URL" 2>/dev/null); URLS=$(printf "%s" "$BODY" | sed 's#\\/#/#g' | grep -oE 'https?://[^"<> ]+\.(jpg|jpeg|png|webp)' | sort -u); for U in $(printf "%s\n" "$URLS" | shuf); do H=$(printf "%s" "$U" | md5sum | cut -d" " -f1); OUT="$CACHE/${PFX}_${H}.jpg"; { [ -s "$OUT" ] || is_disliked "${PFX}_${H}.jpg"; } && continue; if (curl -fsSL -L -A "Mozilla/5.0" --max-time 14 "$U" -o "$OUT.tmp" 2>/dev/null || wget -q -T 14 "$U" -O "$OUT.tmp" 2>/dev/null) && [ -s "$OUT.tmp" ]; then mv -f "$OUT.tmp" "$OUT"; break; else rm -f "$OUT.tmp"; fi; done; fi; ls -1t "$CACHE"/*.jpg "$CACHE"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
 	};
 	if ((src == "custom" || src == "custom1") && !custom_url.empty()) return mk_custom(custom_url, "cust1");
 	if (src == "custom2" && !custom_url2.empty()) return mk_custom(custom_url2, "cust2");
 	std::string sp_api = tpp_base64_decode("aHR0cHM6Ly9mZC5hcGkuaXJpcy5taWNyb3NvZnQuY29tL3Y0L2FwaS9zZWxlY3Rpb24/cGxhY2VtZW50PTg4MDAwODIwJmJjbnQ9NCZjb3VudHJ5PVVTJmxvY2FsZT1lbi1VUyZmbXQ9anNvbg==");
-	std::string sp = R"SH(CACHE="$HOME/.cache/thunar-cpp/spotlight"; mkdir -p "$CACHE"; sj=$(curl -fsSL -A "Mozilla/5.0" --max-time 10 ")SH" + sp_api + R"SH(" 2>/dev/null || wget -qO- -T 10 ")SH" + sp_api + R"SH(" 2>/dev/null); clean=$(printf "%s" "$sj" | sed 's#\\/#/#g; s#\\u0026#\&#g; s#\\"# "#g'); urls=$(printf "%s" "$clean" | grep -oE 'https://[^" <>]+1920x1080[^" <>]*\.jpg' | sort -u); [ -z "$urls" ] && urls=$(printf "%s" "$clean" | grep -oE 'https://[^" <>]+\.(jpg|jpeg)' | grep -viE 'thumb|icon|logo|360x|768x|1080x1920' | sort -u); for U in $(printf "%s\n" "$urls" | shuf); do H=$(printf "%s" "$U" | md5sum | cut -d" " -f1); OUT="$CACHE/spot_${H}.jpg"; [ -s "$OUT" ] && continue; if (curl -fsSL -A "Mozilla/5.0" --max-time 14 "$U" -o "$OUT.tmp" 2>/dev/null || wget -q -T 14 "$U" -O "$OUT.tmp" 2>/dev/null) && [ -s "$OUT.tmp" ]; then mv -f "$OUT.tmp" "$OUT"; break; else rm -f "$OUT.tmp"; fi; done; ls -1t "$CACHE"/*.jpg "$CACHE"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
+	std::string sp = skip_chk + "SP_RES=" + sp_res + "; SP_FB=" + sp_fb + R"SH(; CACHE="$HOME/.cache/thunar-cpp/spotlight"; mkdir -p "$CACHE"; sj=$(curl -fsSL -A "Mozilla/5.0" --max-time 10 ")SH" + sp_api + R"SH(" 2>/dev/null || wget -qO- -T 10 ")SH" + sp_api + R"SH(" 2>/dev/null); clean=$(printf "%s" "$sj" | sed 's#\\/#/#g; s#\\u0026#\&#g; s#\\"# "#g'); urls=$(printf "%s" "$clean" | grep -oE "https://[^\" <>]+${SP_RES}[^\" <>]*\.jpg" | sort -u); [ -z "$urls" ] && urls=$(printf "%s" "$clean" | grep -oE "https://[^\" <>]+${SP_FB}[^\" <>]*\.jpg" | sort -u); [ -z "$urls" ] && urls=$(printf "%s" "$clean" | grep -oE 'https://[^" <>]+\.(jpg|jpeg)' | grep -viE 'thumb|icon|logo|360x|768x' | sort -u); for U in $(printf "%s\n" "$urls" | shuf); do H=$(printf "%s" "$U" | md5sum | cut -d" " -f1); OUT="$CACHE/spot_${H}.jpg"; { [ -s "$OUT" ] || is_disliked "spot_${H}.jpg"; } && continue; if (curl -fsSL -A "Mozilla/5.0" --max-time 14 "$U" -o "$OUT.tmp" 2>/dev/null || wget -q -T 14 "$U" -O "$OUT.tmp" 2>/dev/null) && [ -s "$OUT.tmp" ]; then mv -f "$OUT.tmp" "$OUT"; break; else rm -f "$OUT.tmp"; fi; done; ls -1t "$CACHE"/*.jpg "$CACHE"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
 	if (src == "spotlight") return sp;
 	if (src == "mix") {
 		std::vector<std::string> cmds = {bg, sp};
@@ -7693,6 +7768,7 @@ static void mount_volume_and_open(AppState* app, GVolume* vol, bool open_new_tab
 		GVolume* vol;
 		bool new_tab;
 	};
+	set_window_busy_cursor(app->window, true);
 	auto* mctx = new MountCtx{app, app->window, G_VOLUME(g_object_ref(vol)), open_new_tab_flag};
 	if (mctx->win) g_object_add_weak_pointer(G_OBJECT(mctx->win), reinterpret_cast<gpointer*>(&mctx->win));
 
@@ -7707,6 +7783,7 @@ static void mount_volume_and_open(AppState* app, GVolume* vol, bool open_new_tab
 			delete c;
 			return;
 		}
+		set_window_busy_cursor(c->win, false);
 		g_object_remove_weak_pointer(G_OBJECT(c->win), reinterpret_cast<gpointer*>(&c->win));
 		if (!ok) {
 			if (err) {
@@ -7828,13 +7905,17 @@ static void run_mount_teardown_op(AppState* app, const std::string& mount_path, 
 	GtkWindow* pwin = (app->window && GTK_IS_WINDOW(app->window)) ? GTK_WINDOW(app->window) : nullptr;
 	GMountOperation* op = gtk_mount_operation_new(pwin);
 	struct TeardownCtx { AppState* app; GtkWidget* win; std::string mpath; GMountOperation* op; bool eject; };
+	set_window_busy_cursor(app->window, true);
 	auto* ctx = new TeardownCtx{app, app->window, mount_path, op, eject};
 	if (ctx->win) g_object_add_weak_pointer(G_OBJECT(ctx->win), reinterpret_cast<gpointer*>(&ctx->win));
 	auto on_done = +[](GObject* src, GAsyncResult* res, gpointer d) {
 		std::unique_ptr<TeardownCtx> h(static_cast<TeardownCtx*>(d));
 		if (h->op) g_object_unref(h->op);
 		GtkWidget* wref = h->win;
-		if (wref) g_object_remove_weak_pointer(G_OBJECT(wref), reinterpret_cast<gpointer*>(&h->win));
+		if (wref) {
+			set_window_busy_cursor(wref, false);
+			g_object_remove_weak_pointer(G_OBJECT(wref), reinterpret_cast<gpointer*>(&h->win));
+		}
 		if (!wref || !GTK_IS_WINDOW(wref) || !h->app || (h->app != g_primary_app && !g_open_fm_apps.count(h->app)) || h->app->window != wref) return;
 		auto* a = h->app;
 		GError* uerr = nullptr;

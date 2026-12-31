@@ -9,6 +9,49 @@
 #include <algorithm>
 #include <unordered_map>
 
+inline void set_window_busy_cursor(GtkWidget* win, bool busy) {
+	if (!win || !GTK_IS_WIDGET(win)) return;
+	GdkWindow* gw = gtk_widget_get_window(win);
+	if (!gw) return;
+	int depth = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(win), "tpp_busy_depth"));
+	depth = busy ? (depth + 1) : std::max(0, depth - 1);
+	g_object_set_data(G_OBJECT(win), "tpp_busy_depth", GINT_TO_POINTER(depth));
+	if (depth > 0) {
+		if (GdkCursor* cur = gdk_cursor_new_from_name(gdk_window_get_display(gw), "watch")) {
+			gdk_window_set_cursor(gw, cur);
+			g_object_unref(cur);
+		}
+	} else {
+		gdk_window_set_cursor(gw, nullptr);
+	}
+	if (GdkDisplay* gd = gdk_window_get_display(gw)) gdk_display_flush(gd);
+}
+
+inline void pulse_window_launch_cursor(GtkWidget* win, guint ms = 650) {
+	if (!win || !GTK_IS_WIDGET(win)) return;
+	GdkWindow* gw = gtk_widget_get_window(win);
+	if (!gw) return;
+	if (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(win), "tpp_busy_depth")) <= 0) {
+		if (GdkCursor* cur = gdk_cursor_new_from_name(gdk_window_get_display(gw), "progress")) {
+			gdk_window_set_cursor(gw, cur);
+			g_object_unref(cur);
+			if (GdkDisplay* gd = gdk_window_get_display(gw)) gdk_display_flush(gd);
+		}
+	}
+	auto** wp = new GtkWidget*(win);
+	g_object_add_weak_pointer(G_OBJECT(win), reinterpret_cast<gpointer*>(wp));
+	g_timeout_add_full(G_PRIORITY_DEFAULT, ms, +[](gpointer d) -> gboolean {
+		GtkWidget* w = *static_cast<GtkWidget**>(d);
+		if (w && GTK_IS_WIDGET(w) && GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "tpp_busy_depth")) <= 0)
+			if (GdkWindow* g = gtk_widget_get_window(w)) gdk_window_set_cursor(g, nullptr);
+		return G_SOURCE_REMOVE;
+	}, wp, [](gpointer d) {
+		auto** ptr = static_cast<GtkWidget**>(d);
+		if (*ptr) g_object_remove_weak_pointer(G_OBJECT(*ptr), reinterpret_cast<gpointer*>(ptr));
+		delete ptr;
+	});
+}
+
 inline void animate_window_fade_in(GtkWidget* win) {
 	if (!win || !GTK_IS_WIDGET(win)) return;
 	if (!gdk_screen_is_composited(gtk_widget_get_screen(win))) return;

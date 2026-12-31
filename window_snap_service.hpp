@@ -164,6 +164,27 @@ inline gboolean poll_mouse_drag(gpointer) {
 	static bool moved = false, fast_mode = false;
 	static SnapZone cur_zone = SnapZone::NONE;
 
+	Window active_w = x11_get_active_window(dpy);
+	if (active_w != None) {
+		Atom a_st = XInternAtom(dpy, "_NET_WM_STATE", False);
+		Atom a_fs = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False);
+		Atom act_t; int fmt; unsigned long n = 0, af = 0; unsigned char* dt = nullptr;
+		bool is_fs = false;
+		if (XGetWindowProperty(dpy, active_w, a_st, 0, 16, False, XA_ATOM, &act_t, &fmt, &n, &af, &dt) == Success && dt) {
+			Atom* sts = reinterpret_cast<Atom*>(dt);
+			for (unsigned long k = 0; k < n; ++k) if (sts[k] == a_fs) is_fs = true;
+			XFree(dt);
+		}
+		if (is_fs) {
+			if (drag_win != None || cur_zone != SnapZone::NONE) {
+				drag_win = None; moved = false; cur_zone = SnapZone::NONE;
+				show_preview(SnapZone::NONE, {});
+			}
+			gdk_x11_display_error_trap_pop_ignored(gd);
+			return G_SOURCE_CONTINUE;
+		}
+	}
+
 	bool btn1 = (mask & Button1Mask) != 0;
 	if (btn1 != fast_mode) {
 		fast_mode = btn1;

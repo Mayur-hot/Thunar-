@@ -4,6 +4,7 @@
 #include <string>
 #include <functional>
 #include <memory>
+#include "x11_utils.hpp"
 
 namespace network_service {
 
@@ -31,12 +32,16 @@ inline void mount_and_open_uri(
 		std::string uri;
 		std::function<void(const std::string&)> open_cb;
 	};
+	if (parent) set_window_busy_cursor(GTK_WIDGET(parent), true);
 	auto* ctx = new NetMountCtx{parent ? GTK_WIDGET(parent) : nullptr, uri, on_open_path};
 	if (ctx->win) g_object_add_weak_pointer(G_OBJECT(ctx->win), reinterpret_cast<gpointer*>(&ctx->win));
 	g_file_mount_enclosing_volume(gf, G_MOUNT_MOUNT_NONE, op, nullptr, +[](GObject* src, GAsyncResult* res, gpointer d) {
 		std::unique_ptr<NetMountCtx> c(static_cast<NetMountCtx*>(d));
 		GtkWidget* wref = c->win;
-		if (wref) g_object_remove_weak_pointer(G_OBJECT(wref), reinterpret_cast<gpointer*>(&c->win));
+		if (wref) {
+			set_window_busy_cursor(wref, false);
+			g_object_remove_weak_pointer(G_OBJECT(wref), reinterpret_cast<gpointer*>(&c->win));
+		}
 		GError* err = nullptr;
 		GFile* f = G_FILE(src);
 		bool ok = g_file_mount_enclosing_volume_finish(f, res, &err);

@@ -506,7 +506,7 @@ static std::vector<UcaAction> get_available_uca_templates() {
 	std::string term = detect_default_terminal_cmd();
 	std::string t_name = term.substr(0, term.find(' '));
 	add("utilities-terminal", ("Open Terminal Here (" + t_name + ")").c_str(),
-	    build_terminal_exec_cmd("cd %f && exec ${SHELL:-/bin/sh}", false).c_str(),
+	    (build_terminal_exec_cmd("cd \"$1\" && exec ${SHELL:-/bin/sh}", false) + " _ %f").c_str(),
 	    "Open terminal in selected folder", "*", true, false, false, false, false, false);
 	for (const auto& tb : installed_terminals()) {
 		if (tb == t_name) continue;

@@ -9013,7 +9013,7 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 
 	gtk_window_set_gravity(GTK_WINDOW(pr->win), GDK_GRAVITY_STATIC);
 	gtk_window_set_type_hint(GTK_WINDOW(pr->win), GDK_WINDOW_TYPE_HINT_DOCK);
-	gtk_window_set_keep_above(GTK_WINDOW(pr->win), TRUE);
+	gtk_window_set_keep_above(GTK_WINDOW(pr->win), FALSE);
 	gtk_window_set_decorated(GTK_WINDOW(pr->win), FALSE);
 	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(pr->win), TRUE);
 	gtk_window_set_skip_pager_hint(GTK_WINDOW(pr->win), TRUE);

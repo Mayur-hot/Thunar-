@@ -408,6 +408,8 @@ void mount_and_open_drive_tile(AppState* app, uint64_t tab_id, GVolume* vol) {
 }
 
 GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
+	if (app && app->window) set_window_busy_cursor(app->window, true);
+	struct DvBusyGuard { GtkWidget* w; ~DvBusyGuard() { set_window_busy_cursor(w, false); } } _dvg{app ? app->window : nullptr};
 	GtkWidget* scroll = gtk_scrolled_window_new(nullptr, nullptr);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
 

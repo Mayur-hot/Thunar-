@@ -1,7 +1,8 @@
 #pragma once
 #ifndef THUNAR_CPP_VERSION
-#define THUNAR_CPP_VERSION "1.0.60"
+#define THUNAR_CPP_VERSION "1.0.62"
 #endif
+inline constexpr const char* kAppVersion = THUNAR_CPP_VERSION;
 #include <string>
 #include <mutex>
 #include <cstdint>
@@ -514,6 +515,7 @@ inline bool has_live_dbus_session() {
 
 inline std::string xfce4_terminal_launch_prefix() {
 	const char* dis_flag = xfce4_terminal_supports_disable_server() ? "xfce4-terminal --disable-server" : "xfce4-terminal";
+	if (std::getenv("TPP_XSESSION")) return dis_flag;
 	const char* disp = std::getenv("DISPLAY");
 	if (!disp || !*disp) return dis_flag;
 	const char* bus = std::getenv("DBUS_SESSION_BUS_ADDRESS");
@@ -622,7 +624,11 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 	auto fmt_for_bin = [&](const std::string& tbin) -> std::string {
 		if (tbin == "xfce4-terminal") {
 			std::string flags = (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + (hold ? q_raw : q_sh);
-			return xfce4_terminal_launch_prefix() + flags;
+			std::string pfx = xfce4_terminal_launch_prefix();
+			std::string pair = (pfx == "xfce4-terminal --disable-server")
+				? ("xfce4-terminal --disable-server" + flags + " || xfce4-terminal" + flags)
+				: ("xfce4-terminal" + flags + " || xfce4-terminal --disable-server" + flags);
+			return "/bin/sh -c " + shell_quote_arg(pair);
 		}
 		if (tbin == "konsole") return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;
 		if (tbin == "gnome-terminal") return std::string("gnome-terminal") + (title.empty() ? "" : (" --title=" + q_t)) + " -- /bin/sh -c " + q_sh;

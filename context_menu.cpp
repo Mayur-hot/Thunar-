@@ -464,6 +464,8 @@ void show_compress_dialog_win(AppState* app, GtkWindow* parent, GtkStatusbar* st
 
 
 void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<std::string>& filepaths, bool is_background) {
+	if (app && app->window) set_window_busy_cursor(app->window, true);
+	struct MenuBusyGuard { GtkWidget* w; ~MenuBusyGuard() { set_window_busy_cursor(w, false); } } _mbg{app ? app->window : nullptr};
 	if (filepaths.empty()) return;
 	if (app && app->slow_rename_timer != 0) {
 		g_source_remove(app->slow_rename_timer);

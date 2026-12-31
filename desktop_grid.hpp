@@ -492,6 +492,7 @@ struct Win7DesktopGrid {
 	}
 
 	void activate_selected() {
+		if (app && app->window) pulse_window_launch_cursor(app->window);
 		if (selected.empty()) return;
 		std::vector<std::string> to_open;
 		for (const auto& it : items) {

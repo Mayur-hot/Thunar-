@@ -19,15 +19,7 @@ for d in "$XDG_DATA_HOME" /usr/local/share /usr/share /var/lib/snapd/desktop /va
     esac
 done
 
-LIBUNITY_ON="false"
-if [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ]; then
-    [ "$(awk -F= '/^service_libunity=/{print $2; exit}' "$INI_FILE")" = "true" ] && LIBUNITY_ON="true"
-fi
-if [ "$LIBUNITY_ON" = "true" ]; then
-    export XDG_CURRENT_DESKTOP="Unity:Thunar++:XFCE"
-else
-    export XDG_CURRENT_DESKTOP="Thunar++:XFCE"
-fi
+
 export XDG_SESSION_DESKTOP="thunarcpp"
 export XDG_SESSION_TYPE="x11"
 export GDK_BACKEND=x11
@@ -80,6 +72,15 @@ TPP_SAFE=0
 for arg in "$@"; do
     case "$arg" in -safemode|--safemode) TPP_SAFE=1 ;; esac
 done
+LIBUNITY_ON="false"
+if [ "$TPP_SAFE" = "0" ] && [ -f "$INI_FILE" ]; then
+    [ "$(awk -F= '/^service_libunity=/{print $2; exit}' "$INI_FILE")" = "true" ] && LIBUNITY_ON="true"
+fi
+if [ "$LIBUNITY_ON" = "true" ]; then
+    export XDG_CURRENT_DESKTOP="Unity:Thunar++:XFCE"
+else
+    export XDG_CURRENT_DESKTOP="Thunar++:XFCE"
+fi
 
 apply_session_cursor() {
     CUR_THM=""
@@ -163,7 +164,7 @@ launch_icewm() {
         done
     fi
     touch "$IC_DIR/preferences"
-    grep -vE '^(ShowTaskBar|TaskBarShowWindows|EdgeSwitch|Win95Keys|KeySysWinMenu|KeySysMenu|DesktopBackgroundImage|DesktopBackgroundColor|UseThemeCursors)=' "$IC_DIR/preferences" > "$IC_DIR/preferences.tmp" || true
+    grep -vE '^(ShowTaskBar|TaskBarShowWindows|EdgeSwitch|Win95Keys|KeySysWinMenu|KeySysMenu|DesktopBackgroundImage|DesktopBackgroundColor|UseThemeCursors|Theme)=' "$IC_DIR/preferences" > "$IC_DIR/preferences.tmp" || true
     printf 'ShowTaskBar=0\nTaskBarShowWindows=0\nEdgeSwitch=0\nWin95Keys=0\nKeySysWinMenu=""\nKeySysMenu=""\nUseThemeCursors=0\n' > "$IC_DIR/prefoverride"
     printf 'ShowTaskBar=0\nTaskBarShowWindows=0\nEdgeSwitch=0\nWin95Keys=0\nKeySysWinMenu=""\nKeySysMenu=""\nDesktopBackgroundImage=""\nDesktopBackgroundColor="rgb:00/00/00"\nUseThemeCursors=0\n' >> "$IC_DIR/preferences.tmp"
     mv -f "$IC_DIR/preferences.tmp" "$IC_DIR/preferences"
@@ -257,7 +258,7 @@ run_xdg_autostart() {
 start_default_wm() {
     run_xdg_autostart
     WANT_WM=""
-    [ -f "$WM_STATE_FILE" ] && WANT_WM=$(cat "$WM_STATE_FILE" 2>/dev/null)
+    [ -f "$WM_STATE_FILE" ] && WANT_WM=$(tr -d '[:space:]' < "$WM_STATE_FILE" 2>/dev/null)
     if [ "$WANT_WM" = "icewm" ] && command -v icewm >/dev/null 2>&1; then
         launch_icewm
     elif [ "$WANT_WM" = "fluxbox" ] && command -v fluxbox >/dev/null 2>&1; then
@@ -273,8 +274,9 @@ start_default_wm() {
 
 apply_session_cursor
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment --all >/dev/null 2>&1 || true
-    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd DISPLAY XAUTHORITY ICEAUTHORITY DBUS_SESSION_BUS_ADDRESS PATH XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
+    ENV_VARS="DISPLAY XAUTHORITY ICEAUTHORITY DBUS_SESSION_BUS_ADDRESS PATH XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE XCURSOR_THEME XCURSOR_SIZE TPP_XSESSION"
+    dbus-update-activation-environment $ENV_VARS >/dev/null 2>&1 || true
+    [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd $ENV_VARS >/dev/null 2>&1 || true
 fi
 
 TPP_BIN=$(command -v thunarcpp 2>/dev/null || command -v thunar-cpp 2>/dev/null || true)
