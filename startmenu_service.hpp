@@ -1198,9 +1198,9 @@ inline void show_translator_window() {
 	GtkWidget* top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	GtkWidget* src_cb = gtk_combo_box_text_new();
 	GtkWidget* dst_cb = gtk_combo_box_text_new();
-	const char* codes[10] = {"auto", "en", "hi", "gu", "es", "fr", "de", "ar", "ja", "zh-CN"};
-	const char* names[10] = {"Auto-Detect", "English", "Hindi", "Gujarati", "Spanish", "French", "German", "Arabic", "Japanese", "Chinese"};
-	for (int i = 0; i < 10; ++i) {
+	const char* codes[11] = {"auto", "en", "hi", "gu", "es", "fr", "de", "ru", "ar", "ja", "zh-CN"};
+	const char* names[11] = {"Auto-Detect", "English", "Hindi", "Gujarati", "Spanish", "French", "German", "Russian", "Arabic", "Japanese", "Chinese"};
+	for (int i = 0; i < 11; ++i) {
 		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(src_cb), codes[i], names[i]);
 		if (i > 0) gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(dst_cb), codes[i], names[i]);
 	}
