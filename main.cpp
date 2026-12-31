@@ -49,6 +49,21 @@ namespace fs = std::filesystem;
 #include "compositor_service.hpp"
 #include "drive_view.hpp"
 #include "archive_ui.hpp"
+
+static bool maybe_unlock_encrypted_archive_dir(AppState* app, const std::string& uri) {
+	if (!app || !archive_vfs::is_archive_uri(uri)) return false;
+	auto [af, inner] = archive_vfs::split_archive_uri(uri);
+	if (!inner.empty() || af.empty() || !archive_vfs::get_archive_password(af).empty()) return false;
+	std::string low = to_lower(af);
+	bool can_enc_hdr = (low.size() > 3 && low.compare(low.size() - 3, 3, ".7z") == 0) ||
+	                   (low.size() > 4 && low.compare(low.size() - 4, 4, ".rar") == 0);
+	if (!can_enc_hdr) return false;
+	GtkWindow* par = (app->window && GTK_IS_WINDOW(app->window)) ? GTK_WINDOW(app->window) : nullptr;
+	if (!prompt_archive_password_ui(par, af)) return false;
+	archive_vfs::invalidate_archive_cache(af);
+	return true;
+}
+
 #include "deb_installer.hpp"
 #include "disk_monitor.hpp"
 #include "session_dialogs.hpp"
@@ -1934,8 +1949,13 @@ static void populate_archive_directory(AppState* app, TabContext* tab, const std
 				g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win));
 				if (h->app && h->app->window == h->win && h->app->archive_load_gen == h->gen) {
 					auto it = h->app->tabs_by_id.find(h->tid);
-					if (it != h->app->tabs_by_id.end() && it->second->current_path == h->uri)
+					if (it != h->app->tabs_by_id.end() && it->second->current_path == h->uri) {
+						if (h->items.empty() && maybe_unlock_encrypted_archive_dir(h->app, h->uri)) {
+							app_refresh_active_dir(h->app);
+							return G_SOURCE_REMOVE;
+						}
 						render_archive_entries(h->app, it->second, h->arc, h->inner, std::move(h->items));
+					}
 				}
 			}
 			return G_SOURCE_REMOVE;
@@ -9886,6 +9906,7 @@ int main(int argc, char* argv[]) {
 	compositor_service::on_osd_ref() = [](const std::string& msg) { if (g_primary_app) show_desktop_osd(g_primary_app, msg); };
 	if (app.service_compositor) {
 		compositor_service::apply();
+		g_timeout_add(250, +[](gpointer) -> gboolean { refresh_panel_tray_backgrounds(); return G_SOURCE_REMOVE; }, nullptr);
 	}
 		const char* want_xdg = app.service_libunity ? "Unity:Thunar++:XFCE" : "Thunar++:XFCE";
 		if (!xdg_cur || !*xdg_cur || std::strcmp(xdg_cur, "XFCE") == 0 || std::strcmp(xdg_cur, "Unity") == 0 || std::strstr(xdg_cur, "Thunar++") != nullptr) {

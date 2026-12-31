@@ -66,6 +66,7 @@ void get_desktop_panel_visible_insets(int* top, int* bottom, int* left, int* rig
 void show_panel_preferences_dialog(AppState* app);
 void show_desktop_logout_dialog(GtkWindow* parent);
 void resync_desktop_panel_wm();
+void refresh_panel_tray_backgrounds();
 bool get_panel_peek_hover();
 void set_panel_peek_hover(bool enable);
 void show_root_auth_and_run(const std::string& raw_target, GtkWindow* parent, const std::string& display_desc);

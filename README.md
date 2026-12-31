@@ -146,7 +146,8 @@ sudo cmake --install build
 
 ## What's New
 - **v1.0.60**:
-  - **Power Plugin Game Mode (`⚡`) & Presentation Mode (`🖥`) Indicators**: Shows live `⚡` and `🖥` status symbols alongside the taskbar power/battery icon when Game Mode or Presentation Mode is active, and keeps Game Mode strictly session-only across reboots.
+  - **Power Plugin Game Mode (`⚡`) & Presentation Mode (`🖥`) Indicators & Calendar Controls**: Shows Pango-styled `⚡` and `🖥` status symbols alongside the taskbar power/battery icon when Game Mode or Presentation Mode is active, keeps Game Mode strictly session-only across reboots, and adds *Today* and *Date & Time Settings...* shortcuts to the clock calendar popup.
+  - **Seamless Tray Compositor Sync, Terminal Fallback & Encrypted `.7z`/`.rar` Browsing**: Automatically refreshes system tray icon backgrounds when toggling `picom`/`xcompmgr` live, falls back cleanly to `xterm` if the primary terminal fails to launch, and prompts for passwords automatically when opening header-encrypted `.7z` or `.rar` archives.
 - **v1.0.59**:
   - **Start Menu Streamlining & Single-Source Versioning**: Removed the experimental macOS / Android App Grid Start Menu mode (`start_layout`) and unified all version strings to `CMakeLists.txt`.
   - **Spotlight Cache Deduplication & Non-Blocking Terminal Launch**: Avoided re-downloading already cached Spotlight/custom wallpapers, synced thumbnail selection on *Next Wallpaper*, and added a 200 ms D-Bus check timeout for `xfce4-terminal` so a stalled session bus never freezes the UI.

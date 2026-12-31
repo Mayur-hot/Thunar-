@@ -7917,11 +7917,13 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_button_set_relief(GTK_BUTTON(pr->bat_btn), GTK_RELIEF_NONE);
 			gtk_widget_set_valign(pr->bat_btn, GTK_ALIGN_CENTER);
 			GtkWidget* bhb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-			GtkWidget* bgm_lbl = gtk_label_new("⚡");
+			GtkWidget* bgm_lbl = gtk_label_new(nullptr);
+			gtk_label_set_markup(GTK_LABEL(bgm_lbl), "<span foreground='#f59e0b' size='small' weight='bold'>⚡</span>");
 			gtk_widget_set_valign(bgm_lbl, GTK_ALIGN_CENTER);
 			gtk_widget_set_no_show_all(bgm_lbl, TRUE);
 			g_object_set_data(G_OBJECT(pr->bat_btn), "bat_gm_lbl", bgm_lbl);
-			GtkWidget* bpres_lbl = gtk_label_new("🖥");
+			GtkWidget* bpres_lbl = gtk_label_new(nullptr);
+			gtk_label_set_markup(GTK_LABEL(bpres_lbl), "<span foreground='#38bdf8' size='small' weight='bold'>🖥</span>");
 			gtk_widget_set_valign(bpres_lbl, GTK_ALIGN_CENTER);
 			gtk_widget_set_no_show_all(bpres_lbl, TRUE);
 			g_object_set_data(G_OBJECT(pr->bat_btn), "bat_pres_lbl", bpres_lbl);
@@ -8502,8 +8504,26 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				GtkWidget* cpop = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "cpop"));
 				GtkWidget* cal = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(b), "ccal"));
 				if (!cpop) {
+					GtkWidget* cvb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+					gtk_container_set_border_width(GTK_CONTAINER(cvb), 8);
 					cal = gtk_calendar_new();
-					cpop = make_panel_popup_window(cal);
+					GtkWidget* crow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+					GtkWidget* today_b = gtk_button_new_with_label("Today");
+					g_signal_connect(today_b, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+						time_t n = time(nullptr); struct tm t{}; localtime_r(&n, &t);
+						gtk_calendar_select_month(GTK_CALENDAR(d), t.tm_mon, t.tm_year + 1900);
+						gtk_calendar_select_day(GTK_CALENDAR(d), t.tm_mday);
+					}), cal);
+					GtkWidget* dtset_b = gtk_button_new_with_label("Date & Time Settings...");
+					g_signal_connect(dtset_b, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
+						close_active_panel_popup();
+						show_datetime_settings_dialog(g_panel && g_panel->win ? GTK_WINDOW(g_panel->win) : nullptr);
+					}), nullptr);
+					gtk_box_pack_start(GTK_BOX(crow), today_b, FALSE, FALSE, 0);
+					gtk_box_pack_end(GTK_BOX(crow), dtset_b, FALSE, FALSE, 0);
+					gtk_box_pack_start(GTK_BOX(cvb), cal, FALSE, FALSE, 0);
+					gtk_box_pack_start(GTK_BOX(cvb), crow, FALSE, FALSE, 0);
+					cpop = make_panel_popup_window(cvb);
 					g_object_set_data(G_OBJECT(b), "ccal", cal);
 					g_object_set_data_full(G_OBJECT(b), "cpop", cpop, reinterpret_cast<GDestroyNotify>(gtk_widget_destroy));
 				}
@@ -9130,6 +9150,17 @@ void show_desktop_logout_dialog(GtkWindow* parent) {
 
 bool get_panel_peek_hover() { return g_panel ? g_panel->cfg.peek_desktop_hover : false; }
 void set_panel_peek_hover(bool enable) { if (g_panel) { g_panel->cfg.peek_desktop_hover = enable; g_panel->cfg.save(); } }
+
+
+void refresh_panel_tray_backgrounds() {
+	if (!g_panel || !g_panel->tray_box || !GTK_IS_CONTAINER(g_panel->tray_box)) return;
+	GList* tch = gtk_container_get_children(GTK_CONTAINER(g_panel->tray_box));
+	for (GList* l = tch; l; l = l->next) {
+		g_object_set_data(G_OBJECT(l->data), "last_bg_sig", nullptr);
+		g_signal_emit_by_name(l->data, "style-updated");
+	}
+	g_list_free(tch);
+}
 
 void resync_desktop_panel_wm() {
 	if (!g_panel || !g_panel->win) return;
