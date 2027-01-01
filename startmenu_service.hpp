@@ -328,7 +328,13 @@ inline void show_calculator_window() {
 	GtkWidget* mode_cb = gtk_combo_box_text_new();
 	for (const char* m : {"Standard", "Scientific", "Programmer", "Unit Conversion", "Birthday / Date Calc"})
 		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_cb), m);
-	gtk_combo_box_set_active(GTK_COMBO_BOX(mode_cb), 0);
+	auto ini_m = ThunarConfig::read_ini_map();
+	int saved_mode = 0, saved_base = 10, saved_bits = 64, saved_ucat = 0;
+	if (auto it = ini_m.find("/misc-calc-mode"); it != ini_m.end()) saved_mode = std::clamp(std::atoi(it->second.c_str()), 0, 4);
+	if (auto it = ini_m.find("/misc-calc-base"); it != ini_m.end()) { int b = std::atoi(it->second.c_str()); if (b == 2 || b == 8 || b == 10 || b == 16) saved_base = b; }
+	if (auto it = ini_m.find("/misc-calc-bits"); it != ini_m.end()) { int w = std::atoi(it->second.c_str()); if (w == 8 || w == 16 || w == 32 || w == 64) saved_bits = w; }
+	if (auto it = ini_m.find("/misc-calc-unit-cat"); it != ini_m.end()) saved_ucat = std::clamp(std::atoi(it->second.c_str()), 0, 14);
+	gtk_combo_box_set_active(GTK_COMBO_BOX(mode_cb), saved_mode);
 
 	GtkWidget* hist_cb = gtk_combo_box_text_new();
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(hist_cb), "History Tape (Select to recall)...");
@@ -404,7 +410,7 @@ inline void show_calculator_window() {
 		g_signal_connect_data(rb, "toggled", G_CALLBACK((+[](GtkToggleButton* t, gpointer d) {
 			if (!gtk_toggle_button_get_active(t)) return;
 			auto* x = static_cast<BChg*>(d);
-			double v = x->pv(x->s); x->s->base = x->b; x->sd(x->s, v);
+			double v = x->pv(x->s); x->s->base = x->b; ThunarConfig::set_ini_int("/misc-calc-base", x->b); x->sd(x->s, v);
 			if (x->s->pgrid && GTK_IS_CONTAINER(x->s->pgrid)) {
 				GList* ch = gtk_container_get_children(GTK_CONTAINER(x->s->pgrid));
 				for (GList* l = ch; l; l = l->next) {
@@ -526,7 +532,7 @@ inline void show_calculator_window() {
 				} else if (k == "C" || k == "CE") { if (s->lazy_tid) { g_source_remove(s->lazy_tid); s->lazy_tid = 0; } s->acc = 0; s->op = 0; s->fresh = true; if (s->elbl) gtk_label_set_text(GTK_LABEL(s->elbl), ""); x->sync(s, 0); }
 				else if (k == "←") { std::string t = gtk_entry_get_text(GTK_ENTRY(s->disp)); if (t.size() > 1) t.pop_back(); else t = "0"; gtk_entry_set_text(GTK_ENTRY(s->disp), t.c_str()); x->sync(s, x->pv(s)); }
 				else if (k == "Deg") s->rad = false; else if (k == "Rad") s->rad = true;
-				else if (k == "Qword" || k == "Dword" || k == "Word" || k == "Byte") { s->bits = (k == "Byte") ? 8 : (k == "Word" ? 16 : (k == "Dword" ? 32 : 64)); x->sync(s, cur); }
+				else if (k == "Qword" || k == "Dword" || k == "Word" || k == "Byte") { s->bits = (k == "Byte") ? 8 : (k == "Word" ? 16 : (k == "Dword" ? 32 : 64)); ThunarConfig::set_ini_int("/misc-calc-bits", s->bits); x->sync(s, cur); }
 				else if (k == "±") x->sync(s, -cur); else if (k == "√") x->sync(s, cur >= 0 ? std::sqrt(cur) : 0);
 				else if (k == "³√x") x->sync(s, std::cbrt(cur)); else if (k == "1/x") x->sync(s, cur != 0 ? 1.0 / cur : 0);
 				else if (k == "x²") x->sync(s, cur * cur); else if (k == "x³") x->sync(s, cur * cur * cur);
@@ -659,9 +665,9 @@ inline void show_calculator_window() {
 		}
 		c->calc(c);
 	};
-	gtk_combo_box_set_active(GTK_COMBO_BOX(ucat), 0);
+	gtk_combo_box_set_active(GTK_COMBO_BOX(ucat), saved_ucat);
 	uc->refill(uc);
-	g_signal_connect(ucat, "changed", G_CALLBACK((+[](GtkComboBox*, gpointer d){ auto* c = static_cast<UnitCtx*>(d); c->refill(c); })), uc);
+	g_signal_connect(ucat, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d){ ThunarConfig::set_ini_int("/misc-calc-unit-cat", gtk_combo_box_get_active(cb)); auto* c = static_cast<UnitCtx*>(d); c->refill(c); })), uc);
 	g_signal_connect(ufrom, "changed", G_CALLBACK((+[](GtkComboBox*, gpointer d){ auto* c = static_cast<UnitCtx*>(d); c->calc(c); })), uc);
 	g_signal_connect(uto, "changed", G_CALLBACK((+[](GtkComboBox*, gpointer d){ auto* c = static_cast<UnitCtx*>(d); c->calc(c); })), uc);
 	g_signal_connect(uin, "changed", G_CALLBACK((+[](GtkEditable*, gpointer d){ auto* c = static_cast<UnitCtx*>(d); c->calc(c); })), uc);
@@ -720,6 +726,7 @@ inline void show_calculator_window() {
 	g_object_set_data(G_OBJECT(stack), "hist_w", hist_cb);
 	g_signal_connect(mode_cb, "changed", G_CALLBACK((+[](GtkComboBox* cb, gpointer d) {
 		int idx = gtk_combo_box_get_active(cb);
+		ThunarConfig::set_ini_int("/misc-calc-mode", idx);
 		char id[8]; std::snprintf(id, sizeof(id), "%d", idx);
 		gtk_stack_set_visible_child_name(GTK_STACK(d), id);
 		bool is_calc = (idx <= 2);
@@ -843,6 +850,9 @@ inline void show_calculator_window() {
 	gtk_box_pack_start(GTK_BOX(vb), stack, TRUE, TRUE, 0);
 	gtk_container_add(GTK_CONTAINER(win), vb);
 	gtk_widget_show_all(win);
+	cs->bits = saved_bits;
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(saved_base == 16 ? rb_hex : (saved_base == 8 ? rb_oct : (saved_base == 2 ? rb_bin : rb_dec))), TRUE);
+	g_signal_emit_by_name(mode_cb, "changed");
 }
 
 struct AlarmItem { int hh = 8, mm = 0; bool enabled = true; int last_fired_day = -1; std::string action = "notify"; };

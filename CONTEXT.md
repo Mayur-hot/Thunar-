@@ -1,4 +1,4 @@
-# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.67)
+# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.68)
 
 ## Overview
 **Thunar++** (`thunarcpp` / `thunar-cpp`) is a lightweight, high-performance **C++17 / GTK3 / GIO** file manager, desktop icon & wallpaper shell, taskbar panel, and multi-WM X11 session (`thunarcpp-xsession`) for Ubuntu/Debian and multi-distro X11 setups. It persists all configuration in plain-text INI/XML files under `~/.config/thunar-cpp/` without touching stock `~/.config/Thunar/` or XFCE configs.
@@ -87,6 +87,10 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 - `main.cpp` / `desktop_panel.cpp`: Guarded `save_session_tabs_now()` during startup restore and single-folder CLI windows so saved multi-tab sessions aren't overwritten, persisted active tab indices (`#active\t<pane0>\t<pane1>`) and `archive://`/`network:///` URIs in `session.ini`, and hardened `prompt_root_auth_password()` / `show_root_auth_and_run()` with `GTK_IS_WINDOW` validation and human-readable action labels.
 
 ## Changelog
+- **v1.0.68**:
+  - **Volume-Popup DSP Toggle & Active-Theme EQ Icon (`eq_dsp_service.hpp`, `desktop_panel.cpp`)**: Placed the active-GTK-icon-theme Equalizer button directly beside Volume and added a one-click **`DSP`** ON/OFF toggle inside the Volume popup.
+  - **Mini-Player Speed, Pitch, External Queue & PiP Video Controls (`media_preview_service.hpp`)**: Added session-persistent Speed (`0.50x`–`2.00x`) and Pitch (`-12` to `+12 st`) steppers, **Open Queue in `mpv` / `vlc`** button in the docked Tray/Volume mini-player, and live **Video Aspect Ratio** (`Auto` / `16:9` / `4:3` / `21:9`) + **Subtitle Toggle (`CC`)** controls on the Picture-in-Picture window.
+  - **12-Hour Spotlight Rotation, Non-Modal Wi-Fi QR/Editor & Calculator State (`main.cpp`, `app_state.hpp`, `desktop_panel.cpp`, `startmenu_service.hpp`, `thunarcpp-xsession.in`, `xfce_integration.hpp`, `wm_switcher_service.hpp`)**: Gated login Spotlight wallpaper rotation on a 12-hour interval (`spotlight_last_change_ts`), made Wi-Fi Edit & QR Code dialogs non-modal with live `qrencode` detection, persisted Calculator mode/base/bit-width/unit category in `settings.ini`, and hardened Ubuntu 22.04 / multi-distro D-Bus & `xfce4-terminal` launches.
 - **v1.0.67**:
   - **NTFS FUSE (`ntfs-3g`) & Super-Hidden File Support (`main.cpp`)**: Extended NTFS filesystem detection (`fstatfs`) to include `FUSE_SUPER_MAGIC` (`0x65735546` used by `ntfs-3g` on Ubuntu 22.04 and multi-distro setups) alongside kernel `ntfs3` (`0x5346544e`), and checked both `FILE_ATTRIBUTE_HIDDEN` (`0x2`) and super-hidden `FILE_ATTRIBUTE_SYSTEM` (`0x4`) xattr flags (`0x6U` bitmask) plus `pagefile.sys`, `hiberfil.sys`, `swapfile.sys`, and `DumpStack.log.tmp` when toggling `Ctrl+H`.
 - **v1.0.66**:

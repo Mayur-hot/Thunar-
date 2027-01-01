@@ -328,6 +328,8 @@ public:
 			bool want_xfce = (pref_t == "auto" || pref_t == "xfce4-terminal") && has_program_in_path("xfce4-terminal");
 			if (want_xfce) {
 				std::string tbase = xfce4_terminal_launch_prefix();
+				size_t ep = cmd.find(" -e ");
+				if (ep != std::string::npos) cmd.replace(ep, 4, " -x ");
 				const std::string ds_flag = " --disable-server";
 				size_t dsp = cmd.find(ds_flag);
 				if (dsp != std::string::npos) cmd.erase(dsp, ds_flag.size());

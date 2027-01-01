@@ -92,7 +92,7 @@ sudo cmake --install build
 | **`--safemode`** | Load Desktop Mode with clean default settings (ignores user configs & autostart) |
 | **`--debug`** | Show all GTK/GLib theme parsing warnings and `libunity` IPC debug logs |
 | **`--notify-relogin`** | Show an update notification prompt offering to reload `thunarcpp` immediately |
-| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.67`) and exit |
+| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.68`) and exit |
 | **`-h`**, **`--help`** | Display CLI usage help and exit |
 
 ---
@@ -145,6 +145,10 @@ sudo cmake --install build
 - **Overlay Scrollbar Toggle & Persistent Services**: Toggle GTK3 auto-hide overlay scrollbars and persist all desktop services (including Aero Window Snapping) across logins.
 
 ## What's New
+- **v1.0.68**:
+  - **Volume-Popup DSP Switch & Active-Theme EQ Icon**: Placed the Equalizer button directly next to Volume using your active GTK icon theme and added a **`DSP`** ON/OFF checkbox inside the Volume popup.
+  - **Mini-Player Speed, Pitch, External Playlist Queue & PiP Aspect/Subtitles**: Added session-remembered Speed (`0.50x`–`2.00x`) and Pitch (`-12` to `+12 st`) controls, one-click **Open Queue in `mpv` / `vlc`** from the Volume/Tray mini-player, and PiP **Aspect Ratio** (`Auto` / `16:9` / `4:3` / `21:9`) + **Subtitle (`CC`)** controls.
+  - **12-Hour Spotlight Rotation, Non-Modal Wi-Fi Editor/QR & Calculator Memory**: Rotates Spotlight login wallpapers every 12 hours, makes Wi-Fi Edit and QR Code dialogs non-modal with live `qrencode` detection, saves Calculator mode/base/unit settings, and hardens Ubuntu 22.04 / multi-distro `xfce4-terminal` & multi-WM session startup.
 - **v1.0.67**:
   - **NTFS `ntfs-3g` FUSE & Windows Super-Hidden File Support (`Ctrl+H`)**: Detects both `ntfs-3g` FUSE (`0x65735546`) and kernel `ntfs3` (`0x5346544e`) partitions so `Ctrl+H` cleanly hides and shows Windows `FILE_ATTRIBUTE_HIDDEN` (`0x2`) and super-hidden `FILE_ATTRIBUTE_SYSTEM` (`0x4`) files as well as `$RECYCLE.BIN`, `System Volume Information`, `pagefile.sys`, `hiberfil.sys`, and `swapfile.sys`.
 - **v1.0.66**:

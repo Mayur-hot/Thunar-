@@ -126,6 +126,7 @@ struct AppState {
 	int service_spotlight_cache_max = 10;
 	std::vector<std::string> spotlight_history;
 	int spotlight_hist_idx = -1;
+	long long spotlight_last_change_ts = 0;
 	bool bluetooth_enabled = true;
 	std::string service_compositor_backend = "auto";
 	std::string service_compositor_preset = "balanced";

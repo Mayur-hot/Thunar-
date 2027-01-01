@@ -5371,6 +5371,7 @@ static void save_desktop_prefs(AppState* app) {
 	    << "service_spotlight_custom_url=" << app->service_spotlight_custom_url << "\n"
 	    << "service_spotlight_custom_url2=" << app->service_spotlight_custom_url2 << "\n"
 	    << "service_spotlight_cache_max=" << app->service_spotlight_cache_max << "\n"
+	    << "spotlight_last_change_ts=" << app->spotlight_last_change_ts << "\n"
 	    << "bluetooth_enabled=" << (app->bluetooth_enabled ? "true" : "false") << "\n";
 	if (!app->desktop_output.empty()) out << "display_output=" << app->desktop_output << "\n";
 	if (!app->desktop_res_mode.empty()) out << "display_mode=" << app->desktop_res_mode << "\n";
@@ -5488,6 +5489,8 @@ void load_desktop_prefs(AppState* app) {
 				app->service_spotlight_custom_url2 = line.substr(30);
 			} else if (line.rfind("service_spotlight_custom_url=", 0) == 0) {
 				app->service_spotlight_custom_url = line.substr(29);
+		} else if (line.rfind("spotlight_last_change_ts=", 0) == 0) {
+			app->spotlight_last_change_ts = std::atoll(line.substr(25).c_str());
 		} else if (line.rfind("service_spotlight_cache_max=", 0) == 0) {
 			int mv = std::atoi(line.substr(28).c_str());
 			if (mv >= 5 && mv <= 50) app->service_spotlight_cache_max = std::min(mv, 50);
@@ -5649,6 +5652,7 @@ void spotlight_push_and_apply(AppState* app, const std::string& wp, bool show_os
 		app->spotlight_history.push_back(wp);
 	}
 	app->spotlight_hist_idx = static_cast<int>(app->spotlight_history.size()) - 1;
+	app->spotlight_last_change_ts = static_cast<long long>(std::time(nullptr));
 	set_desktop_wallpaper_live(app, wp);
 	if (show_osd) show_desktop_osd(app, "Spotlight: " + fs::path(wp).filename().string());
 }
@@ -10325,7 +10329,7 @@ int main(int argc, char* argv[]) {
 				unity_service::set_enabled(a->service_libunity);
 				const char* rxdg = a->service_libunity ? "Unity:Thunar++:XFCE" : "Thunar++:XFCE";
 				setenv("XDG_CURRENT_DESKTOP", rxdg, 1);
-				g_spawn_command_line_async("/bin/sh -c 'dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP >/dev/null 2>&1 || dbus-update-activation-environment XDG_CURRENT_DESKTOP >/dev/null 2>&1 || true'", nullptr);
+				g_spawn_command_line_async("/bin/sh -c 'dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR >/dev/null 2>&1 || dbus-update-activation-environment XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR >/dev/null 2>&1 || true'", nullptr);
 			}
 			a->uca_mgr.load();
 			apply_win7_or_system_theme(a->desktop_theme, a->desktop_mode);
@@ -10563,7 +10567,11 @@ int main(int argc, char* argv[]) {
 			}
 		}
 		if (!safe_mode && cli_wallpaper.empty() && (app.service_spotlight || app.desktop_wp_mode == "spotlight")) {
-			if (app.service_spotlight_source == "bing" || app.service_spotlight_source == "spotlight" || app.service_spotlight_source == "custom" || app.service_spotlight_source == "custom1" || app.service_spotlight_source == "custom2" || app.service_spotlight_source == "mix") {
+			std::error_code sp_ec;
+			long long now_sp = static_cast<long long>(std::time(nullptr));
+			bool sp_due = app.desktop_wallpaper.empty() || !fs::is_regular_file(app.desktop_wallpaper, sp_ec) ||
+			              app.spotlight_last_change_ts <= 0 || (now_sp - app.spotlight_last_change_ts) >= 43200LL;
+			if (sp_due && (app.service_spotlight_source == "bing" || app.service_spotlight_source == "spotlight" || app.service_spotlight_source == "custom" || app.service_spotlight_source == "custom1" || app.service_spotlight_source == "custom2" || app.service_spotlight_source == "mix")) {
 				AppState* ap_ptr = &app;
 				static bool spot_fetched_online = false;
 				auto trigger_online_spot = +[](AppState* a) {
@@ -10611,8 +10619,13 @@ int main(int argc, char* argv[]) {
 				}, ap_ptr);
 
 			}
-			std::string next_wp = pick_random_spotlight_wallpaper(app.desktop_wallpaper, app.service_spotlight_source);
-			if (!next_wp.empty()) app.desktop_wallpaper = next_wp;
+			if (sp_due) {
+				std::string next_wp = pick_random_spotlight_wallpaper(app.desktop_wallpaper, app.service_spotlight_source);
+				if (!next_wp.empty()) {
+					app.desktop_wallpaper = next_wp;
+					app.spotlight_last_change_ts = now_sp;
+				}
+			}
 		}
 		if (!app.desktop_wallpaper.empty()) { app.spotlight_history = {app.desktop_wallpaper}; app.spotlight_hist_idx = 0; }
 		set_desktop_wallpaper_live(&app, app.desktop_wallpaper);

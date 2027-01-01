@@ -59,6 +59,61 @@ struct Config {
 inline bool& enabled_ref() { static bool e = false; return e; }
 inline Config& cfg_ref() { static Config c; return c; }
 inline GtkWidget*& panel_btn_ref() { static GtkWidget* b = nullptr; return b; }
+
+inline GdkPixbuf* make_eq_bars_pixbuf(int sz, bool active) {
+	cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sz, sz);
+	cairo_t* cr = cairo_create(surf);
+	double alpha = active ? 1.0 : 0.45;
+	double xs[3] = {sz * 0.22, sz * 0.50, sz * 0.78};
+	double ys[3] = {sz * 0.32, sz * 0.68, sz * 0.42};
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_set_line_width(cr, std::max(1.8, sz * 0.10));
+	for (int i = 0; i < 3; ++i) {
+		if (active) cairo_set_source_rgba(cr, 0.22, 0.74, 0.97, 0.95);
+		else cairo_set_source_rgba(cr, 0.65, 0.70, 0.78, alpha);
+		cairo_move_to(cr, xs[i], sz * 0.16);
+		cairo_line_to(cr, xs[i], sz * 0.84);
+		cairo_stroke(cr);
+		cairo_arc(cr, xs[i], ys[i], std::max(2.2, sz * 0.13), 0, 6.2832);
+		cairo_fill(cr);
+	}
+	cairo_destroy(cr);
+	GdkPixbuf* pb = gdk_pixbuf_get_from_surface(surf, 0, 0, sz, sz);
+	cairo_surface_destroy(surf);
+	return pb;
+}
+
+inline void sync_panel_icon() {
+	GtkWidget* btn = panel_btn_ref();
+	if (!btn || !GTK_IS_BUTTON(btn)) return;
+	bool on = enabled_ref();
+	int sz = 18;
+	if (GtkWidget* old_im = gtk_button_get_image(GTK_BUTTON(btn)); old_im && GTK_IS_IMAGE(old_im)) {
+		int psz = gtk_image_get_pixel_size(GTK_IMAGE(old_im));
+		if (psz >= 14) sz = psz;
+	}
+	const char* themed = nullptr;
+	if (GtkIconTheme* th = gtk_icon_theme_get_default()) {
+		for (const char* cand : {
+			"multimedia-equalizer-symbolic", "multimedia-equalizer",
+			"audio-equalizer-symbolic", "audio-equalizer", "equalizer",
+			"preferences-desktop-sound-symbolic", "preferences-desktop-sound",
+			"audio-card-symbolic"
+		}) {
+			if (gtk_icon_theme_has_icon(th, cand)) { themed = cand; break; }
+		}
+	}
+	if (themed) {
+		GtkWidget* img = gtk_image_new_from_icon_name(themed, GTK_ICON_SIZE_MENU);
+		gtk_image_set_pixel_size(GTK_IMAGE(img), sz);
+		gtk_button_set_image(GTK_BUTTON(btn), img);
+	} else if (GdkPixbuf* pb = make_eq_bars_pixbuf(sz, on)) {
+		gtk_button_set_image(GTK_BUTTON(btn), gtk_image_new_from_pixbuf(pb));
+		g_object_unref(pb);
+	}
+	gtk_widget_set_opacity(btn, on ? 1.0 : 0.55);
+	gtk_widget_set_tooltip_text(btn, on ? "Equalizer & DSP (Active — Click to Open)" : "Equalizer & DSP (Off — Click to Open)");
+}
 inline GtkWidget*& dialog_ref() { static GtkWidget* d = nullptr; return d; }
 inline GPid& pw_pid_ref() { static GPid p = 0; return p; }
 inline std::string& hw_sink_ref() { static std::string s; return s; }
@@ -517,6 +572,7 @@ inline void show_dialog() {
 }
 
 inline void set_enabled(bool on) {
+	g_idle_add(+[](gpointer) -> gboolean { sync_panel_icon(); return G_SOURCE_REMOVE; }, nullptr);
 	if (on && !check_runtime_deps()) on = false;
 	enabled_ref() = on;
 	if (on) { load_cfg(); sync_backend(true); }
@@ -525,6 +581,7 @@ inline void set_enabled(bool on) {
 }
 
 inline void attach_panel_button(GtkWidget* btn) {
+	g_idle_add(+[](gpointer) -> gboolean { sync_panel_icon(); return G_SOURCE_REMOVE; }, nullptr);
 	if (panel_btn_ref()) g_object_remove_weak_pointer(G_OBJECT(panel_btn_ref()), reinterpret_cast<gpointer*>(&panel_btn_ref()));
 	panel_btn_ref() = btn;
 	if (btn) g_object_add_weak_pointer(G_OBJECT(btn), reinterpret_cast<gpointer*>(&panel_btn_ref()));

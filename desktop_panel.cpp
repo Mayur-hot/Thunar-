@@ -1152,9 +1152,10 @@ static void show_hidden_wifi_dialog(GtkWindow* parent) {
 	gtk_widget_destroy(dlg);
 }
 
-static void show_wifi_connection_editor(GtkWindow* parent, const std::string& ssid, bool is_saved) {
+static void show_wifi_connection_editor(GtkWindow*, const std::string& ssid, bool is_saved) {
 	GtkWidget* dlg = gtk_dialog_new_with_buttons(
-		("Edit Wi-Fi Connection: " + ssid).c_str(), parent, GTK_DIALOG_MODAL,
+		("Edit Wi-Fi Connection: " + ssid).c_str(), nullptr,
+		static_cast<GtkDialogFlags>(0),
 		"_Cancel", GTK_RESPONSE_CANCEL, "_Save & Connect", GTK_RESPONSE_ACCEPT, nullptr);
 	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
 	GtkWidget* forget_btn = is_saved ? gtk_dialog_add_button(GTK_DIALOG(dlg), "_Forget", 2) : nullptr;
@@ -1176,13 +1177,14 @@ static void show_wifi_connection_editor(GtkWindow* parent, const std::string& ss
 	GtkWidget* qr_btn = gtk_button_new_with_label("Show QR Code");
 	auto* qr_ctx = new std::pair<std::string, GtkWidget*>(ssid, pw_ent);
 	g_object_set_data_full(G_OBJECT(dlg), "qr_ctx", qr_ctx, [](gpointer d) { delete static_cast<std::pair<std::string, GtkWidget*>*>(d); });
-	g_signal_connect(qr_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
+	g_signal_connect(qr_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 		auto* x = static_cast<std::pair<std::string, GtkWidget*>*>(d);
-		GtkWidget* top = gtk_widget_get_toplevel(GTK_WIDGET(b));
-		if (!has_program_in_path("qrencode")) {
-			GtkWidget* md = gtk_message_dialog_new(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr, GTK_DIALOG_MODAL,
+		if (!([]() { gchar* p = g_find_program_in_path("qrencode"); bool ok = (p != nullptr); g_free(p); return ok; })()) {
+			GtkWidget* md = gtk_message_dialog_new(nullptr, static_cast<GtkDialogFlags>(0),
 				GTK_MESSAGE_INFO, GTK_BUTTONS_OK, "Install 'qrencode' (e.g. sudo apt install qrencode) to generate Wi-Fi QR codes.");
-			gtk_dialog_run(GTK_DIALOG(md)); gtk_widget_destroy(md); return;
+			gtk_window_set_position(GTK_WINDOW(md), GTK_WIN_POS_CENTER);
+	g_signal_connect(md, "response", G_CALLBACK(+[](GtkDialog* d, gint, gpointer) { gtk_widget_destroy(GTK_WIDGET(d)); }), nullptr);
+	gtk_widget_show_all(md); return;
 		}
 		auto esc_qr = [](const std::string& s) {
 			std::string o;
@@ -1200,15 +1202,17 @@ static void show_wifi_connection_editor(GtkWindow* parent, const std::string& ss
 		GdkPixbuf* pb = gdk_pixbuf_new_from_file(tmp.c_str(), nullptr);
 		unlink(tmp.c_str());
 		if (!pb) return;
-		GtkWidget* qd = gtk_dialog_new_with_buttons(("Wi-Fi QR: " + x->first).c_str(),
-			GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : nullptr, GTK_DIALOG_MODAL, "_Close", GTK_RESPONSE_CLOSE, nullptr);
+		GtkWidget* qd = gtk_dialog_new_with_buttons(("Wi-Fi QR: " + x->first).c_str(), nullptr,
+		static_cast<GtkDialogFlags>(0), "_Close", GTK_RESPONSE_CLOSE, nullptr);
 		GtkWidget* vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 		gtk_container_set_border_width(GTK_CONTAINER(vb), 14);
 		gtk_box_pack_start(GTK_BOX(vb), gtk_image_new_from_pixbuf(pb), FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(vb), gtk_label_new(("Scan with your phone to join \"" + x->first + "\"").c_str()), FALSE, FALSE, 0);
 		g_object_unref(pb);
 		gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(qd))), vb, TRUE, TRUE, 0);
-		gtk_widget_show_all(qd); gtk_dialog_run(GTK_DIALOG(qd)); gtk_widget_destroy(qd);
+		gtk_widget_show_all(qd); gtk_window_set_position(GTK_WINDOW(qd), GTK_WIN_POS_CENTER);
+	g_signal_connect(qd, "response", G_CALLBACK(+[](GtkDialog* d, gint, gpointer) { gtk_widget_destroy(GTK_WIDGET(d)); }), nullptr);
+	gtk_widget_show_all(qd);
 	})), qr_ctx);
 
 	GtkWidget* auto_chk = gtk_check_button_new_with_label("Connect automatically with priority");
@@ -1284,6 +1288,10 @@ static void show_wifi_connection_editor(GtkWindow* parent, const std::string& ss
 	gtk_grid_attach(GTK_GRID(grid), dns_ent, 1, 6, 1, 1);
 
 	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), grid, TRUE, TRUE, 0);
+	gtk_window_set_type_hint(GTK_WINDOW(dlg), GDK_WINDOW_TYPE_HINT_NORMAL);
+	gtk_window_set_position(GTK_WINDOW(dlg), GTK_WIN_POS_CENTER);
+	gtk_window_set_type_hint(GTK_WINDOW(dlg), GDK_WINDOW_TYPE_HINT_NORMAL);
+	gtk_window_set_position(GTK_WINDOW(dlg), GTK_WIN_POS_CENTER);
 	gtk_widget_show_all(dlg);
 	gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
 	wctx->alive.store(false);
@@ -7988,6 +7996,17 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			})), nullptr);
 			gtk_box_pack_start(GTK_BOX(mic_row), mic_mbtn, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(mic_row), mic_sc, TRUE, TRUE, 0);
+			GtkWidget* mix_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+			GtkWidget* dsp_chk = gtk_check_button_new_with_label("DSP");
+			gtk_widget_set_tooltip_text(dsp_chk, "Enable / Disable Equalizer & DSP Service");
+			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dsp_chk), eq_dsp_service::enabled_ref());
+			g_signal_connect(dsp_chk, "toggled", G_CALLBACK(+[](GtkToggleButton* tb, gpointer) {
+				bool on = gtk_toggle_button_get_active(tb);
+				if (eq_dsp_service::enabled_ref() == on) return;
+				eq_dsp_service::set_enabled(on);
+				extern AppState* g_primary_app; void save_desktop_prefs_only(AppState*);
+				if (g_primary_app) { g_primary_app->service_equalizer = on; save_desktop_prefs_only(g_primary_app); }
+			}), nullptr);
 			GtkWidget* mix_btn = gtk_button_new_with_label(tr("Audio Mixer..."));
 			g_signal_connect(mix_btn, "clicked", G_CALLBACK((+[](GtkButton*, gpointer) {
 				close_active_panel_popup();
@@ -8006,7 +8025,9 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			gtk_box_pack_start(GTK_BOX(vb), mic_row, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(vb), bt_sc, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(vb), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
-			gtk_box_pack_start(GTK_BOX(vb), mix_btn, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(mix_row), mix_btn, TRUE, TRUE, 0);
+			gtk_box_pack_end(GTK_BOX(mix_row), dsp_chk, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(vb), mix_row, FALSE, FALSE, 0);
 			GtkWidget* vpop = make_panel_popup_window(vb);
 			g_signal_connect(vpop, "size-allocate", G_CALLBACK(+[](GtkWidget* w, GdkRectangle* al, gpointer) {
 				if (!al || al->width <= 0 || al->height <= 0 || !gtk_widget_get_visible(w)) return;
@@ -8045,8 +8066,11 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				return FALSE;
 			})), pr);
 			g_object_set_data(G_OBJECT(vpop), "mtray_box", mtray_box);
+			g_object_set_data(G_OBJECT(vpop), "dsp_chk", dsp_chk);
 			g_signal_connect(pr->vol_btn, "clicked", G_CALLBACK((+[](GtkButton* b, gpointer d) {
 				sync_docked_mini_player_box(static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "mtray_box")));
+				if (GtkWidget* dc = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "dsp_chk")))
+					gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dc), eq_dsp_service::enabled_ref());
 				bool om = false, mm = false;
 				int ov = query_volume_percent(&om), mv = query_mic_percent(&mm);
 				if (GtkWidget* scw = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(d), "vol_scale"))) {
@@ -8182,6 +8206,25 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 			})), pr);
 			update_volume_button(pr);
 			gtk_box_pack_start(GTK_BOX(pr->box), pr->vol_btn, FALSE, FALSE, 0);
+			GtkWidget* eq_btn = gtk_button_new();
+			gtk_button_set_relief(GTK_BUTTON(eq_btn), GTK_RELIEF_NONE);
+			const char* eq_icon_name = "multimedia-volume-control";
+			if (GtkIconTheme* it = gtk_icon_theme_get_default()) {
+			for (const char* cand : {"multimedia-equalizer-symbolic", "multimedia-equalizer", "multimedia-volume-control-symbolic", "multimedia-volume-control", "audio-card-symbolic", "preferences-desktop-sound"}) {
+			if (gtk_icon_theme_has_icon(it, cand)) { eq_icon_name = cand; break; }
+			}
+			}
+			GtkWidget* eq_ico = gtk_image_new_from_icon_name(eq_icon_name, GTK_ICON_SIZE_MENU);
+			gtk_image_set_pixel_size(GTK_IMAGE(eq_ico), std::clamp(pr->cfg.size - 14, 16, 40));
+			gtk_widget_show(eq_ico);
+			gtk_container_add(GTK_CONTAINER(eq_btn), eq_ico);
+			gtk_widget_set_tooltip_text(eq_btn, tr("Equalizer & DSP"));
+			gtk_widget_set_no_show_all(eq_btn, TRUE);
+			gtk_widget_set_visible(eq_btn, eq_dsp_service::enabled_ref());
+			g_signal_connect(eq_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { eq_dsp_service::show_dialog(); }), nullptr);
+			eq_dsp_service::attach_panel_button(eq_btn);
+			eq_dsp_service::sync_panel_icon();
+			gtk_box_pack_start(GTK_BOX(pr->box), eq_btn, FALSE, FALSE, 0);
 			auto mtray_weak = std::make_shared<GtkWidget*>(mtray_box);
 			g_object_add_weak_pointer(G_OBJECT(mtray_box), reinterpret_cast<gpointer*>(mtray_weak.get()));
 			media_preview_service::on_tray_state_ref() = [mtray_weak](bool act) {
@@ -8961,24 +9004,6 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 		clipboard_service::attach_panel_button(cb_btn);
 		gtk_box_pack_start(GTK_BOX(pr->box), cb_btn, FALSE, FALSE, 0);
 
-		GtkWidget* eq_btn = gtk_button_new();
-		gtk_button_set_relief(GTK_BUTTON(eq_btn), GTK_RELIEF_NONE);
-		const char* eq_icon_name = "multimedia-volume-control";
-		if (GtkIconTheme* it = gtk_icon_theme_get_default()) {
-			for (const char* cand : {"multimedia-equalizer-symbolic", "multimedia-equalizer", "multimedia-volume-control-symbolic", "multimedia-volume-control", "audio-card-symbolic", "preferences-desktop-sound"}) {
-				if (gtk_icon_theme_has_icon(it, cand)) { eq_icon_name = cand; break; }
-			}
-		}
-		GtkWidget* eq_ico = gtk_image_new_from_icon_name(eq_icon_name, GTK_ICON_SIZE_MENU);
-		gtk_image_set_pixel_size(GTK_IMAGE(eq_ico), std::clamp(pr->cfg.size - 14, 16, 40));
-		gtk_widget_show(eq_ico);
-		gtk_container_add(GTK_CONTAINER(eq_btn), eq_ico);
-		gtk_widget_set_tooltip_text(eq_btn, tr("Equalizer & DSP"));
-		gtk_widget_set_no_show_all(eq_btn, TRUE);
-		gtk_widget_set_visible(eq_btn, eq_dsp_service::enabled_ref());
-		g_signal_connect(eq_btn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { eq_dsp_service::show_dialog(); }), nullptr);
-		eq_dsp_service::attach_panel_button(eq_btn);
-		gtk_box_pack_start(GTK_BOX(pr->box), eq_btn, FALSE, FALSE, 0);
 	}
 	if (pr->cfg.win11_style && !vert) {
 		gtk_box_pack_start(GTK_BOX(pr->box), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), TRUE, TRUE, 0);

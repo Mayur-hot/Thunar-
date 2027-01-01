@@ -4,7 +4,7 @@ export HOME="${HOME:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6)}"
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
-for cd in /etc/xdg/xdg-ubuntu /etc/xdg/xdg-xubuntu /etc/xdg; do
+for cd in /etc/xdg/xdg-ubuntu /etc/xdg/xdg-xubuntu /etc/xdg/xdg-debian /etc/xdg/xdg-xfce /etc/xdg; do
     [ -d "$cd" ] || continue
     case ":${XDG_CONFIG_DIRS}:" in
         *":${cd}:"*) ;;
@@ -279,8 +279,11 @@ start_default_wm() {
 }
 
 apply_session_cursor
+ENV_VARS="DISPLAY XAUTHORITY ICEAUTHORITY DBUS_SESSION_BUS_ADDRESS PATH XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE XCURSOR_THEME XCURSOR_SIZE TPP_XSESSION"
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    systemctl --user import-environment $ENV_VARS >/dev/null 2>&1 || true
+fi
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    ENV_VARS="DISPLAY XAUTHORITY ICEAUTHORITY DBUS_SESSION_BUS_ADDRESS PATH XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND NO_AT_BRIDGE XCURSOR_THEME XCURSOR_SIZE TPP_XSESSION"
     dbus-update-activation-environment $ENV_VARS >/dev/null 2>&1 || true
     [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd $ENV_VARS >/dev/null 2>&1 || true
 fi

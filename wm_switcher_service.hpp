@@ -32,7 +32,7 @@ inline fs::path prepare_openbox_config() {
 	if (!fs::is_regular_file(rc, ec)) {
 		fs::create_directories(rc.parent_path(), ec);
 		fs::path user_rc = fs::path(g_get_user_config_dir()) / "openbox/rc.xml";
-		for (const fs::path& src : {user_rc, fs::path("/etc/xdg/openbox/rc.xml"), fs::path("/usr/etc/xdg/openbox/rc.xml"), fs::path("/usr/share/openbox/rc.xml"), fs::path("/usr/local/share/openbox/rc.xml"), fs::path("/usr/local/etc/xdg/openbox/rc.xml"), fs::path("/etc/openbox/rc.xml"), fs::path("/usr/share/doc/openbox/rc.xml"), fs::path("/run/current-system/sw/etc/xdg/openbox/rc.xml")}) {
+		for (const fs::path& src : {user_rc, fs::path("/etc/xdg/xdg-ubuntu/openbox/rc.xml"), fs::path("/etc/xdg/xdg-xubuntu/openbox/rc.xml"), fs::path("/etc/xdg/openbox/rc.xml"), fs::path("/usr/etc/xdg/openbox/rc.xml"), fs::path("/usr/share/openbox/rc.xml"), fs::path("/usr/local/share/openbox/rc.xml"), fs::path("/usr/local/etc/xdg/openbox/rc.xml"), fs::path("/etc/openbox/rc.xml"), fs::path("/usr/share/doc/openbox/rc.xml"), fs::path("/run/current-system/sw/etc/xdg/openbox/rc.xml")}) {
 			if (fs::is_regular_file(src, ec)) { fs::copy_file(src, rc, ec); break; }
 		}
 	}
@@ -221,7 +221,7 @@ inline void switch_to_wm(const std::string& target, bool force_launch = true) {
 	} else if (target == "openbox" && has_program_in_path("openbox")) {
 		std::string qob = shell_quote_arg(prepare_openbox_config().string());
 		if (!force_launch && detect_running_wm() == "openbox") { reconfigure_openbox(); return; }
-		cmd = stop_others + "setsid /bin/sh -c 'openbox --replace --config-file \"$1\" || exec openbox --config-file \"$1\"' _ " + qob + " >/dev/null 2>&1 </dev/null &";
+		cmd = stop_others + "unset TPP_XSESSION; setsid /bin/sh -c 'openbox --replace --config-file \"$1\" || exec openbox --config-file \"$1\"' _ " + qob + " >/dev/null 2>&1 </dev/null &";
 	} else return;
 	gchar* av[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 	g_spawn_async(nullptr, av, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);

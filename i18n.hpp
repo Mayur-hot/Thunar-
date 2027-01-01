@@ -234,7 +234,11 @@ inline const std::vector<std::string>& i18n::default_keys() {
 		"Peek at Desktop on mouse hover (Show Desktop edge strip)",
 		"Logout...",
 		"Remove Invalid Recent",
-		"Clear Recent Apps"
+		"Clear Recent Apps",
+		"DSP",
+		"Open Queue in VLC",
+		"Open Queue in mpv",
+		"Toggle Subtitles"
 	};
 	return keys;
 }

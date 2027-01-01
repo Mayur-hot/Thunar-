@@ -604,7 +604,7 @@ inline void open_terminal_in_dir(const std::string& dir) {
 	std::string tbin = resolve_terminal_bin();
 	std::string cmd = format_terminal_dir_cmd(tbin, qwd);
 	if (tbin != "xterm" && has_program_in_path("xterm"))
-		cmd = "(" + cmd + ") || exec xterm";
+		cmd = "if command -v " + tbin + " >/dev/null 2>&1; then exec " + cmd + "; else exec xterm; fi";
 	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 	g_spawn_async(wd.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 }
