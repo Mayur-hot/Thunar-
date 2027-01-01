@@ -88,6 +88,7 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 
 ## Changelog
 - **v1.0.65**:
+  - **Battery Indicator Theme Foreground Color**: Removed hardcoded green override at 99–100% AC charge (`desktop_panel.cpp`) so the battery percentage text/LED digits dynamically follow the active GTK theme's foreground color just like the panel clock.
   - **Fullscreen Sleep-Inhibit OSD Suppression**: Suppressed repeated `org.freedesktop.ScreenSaver` / `org.freedesktop.PowerManagement.Inhibit` OSD notifications during full-screen media playback (e.g., YouTube in Opera/Chromium) and rate-limited per-app inhibit OSDs (`desktop_panel.cpp`), keeping the LED/theme font toggle exclusively in **Panel Preferences**.
   - **Panel Clock & Battery Font Option**: Added `led_font` (`panel.ini`) and a **"Use LED font for Clock & Battery"** toggle in both **Panel Preferences** and the **Battery/Power** popover (`desktop_panel.hpp`, `desktop_panel.cpp`), allowing live switching between 7-segment LED digits and the active GTK theme font.
 - **v1.0.64**:

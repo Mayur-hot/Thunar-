@@ -8320,7 +8320,6 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				gtk_style_context_lookup_color(gtk_widget_get_style_context(w), "theme_fg_color", &fg);
 				if (cap >= 0 && !on_ac && cap < 30) fg = {0.94, 0.27, 0.27, 1.0};
 				else if (cap >= 0 && !on_ac && cap < 40) fg = {0.96, 0.62, 0.04, 1.0};
-				else if (cap >= 99 && on_ac) fg = {0.20, 0.82, 0.45, 1.0};
 				if (p && !p->cfg.led_font) {
 					std::string btxt = (cap < 0) ? "--" : (std::to_string(cap) + "%");
 					PangoLayout* pl = gtk_widget_create_pango_layout(w, btxt.c_str());
