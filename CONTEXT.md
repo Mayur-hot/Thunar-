@@ -88,6 +88,7 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 
 ## Changelog
 - **v1.0.65**:
+  - **Fullscreen Sleep-Inhibit OSD Suppression**: Suppressed repeated `org.freedesktop.ScreenSaver` / `org.freedesktop.PowerManagement.Inhibit` OSD notifications during full-screen media playback (e.g., YouTube in Opera/Chromium) and rate-limited per-app inhibit OSDs (`desktop_panel.cpp`), keeping the LED/theme font toggle exclusively in **Panel Preferences**.
   - **Panel Clock & Battery Font Option**: Added `led_font` (`panel.ini`) and a **"Use LED font for Clock & Battery"** toggle in both **Panel Preferences** and the **Battery/Power** popover (`desktop_panel.hpp`, `desktop_panel.cpp`), allowing live switching between 7-segment LED digits and the active GTK theme font.
 - **v1.0.64**:
   - **Multi-Distro, Multi-WM & `xfce4-terminal` Fixes**: Prevented `TPP_XSESSION` environment leakage to child apps/terminals (`main.cpp`), fixed `dbus-launch` FD hang in `thunarcpp-xsession.in`, added multi-distro Openbox config paths (`wm_switcher_service.hpp`), fixed `xfce4-terminal` double-spawn on non-zero shell exit (`xfce_integration.hpp`, `desktop_panel.cpp`, `uca_and_plugins_ui.hpp`), preserved `Unity:Thunar++:XFCE` in `XDG_CURRENT_DESKTOP` on `libunity` toggle (`desktop_props.hpp`), and hardened `statx` flags (`properties.cpp`).

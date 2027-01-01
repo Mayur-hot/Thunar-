@@ -8414,17 +8414,8 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				g_panel->cfg.save();
 				update_battery_button(g_panel);
 			})), nullptr);
-			GtkWidget* led_chk1 = gtk_check_button_new_with_label("Use LED font for Clock & Battery");
-			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(led_chk1), pr->cfg.led_font);
-			g_signal_connect(led_chk1, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer) {
-				if (!g_panel) return;
-				g_panel->cfg.led_font = gtk_toggle_button_get_active(b);
-				g_panel->cfg.save();
-				rebuild_panel_widgets(g_panel);
-			})), nullptr);
 			gtk_box_pack_start(GTK_BOX(pvb), bp_chk, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(pvb), bp_full_chk, FALSE, FALSE, 0);
-			gtk_box_pack_start(GTK_BOX(pvb), led_chk1, FALSE, FALSE, 0);
 			GtkWidget* tp_chk = gtk_check_button_new_with_label("Enable Touchpad");
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tp_chk), pr->cfg.touchpad_enabled);
 			g_signal_connect(tp_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer) {
@@ -9425,7 +9416,21 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 						if (g_dbus_inhibits.size() < 64) g_dbus_inhibits[ck] = {sender ? sender : "", raw_a, rstr};
 						if (g_panel) {
 							if (!was_inh) apply_auto_sleep_dpms(g_panel->cfg.auto_sleep_enabled, g_panel->cfg.auto_sleep_mins);
-							if (g_panel->app) {
+							static std::unordered_map<std::string, guint64> last_inh_osd;
+							guint64 now_u = g_get_monotonic_time();
+							bool fs_act = false;
+							if (g_panel->last_active_win != None && GDK_IS_X11_DISPLAY(gdk_display_get_default())) {
+								Display* dpy = gdk_x11_display_get_xdisplay(gdk_display_get_default());
+								Atom a_st = XInternAtom(dpy, "_NET_WM_STATE", False), a_fs = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False), act;
+								int fmt; unsigned long nn = 0, af = 0; unsigned char* dt = nullptr;
+								if (XGetWindowProperty(dpy, g_panel->last_active_win, a_st, 0, 16, False, XA_ATOM, &act, &fmt, &nn, &af, &dt) == Success && dt) {
+									Atom* sts = reinterpret_cast<Atom*>(dt);
+									for (unsigned long k = 0; k < nn; ++k) if (sts[k] == a_fs) fs_act = true;
+									XFree(dt);
+								}
+							}
+							if (g_panel->app && !was_inh && !fs_act && (now_u - last_inh_osd[bn] > 30000000ULL)) {
+								last_inh_osd[bn] = now_u;
 								std::string msg = "Power: " + bn + " is inhibiting sleep" + (rstr.empty() ? "" : (" (" + rstr + ")"));
 								show_desktop_osd(g_panel->app, msg);
 							}
@@ -9433,12 +9438,9 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 						g_dbus_method_invocation_return_value(inv, g_variant_new("(u)", ck));
 					} else if (g_strcmp0(method, "UnInhibit") == 0) {
 						uint32_t ck = 0; g_variant_get(params, "(u)", &ck);
-						std::string aname;
-						if (auto it = g_dbus_inhibits.find(ck); it != g_dbus_inhibits.end()) { aname = it->second.app; g_dbus_inhibits.erase(it); }
+						if (auto it = g_dbus_inhibits.find(ck); it != g_dbus_inhibits.end()) g_dbus_inhibits.erase(it);
 						if (was_inh && !is_sleep_inhibited() && g_panel) {
 							apply_auto_sleep_dpms(g_panel->cfg.auto_sleep_enabled, g_panel->cfg.auto_sleep_mins);
-							std::string bn = format_inhibit_app_name(aname);
-							if (g_panel->app) show_desktop_osd(g_panel->app, "Power: " + bn + " released sleep inhibit");
 						}
 						g_dbus_method_invocation_return_value(inv, nullptr);
 					}
@@ -9460,7 +9462,6 @@ void init_desktop_panel(AppState* app, const std::string& cli_panel_mode, bool s
 							if (it->second.sender == old_o) { closed_app = it->second.app; it = g_dbus_inhibits.erase(it); } else ++it;
 						if (was && !is_sleep_inhibited() && g_panel) {
 							apply_auto_sleep_dpms(g_panel->cfg.auto_sleep_enabled, g_panel->cfg.auto_sleep_mins);
-							if (g_panel->app && !closed_app.empty()) show_desktop_osd(g_panel->app, "Power: " + closed_app + " released sleep inhibit");
 						}
 					}
 				}, nullptr, nullptr);
