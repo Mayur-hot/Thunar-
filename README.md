@@ -21,7 +21,7 @@
   - **Cross-Distro `xfce4-terminal` & Session Portal/Keyring**: Added live D-Bus session verification, automatic `--disable-server` fallback for `xfce4-terminal` in multi-WM sessions, and automatic startup for `gnome-keyring-daemon` and `xdg-desktop-portal`.
   - **PAM Lock Screen & Clean Autostart**: Switched screen unlock to native `libpam` authentication (fixing locale/PTY delays), filtered duplicate screensavers/power managers from XDG autostart to eliminate double login prompts after sleep, and fixed fullscreen game `Alt+Tab` freezes (`picom` unredirect guard + fullscreen snap bypass).
   - **Taskbar Progress Bars, Hot-Reload & Multi-Monitor Wallpapers**: Fixed taskbar progress bars on grouped buttons and when `libunity` D-Bus mode is off, made `--reload` hot-reload themes/configs without closing open tabs, added per-monitor wallpaper scaling, and added hardware Volume OSD feedback.
-### ✨ Core Features (Synced with `v1.0.66` Source)
+### ✨ Core Features (Synced with `v1.0.67` Source)
 
 * **Three Fast Views & Viewport-Lazy Thumbnails**:
   * **Icon View (`Ctrl+1`)**, **Details View (`Ctrl+2`)** with toggleable *Type*, *Date Created*, *Permissions*, and *Owner* columns, and **Compact List View (`Ctrl+3`)**.
@@ -92,7 +92,7 @@ sudo cmake --install build
 | **`--safemode`** | Load Desktop Mode with clean default settings (ignores user configs & autostart) |
 | **`--debug`** | Show all GTK/GLib theme parsing warnings and `libunity` IPC debug logs |
 | **`--notify-relogin`** | Show an update notification prompt offering to reload `thunarcpp` immediately |
-| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.66`) and exit |
+| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.67`) and exit |
 | **`-h`**, **`--help`** | Display CLI usage help and exit |
 
 ---
@@ -145,6 +145,8 @@ sudo cmake --install build
 - **Overlay Scrollbar Toggle & Persistent Services**: Toggle GTK3 auto-hide overlay scrollbars and persist all desktop services (including Aero Window Snapping) across logins.
 
 ## What's New
+- **v1.0.67**:
+  - **NTFS `ntfs-3g` FUSE & Windows Super-Hidden File Support (`Ctrl+H`)**: Detects both `ntfs-3g` FUSE (`0x65735546`) and kernel `ntfs3` (`0x5346544e`) partitions so `Ctrl+H` cleanly hides and shows Windows `FILE_ATTRIBUTE_HIDDEN` (`0x2`) and super-hidden `FILE_ATTRIBUTE_SYSTEM` (`0x4`) files as well as `$RECYCLE.BIN`, `System Volume Information`, `pagefile.sys`, `hiberfil.sys`, and `swapfile.sys`.
 - **v1.0.66**:
   - **Progressive SVG Thumbnails & Zero-Freeze UI**: Generates thumbnails for all `.svg`/`.svgz` files in 4-item background waves with persistent `~/.cache/thumbnails` caching across File Manager and Desktop views, makes right-click clipboard checks and drive unmount fallbacks non-blocking, keeps icon/thumbnail caches warm when sorting large folders, and hardens `thunarcpp -r -f` full session reloads on Ubuntu 22.04 and multi-WM sessions.
   - **Opus / Ogg / M4A / MP3 Play Length & Embedded Album Art Preview**: Displays `Length:` in both the Statusbar and Preview Pane for `.opus`, `.ogg`, `.m4a`, `.flac`, `.wav`, and all `.mp3` variants—even when `mpv|vlc` is disabled—along with embedded cover art (`ID3 APIC`, `FLAC`, `M4A covr`, `Ogg/Opus METADATA_BLOCK_PICTURE`) and quick toggles in the toolbar **Panes** menu.
