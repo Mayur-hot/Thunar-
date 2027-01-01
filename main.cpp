@@ -29,6 +29,8 @@
 #include <csignal>
 #include <clocale>
 #include <glib-unix.h>
+#include <execinfo.h>
+#include <pthread.h>
 #include "metadata.hpp"
 #include "bulk_rename.hpp"
 
@@ -8398,7 +8400,22 @@ void sync_desktop_props_ui(AppState* app) {
 	if (!pw || !GTK_IS_WINDOW(pw)) return;
 	if (auto* fn = static_cast<std::function<void()>*>(g_object_get_data(G_OBJECT(pw), "sync_gen_fn"))) (*fn)();
 }
-void save_desktop_prefs_only(AppState* app) { save_desktop_prefs(app); }
+void save_desktop_prefs_only(AppState* app) {
+	if (app && g_primary_app && app != g_primary_app) {
+		g_primary_app->service_startmenu = app->service_startmenu;
+		g_primary_app->service_sm_notes = app->service_sm_notes;
+		g_primary_app->service_sm_calc = app->service_sm_calc;
+		g_primary_app->service_sm_alarm = app->service_sm_alarm;
+		g_primary_app->service_sm_alarm_actions = app->service_sm_alarm_actions;
+		g_primary_app->service_sm_timer = app->service_sm_timer;
+		g_primary_app->service_sm_android = app->service_sm_android;
+		g_primary_app->service_sm_web = app->service_sm_web;
+		g_primary_app->service_sm_web_engine = app->service_sm_web_engine;
+		g_primary_app->service_sm_worldclock = app->service_sm_worldclock;
+		g_primary_app->service_sm_translator = app->service_sm_translator;
+	}
+	save_desktop_prefs(app);
+}
 void persist_desktop_prefs_and_refresh(AppState* app) {
 	if (!app) return;
 	sync_desktop_props_ui(app);
@@ -9694,6 +9711,24 @@ static int run_builtin_sntp_sync() {
 	return ok;
 }
 
+static std::atomic<uint64_t> g_ui_heartbeat{0};
+static std::atomic<bool> g_hang_trace_pending{false};
+static void dump_hang_backtrace(int) {
+	void* frames[64];
+	int n = backtrace(frames, 64);
+	std::string logp = std::string(g_get_user_cache_dir()) + "/thunar-cpp/hang_trace.log";
+	int fd = open(logp.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+	if (fd >= 0) {
+		time_t now = time(nullptr);
+		char hdr[128];
+		int hl = std::snprintf(hdr, sizeof(hdr), "\n=== UI HANG (>1.5s) AT %ld ===\n", static_cast<long>(now));
+		if (hl > 0) { ssize_t w = write(fd, hdr, static_cast<size_t>(hl)); (void)w; }
+		backtrace_symbols_fd(frames, n, fd);
+		close(fd);
+		g_hang_trace_pending.store(true);
+	}
+}
+
 int main(int argc, char* argv[]) {
 	if (argc >= 2 && std::strcmp(argv[1], "--sntp-sync") == 0) {
 		return run_builtin_sntp_sync();
@@ -9915,7 +9950,8 @@ int main(int argc, char* argv[]) {
 			AppState tmp_cfg; load_desktop_prefs(&tmp_cfg);
 			std::string wmt = tmp_cfg.service_window_manager;
 			if (wmt == "auto" || wmt.empty()) wmt = wm_switcher_service::detect_running_wm();
-			if (!wmt.empty()) wm_switcher_service::switch_to_wm(wmt, true);
+			if (wmt.empty()) wmt = "auto";
+			wm_switcher_service::switch_to_wm(wmt, true);
 			usleep(120000);
 		}
 		for (size_t idx = 0; idx < relaunch_cmds.size(); ++idx) {
@@ -9954,6 +9990,8 @@ int main(int argc, char* argv[]) {
 	g_unix_signal_add(SIGTERM, on_unix_sig, nullptr);
 	g_unix_signal_add(SIGINT, on_unix_sig, nullptr);
 
+	const bool in_tpp_xsession = (std::getenv("TPP_XSESSION") != nullptr);
+	if (in_tpp_xsession) unsetenv("TPP_XSESSION");
 	AppState app;
 	g_primary_app = &app;
 	app.desktop_mode = desktop_mode;
@@ -9985,7 +10023,7 @@ int main(int argc, char* argv[]) {
 	wm_switcher_service::on_wm_switched_ref() = []() { resync_desktop_panel_wm(); };
 	if (app.service_window_manager != "auto") {
 		wm_switcher_service::selected_wm_ref() = app.service_window_manager;
-		if (!std::getenv("TPP_XSESSION")) wm_switcher_service::switch_to_wm(app.service_window_manager, false);
+		if (!in_tpp_xsession) wm_switcher_service::switch_to_wm(app.service_window_manager, false);
 	}
 	task_manager_service::mode_ref() = app.service_task_manager;
 	task_manager_service::custom_cmd_ref() = app.service_task_manager_cmd;
@@ -10020,7 +10058,7 @@ int main(int argc, char* argv[]) {
 		const char* want_xdg = app.service_libunity ? "Unity:Thunar++:XFCE" : "Thunar++:XFCE";
 		if (!xdg_cur || !*xdg_cur || std::strcmp(xdg_cur, "XFCE") == 0 || std::strcmp(xdg_cur, "Unity") == 0 || std::strstr(xdg_cur, "Thunar++") != nullptr) {
 			setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
-			if (!std::getenv("TPP_XSESSION")) {
+			if (!in_tpp_xsession) {
 				g_spawn_command_line_async("/bin/sh -c 'command -v dbus-update-activation-environment >/dev/null 2>&1 && (dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH DISPLAY XAUTHORITY >/dev/null 2>&1 || dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH DISPLAY XAUTHORITY >/dev/null 2>&1) || true'", nullptr);
 			}
 		}
@@ -10146,6 +10184,8 @@ int main(int argc, char* argv[]) {
 			x11_clear_icon_cache();
 			i18n::init();
 			load_desktop_prefs(a);
+			startmenu_service::cfg() = {a->service_startmenu, a->service_sm_notes, a->service_sm_calc, a->service_sm_alarm, a->service_sm_alarm_actions, a->service_sm_timer, a->service_sm_android, a->service_sm_web, a->service_sm_web_engine, a->service_sm_worldclock, a->service_sm_translator};
+			startmenu_service::on_config_changed();
 			if (a->desktop_mode) {
 				unity_service::set_enabled(a->service_libunity);
 				const char* rxdg = a->service_libunity ? "Unity:Thunar++:XFCE" : "Thunar++:XFCE";
@@ -10359,7 +10399,7 @@ int main(int argc, char* argv[]) {
 		gtk_widget_show_all(desk_widget);
 
 		if (safe_mode && app.window) g_object_set_data(G_OBJECT(app.window), "tpp_safe_mode", GINT_TO_POINTER(1));
-		if (!safe_mode && !no_autostart && std::getenv("TPP_XSESSION")) {
+		if (!safe_mode && !no_autostart && in_tpp_xsession) {
 			std::error_code aec;
 			fs::path adir = fs::path(g_get_user_config_dir()) / "autostart";
 			if (fs::is_directory(adir, aec)) {
@@ -10472,7 +10512,44 @@ int main(int argc, char* argv[]) {
 			})), &desk_mon_timer);
 		}
 	}
+	struct sigaction sa_hang{};
+	sa_hang.sa_handler = dump_hang_backtrace;
+	sigemptyset(&sa_hang.sa_mask);
+	sa_hang.sa_flags = SA_RESTART;
+	sigaction(SIGUSR2, &sa_hang, nullptr);
+	g_ui_heartbeat.store(1);
+	guint hb_tid = g_timeout_add(300, +[](gpointer d) -> gboolean {
+		g_ui_heartbeat.fetch_add(1);
+		if (g_hang_trace_pending.exchange(false)) {
+			auto* a = static_cast<AppState*>(d);
+			std::string msg = "UI Hang Trace saved to: " + std::string(g_get_user_cache_dir()) + "/thunar-cpp/hang_trace.log";
+			if (a) show_desktop_osd(a, msg);
+			if (a && a->statusbar) {
+				gtk_statusbar_pop(GTK_STATUSBAR(a->statusbar), a->status_ctx);
+				gtk_statusbar_push(GTK_STATUSBAR(a->statusbar), a->status_ctx, msg.c_str());
+			}
+		}
+		return G_SOURCE_CONTINUE;
+	}, &app);
+	pthread_t main_tid = pthread_self();
+	std::atomic<bool> wd_stop{false};
+	std::thread wd_thread([&wd_stop, main_tid]() {
+		uint64_t last = g_ui_heartbeat.load();
+		int stalled_ticks = 0;
+		while (!wd_stop.load()) {
+			usleep(500000);
+			if (wd_stop.load()) break;
+			if (!ThunarConfig::hang_detect_ref().load()) { last = g_ui_heartbeat.load(); stalled_ticks = 0; continue; }
+			uint64_t cur = g_ui_heartbeat.load();
+			if (cur == last) {
+				if (++stalled_ticks == 3) pthread_kill(main_tid, SIGUSR2);
+			} else { last = cur; stalled_ticks = 0; }
+		}
+	});
 	gtk_main();
+	wd_stop.store(true);
+	if (hb_tid != 0) g_source_remove(hb_tid);
+	if (wd_thread.joinable()) wd_thread.join();
 	g_primary_app = nullptr;
 	if (app.window && GTK_IS_WIDGET(app.window)) {
 		gtk_widget_destroy(app.window);

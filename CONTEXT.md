@@ -1,4 +1,4 @@
-# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.63)
+# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.64)
 
 ## Overview
 **Thunar++** (`thunarcpp` / `thunar-cpp`) is a lightweight, high-performance **C++17 / GTK3 / GIO** file manager, desktop icon & wallpaper shell, taskbar panel, and multi-WM X11 session (`thunarcpp-xsession`) for Ubuntu/Debian and multi-distro X11 setups. It persists all configuration in plain-text INI/XML files under `~/.config/thunar-cpp/` without touching stock `~/.config/Thunar/` or XFCE configs.
@@ -87,6 +87,10 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 - `main.cpp` / `desktop_panel.cpp`: Guarded `save_session_tabs_now()` during startup restore and single-folder CLI windows so saved multi-tab sessions aren't overwritten, persisted active tab indices (`#active\t<pane0>\t<pane1>`) and `archive://`/`network:///` URIs in `session.ini`, and hardened `prompt_root_auth_password()` / `show_root_auth_and_run()` with `GTK_IS_WINDOW` validation and human-readable action labels.
 
 ## Changelog
+- **v1.0.64**:
+  - **Multi-Distro, Multi-WM & `xfce4-terminal` Fixes**: Prevented `TPP_XSESSION` environment leakage to child apps/terminals (`main.cpp`), fixed `dbus-launch` FD hang in `thunarcpp-xsession.in`, added multi-distro Openbox config paths (`wm_switcher_service.hpp`), fixed `xfce4-terminal` double-spawn on non-zero shell exit (`xfce_integration.hpp`, `desktop_panel.cpp`, `uca_and_plugins_ui.hpp`), preserved `Unity:Thunar++:XFCE` in `XDG_CURRENT_DESKTOP` on `libunity` toggle (`desktop_props.hpp`), and hardened `statx` flags (`properties.cpp`).
+  - **Start Menu & Calculator Persistence**: Synced `g_primary_app` and `startmenu_service::cfg()` on live toggles and hot-reloads (`main.cpp`, `desktop_props.hpp`).
+  - **UI Hang Detector (Debug Tab)**: Added opt-in heartbeat watchdog (`SIGUSR2`) under File Manager Settings → Debug (`xfce_integration.hpp`, `uca_and_plugins_ui.hpp`, `main.cpp`) that writes symbolized backtraces to `~/.cache/thunar-cpp/hang_trace.log` and alerts via OSD/statusbar.
 - **v1.0.63**:
   - **Multi-Terminal Support & Isolated Custom Actions (`xfce_integration.hpp`, `uca_and_plugins_ui.hpp`, `desktop_props.hpp`, `main.cpp`)**: Added a **Default Terminal Emulator** selector (`auto`, `gnome-terminal`, `xfce4-terminal`, `lxterminal`, `konsole`, `kitty`, `alacritty`, `xterm`, etc.) under *Settings -> General* with unified working-directory formatting (`format_terminal_dir_cmd()`) and `xterm` fallback; decoupled `/etc/xdg/Thunar/uca.xml` from default mode so Thunar++ uses isolated `~/.config/thunar-cpp/custom_actions.xml` (seeded with `tpp-terminal %f`) when `service_thunarx` is off and loads `uca.xml` only when `service_thunarx` is enabled.
   - **Spotlight HD Orientation Filter & Lazy Local Index (`main.cpp`, `desktop_props.hpp`)**: Rejected square and non-HD (`< 1280px`) or wrong-orientation images during Spotlight downloads and rotation, purged mismatched cached files, and split local wallpaper directory scanning so login reads `~/.cache/thunar-cpp/spotlight_local_index.txt` with zero HDD directory walks while *Desktop Properties -> Wallpaper* updates the index lazily.

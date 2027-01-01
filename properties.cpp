@@ -143,7 +143,7 @@ void show_properties_dialog_win(GtkWindow* parent, AppState* app, const std::str
 	if (!fs::exists(p, ec) && !fs::is_symlink(p, ec)) return;
 
 	struct statx stx{};
-	bool has_stx = (statx(AT_FDCWD, filepath.c_str(), AT_SYMLINK_NOFOLLOW, STATX_ALL, &stx) == 0);
+	bool has_stx = (statx(AT_FDCWD, filepath.c_str(), AT_SYMLINK_NOFOLLOW | AT_STATX_DONT_SYNC, STATX_BASIC_STATS | STATX_BTIME, &stx) == 0);
 	struct stat st{};
 	if (lstat(filepath.c_str(), &st) != 0) return;
 

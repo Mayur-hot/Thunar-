@@ -349,10 +349,7 @@ void DesktopPanelConfig::load() {
 				std::string cur_tbin = (c2 != std::string::npos) ? qa.substr(c2 + 1) : "";
 				std::string bin_only = cur_tbin.substr(0, cur_tbin.find(' '));
 				if (cur_tbin.rfind("xfce4-terminal", 0) == 0) {
-					std::string tc = detect_default_terminal_cmd();
-					if (tc == "xfce4-terminal --disable-server") tc = "xfce4-terminal --disable-server || xfce4-terminal";
-					else if (tc == "xfce4-terminal" && xfce4_terminal_supports_disable_server()) tc = "xfce4-terminal || xfce4-terminal --disable-server";
-					qa = "Terminal;utilities-terminal;" + tc;
+					qa = "Terminal;utilities-terminal;" + detect_default_terminal_cmd();
 				}
 				else if (cur_tbin.rfind("exo-open", 0) == 0 || (!bin_only.empty() && !has_program_in_path(bin_only.c_str())))
 					qa = "Terminal;utilities-terminal;" + detect_default_terminal_cmd();
@@ -1909,9 +1906,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 						for (const char* tb : {"xfce4-terminal","ptyxis","konsole","gnome-terminal","kgx","mate-terminal","qterminal","sakura","kitty","alacritty","wezterm","lxterminal","tilix","terminator","foot","urxvt","xterm"}) {
 							if (t->wm_class.find(tb) != std::string::npos) {
 								if (std::strcmp(tb, "xfce4-terminal") == 0 && has_program_in_path("xfce4-terminal")) {
-									launch_cmd = detect_default_terminal_cmd();
-									if (launch_cmd == "xfce4-terminal --disable-server")
-										launch_cmd = "xfce4-terminal --disable-server || xfce4-terminal";
+									launch_cmd = xfce4_terminal_launch_prefix();
 								}
 								else
 									launch_cmd = has_program_in_path(tb) ? std::string(tb) : detect_default_terminal_cmd();
@@ -1956,8 +1951,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 								GtkWidget* ait = gtk_menu_item_new_with_label(act.first.c_str());
 								std::string fixed_act = act.second;
 									if (fixed_act == "xfce4-terminal" || fixed_act == "/usr/bin/xfce4-terminal") {
-										fixed_act = detect_default_terminal_cmd();
-										if (fixed_act == "xfce4-terminal --disable-server") fixed_act += " || xfce4-terminal";
+										fixed_act = xfce4_terminal_launch_prefix();
 									}
 									auto* acmd = new std::string(std::move(fixed_act));
 								g_signal_connect_data(ait, "activate", G_CALLBACK((+[](GtkMenuItem*, gpointer p) {

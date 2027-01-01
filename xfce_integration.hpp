@@ -1,6 +1,6 @@
 #pragma once
 #ifndef THUNAR_CPP_VERSION
-#define THUNAR_CPP_VERSION "1.0.63"
+#define THUNAR_CPP_VERSION "1.0.64"
 #endif
 #include <string>
 #include <mutex>
@@ -514,7 +514,6 @@ inline bool has_live_dbus_session() {
 
 inline std::string xfce4_terminal_launch_prefix() {
 	const char* dis_flag = xfce4_terminal_supports_disable_server() ? "xfce4-terminal --disable-server" : "xfce4-terminal";
-	if (std::getenv("TPP_XSESSION")) return dis_flag;
 	const char* disp = std::getenv("DISPLAY");
 	if (!disp || !*disp) return dis_flag;
 	const char* bus = std::getenv("DBUS_SESSION_BUS_ADDRESS");
@@ -587,10 +586,7 @@ inline std::string resolve_terminal_bin() {
 
 inline std::string format_terminal_dir_cmd(const std::string& tbin, const std::string& qwd) {
 	if (tbin == "xfce4-terminal") {
-		std::string pfx = xfce4_terminal_launch_prefix();
-		return (pfx == "xfce4-terminal --disable-server")
-			? ("(xfce4-terminal --disable-server --working-directory=" + qwd + " || xfce4-terminal --working-directory=" + qwd + ")")
-			: ("(xfce4-terminal --working-directory=" + qwd + " || xfce4-terminal --disable-server --working-directory=" + qwd + ")");
+		return xfce4_terminal_launch_prefix() + " --working-directory=" + qwd;
 	}
 	if (tbin == "gnome-terminal" || tbin == "ptyxis" || tbin == "kgx" || tbin == "mate-terminal" ||
 	    tbin == "tilix" || tbin == "terminator" || tbin == "lxterminal" || tbin == "sakura")
@@ -623,10 +619,7 @@ inline std::string build_terminal_exec_cmd(const std::string& shell_cmd, bool ho
 		if (tbin == "xfce4-terminal") {
 			std::string flags = (hold ? " --hold" : "") + (title.empty() ? "" : (" --title=" + q_t)) + " -x /bin/sh -c " + (hold ? q_raw : q_sh);
 			std::string pfx = xfce4_terminal_launch_prefix();
-			std::string pair = (pfx == "xfce4-terminal --disable-server")
-				? ("xfce4-terminal --disable-server" + flags + " || xfce4-terminal" + flags)
-				: ("xfce4-terminal" + flags + " || xfce4-terminal --disable-server" + flags);
-			return "/bin/sh -c " + shell_quote_arg(pair);
+			return pfx + flags;
 		}
 		if (tbin == "konsole") return std::string("konsole") + (hold ? " --hold" : "") + (title.empty() ? "" : (" -p tabtitle=" + q_t)) + " -e /bin/sh -c " + q_raw;
 		if (tbin == "gnome-terminal") return std::string("gnome-terminal") + (title.empty() ? "" : (" --title=" + q_t)) + " -- /bin/sh -c " + q_sh;
@@ -806,6 +799,8 @@ struct ThunarConfig {
 	int preview_width = 260;
 	int dir_cache_max = 5;
 	bool debug_copy_throttle = false;
+	bool debug_hang_detect = false;
+	static std::atomic<bool>& hang_detect_ref() { static std::atomic<bool> f{false}; return f; }
 	int debug_copy_kbps = 100;
 	bool col_show_type = false;
 	bool col_show_created = false;
@@ -897,6 +892,7 @@ struct ThunarConfig {
 			parse_i(get_p("/last-preview-width"), preview_width); preview_width = std::clamp(preview_width, 180, 1200);
 			parse_i(get_p("/misc-dir-cache-max"), dir_cache_max); dir_cache_max = std::clamp(dir_cache_max, 0, 50);
 			if (auto v = get_p("/misc-debug-copy-throttle"); !v.empty()) debug_copy_throttle = (v == "true");
+			if (auto v = get_p("/misc-debug-hang-detect"); !v.empty()) { debug_hang_detect = (v == "true"); hang_detect_ref().store(debug_hang_detect); }
 			parse_i(get_p("/misc-debug-copy-kbps"), debug_copy_kbps); debug_copy_kbps = std::clamp(debug_copy_kbps, 1, 1024);
 			if (auto v = get_p("/misc-col-type"); !v.empty()) col_show_type = (v == "true");
 			if (auto v = get_p("/misc-col-created"); !v.empty()) col_show_created = (v == "true");

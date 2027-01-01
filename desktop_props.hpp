@@ -826,7 +826,10 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		preferred_terminal_ref() = id;
 		ThunarConfig::set_ini_string("/misc-default-terminal", id);
 		ThunarConfig::flush_ini_now();
-		if (auto* a = static_cast<AppState*>(d)) persist_desktop_prefs_and_refresh(a);
+		if (auto* a = static_cast<AppState*>(d)) {
+			persist_desktop_prefs_and_refresh(a);
+			resync_desktop_panel_wm();
+		}
 	})), app);
 	gtk_box_pack_start(GTK_BOX(term_row), term_cb, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(gen_vbox), term_row, FALSE, FALSE, 0);
@@ -1986,6 +1989,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (on) { if (startmenu_service::cfg().notes) startmenu_service::load_notes(); if (startmenu_service::cfg().android_menu) startmenu_service::load_priorities(); if (startmenu_service::cfg().alarm) startmenu_service::load_alarms(); }
 		else startmenu_service::on_config_changed();
 		save_desktop_prefs_only(c->first);
+		save_desktop_prefs_only(c->first);
 		resync_desktop_panel_wm();
 	})), sm_ctx, [](gpointer d, GClosure*){ delete static_cast<std::pair<AppState*, GtkWidget*>*>(d); }, static_cast<GConnectFlags>(0));
 
@@ -2439,9 +2443,9 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		a->service_libunity = gtk_toggle_button_get_active(b);
 		unity_service::set_enabled(a->service_libunity);
 		resync_desktop_panel_wm();
-		const char* want_xdg = a->service_libunity ? "Unity" : "XFCE";
+		const char* want_xdg = a->service_libunity ? "Unity:Thunar++:XFCE" : "Thunar++:XFCE";
 		setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
-		g_spawn_command_line_async("dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH 2>/dev/null; [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP", nullptr);
+		g_spawn_command_line_async("dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH 2>/dev/null; [ -d /run/systemd/system ] && dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH", nullptr);
 		persist_desktop_prefs_and_refresh(a);
 	})), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), unity_chk, FALSE, FALSE, 0);

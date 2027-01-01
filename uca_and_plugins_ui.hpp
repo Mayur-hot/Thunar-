@@ -322,7 +322,8 @@ public:
 		if (cmd.find("exo-open") != std::string::npos && cmd.find("TerminalEmulator") != std::string::npos) {
 			open_terminal_in_dir(work_dir);
 			return;
-		} else if (cmd.rfind("xfce4-terminal", 0) == 0) {
+		} else if (cmd.rfind("xfce4-terminal", 0) == 0 || cmd.rfind("/usr/bin/xfce4-terminal", 0) == 0) {
+			if (cmd.rfind("/usr/bin/xfce4-terminal", 0) == 0) cmd.erase(0, 9);
 			std::string pref_t = preferred_terminal_ref();
 			bool want_xfce = (pref_t == "auto" || pref_t == "xfce4-terminal") && has_program_in_path("xfce4-terminal");
 			if (want_xfce) {
@@ -1166,8 +1167,29 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		gtk_box_pack_start(GTK_BOX(spd_hbox), spd_spin, FALSE, FALSE, 0);
 
 		gtk_box_pack_start(GTK_BOX(dbg_vbox), dbg_info, FALSE, FALSE, 0);
+		GtkWidget* hang_chk = gtk_check_button_new_with_label("Detect UI hang (>1.5s) & save stack trace log (Debug)");
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(hang_chk), tcfg->debug_hang_detect);
+		std::string trace_path = std::string(g_get_user_cache_dir()) + "/thunar-cpp/hang_trace.log";
+		GtkWidget* hang_lbl = gtk_label_new(("Trace log location: " + trace_path).c_str());
+		gtk_widget_set_halign(hang_lbl, GTK_ALIGN_START);
+		gtk_label_set_selectable(GTK_LABEL(hang_lbl), TRUE);
+		gtk_widget_set_margin_start(hang_lbl, 24);
+		gtk_widget_set_visible(hang_lbl, tcfg->debug_hang_detect);
+		auto* dctx3 = new DbgSyncCtx{tcfg, hang_lbl, on_cfg_changed};
+		g_signal_connect_data(hang_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+			auto* c = static_cast<DbgSyncCtx*>(d);
+			c->cfg->debug_hang_detect = gtk_toggle_button_get_active(b);
+			ThunarConfig::hang_detect_ref().store(c->cfg->debug_hang_detect);
+			gtk_widget_set_visible(c->row, c->cfg->debug_hang_detect);
+			ThunarConfig::set_ini_bool("/misc-debug-hang-detect", c->cfg->debug_hang_detect);
+			if (c->cb) c->cb();
+		})), dctx3, [](gpointer d, GClosure*) { delete static_cast<DbgSyncCtx*>(d); }, static_cast<GConnectFlags>(0));
+
 		gtk_box_pack_start(GTK_BOX(dbg_vbox), dbg_chk, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(dbg_vbox), spd_hbox, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(dbg_vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+		gtk_box_pack_start(GTK_BOX(dbg_vbox), hang_chk, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(dbg_vbox), hang_lbl, FALSE, FALSE, 0);
 		gtk_notebook_append_page(GTK_NOTEBOOK(notebook), dbg_vbox, gtk_label_new("Debug"));
 	}
 
