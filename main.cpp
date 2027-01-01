@@ -2217,13 +2217,21 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	bool is_ntfs_dir = false;
 	if (!app->config.show_hidden && dir_fd >= 0) {
 		struct statfs sfs{};
-		if (fstatfs(dir_fd, &sfs) == 0 && static_cast<uint64_t>(sfs.f_type) == 0x5346544eULL) is_ntfs_dir = true;
+		if (fstatfs(dir_fd, &sfs) == 0) {
+			uint64_t ft = static_cast<uint64_t>(sfs.f_type);
+			if (ft == 0x5346544eULL || ft == 0x65735546ULL) is_ntfs_dir = true;
+		}
 	}
 	auto is_ntfs_hidden_item = [](int, const char* nm, const std::string& fp) -> bool {
-		if (g_ascii_strcasecmp(nm, "$RECYCLE.BIN") == 0 || g_ascii_strcasecmp(nm, "System Volume Information") == 0) return true;
+		if (g_ascii_strcasecmp(nm, "$RECYCLE.BIN") == 0 ||
+		    g_ascii_strcasecmp(nm, "System Volume Information") == 0 ||
+		    g_ascii_strcasecmp(nm, "pagefile.sys") == 0 ||
+		    g_ascii_strcasecmp(nm, "hiberfil.sys") == 0 ||
+		    g_ascii_strcasecmp(nm, "swapfile.sys") == 0 ||
+		    g_ascii_strcasecmp(nm, "DumpStack.log.tmp") == 0) return true;
 		uint32_t attr_be = 0, attr_le = 0;
-		if (lgetxattr(fp.c_str(), "system.ntfs_attrib_be", &attr_be, sizeof(attr_be)) == 4) return (__builtin_bswap32(attr_be) & 0x2U) != 0;
-		if (lgetxattr(fp.c_str(), "system.ntfs_attrib", &attr_le, sizeof(attr_le)) == 4) return (attr_le & 0x2U) != 0;
+		if (lgetxattr(fp.c_str(), "system.ntfs_attrib_be", &attr_be, sizeof(attr_be)) == 4) return (__builtin_bswap32(attr_be) & 0x6U) != 0;
+		if (lgetxattr(fp.c_str(), "system.ntfs_attrib", &attr_le, sizeof(attr_le)) == 4) return (attr_le & 0x6U) != 0;
 		return false;
 	};
 	std::string base_slash = (path == "/") ? "/" : (path + "/");
