@@ -157,7 +157,7 @@ set(CPACK_PACKAGE_CONTACT "Mayur-hot <https://github.com/Mayur-hot/Thunar->")
 set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "libgtk-3-0, libglib2.0-0, libx11-6, openbox | icewm | fluxbox, procps, dbus-x11 | dbus-user-session")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "openbox | icewm | fluxbox, procps, dbus-x11 | dbus-user-session")
 set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gvfs, gvfs-backends, x11-xserver-utils, xfce4-terminal | x-terminal-emulator, 7zip | p7zip-full, unzip, lxtask, picom | xcompmgr, mpv")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 

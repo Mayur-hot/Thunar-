@@ -110,7 +110,7 @@ jobs:
           for f in build-deb/*.deb; do mv "$f" "${f%.deb}_debian12.deb"; done
       - name: Verify Debian 12 DEB Install & CLI Smoke Test
         run: |
-          apt-get install -y ./build-deb/*.deb
+          DEBIAN_FRONTEND=noninteractive apt-get install -y ./build-deb/*.deb
           test -f /usr/lib/udev/rules.d/90-thunarcpp-power.rules
           thunarcpp --version
           thunar-cpp --help >/dev/null
@@ -145,7 +145,7 @@ jobs:
           for f in build-deb/*.deb; do mv "$f" "${f%.deb}_ubuntu26.04.deb"; done
       - name: Verify Ubuntu 26.04 DEB Install & CLI Smoke Test
         run: |
-          apt-get install -y ./build-deb/*.deb
+          DEBIAN_FRONTEND=noninteractive apt-get install -y ./build-deb/*.deb
           test -f /usr/lib/udev/rules.d/90-thunarcpp-power.rules
           thunarcpp --version
           thunar-cpp --help >/dev/null
