@@ -32,7 +32,7 @@ inline fs::path prepare_openbox_config() {
 	if (!fs::is_regular_file(rc, ec)) {
 		fs::create_directories(rc.parent_path(), ec);
 		fs::path user_rc = fs::path(g_get_user_config_dir()) / "openbox/rc.xml";
-		for (const fs::path& src : {user_rc, fs::path("/etc/xdg/openbox/rc.xml"), fs::path("/usr/etc/xdg/openbox/rc.xml"), fs::path("/usr/share/openbox/rc.xml"), fs::path("/usr/local/share/openbox/rc.xml"), fs::path("/usr/local/etc/xdg/openbox/rc.xml"), fs::path("/run/current-system/sw/etc/xdg/openbox/rc.xml")}) {
+		for (const fs::path& src : {user_rc, fs::path("/etc/xdg/openbox/rc.xml"), fs::path("/usr/etc/xdg/openbox/rc.xml"), fs::path("/usr/share/openbox/rc.xml"), fs::path("/usr/local/share/openbox/rc.xml"), fs::path("/usr/local/etc/xdg/openbox/rc.xml"), fs::path("/etc/openbox/rc.xml"), fs::path("/run/current-system/sw/etc/xdg/openbox/rc.xml")}) {
 			if (fs::is_regular_file(src, ec)) { fs::copy_file(src, rc, ec); break; }
 		}
 	}

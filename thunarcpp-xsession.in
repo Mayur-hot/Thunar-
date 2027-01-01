@@ -26,6 +26,12 @@ export GDK_BACKEND=x11
 export NO_AT_BRIDGE=1
 export GTK_USE_PORTAL=0
 export TPP_XSESSION=1
+[ -z "$XAUTHORITY" ] && [ -f "$HOME/.Xauthority" ] && export XAUTHORITY="$HOME/.Xauthority"
+if [ -z "$XDG_VTNR" ] && [ -r /sys/class/tty/tty0/active ]; then
+    _tty=$(cat /sys/class/tty/tty0/active 2>/dev/null)
+    case "$_tty" in tty[0-9]*) export XDG_VTNR="${_tty#tty}" ;; esac
+fi
+[ -z "$XDG_SEAT" ] && [ -n "$XDG_VTNR" ] && export XDG_SEAT="seat0"
 
 UID_VAL="${UID:-$(id -u)}"
 if [ -z "$XDG_RUNTIME_DIR" ] || [ ! -d "$XDG_RUNTIME_DIR" ] || [ ! -w "$XDG_RUNTIME_DIR" ] || [ "$(stat -c '%u' "$XDG_RUNTIME_DIR" 2>/dev/null)" != "$UID_VAL" ]; then
@@ -57,13 +63,7 @@ if [ "$need_dbus" = "1" ]; then
         eval "$(dbus-launch --sh-syntax --exit-with-session --close-stderr </dev/null 2>/dev/null)"
     fi
 fi
-if [ -n "$DBUS_SESSION_BUS_ADDRESS" ]; then
-    command -v systemctl >/dev/null 2>&1 && systemctl --user import-environment DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_RUNTIME_DIR PATH >/dev/null 2>&1 || true
-    if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-        dbus-update-activation-environment --systemd DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_RUNTIME_DIR PATH >/dev/null 2>&1 || \
-        dbus-update-activation-environment DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_RUNTIME_DIR PATH >/dev/null 2>&1 || true
-    fi
-fi
+
 
 
 
@@ -256,7 +256,8 @@ run_xdg_autostart() {
 }
 
 start_default_wm() {
-    run_xdg_autostart
+    ( sleep 1.5; run_xdg_autostart ) &
+    BG_PIDS="$BG_PIDS $!"
     WANT_WM=""
     [ -f "$WM_STATE_FILE" ] && WANT_WM=$(tr -d '[:space:]' < "$WM_STATE_FILE" 2>/dev/null)
     if [ "$WANT_WM" = "icewm" ] && command -v icewm >/dev/null 2>&1; then

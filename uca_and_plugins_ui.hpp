@@ -79,15 +79,41 @@ public:
 		return xml_decode(block.substr(p1, p2 - p1));
 	}
 
+	static bool is_thunarx_enabled() {
+		std::ifstream in(fs::path(g_get_user_config_dir()) / "thunar-cpp/desktop.ini");
+		std::string ln;
+		while (std::getline(in, ln)) {
+			while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+			if (ln == "service_thunarx=true") return true;
+		}
+		return false;
+	}
+
 	fs::path get_user_uca_path() const {
-		return fs::path(g_get_user_config_dir()) / "thunar-cpp/uca.xml";
+		return fs::path(g_get_user_config_dir()) / (is_thunarx_enabled() ? "thunar-cpp/uca.xml" : "thunar-cpp/custom_actions.xml");
+	}
+
+	void seed_own_defaults() {
+		UcaAction term_act;
+		term_act.icon = "utilities-terminal";
+		term_act.name = "Open Terminal Here";
+		term_act.unique_id = "tpp-builtin-terminal";
+		term_act.command = "tpp-terminal %f";
+		term_act.description = "Open preferred terminal in selected folder";
+		term_act.patterns = "*";
+		term_act.directories = true;
+		actions.push_back(std::move(term_act));
 	}
 
 	void load() {
 		actions.clear();
 		std::error_code ec;
+		bool tx_on = is_thunarx_enabled();
 		fs::path up = get_user_uca_path();
-		if (!fs::is_regular_file(up, ec) || fs::file_size(up, ec) > (2ULL << 20)) up = "/etc/xdg/Thunar/uca.xml";
+		if (!fs::is_regular_file(up, ec) || fs::file_size(up, ec) > (2ULL << 20)) {
+			if (tx_on) up = "/etc/xdg/Thunar/uca.xml";
+			else { seed_own_defaults(); save(); return; }
+		}
 		if (!fs::is_regular_file(up, ec) || fs::file_size(up, ec) > (2ULL << 20)) return;
 		std::ifstream f(up);
 		if (!f) return;
@@ -289,10 +315,13 @@ public:
 		cmd = std::move(expanded);
 
 		std::string work_dir = fs::is_directory(paths[0], ec) ? paths[0] : fs::path(paths[0]).parent_path().string();
-		if (cmd.find("exo-open") != std::string::npos && cmd.find("TerminalEmulator") != std::string::npos && !has_program_in_path("exo-open")) {
-			std::string sh_exec = "exec ${SHELL:-/bin/sh}";
-			std::string cd_cmd = work_dir.empty() ? sh_exec : ("cd " + shell_quote_arg(work_dir) + " && " + sh_exec);
-			cmd = build_terminal_exec_cmd(cd_cmd, false);
+		if (act.command.rfind("tpp-terminal", 0) == 0) {
+			open_terminal_in_dir(work_dir);
+			return;
+		}
+		if (cmd.find("exo-open") != std::string::npos && cmd.find("TerminalEmulator") != std::string::npos) {
+			open_terminal_in_dir(work_dir);
+			return;
 		} else if (cmd.rfind("xfce4-terminal", 0) == 0) {
 			std::string pref_t = preferred_terminal_ref();
 			bool want_xfce = (pref_t == "auto" || pref_t == "xfce4-terminal") && has_program_in_path("xfce4-terminal");
@@ -1075,7 +1104,24 @@ inline void show_plugins_and_uca_dialog(GtkWindow* parent, ThunarxHost* host, Pl
 		gtk_box_pack_start(GTK_BOX(cache_hbox), cache_spin, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(desk_vbox), cache_hbox, FALSE, FALSE, 0);
 
-
+		GtkWidget* term_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+		GtkWidget* term_lbl = gtk_label_new("Default Terminal Emulator:");
+		gtk_widget_set_halign(term_lbl, GTK_ALIGN_START);
+		GtkWidget* term_cb = gtk_combo_box_text_new();
+		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(term_cb), "auto", "Auto-Detect");
+		for (const auto& tb : installed_terminals())
+			gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(term_cb), tb.c_str(), tb.c_str());
+		if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(term_cb), preferred_terminal_ref().c_str()))
+			gtk_combo_box_set_active_id(GTK_COMBO_BOX(term_cb), "auto");
+		g_signal_connect(term_cb, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
+			if (const char* id = gtk_combo_box_get_active_id(cb)) {
+				preferred_terminal_ref() = id;
+				ThunarConfig::set_ini_string("/misc-default-terminal", id);
+			}
+		}), nullptr);
+		gtk_box_pack_start(GTK_BOX(term_hbox), term_lbl, TRUE, TRUE, 0);
+		gtk_box_pack_start(GTK_BOX(term_hbox), term_cb, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(desk_vbox), term_hbox, FALSE, FALSE, 0);
 	}
 
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), desk_vbox, gtk_label_new(tr("General")));

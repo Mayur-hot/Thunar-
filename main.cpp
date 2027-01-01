@@ -5507,7 +5507,8 @@ std::string pick_random_spotlight_wallpaper(const std::string& exclude_path, con
 	bool want_portrait = (mon.height > mon.width);
 	std::vector<std::string> bing_pool, local_pool;
 	std::error_code ec;
-	fs::path bcache = fs::path(g_get_user_cache_dir()) / "thunar-cpp/spotlight";
+	fs::path cache_dir = fs::path(g_get_user_cache_dir()) / "thunar-cpp";
+	fs::path bcache = cache_dir / "spotlight";
 	if (fs::is_directory(bcache, ec)) {
 		std::vector<std::string> all_c;
 		for (const auto& de : fs::directory_iterator(bcache, ec)) {
@@ -5525,22 +5526,13 @@ std::string pick_random_spotlight_wallpaper(const std::string& exclude_path, con
 		}
 		if (bing_pool.empty()) bing_pool = std::move(all_c);
 	}
-	bool is_on = (source == "bing" || source == "spotlight" || source == "custom" || source == "custom1" || source == "custom2" || source == "mix");
-	if (!is_on || source == "mix" || bing_pool.empty()) {
-		const char* hm = std::getenv("HOME");
-		std::vector<fs::path> dirs = {"/usr/share/backgrounds", "/usr/share/xfce4/backdrops"};
-		if (hm && *hm) dirs.push_back(fs::path(hm) / "Pictures/Wallpapers");
-		for (const auto& d : dirs) {
-			if (!fs::is_directory(d, ec)) { ec.clear(); continue; }
-			for (auto it = fs::recursive_directory_iterator(d, fs::directory_options::skip_permission_denied, ec);
-			     it != fs::recursive_directory_iterator() && local_pool.size() < 2000; it.increment(ec)) {
-				if (ec) { ec.clear(); continue; }
-				if (!it->is_regular_file(ec)) { ec.clear(); continue; }
-				std::string ext = to_lower(it->path().extension().string());
-				if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".bmp" && ext != ".webp") continue;
-				std::string fp = it->path().string();
-				if (get_spotlight_pref(fp) != 'D') local_pool.push_back(std::move(fp));
-			}
+	if (source == "local" || source == "mix" || bing_pool.empty()) {
+		std::ifstream idx_in(cache_dir / "spotlight_local_index.txt");
+		std::string ln;
+		while (std::getline(idx_in, ln)) {
+			while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+			if (!ln.empty() && get_spotlight_pref(ln) != 'D' && fs::is_regular_file(ln, ec))
+				local_pool.push_back(std::move(ln));
 		}
 	}
 	std::vector<std::string> raw_pool;
@@ -5558,13 +5550,21 @@ std::string pick_random_spotlight_wallpaper(const std::string& exclude_path, con
 		pool.push_back(item);
 		if (get_spotlight_pref(item) == 'L') { pool.push_back(item); pool.push_back(item); }
 	}
-	size_t base_idx = static_cast<size_t>(g_get_real_time() ^ getpid());
-	for (size_t attempt = 0; attempt < std::min<size_t>(pool.size(), 8); ++attempt) {
-		const std::string& cand = pool[(base_idx + attempt) % pool.size()];
+	std::vector<std::string> hd_matched;
+	hd_matched.reserve(pool.size());
+	for (const auto& cand : pool) {
 		gint iw = 0, ih = 0;
-		if (gdk_pixbuf_get_file_info(cand.c_str(), &iw, &ih) && iw > 0 && ih > 0 && ((ih > iw) == want_portrait))
-			return cand;
+		if (!gdk_pixbuf_get_file_info(cand.c_str(), &iw, &ih) || iw <= 0 || ih <= 0) continue;
+		bool is_square = (std::abs(iw - ih) * 10 <= std::max(iw, ih));
+		bool orient_ok = want_portrait ? (ih > iw && ih >= 1280) : (iw > ih && iw >= 1280);
+		if (!is_square && orient_ok) {
+			hd_matched.push_back(cand);
+		} else if (cand.find("/thunar-cpp/spotlight/") != std::string::npos) {
+			fs::remove(cand, ec);
+		}
 	}
+	size_t base_idx = static_cast<size_t>(g_get_real_time() ^ getpid());
+	if (!hd_matched.empty()) return hd_matched[base_idx % hd_matched.size()];
 	return pool[base_idx % pool.size()];
 }
 
@@ -5608,12 +5608,12 @@ static std::string build_spotlight_fetch_cmd(const std::string& src, int cache_m
 	std::string bg_uhd = want_uhd ? "1" : "0";
 	std::string bg = skip_chk + "WANT_UHD=" + bg_uhd + R"SH(; CACHE="$HOME/.cache/thunar-cpp/spotlight"; mkdir -p "$CACHE"; j1=$(curl -fsSL -A "Mozilla/5.0" --max-time 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN" 2>/dev/null || wget -qO- -T 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-IN" 2>/dev/null); j2=$(curl -fsSL -A "Mozilla/5.0" --max-time 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN" 2>/dev/null || wget -qO- -T 8 ")SH" + bg_host + R"SH(/HPImageArchive.aspx?format=js&idx=8&n=8&mkt=en-IN" 2>/dev/null); pairs=$(printf "%s\n%s" "$j1" "$j2" | grep -o '"url":"[^"]*"[^}]*"hsh":"[^"]*"' | sed -E 's/.*"url":"([^"]*)".*"hsh":"([^"]*)".*/\2|\1/'); for item in $(printf "%s\n" "$pairs" | shuf); do h="${item%%|*}"; u="${item#*|}"; out="$CACHE/bing_${h}.jpg"; [ -n "$h" ] && [ ! -s "$out" ] && ! is_disliked "bing_${h}.jpg" || continue; dl_u="$u"; [ "$WANT_UHD" = "1" ] && dl_u=$(printf "%s" "$u" | sed 's/_1920x1080\.jpg/_UHD.jpg/'); if (curl -fsSL -A "Mozilla/5.0" --max-time 12 ")SH" + bg_host + R"SH($dl_u" -o "$out.tmp" 2>/dev/null || wget -q -T 12 ")SH" + bg_host + R"SH($dl_u" -O "$out.tmp" 2>/dev/null || curl -fsSL -A "Mozilla/5.0" --max-time 12 ")SH" + bg_host + R"SH($u" -o "$out.tmp" 2>/dev/null) && [ -s "$out.tmp" ]; then mv -f "$out.tmp" "$out"; break; else rm -f "$out.tmp"; fi; done; ls -1t "$CACHE"/*.jpg "$CACHE"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
 	auto mk_custom = [&](const std::string& url, const char* pfx) {
-		return skip_chk + "CACHE=\"$HOME/.cache/thunar-cpp/spotlight\"; mkdir -p \"$CACHE\"; URL=" + shell_quote_arg(url) + "; PFX=" + std::string(pfx) + R"SH(; CT=$(curl -fsSL -L -A "Mozilla/5.0" -r 0-0 -o /dev/null -w "%{content_type}" --max-time 8 "$URL" 2>/dev/null || true); if printf "%s" "$CT" | grep -qi "^image/"; then H=$(printf "%s" "$URL" | md5sum | cut -d" " -f1); OUT="$CACHE/${PFX}_${H}.jpg"; { [ -s "$OUT" ] || is_disliked "${PFX}_${H}.jpg"; } && exit 0; if (curl -fsSL -L -A "Mozilla/5.0" --max-time 15 "$URL" -o "$OUT.tmp" 2>/dev/null || wget -q -T 15 "$URL" -O "$OUT.tmp" 2>/dev/null) && [ -s "$OUT.tmp" ]; then mv -f "$OUT.tmp" "$OUT"; else rm -f "$OUT.tmp"; fi; else BODY=$(curl -fsSL -L -A "Mozilla/5.0" --max-time 10 "$URL" 2>/dev/null || wget -qO- -T 10 "$URL" 2>/dev/null); URLS=$(printf "%s" "$BODY" | sed 's#\\/#/#g' | grep -oE 'https?://[^"<> ]+\.(jpg|jpeg|png|webp)' | sort -u); for U in $(printf "%s\n" "$URLS" | shuf); do H=$(printf "%s" "$U" | md5sum | cut -d" " -f1); OUT="$CACHE/${PFX}_${H}.jpg"; { [ -s "$OUT" ] || is_disliked "${PFX}_${H}.jpg"; } && continue; if (curl -fsSL -L -A "Mozilla/5.0" --max-time 14 "$U" -o "$OUT.tmp" 2>/dev/null || wget -q -T 14 "$U" -O "$OUT.tmp" 2>/dev/null) && [ -s "$OUT.tmp" ]; then mv -f "$OUT.tmp" "$OUT"; break; else rm -f "$OUT.tmp"; fi; done; fi; ls -1t "$CACHE"/*.jpg "$CACHE"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
+		return skip_chk + "CACHE=\"$HOME/.cache/thunar-cpp/spotlight\"; mkdir -p \"$CACHE\"; URL=" + shell_quote_arg(url) + "; PFX=" + std::string(pfx) + R"SH(; CT=$(curl -fsSL -L -A "Mozilla/5.0" -r 0-0 -o /dev/null -w "%{content_type}" --max-time 8 "$URL" 2>/dev/null || true); if printf "%s" "$CT" | grep -qi "^image/"; then H=$(printf "%s" "$URL" | md5sum | cut -d" " -f1); OUT="$CACHE/${PFX}_${H}.jpg"; { [ -s "$OUT" ] || is_disliked "${PFX}_${H}.jpg"; } && exit 0; if (curl -fsSL -L -A "Mozilla/5.0" --max-time 15 "$URL" -o "$OUT.tmp" 2>/dev/null || wget -q -T 15 "$URL" -O "$OUT.tmp" 2>/dev/null) && [ -s "$OUT.tmp" ]; then mv -f "$OUT.tmp" "$OUT"; else rm -f "$OUT.tmp"; fi; else BODY=$(curl -fsSL -L -A "Mozilla/5.0" --max-time 10 "$URL" 2>/dev/null || wget -qO- -T 10 "$URL" 2>/dev/null); URLS=$(printf "%s" "$BODY" | sed 's#\\/#/#g' | grep -oE 'https?://[^"<> ]+\.(jpg|jpeg|png|webp)' | sort -u); for U in $(printf "%s\n" "$URLS" | shuf); do H=$(printf "%s" "$U" | md5sum | cut -d" " -f1); OUT="$CACHE/${PFX}_${H}.jpg"; { [ -s "$OUT" ] || is_disliked "${PFX}_${H}.jpg"; } && continue; if (curl -fsSL -L -A "Mozilla/5.0" --max-time 14 "$U" -o "$OUT.tmp" 2>/dev/null || wget -q -T 14 "$U" -O "$OUT.tmp" 2>/dev/null) && [ -s "$OUT.tmp" ]; then if python3 -c 'import sys; from gi.repository import GdkPixbuf; f,w,h=GdkPixbuf.Pixbuf.get_file_info(sys.argv[1]); p=(sys.argv[2]=="1080x1920"); sys.exit(0 if (f and abs(w-h)*10>max(w,h) and ((h>w and h>=1280) if p else (w>h and w>=1280))) else 1)' "$OUT.tmp" "$SP_RES" 2>/dev/null; then mv -f "$OUT.tmp" "$OUT"; break; else rm -f "$OUT.tmp"; fi; else rm -f "$OUT.tmp"; fi; done; fi; ls -1t "$CACHE"/*.jpg "$CACHE"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
 	};
 	if ((src == "custom" || src == "custom1") && !custom_url.empty()) return mk_custom(custom_url, "cust1");
 	if (src == "custom2" && !custom_url2.empty()) return mk_custom(custom_url2, "cust2");
 	std::string sp_api = tpp_base64_decode("aHR0cHM6Ly9mZC5hcGkuaXJpcy5taWNyb3NvZnQuY29tL3Y0L2FwaS9zZWxlY3Rpb24/cGxhY2VtZW50PTg4MDAwODIwJmJjbnQ9NCZjb3VudHJ5PVVTJmxvY2FsZT1lbi1VUyZmbXQ9anNvbg==");
-	std::string sp = skip_chk + "SP_RES=" + sp_res + "; SP_FB=" + sp_fb + R"SH(; CACHE="$HOME/.cache/thunar-cpp/spotlight"; mkdir -p "$CACHE"; sj=$(curl -fsSL -A "Mozilla/5.0" --max-time 10 ")SH" + sp_api + R"SH(" 2>/dev/null || wget -qO- -T 10 ")SH" + sp_api + R"SH(" 2>/dev/null); clean=$(printf "%s" "$sj" | sed 's#\\/#/#g; s#\\u0026#\&#g; s#\\"# "#g'); urls=$(printf "%s" "$clean" | grep -oE "https://[^\" <>]+${SP_RES}[^\" <>]*\.jpg" | sort -u); [ -z "$urls" ] && urls=$(printf "%s" "$clean" | grep -oE "https://[^\" <>]+${SP_FB}[^\" <>]*\.jpg" | sort -u); [ -z "$urls" ] && urls=$(printf "%s" "$clean" | grep -oE 'https://[^" <>]+\.(jpg|jpeg)' | grep -viE 'thumb|icon|logo|360x|768x' | sort -u); for U in $(printf "%s\n" "$urls" | shuf); do H=$(printf "%s" "$U" | md5sum | cut -d" " -f1); OUT="$CACHE/spot_${H}.jpg"; { [ -s "$OUT" ] || is_disliked "spot_${H}.jpg"; } && continue; if (curl -fsSL -A "Mozilla/5.0" --max-time 14 "$U" -o "$OUT.tmp" 2>/dev/null || wget -q -T 14 "$U" -O "$OUT.tmp" 2>/dev/null) && [ -s "$OUT.tmp" ]; then mv -f "$OUT.tmp" "$OUT"; break; else rm -f "$OUT.tmp"; fi; done; ls -1t "$CACHE"/*.jpg "$CACHE"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
+	std::string sp = skip_chk + "SP_RES=" + sp_res + "; SP_FB=" + sp_fb + R"SH(; CACHE="$HOME/.cache/thunar-cpp/spotlight"; mkdir -p "$CACHE"; sj=$(curl -fsSL -A "Mozilla/5.0" --max-time 10 ")SH" + sp_api + R"SH(" 2>/dev/null || wget -qO- -T 10 ")SH" + sp_api + R"SH(" 2>/dev/null); clean=$(printf "%s" "$sj" | sed 's#\\/#/#g; s#\\u0026#\&#g; s#\\"# "#g'); EXCL_RE='thumb|icon|logo|360x|768x|1080x1920|720x1280|portrait|mobile|vertical'; [ "$SP_RES" = "1080x1920" ] && EXCL_RE='thumb|icon|logo|360x|1920x1080|3840x2160|landscape'; urls=$(printf "%s" "$clean" | grep -oE "https://[^\" <>]+${SP_RES}[^\" <>]*\.jpg" | grep -viE "$EXCL_RE" | sort -u); [ -z "$urls" ] && urls=$(printf "%s" "$clean" | grep -oE "https://[^\" <>]+${SP_FB}[^\" <>]*\.jpg" | grep -viE "$EXCL_RE" | sort -u); [ -z "$urls" ] && urls=$(printf "%s" "$clean" | grep -oE 'https://[^" <>]+\.(jpg|jpeg)' | grep -viE "$EXCL_RE" | sort -u); for U in $(printf "%s\n" "$urls" | shuf); do H=$(printf "%s" "$U" | md5sum | cut -d" " -f1); OUT="$CACHE/spot_${H}.jpg"; { [ -s "$OUT" ] || is_disliked "spot_${H}.jpg"; } && continue; if (curl -fsSL -A "Mozilla/5.0" --max-time 14 "$U" -o "$OUT.tmp" 2>/dev/null || wget -q -T 14 "$U" -O "$OUT.tmp" 2>/dev/null) && [ -s "$OUT.tmp" ]; then mv -f "$OUT.tmp" "$OUT"; break; else rm -f "$OUT.tmp"; fi; done; ls -1t "$CACHE"/*.jpg "$CACHE"/*.png 2>/dev/null | tail -n +)SH" + keep + R"SH( | xargs -r rm -f)SH";
 	if (src == "spotlight") return sp;
 	if (src == "mix") {
 		std::vector<std::string> cmds = {bg, sp};
@@ -7502,7 +7502,12 @@ static gboolean on_window_key_press(GtkWidget*, GdkEventKey* event, gpointer dat
 				if (!real_paths.empty() && !ctrl && !alt) {
 					if (shift) {
 						perform_delete_paths(app, real_paths, true);
-						if (g_win7_desk) g_win7_desk->reload();
+						if (g_win7_desk) {
+			g_idle_add(+[](gpointer) -> gboolean {
+				if (g_win7_desk) g_win7_desk->reload();
+				return G_SOURCE_REMOVE;
+			}, nullptr);
+		}
 		g_timeout_add(600, +[](gpointer) -> gboolean { malloc_trim(0); return G_SOURCE_REMOVE; }, nullptr);
 					} else {
 						win7_desk_trash_with_confirm(app, real_paths);
@@ -10006,13 +10011,18 @@ int main(int argc, char* argv[]) {
 	compositor_service::custom_cmd_ref() = app.service_compositor_cmd;
 	compositor_service::on_osd_ref() = [](const std::string& msg) { if (g_primary_app) show_desktop_osd(g_primary_app, msg); };
 	if (app.service_compositor) {
-		compositor_service::apply();
-		g_timeout_add(250, +[](gpointer) -> gboolean { refresh_panel_tray_backgrounds(); return G_SOURCE_REMOVE; }, nullptr);
+		g_timeout_add(350, +[](gpointer) -> gboolean {
+			compositor_service::apply();
+			g_timeout_add(250, +[](gpointer) -> gboolean { refresh_panel_tray_backgrounds(); return G_SOURCE_REMOVE; }, nullptr);
+			return G_SOURCE_REMOVE;
+		}, nullptr);
 	}
 		const char* want_xdg = app.service_libunity ? "Unity:Thunar++:XFCE" : "Thunar++:XFCE";
 		if (!xdg_cur || !*xdg_cur || std::strcmp(xdg_cur, "XFCE") == 0 || std::strcmp(xdg_cur, "Unity") == 0 || std::strstr(xdg_cur, "Thunar++") != nullptr) {
 			setenv("XDG_CURRENT_DESKTOP", want_xdg, 1);
-			g_spawn_command_line_async("/bin/sh -c 'command -v systemctl >/dev/null 2>&1 && systemctl --user import-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS >/dev/null 2>&1 || true; command -v dbus-update-activation-environment >/dev/null 2>&1 && dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH DISPLAY XAUTHORITY >/dev/null 2>&1 || dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH DISPLAY XAUTHORITY >/dev/null 2>&1 || true'", nullptr);
+			if (!std::getenv("TPP_XSESSION")) {
+				g_spawn_command_line_async("/bin/sh -c 'command -v dbus-update-activation-environment >/dev/null 2>&1 && (dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP LD_LIBRARY_PATH DISPLAY XAUTHORITY >/dev/null 2>&1 || dbus-update-activation-environment XDG_CURRENT_DESKTOP LD_LIBRARY_PATH DISPLAY XAUTHORITY >/dev/null 2>&1) || true'", nullptr);
+			}
 		}
 	}
 	app.volume_monitor = g_volume_monitor_get();
@@ -10142,6 +10152,7 @@ int main(int argc, char* argv[]) {
 				setenv("XDG_CURRENT_DESKTOP", rxdg, 1);
 				g_spawn_command_line_async("/bin/sh -c 'dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP >/dev/null 2>&1 || dbus-update-activation-environment XDG_CURRENT_DESKTOP >/dev/null 2>&1 || true'", nullptr);
 			}
+			a->uca_mgr.load();
 			apply_win7_or_system_theme(a->desktop_theme, a->desktop_mode);
 			if (a->desktop_mode) {
 				set_desktop_wallpaper_live(a, a->desktop_wallpaper);

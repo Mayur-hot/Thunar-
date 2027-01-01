@@ -1128,6 +1128,9 @@ inline void show_desktop_properties_dialog(AppState* app) {
 							if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sc)))
 								gtk_adjustment_set_value(va, saved_bg_scroll);
 					}
+					if (auto* idx_buf = static_cast<std::string*>(g_object_get_data(G_OBJECT(c->store), "spot_idx_buf"))) {
+						atomic_write_file(fs::path(g_get_user_cache_dir()) / "thunar-cpp/spotlight_local_index.txt", *idx_buf);
+					}
 					w->sched(c);
 					return G_SOURCE_REMOVE;
 				}
@@ -1156,6 +1159,14 @@ inline void show_desktop_properties_dialog(AppState* app) {
 
 			std::string fpath = fp.string();
 			if (get_spotlight_pref(fpath) == 'D') continue;
+			if (fpath.find("/thunar-cpp/spotlight/") == std::string::npos) {
+				auto* idx_buf = static_cast<std::string*>(g_object_get_data(G_OBJECT(c->store), "spot_idx_buf"));
+				if (!idx_buf) {
+					idx_buf = new std::string();
+					g_object_set_data_full(G_OBJECT(c->store), "spot_idx_buf", idx_buf, [](gpointer d){ delete static_cast<std::string*>(d); });
+				}
+				*idx_buf += fpath + "\n";
+			}
 			GtkTreeIter iter;
 			gtk_list_store_append(c->store, &iter);
 			gtk_list_store_set(c->store, &iter, 0, c->placeholder, 1, fp.filename().c_str(), 2, fpath.c_str(), 3, FALSE, -1);
@@ -2402,6 +2413,7 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		a->service_thunarx = gtk_toggle_button_get_active(b);
 		if (a->service_thunarx) a->thunarx_host.load_directory(detect_thunarx_extensions_dir(), a->plugin_cfg.disabled_plugins);
 		persist_desktop_prefs_and_refresh(a);
+		a->uca_mgr.load();
 	})), app);
 	gtk_box_pack_start(GTK_BOX(svc_vbox), thx_chk, FALSE, FALSE, 0);
 

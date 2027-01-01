@@ -1,6 +1,6 @@
 #pragma once
 #ifndef THUNAR_CPP_VERSION
-#define THUNAR_CPP_VERSION "1.0.62"
+#define THUNAR_CPP_VERSION "1.0.63"
 #endif
 #include <string>
 #include <mutex>
@@ -585,31 +585,30 @@ inline std::string resolve_terminal_bin() {
 	return "xterm";
 }
 
+inline std::string format_terminal_dir_cmd(const std::string& tbin, const std::string& qwd) {
+	if (tbin == "xfce4-terminal") {
+		std::string pfx = xfce4_terminal_launch_prefix();
+		return (pfx == "xfce4-terminal --disable-server")
+			? ("(xfce4-terminal --disable-server --working-directory=" + qwd + " || xfce4-terminal --working-directory=" + qwd + ")")
+			: ("(xfce4-terminal --working-directory=" + qwd + " || xfce4-terminal --disable-server --working-directory=" + qwd + ")");
+	}
+	if (tbin == "gnome-terminal" || tbin == "ptyxis" || tbin == "kgx" || tbin == "mate-terminal" ||
+	    tbin == "tilix" || tbin == "terminator" || tbin == "lxterminal" || tbin == "sakura")
+		return tbin + " --working-directory=" + qwd;
+	if (tbin == "konsole" || tbin == "qterminal") return tbin + " --workdir " + qwd;
+	if (tbin == "kitty" || tbin == "alacritty") return tbin + " --working-directory " + qwd;
+	if (tbin == "wezterm") return "wezterm start --cwd " + qwd;
+	if (tbin == "foot") return "foot --working-directory=" + qwd;
+	return tbin;
+}
+
 inline void open_terminal_in_dir(const std::string& dir) {
 	std::string wd = dir.empty() ? g_get_home_dir() : dir;
 	std::string qwd = shell_quote_arg(wd);
 	std::string tbin = resolve_terminal_bin();
-	std::string cmd;
-	if (tbin == "xfce4-terminal") {
-		std::string pfx = xfce4_terminal_launch_prefix();
-		if (pfx == "xfce4-terminal --disable-server")
-			cmd = "(xfce4-terminal --disable-server --working-directory=" + qwd + " || xfce4-terminal --working-directory=" + qwd + ")";
-		else
-			cmd = "(xfce4-terminal --working-directory=" + qwd + " || xfce4-terminal --disable-server --working-directory=" + qwd + ")";
-	} else if (tbin == "gnome-terminal" || tbin == "ptyxis" || tbin == "kgx" || tbin == "mate-terminal" || tbin == "tilix" || tbin == "terminator" || tbin == "lxterminal" || tbin == "sakura") {
-		cmd = tbin + " --working-directory=" + qwd;
-	} else if (tbin == "konsole" || tbin == "qterminal") {
-		cmd = tbin + " --workdir " + qwd;
-	} else if (tbin == "kitty" || tbin == "alacritty") {
-		cmd = tbin + " --working-directory " + qwd;
-	} else if (tbin == "wezterm") {
-		cmd = "wezterm start --cwd " + qwd;
-	} else {
-		cmd = tbin;
-	}
-	if (tbin != "xterm" && has_program_in_path("xterm")) {
+	std::string cmd = format_terminal_dir_cmd(tbin, qwd);
+	if (tbin != "xterm" && has_program_in_path("xterm"))
 		cmd = "(" + cmd + ") || exec xterm";
-	}
 	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 	g_spawn_async(wd.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
 }
