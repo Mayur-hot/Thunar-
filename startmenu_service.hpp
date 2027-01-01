@@ -207,7 +207,6 @@ inline void show_notes_window() {
 	if (win && GTK_IS_WINDOW(win)) { gtk_window_present(GTK_WINDOW(win)); return; }
 	if (notes_list().empty()) load_notes();
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_title(GTK_WINDOW(win), "Sticky Notes (Max 10)");
 	gtk_window_set_icon_name(GTK_WINDOW(win), "accessories-text-editor");
 	gtk_window_set_default_size(GTK_WINDOW(win), 420, 460);
@@ -318,7 +317,6 @@ inline void show_calculator_window() {
 	static GtkWidget* win = nullptr;
 	if (win && GTK_IS_WINDOW(win)) { gtk_window_present(GTK_WINDOW(win)); return; }
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_title(GTK_WINDOW(win), "Calculator (Win7 Style)");
 	gtk_window_set_icon_name(GTK_WINDOW(win), "accessories-calculator");
 	gtk_window_set_default_size(GTK_WINDOW(win), 340, 440);
@@ -1032,7 +1030,6 @@ inline void show_alarm_timer_window(bool open_timer) {
 	static GtkWidget* win = nullptr;
 	if (win && GTK_IS_WINDOW(win)) { gtk_widget_destroy(win); win = nullptr; }
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_title(GTK_WINDOW(win), open_timer ? "Countdown & Counter" : "Alarms");
 	gtk_window_set_default_size(GTK_WINDOW(win), 350, 290);
 	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
@@ -1163,7 +1160,6 @@ inline void show_world_clock_window() {
 	if (win && GTK_IS_WINDOW(win)) { gtk_window_present(GTK_WINDOW(win)); return; }
 	if (world_cities().empty()) load_world_cities();
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_title(GTK_WINDOW(win), "World / City Clock");
 	gtk_window_set_icon_name(GTK_WINDOW(win), "preferences-system-time");
 	gtk_window_set_default_size(GTK_WINDOW(win), 430, 380);
@@ -1262,7 +1258,6 @@ inline void show_translator_window() {
 	static GtkWidget* win = nullptr;
 	if (win && GTK_IS_WINDOW(win)) { gtk_window_present(GTK_WINDOW(win)); return; }
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
 	gtk_window_set_title(GTK_WINDOW(win), "Quick Translator");
 	gtk_window_set_icon_name(GTK_WINDOW(win), "accessories-dictionary");
 	gtk_window_set_default_size(GTK_WINDOW(win), 440, 340);

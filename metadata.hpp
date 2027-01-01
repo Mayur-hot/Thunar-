@@ -139,10 +139,79 @@ inline std::string get_audio_duration(const std::string& path) {
 		}
 	}
 
-	bool is_mp3 = path.size() >= 4 && path[path.size() - 4] == '.' &&
-		std::tolower((unsigned char)path[path.size() - 3]) == 'm' &&
-		std::tolower((unsigned char)path[path.size() - 2]) == 'p' && path[path.size() - 1] == '3';
-	if (!is_mp3) return "";
+	if (std::memcmp(header + 4, "ftyp", 4) == 0 && path.find("/gvfs/") == std::string::npos) {
+		auto be32 = [](const unsigned char* q) { return (uint32_t(q[0]) << 24) | (uint32_t(q[1]) << 16) | (uint32_t(q[2]) << 8) | q[3]; };
+		uint64_t fsz_u = static_cast<uint64_t>(file_size), pos = 0;
+		for (int bn = 0; bn < 64 && pos + 8 <= fsz_u; ++bn) {
+			f.seekg(static_cast<std::streamoff>(pos), std::ios::beg);
+			unsigned char bh[8]; if (!f.read(reinterpret_cast<char*>(bh), 8)) break;
+			uint64_t bsz = be32(bh);
+			if (bsz == 1 && pos + 16 <= fsz_u) { unsigned char e8[8]; f.read(reinterpret_cast<char*>(e8), 8); bsz = (uint64_t(be32(e8)) << 32) | be32(e8 + 4); }
+			if (bsz < 8 || pos + bsz > fsz_u) break;
+			if (std::memcmp(bh + 4, "moov", 4) == 0 && bsz <= (4ULL << 20)) {
+				std::vector<unsigned char> mv(static_cast<size_t>(bsz - 8));
+				f.seekg(static_cast<std::streamoff>(pos + 8), std::ios::beg);
+				f.read(reinterpret_cast<char*>(mv.data()), mv.size());
+				for (size_t i = 0; i + 8 <= mv.size(); ) {
+					uint32_t csz = be32(&mv[i]); if (csz < 8 || i + csz > mv.size()) break;
+					if (std::memcmp(&mv[i + 4], "mvhd", 4) == 0 && csz >= 28) {
+						uint8_t v = mv[i + 8];
+						uint32_t ts = (v == 1 && csz >= 40) ? be32(&mv[i + 28]) : be32(&mv[i + 20]);
+						uint64_t du = (v == 1 && csz >= 40) ? ((uint64_t(be32(&mv[i + 32])) << 32) | be32(&mv[i + 36])) : be32(&mv[i + 24]);
+						if (ts > 0 && du > 0) {
+							uint64_t sec = du / ts;
+							std::ostringstream oss;
+							if (sec >= 3600) oss << (sec / 3600) << ":" << std::setw(2) << std::setfill('0') << ((sec % 3600) / 60) << ":" << std::setw(2) << (sec % 60);
+							else oss << (sec / 60) << ":" << std::setw(2) << std::setfill('0') << (sec % 60);
+							return oss.str();
+						}
+					}
+					i += csz;
+				}
+				break;
+			}
+			pos += bsz;
+		}
+		return "";
+	}
+
+	if (std::strncmp(header, "OggS", 4) == 0) {
+		uint32_t sr = 0;
+		f.seekg(0, std::ios::beg);
+		unsigned char obuf[512];
+		f.read(reinterpret_cast<char*>(obuf), sizeof(obuf));
+		std::streamsize on = f.gcount();
+		for (std::streamsize i = 28; i + 16 <= on; ++i) {
+			if (std::memcmp(obuf + i, "OpusHead", 8) == 0) { sr = 48000; break; }
+			if (std::memcmp(obuf + i, "\x01vorbis", 7) == 0) {
+				sr = static_cast<uint32_t>(obuf[i+12]) | (static_cast<uint32_t>(obuf[i+13]) << 8) |
+				     (static_cast<uint32_t>(obuf[i+14]) << 16) | (static_cast<uint32_t>(obuf[i+15]) << 24);
+				break;
+			}
+		}
+		if (sr > 0) {
+			std::streamoff tail_sz = std::min<std::streamoff>(file_size, 65536);
+			f.clear();
+			f.seekg(file_size - tail_sz, std::ios::beg);
+			std::vector<unsigned char> tbuf(static_cast<size_t>(tail_sz));
+			f.read(reinterpret_cast<char*>(tbuf.data()), tail_sz);
+			std::streamsize tn = f.gcount();
+			for (std::streamsize i = tn - 14; i >= 0; --i) {
+				if (tbuf[i] == 'O' && tbuf[i+1] == 'g' && tbuf[i+2] == 'g' && tbuf[i+3] == 'S' && tbuf[i+4] == 0) {
+					uint64_t gran = 0;
+					for (int b = 0; b < 8; ++b) gran |= (static_cast<uint64_t>(tbuf[i + 6 + b]) << (b * 8));
+					if (gran > 0 && gran != ~0ULL) {
+						uint64_t sec = gran / sr;
+						std::ostringstream oss;
+						if (sec >= 3600) oss << (sec / 3600) << ":" << std::setw(2) << std::setfill('0') << ((sec % 3600) / 60) << ":" << std::setw(2) << (sec % 60);
+						else oss << (sec / 60) << ":" << std::setw(2) << std::setfill('0') << (sec % 60);
+						return oss.str();
+					}
+				}
+			}
+		}
+		return "";
+	}
 
 	std::streamoff mp3_offset = 0;
 	const auto* uh0 = reinterpret_cast<const unsigned char*>(header);
@@ -151,41 +220,48 @@ inline std::string get_audio_duration(const std::string& path) {
 		                  ((static_cast<uint32_t>(uh0[7]) & 0x7F) << 14) |
 		                  ((static_cast<uint32_t>(uh0[8]) & 0x7F) << 7) |
 		                  (static_cast<uint32_t>(uh0[9]) & 0x7F);
-		mp3_offset = static_cast<std::streamoff>(10 + tag_sz);
+		mp3_offset = static_cast<std::streamoff>(10 + tag_sz + ((uh0[5] & 0x10) ? 10 : 0));
 	}
+	if (mp3_offset >= file_size) return "";
 	f.seekg(mp3_offset, std::ios::beg);
-	unsigned char buf[4096];
-	f.read(reinterpret_cast<char*>(buf), sizeof(buf));
+	std::vector<unsigned char> buf(32768);
+	f.read(reinterpret_cast<char*>(buf.data()), buf.size());
 	std::streamsize read_bytes = f.gcount();
-	std::streamoff audio_bytes = (file_size > mp3_offset) ? (file_size - mp3_offset) : file_size;
+	std::streamoff audio_bytes = file_size - mp3_offset;
 
-	const int bitrates_v1_l3[16] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0};
-	for (std::streamsize i = 0; i < read_bytes - 4; ++i) {
+	const int br_v1_l3[16] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0};
+	const int br_v2_l3[16] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0};
+	const int sr_tbl[4][4] = {{11025, 12000, 8000, 0}, {0, 0, 0, 0}, {22050, 24000, 16000, 0}, {44100, 48000, 32000, 0}};
+	for (std::streamsize i = 0; i + 4 < read_bytes; ++i) {
 		if (buf[i] == 0xFF && (buf[i + 1] & 0xE0) == 0xE0) {
-			int version = (buf[i + 1] >> 3) & 0x03;
+			int ver = (buf[i + 1] >> 3) & 0x03;
 			int layer = (buf[i + 1] >> 1) & 0x03;
 			int br_idx = (buf[i + 2] >> 4) & 0x0F;
-			if (version == 3 && layer == 1 && br_idx > 0 && br_idx < 15) {
-				const int sr_v1[4] = {44100, 48000, 32000, 0};
-				int sr = sr_v1[(buf[i + 2] >> 2) & 0x03];
+			int sr_idx = (buf[i + 2] >> 2) & 0x03;
+			int sr = sr_tbl[ver][sr_idx];
+			if (ver != 1 && layer == 1 && br_idx > 0 && br_idx < 15 && sr > 0) {
+				int spf = (ver == 3) ? 1152 : 576;
 				int chan_mode = (buf[i + 3] >> 6) & 0x03;
-				std::streamsize xing_off = i + 4 + (chan_mode == 3 ? 17 : 32);
+				std::streamsize xing_off = i + 4 + ((ver == 3) ? (chan_mode == 3 ? 17 : 32) : (chan_mode == 3 ? 9 : 17));
 				int sec = -1;
-				if (sr > 0 && xing_off + 12 <= read_bytes &&
-				    (std::memcmp(buf + xing_off, "Xing", 4) == 0 || std::memcmp(buf + xing_off, "Info", 4) == 0) &&
+				if (xing_off + 12 <= read_bytes &&
+				    (std::memcmp(&buf[xing_off], "Xing", 4) == 0 || std::memcmp(&buf[xing_off], "Info", 4) == 0) &&
 				    (buf[xing_off + 7] & 0x01)) {
-					uint32_t frames = (static_cast<uint32_t>(buf[xing_off + 8]) << 24) |
-					                  (static_cast<uint32_t>(buf[xing_off + 9]) << 16) |
-					                  (static_cast<uint32_t>(buf[xing_off + 10]) << 8) |
-					                  buf[xing_off + 11];
-					sec = static_cast<int>((static_cast<uint64_t>(frames) * 1152ULL) / static_cast<uint64_t>(sr));
+					uint32_t frames = (uint32_t(buf[xing_off + 8]) << 24) | (uint32_t(buf[xing_off + 9]) << 16) |
+					                  (uint32_t(buf[xing_off + 10]) << 8) | buf[xing_off + 11];
+					if (frames > 0) sec = static_cast<int>((uint64_t(frames) * spf) / sr);
+				} else if (i + 36 + 18 <= read_bytes && std::memcmp(&buf[i + 36], "VBRI", 4) == 0) {
+					uint32_t frames = (uint32_t(buf[i + 50]) << 24) | (uint32_t(buf[i + 51]) << 16) |
+					                  (uint32_t(buf[i + 52]) << 8) | buf[i + 53];
+					if (frames > 0) sec = static_cast<int>((uint64_t(frames) * spf) / sr);
 				}
 				if (sec < 0) {
-					int bitrate = bitrates_v1_l3[br_idx] * 1000;
-					sec = static_cast<int>((audio_bytes * 8) / bitrate);
+					int kbps = (ver == 3) ? br_v1_l3[br_idx] : br_v2_l3[br_idx];
+					sec = static_cast<int>((audio_bytes * 8) / (kbps * 1000));
 				}
 				std::ostringstream oss;
-				oss << (sec / 60) << ":" << std::setw(2) << std::setfill('0') << (sec % 60);
+				if (sec >= 3600) oss << (sec / 3600) << ":" << std::setw(2) << std::setfill('0') << ((sec % 3600) / 60) << ":" << std::setw(2) << (sec % 60);
+				else oss << (sec / 60) << ":" << std::setw(2) << std::setfill('0') << (sec % 60);
 				return oss.str();
 			}
 		}

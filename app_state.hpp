@@ -96,6 +96,7 @@ struct AppState {
 	bool service_clipboard = false;
 	bool service_equalizer = false;
 	bool service_media_preview = false;
+	bool preview_album_art = true;
 	std::string service_media_backend = "mpv";
 	bool service_media_keys = false;
 	bool service_filemanager1 = false;

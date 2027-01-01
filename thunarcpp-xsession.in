@@ -259,8 +259,10 @@ run_xdg_autostart() {
 }
 
 start_default_wm() {
-    ( sleep 1.5; run_xdg_autostart ) &
-    BG_PIDS="$BG_PIDS $!"
+    if [ "${SKIP_AUTOSTART:-0}" != "1" ]; then
+        ( sleep 1.5; run_xdg_autostart ) &
+        BG_PIDS="$BG_PIDS $!"
+    fi
     WANT_WM=""
     [ -f "$WM_STATE_FILE" ] && WANT_WM=$(tr -d '[:space:]' < "$WM_STATE_FILE" 2>/dev/null)
     if [ "$WANT_WM" = "icewm" ] && command -v icewm >/dev/null 2>&1; then
@@ -301,10 +303,12 @@ IS_CHILD=1
 while true; do
     RC=0
     if [ "$IS_CHILD" = "1" ]; then
-        wait "$TPP_PID" 2>/dev/null || RC=$?
+        if [ "$RELOAD_REQ" = "0" ]; then
+            wait "$TPP_PID" 2>/dev/null || RC=$?
+        fi
     else
         while [ "$RELOAD_REQ" = "0" ] && kill -0 "$TPP_PID" 2>/dev/null; do
-            sleep 1
+            sleep 0.25
         done
     fi
     if [ "$RELOAD_REQ" = "1" ]; then
@@ -319,7 +323,7 @@ while true; do
         for _w in openbox icewm icewmtray icewmbg fluxbox; do pkill -u "$UID_VAL" -TERM -x "$_w" >/dev/null 2>&1 || true; done
         sleep 0.15
         for _w in openbox icewm icewmtray icewmbg fluxbox; do pkill -u "$UID_VAL" -KILL -x "$_w" >/dev/null 2>&1 || true; done
-        start_default_wm
+        SKIP_AUTOSTART=1 start_default_wm
         "$TPP_BIN" -d --no-autostart -panel=override "$@" >>"$XDG_CACHE_HOME/thunar-cpp/xsession.log" 2>&1 &
         TPP_PID=$!
         IS_CHILD=1

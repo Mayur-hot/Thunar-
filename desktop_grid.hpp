@@ -746,12 +746,7 @@ inline void Win7DesktopGrid::reload() {
 			if (!is_d && app->show_thumbnails) {
 				std::string ext = de.path.extension().string();
 				std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-				if (ext == ".svg") {
-					std::error_code sz_ec;
-					auto fsz = fs::file_size(de.path, sz_ec);
-					if (!sz_ec && fsz <= (2ULL << 20))
-						pb = gdk_pixbuf_new_from_file_at_scale(fp.c_str(), ico_sz, ico_sz, TRUE, nullptr);
-				} else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".gif" || ext == ".webp") {
+				if (ext == ".svg" || ext == ".svgz" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".gif" || ext == ".webp") {
 					std::error_code tec;
 					std::string tp = get_freedesktop_thumb_path(fp, ico_sz > 128);
 					bool fresh = !tp.empty() && fs::exists(tp, tec) && (fs::last_write_time(tp, tec) >= fs::last_write_time(de.path, tec));
@@ -784,8 +779,13 @@ inline void Win7DesktopGrid::reload() {
 			auto* batch = new DeskThumbBatch{alive, std::move(thumb_jobs), ico_sz, cur_gen};
 			std::thread([batch]() {
 				std::unique_ptr<DeskThumbBatch> b(batch);
+				static std::mutex desk_svg_mtx;
 				for (const auto& path : b->paths) {
 					if (!b->alive || !*b->alive) break;
+					bool is_svg = (path.size() > 4 && g_ascii_strcasecmp(path.c_str() + path.size() - 4, ".svg") == 0) ||
+					              (path.size() > 5 && g_ascii_strcasecmp(path.c_str() + path.size() - 5, ".svgz") == 0);
+					std::unique_lock<std::mutex> svg_lk(desk_svg_mtx, std::defer_lock);
+					if (is_svg) svg_lk.lock();
 					GdkPixbuf* pb = gdk_pixbuf_new_from_file_at_scale(path.c_str(), b->sz, b->sz, TRUE, nullptr);
 					if (!pb) continue;
 					std::string tp = get_freedesktop_thumb_path(path, b->sz > 128);

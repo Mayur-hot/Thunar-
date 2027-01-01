@@ -1027,9 +1027,26 @@ void show_context_menu(AppState* app, GdkEventButton* event, const std::vector<s
 			do_paste(m->app);
 		})), act, "edit-paste-symbolic");
 		GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
-		bool has_clip = !app->clipboard_paths.empty() || gtk_clipboard_wait_is_uris_available(cb) ||
-		                gtk_clipboard_wait_is_target_available(cb, gdk_atom_intern_static_string("x-special/gnome-copied-files"));
+		bool has_clip = !app->clipboard_paths.empty();
 		gtk_widget_set_sensitive(paste_item, has_clip);
+		if (!has_clip && cb) {
+			GtkWidget** pw = new GtkWidget*(paste_item);
+			g_object_add_weak_pointer(G_OBJECT(paste_item), reinterpret_cast<gpointer*>(pw));
+			gtk_clipboard_request_targets(cb, +[](GtkClipboard*, GdkAtom* atoms, gint n_atoms, gpointer d) {
+				GtkWidget** wptr = static_cast<GtkWidget**>(d);
+				if (*wptr && GTK_IS_WIDGET(*wptr)) {
+					GdkAtom a_uri = gdk_atom_intern_static_string("text/uri-list");
+					GdkAtom a_gno = gdk_atom_intern_static_string("x-special/gnome-copied-files");
+					bool ok = false;
+					for (gint i = 0; i < n_atoms; ++i) {
+						if (atoms[i] == a_uri || atoms[i] == a_gno) { ok = true; break; }
+					}
+					gtk_widget_set_sensitive(*wptr, ok);
+					g_object_remove_weak_pointer(G_OBJECT(*wptr), reinterpret_cast<gpointer*>(wptr));
+				}
+				delete wptr;
+			}, pw);
+		}
 
 
 		add_menu_item(menu, "Select by Pattern... (Ctrl+S)", G_CALLBACK((+[](GtkMenuItem*, gpointer d) {

@@ -148,6 +148,53 @@ struct MpvPreviewPlayer {
 					if (o + 4 <= bl) { size_t ilen = r32(o); o += 4; if (o + ilen <= bl) return decode_art_bytes(&b[o], ilen, sz); }
 				} else f.seekg(bl, std::ios::cur);
 			}
+		} else if (std::memcmp(h + 4, "ftyp", 4) == 0) {
+			f.seekg(0, std::ios::end);
+			size_t fsz = static_cast<size_t>(f.tellg()), pos = 0;
+			auto be32 = [](const unsigned char* q) { return (size_t(q[0])<<24)|(size_t(q[1])<<16)|(size_t(q[2])<<8)|q[3]; };
+			while (pos + 8 <= fsz) {
+				f.seekg(pos); unsigned char bh[8]; if (!f.read(reinterpret_cast<char*>(bh), 8)) break;
+				size_t bsz = be32(bh); if (bsz < 8 || pos + bsz > fsz) break;
+				if (std::memcmp(bh + 4, "moov", 4) == 0 && bsz <= (8ULL << 20)) {
+					std::vector<unsigned char> mv(bsz - 8); f.read(reinterpret_cast<char*>(mv.data()), mv.size());
+					for (size_t k = 0; k + 24 <= mv.size(); ++k) {
+						if (std::memcmp(&mv[k], "covr", 4) == 0 && k >= 4) {
+							size_t csz = be32(&mv[k - 4]);
+							if (csz > 24 && k - 4 + csz <= mv.size() && std::memcmp(&mv[k + 8], "data", 4) == 0)
+								return decode_art_bytes(&mv[k + 20], csz - 24, sz);
+						}
+					}
+					break;
+				}
+				pos += bsz;
+			}
+		} else if (std::memcmp(h, "OggS", 4) == 0) {
+			f.seekg(0);
+			std::vector<char> ob(262144);
+			f.read(ob.data(), ob.size());
+			std::string_view sv(ob.data(), static_cast<size_t>(f.gcount()));
+			size_t mp = sv.find("METADATA_BLOCK_PICTURE=");
+			if (mp != std::string_view::npos) {
+				mp += 23;
+				std::string b64;
+				for (size_t i = mp; i < sv.size(); ++i) {
+					unsigned char c = static_cast<unsigned char>(sv[i]);
+					if (g_ascii_isalnum(c) || c == '+' || c == '/' || c == '=') b64.push_back(sv[i]);
+					else if (sv[i] == 'O' && i + 4 <= sv.size() && sv.substr(i, 4) == "OggS") { i += 27; }
+					else break;
+				}
+				gsize blen = 0;
+				if (guchar* dec = g_base64_decode(b64.c_str(), &blen)) {
+					GdkPixbuf* res = nullptr;
+					if (blen > 32) {
+						auto r32 = [&](size_t o) { return (size_t(dec[o])<<24)|(size_t(dec[o+1])<<16)|(size_t(dec[o+2])<<8)|dec[o+3]; };
+						size_t o = 4; if (o + 4 <= blen) o += 4 + r32(o); if (o + 4 <= blen) o += 4 + r32(o); o += 16;
+						if (o + 4 <= blen) { size_t il = r32(o); o += 4; if (o + il <= blen) res = decode_art_bytes(dec + o, il, sz); }
+					}
+					g_free(dec);
+					if (res) return res;
+				}
+			}
 		}
 		return nullptr;
 	}

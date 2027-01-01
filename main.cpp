@@ -21,6 +21,8 @@
 #include <unordered_map>
 #include <fnmatch.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
+#include <sys/xattr.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -994,7 +996,7 @@ bool is_supported_image(const std::string& ext) {
 
 bool is_supported_audio(const std::string& ext) {
 	std::string e = to_lower(ext);
-	return (e == ".wav" || e == ".mp3" || e == ".ogg" || e == ".flac");
+	return (e == ".wav" || e == ".mp3" || e == ".ogg" || e == ".oga" || e == ".opus" || e == ".flac" || e == ".m4a" || e == ".aac");
 }
 
 static bool wildcard_match(const std::string& pat, const std::string& text) {
@@ -1352,7 +1354,7 @@ void update_statusbar(AppState* app, const std::string& filepath) {
 		if (is_supported_image(ext) && filepath.find("/gvfs/") == std::string::npos) {
 			std::string res = get_image_resolution(filepath);
 			if (!res.empty()) status << "  |  Resolution: " << res;
-		} else if (is_supported_audio(ext)) {
+		} else if (is_supported_audio(ext) || detect_file_content_type(filepath, p.filename().string()).rfind("audio/", 0) == 0) {
 			std::string dur = get_audio_duration(filepath);
 			if (!dur.empty()) status << "  |  Length: " << dur;
 		}
@@ -1376,8 +1378,14 @@ std::string get_freedesktop_thumb_path(const std::string& filepath, bool large) 
 	return out;
 }
 
-static bool is_thumbnailable_mime(const std::string& mime) {
-	return mime.rfind("image/", 0) == 0;
+static bool is_svg_filename(const std::string& path_or_name) {
+	std::string low = to_lower(path_or_name);
+	return (low.size() > 4 && low.compare(low.size() - 4, 4, ".svg") == 0) ||
+	       (low.size() > 5 && low.compare(low.size() - 5, 5, ".svgz") == 0);
+}
+
+static bool is_thumbnailable_mime(const std::string& mime, const std::string& path_or_name = "") {
+	return mime.rfind("image/", 0) == 0 || is_svg_filename(path_or_name);
 }
 
 static void decode_visible_thumbnails(AppState* app, TabContext* tab, int max_decode = 32) {
@@ -1414,6 +1422,8 @@ static void decode_visible_thumbnails(AppState* app, TabContext* tab, int max_de
 	GtkTreeIter iter;
 	if (!gtk_tree_model_iter_nth_child(mdl, &iter, nullptr, start_idx)) return;
 
+	int svg_uncached = 0;
+	bool has_more_svgs = false;
 	for (int idx = start_idx; idx <= end_idx && static_cast<int>(jobs.size()) < max_decode; ++idx) {
 		gchar* fp = nullptr; gchar* name = nullptr; gchar* ctype_col = nullptr;
 		gboolean is_dir = FALSE; gboolean has_thumb = FALSE;
@@ -1430,8 +1440,14 @@ static void decode_visible_thumbnails(AppState* app, TabContext* tab, int max_de
 					g_free(ct);
 				}
 			}
-			if (!mstr.empty() && is_thumbnailable_mime(mstr)) {
-				jobs.push_back({idx, fp, get_freedesktop_thumb_path(fp, large), std::move(mstr)});
+			if (is_svg_filename(fp) || (!mstr.empty() && is_thumbnailable_mime(mstr, fp))) {
+				std::string tpng = get_freedesktop_thumb_path(fp, large);
+				if (is_svg_filename(fp)) {
+					mstr = "image/svg+xml";
+					if (svg_uncached >= 4) { has_more_svgs = true; g_free(fp); g_free(name); g_free(ctype_col); if (!gtk_tree_model_iter_next(mdl, &iter)) break; continue; }
+					++svg_uncached;
+				}
+				jobs.push_back({idx, fp, std::move(tpng), std::move(mstr)});
 			}
 		}
 		g_free(fp); g_free(name); g_free(ctype_col);
@@ -1443,7 +1459,7 @@ static void decode_visible_thumbnails(AppState* app, TabContext* tab, int max_de
 	auto& st_pair = thumb_state[app];
 	if (st_pair.first) { st_pair.second = true; return; }
 	st_pair.first = true;
-	st_pair.second = false;
+	st_pair.second = has_more_svgs;
 	uint64_t gen = ++app->thumb_gen;
 	GtkListStore* store_ref = GTK_LIST_STORE(g_object_ref(tab->store));
 	int ico_sz = app->config.icon_size;
@@ -1458,11 +1474,15 @@ static void decode_visible_thumbnails(AppState* app, TabContext* tab, int max_de
 			bool fresh_cache = !j.png_path.empty() && fs::exists(j.png_path, tec) &&
 			                   (fs::last_write_time(j.png_path, tec) >= fs::last_write_time(j.fp, tec));
 			GdkPixbuf* pix = fresh_cache ? gdk_pixbuf_new_from_file_at_scale(j.png_path.c_str(), ico_sz, ico_sz, TRUE, nullptr) : nullptr;
-			if (!pix && j.mime.rfind("image/", 0) == 0 && j.fp.find("/gvfs/") == std::string::npos) {
+			if (!pix && (j.mime.rfind("image/", 0) == 0 || is_svg_filename(j.fp)) && j.fp.find("/gvfs/") == std::string::npos) {
 				std::error_code ec;
 				auto fsz = fs::file_size(j.fp, ec);
-				if (!ec && fsz > 0 && fsz <= (16ULL << 20)) {
+				uintmax_t max_sz = is_svg_filename(j.fp) ? (4ULL << 20) : (16ULL << 20);
+				if (!ec && fsz > 0 && fsz <= max_sz) {
 					int cache_dim = (ico_sz > 128) ? 256 : 128;
+					static std::mutex svg_mtx;
+					std::unique_lock<std::mutex> svg_lk(svg_mtx, std::defer_lock);
+					if (is_svg_filename(j.fp)) svg_lk.lock();
 					GdkPixbuf* cached = gdk_pixbuf_new_from_file_at_scale(j.fp.c_str(), cache_dim, cache_dim, TRUE, nullptr);
 					if (cached) {
 						if (!j.png_path.empty()) {
@@ -2194,12 +2214,25 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 		else dir_fd = dirfd(dp);
 	}
 	if (!dp) dp = opendir(path.c_str());
+	bool is_ntfs_dir = false;
+	if (!app->config.show_hidden && dir_fd >= 0) {
+		struct statfs sfs{};
+		if (fstatfs(dir_fd, &sfs) == 0 && static_cast<uint64_t>(sfs.f_type) == 0x5346544eULL) is_ntfs_dir = true;
+	}
+	auto is_ntfs_hidden_item = [](int, const char* nm, const std::string& fp) -> bool {
+		if (g_ascii_strcasecmp(nm, "$RECYCLE.BIN") == 0 || g_ascii_strcasecmp(nm, "System Volume Information") == 0) return true;
+		uint32_t attr_be = 0, attr_le = 0;
+		if (lgetxattr(fp.c_str(), "system.ntfs_attrib_be", &attr_be, sizeof(attr_be)) == 4) return (__builtin_bswap32(attr_be) & 0x2U) != 0;
+		if (lgetxattr(fp.c_str(), "system.ntfs_attrib", &attr_le, sizeof(attr_le)) == 4) return (attr_le & 0x2U) != 0;
+		return false;
+	};
 	std::string base_slash = (path == "/") ? "/" : (path + "/");
 	struct dirent* de = nullptr;
 	while (dp && (de = readdir(dp)) != nullptr) {
 		const char* dname = de->d_name;
 		if (dname[0] == '.' && (dname[1] == '\0' || (dname[1] == '.' && dname[2] == '\0'))) continue;
 		if (!app->config.show_hidden && dname[0] == '.') continue;
+		if (is_ntfs_dir && is_ntfs_hidden_item(dir_fd, dname, base_slash + dname)) continue;
 		std::string name(dname);
 		std::string nlow = (has_search || has_filter || app->sort_field != SortField::NAME) ? to_lower(name) : std::string();
 		if (has_search) {
@@ -2429,7 +2462,7 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 			snprintf(time_buf, sizeof(time_buf), "%s", fmt_m.c_str());
 		}
 
-		std::string type_str = broken_link ? "Broken Link" : (is_dir ? "Folder" : get_type_desc(ctype));
+		std::string type_str = broken_link ? "Broken Link" : (is_dir ? "Folder" : (app->config.col_show_type ? get_type_desc(ctype) : ctype));
 		std::string created_str = "--";
 		if (app->config.col_show_created && item.btime > 0) {
 			created_str = format_user_datetime(static_cast<time_t>(item.btime));
@@ -2485,7 +2518,15 @@ void populate_directory(AppState* app, TabContext* tab, const std::string& path)
 	else if (dir_fd >= 0) close(dir_fd);
 
 	sync_active_view_model(tab);
-	if (app->show_thumbnails) decode_visible_thumbnails(app, tab, 40);
+	if (app->show_thumbnails) {
+		if (app->thumb_refresh_timer != 0) g_source_remove(app->thumb_refresh_timer);
+		app->thumb_refresh_timer = g_timeout_add(35, +[](gpointer td) -> gboolean {
+			auto* ap = static_cast<AppState*>(td);
+			ap->thumb_refresh_timer = 0;
+			if (TabContext* t = get_active_tab(ap)) decode_visible_thumbnails(ap, t, 32);
+			return G_SOURCE_REMOVE;
+		}, app);
+	}
 	update_tree_sort_indicators(app, tab);
 	const char* cur_v2 = gtk_stack_get_visible_child_name(GTK_STACK(tab->stack)); auto fresh_sc_it = tab->last_scroll_by_path.find(path + "|" + (cur_v2 ? cur_v2 : "icon"));
 	bool has_fresh_scroll = (fresh_sc_it != tab->last_scroll_by_path.end());
@@ -3758,17 +3799,33 @@ static void update_preview_pane(AppState* app, const std::string& filepath) {
 			}
 			static std::atomic<uint64_t> prev_gen{0};
 			uint64_t my_gen = prev_gen.fetch_add(1) + 1;
-			bool is_media = media_preview_service::is_ready() && is_mpv_media_ext(ext);
+			bool is_aud = is_supported_audio(ext) || ctype.rfind("audio/", 0) == 0;
+			bool is_vid = is_mpv_video_ext(ext) || ctype.rfind("video/", 0) == 0;
+			bool is_media = is_aud || is_vid || is_mpv_media_ext(ext);
 			bool skip_text = is_media || sz == 0 || sz > (64ULL << 20) || filepath.find("/gvfs/") != std::string::npos ||
 			                 ctype == "application/x-executable" || ctype == "application/x-sharedlib" ||
 			                 ctype == "application/x-pie-executable" || archive_vfs::is_browsable_archive(filepath);
 			if (is_media || !skip_text) {
-				struct AsyncPrev { AppState* app; GtkWidget* win; uint64_t gen; std::string fp; std::string ext; std::string base_meta; uintmax_t sz; bool media; std::string extra_meta; std::string disp_txt; };
-				auto* ap = new AsyncPrev{app, app->window, my_gen, filepath, ext, meta.str(), sz, is_media, {}, {}};
+				struct AsyncPrev { AppState* app; GtkWidget* win; uint64_t gen; std::string fp; std::string ext; std::string base_meta; uintmax_t sz; bool media; bool aud; bool want_art; std::string extra_meta; std::string disp_txt; GdkPixbuf* art_pb = nullptr; };
+				auto* ap = new AsyncPrev{app, app->window, my_gen, filepath, ext, meta.str(), sz, is_media, is_aud, app->preview_album_art, {}, {}, nullptr};
 				if (ap->win) g_object_add_weak_pointer(G_OBJECT(ap->win), reinterpret_cast<gpointer*>(&ap->win));
 				std::thread([ap]() {
 					if (ap->media) {
-						ap->extra_meta = is_supported_audio(ap->ext) ? get_audio_tags_and_info(ap->fp) : get_video_info(ap->fp);
+						ap->extra_meta = ap->aud ? get_audio_tags_and_info(ap->fp) : get_video_info(ap->fp);
+						if (ap->aud && ap->want_art && !media_preview_service::is_ready()) {
+							ap->art_pb = MpvPreviewPlayer::extract_embedded_art(ap->fp, 240);
+							if (!ap->art_pb) {
+								fs::path dir = fs::path(ap->fp).parent_path();
+								std::error_code aec;
+								for (const char* nm : {"cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "album.jpg", "Cover.jpg", "Folder.jpg"}) {
+									fs::path cand = dir / nm;
+									if (fs::is_regular_file(cand, aec)) {
+										ap->art_pb = gdk_pixbuf_new_from_file_at_scale(cand.c_str(), 240, 240, TRUE, nullptr);
+										if (ap->art_pb) break;
+									}
+								}
+							}
+						}
 					} else {
 						std::ifstream in(ap->fp, std::ios::binary); char buf[4096]; in.read(buf, sizeof(buf)); std::streamsize n = in.gcount();
 						if (n > 0 && std::memchr(buf, '\0', static_cast<size_t>(n)) == nullptr) {
@@ -3789,6 +3846,7 @@ static void update_preview_pane(AppState* app, const std::string& filepath) {
 						if (h->win) {
 							g_object_remove_weak_pointer(G_OBJECT(h->win), reinterpret_cast<gpointer*>(&h->win));
 							if (h->app && h->app->window == h->win && prev_gen.load() == h->gen && h->app->preview_revealer && gtk_revealer_get_reveal_child(GTK_REVEALER(h->app->preview_revealer))) {
+								if (h->art_pb) set_preview_pixbuf(h->app, h->art_pb);
 								if (!h->extra_meta.empty()) gtk_label_set_text(GTK_LABEL(h->app->preview_meta), (h->base_meta + "\n" + h->extra_meta).c_str());
 								if (!h->disp_txt.empty()) {
 									gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(h->app->preview_text_view)), h->disp_txt.c_str(), static_cast<gint>(h->disp_txt.size()));
@@ -3796,6 +3854,7 @@ static void update_preview_pane(AppState* app, const std::string& filepath) {
 								}
 							}
 						}
+						if (h->art_pb) g_object_unref(h->art_pb);
 						return G_SOURCE_REMOVE;
 					}, ap);
 				}).detach();
@@ -5273,6 +5332,7 @@ static void save_desktop_prefs(AppState* app) {
 	out << "service_clipboard=" << (app->service_clipboard ? "true" : "false") << "\n"
 	    << "service_equalizer=" << (app->service_equalizer ? "true" : "false") << "\n"
 	    << "service_media_preview=" << (app->service_media_preview ? "true" : "false") << "\n"
+	    << "preview_album_art=" << (app->preview_album_art ? "true" : "false") << "\n"
 	    << "service_media_backend=" << app->service_media_backend << "\n"
 	    << "service_media_keys=" << (app->service_media_keys ? "true" : "false") << "\n"
 	    << "service_filemanager1=" << (app->service_filemanager1 ? "true" : "false") << "\n"
@@ -5369,6 +5429,8 @@ void load_desktop_prefs(AppState* app) {
 			app->service_equalizer = (line.substr(18) == "true");
 		} else if (line.rfind("service_media_preview=", 0) == 0) {
 			app->service_media_preview = (line.substr(22) == "true");
+		} else if (line.rfind("preview_album_art=", 0) == 0) {
+			app->preview_album_art = (line.substr(18) == "true");
 		} else if (line.rfind("service_media_backend=", 0) == 0) {
 			std::string b = line.substr(22); if (b == "mpv" || b == "vlc") app->service_media_backend = b;
 		} else if (line.rfind("service_media_keys=", 0) == 0) {
@@ -7897,16 +7959,38 @@ static void run_mount_teardown_op(AppState* app, const std::string& mount_path, 
 	g_object_unref(gf);
 	if (!mnt) {
 		if (err) g_error_free(err);
-		gchar* qm = g_shell_quote(mount_path.c_str());
-		std::string ucmd = std::string("udisksctl unmount --no-user-interaction -f ") + qm + " >/dev/null 2>&1";
-		gint ust = -1;
-		gchar* uav[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(ucmd.c_str()), nullptr };
-		bool uok = (!eject && g_spawn_sync(nullptr, uav, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr, &ust, nullptr) && ust == 0);
-		if (!uok) {
-			std::string rcmd = (eject ? "eject " : "umount ") + std::string(qm);
-			show_root_auth_and_run(rcmd, (app->window && GTK_IS_WINDOW(app->window)) ? GTK_WINDOW(app->window) : nullptr);
+		GtkWidget* win_ref = (app->window && GTK_IS_WINDOW(app->window)) ? app->window : nullptr;
+		struct UdiskFallbackCtx { AppState* app; GtkWidget* win; std::string mpath; bool eject; bool ok; };
+		auto* uctx = new UdiskFallbackCtx{app, win_ref, mount_path, eject, false};
+		if (uctx->win) {
+			set_window_busy_cursor(uctx->win, true);
+			g_object_add_weak_pointer(G_OBJECT(uctx->win), reinterpret_cast<gpointer*>(&uctx->win));
 		}
-		g_free(qm);
+		std::thread([uctx]() {
+			if (!uctx->eject) {
+				gchar* qm = g_shell_quote(uctx->mpath.c_str());
+				std::string ucmd = std::string("udisksctl unmount --no-user-interaction -f ") + qm + " >/dev/null 2>&1";
+				g_free(qm);
+				gint ust = -1;
+				gchar* uav[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(ucmd.c_str()), nullptr };
+				uctx->ok = (g_spawn_sync(nullptr, uav, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr, &ust, nullptr) && ust == 0);
+			}
+			g_main_context_invoke(nullptr, +[](gpointer d) -> gboolean {
+				std::unique_ptr<UdiskFallbackCtx> h(static_cast<UdiskFallbackCtx*>(d));
+				GtkWidget* w = h->win;
+				if (w) {
+					set_window_busy_cursor(w, false);
+					g_object_remove_weak_pointer(G_OBJECT(w), reinterpret_cast<gpointer*>(&h->win));
+				}
+				if (!h->ok && h->app && h->app->window == w) {
+					gchar* qm = g_shell_quote(h->mpath.c_str());
+					std::string rcmd = (h->eject ? "eject " : "umount ") + std::string(qm);
+					g_free(qm);
+					show_root_auth_and_run(rcmd, (w && GTK_IS_WINDOW(w)) ? GTK_WINDOW(w) : nullptr);
+				}
+				return G_SOURCE_REMOVE;
+			}, uctx);
+		}).detach();
 		return;
 	}
 	GtkWindow* pwin = (app->window && GTK_IS_WINDOW(app->window)) ? GTK_WINDOW(app->window) : nullptr;
@@ -8063,7 +8147,15 @@ void set_sort_mode(AppState* app, SortField field, bool toggle_order) {
 		g_win7_desk->sort_and_arrange(app->sort_field, app->sort_ascending);
 		return;
 	}
-	if (TabContext* t = get_active_tab(app)) record_current_folder_pref(app, t->current_path);
+	if (TabContext* t = get_active_tab(app)) {
+		record_current_folder_pref(app, t->current_path);
+		for (auto it = app->dir_cache.begin(); it != app->dir_cache.end(); ) {
+			if (it->path == t->current_path) { if (it->store) g_object_unref(it->store); it = app->dir_cache.erase(it); }
+			else ++it;
+		}
+		populate_directory(app, t, t->current_path);
+		return;
+	}
 	app_refresh_active_dir(app);
 }
 
@@ -8244,6 +8336,38 @@ static GtkWidget* create_panes_dropdown_menu(AppState* app) {
 		auto* a = static_cast<AppState*>(d);
 		if (a->syncing_pane_ui) return;
 		toggle_preview_pane(a, gtk_check_menu_item_get_active(ci), true);
+	})), app);
+
+	GtkWidget* mp_chk = gtk_check_menu_item_new_with_label("Media Preview Player (mpv / vlc)");
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mp_chk), app->service_media_preview);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mp_chk);
+	g_signal_connect(mp_chk, "toggled", G_CALLBACK((+[](GtkCheckMenuItem* ci, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		bool on = gtk_check_menu_item_get_active(ci);
+		a->service_media_preview = on;
+		media_preview_service::enabled_ref() = on;
+		if (g_primary_app) g_primary_app->service_media_preview = on;
+		if (!on) a->media_player.stop();
+		save_desktop_prefs(g_primary_app ? g_primary_app : a);
+		if (TabContext* t = get_active_tab(a)) {
+			auto sel = get_selected_paths(t);
+			update_preview_pane(a, sel.size() == 1 ? sel[0] : "");
+		}
+	})), app);
+
+	GtkWidget* art_chk = gtk_check_menu_item_new_with_label("Album / Embedded Art in Preview");
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(art_chk), app->preview_album_art);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), art_chk);
+	g_signal_connect(art_chk, "toggled", G_CALLBACK((+[](GtkCheckMenuItem* ci, gpointer d) {
+		auto* a = static_cast<AppState*>(d);
+		bool on = gtk_check_menu_item_get_active(ci);
+		a->preview_album_art = on;
+		if (g_primary_app) g_primary_app->preview_album_art = on;
+		save_desktop_prefs(g_primary_app ? g_primary_app : a);
+		if (TabContext* t = get_active_tab(a)) {
+			auto sel = get_selected_paths(t);
+			update_preview_pane(a, sel.size() == 1 ? sel[0] : "");
+		}
 	})), app);
 
 	gtk_widget_show_all(menu);
@@ -9914,7 +10038,10 @@ int main(int argc, char* argv[]) {
 		}
 		if (full_reload && !xsession_pids.empty()) {
 			for (pid_t xpid : xsession_pids) kill(xpid, SIGUSR1);
-			return 0;
+			usleep(150000);
+			bool alive = false;
+			for (pid_t xpid : xsession_pids) if (kill(xpid, 0) == 0) alive = true;
+			if (alive) return 0;
 		}
 		for (pid_t pid : targets) kill(pid, SIGTERM);
 		for (int w = 0; w < 50 && !targets.empty(); ++w) {
