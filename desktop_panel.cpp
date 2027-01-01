@@ -257,6 +257,7 @@ void DesktopPanelConfig::load() {
 		else if (line.rfind("show_date=", 0) == 0) show_date = (line.substr(10) == "1");
 		else if (line.rfind("show_battery_pct=", 0) == 0) show_battery_pct = (line.substr(17) == "1");
 		else if (line.rfind("hide_battery_pct_when_full=", 0) == 0) hide_battery_pct_when_full = (line.substr(27) == "1");
+		else if (line.rfind("led_font=", 0) == 0) led_font = (line.substr(9) != "0");
 		else if (line.rfind("sysmon_cpu=", 0) == 0) sysmon_cpu = (line.substr(11) != "0");
 		else if (line.rfind("sysmon_ram=", 0) == 0) sysmon_ram = (line.substr(11) != "0");
 		else if (line.rfind("sysmon_disk=", 0) == 0) sysmon_disk = (line.substr(12) != "0");
@@ -384,6 +385,7 @@ void DesktopPanelConfig::save() const {
 	out << "show_date=" << (show_date ? "1" : "0") << "\n";
 	out << "show_battery_pct=" << (show_battery_pct ? "1" : "0") << "\n";
 	out << "hide_battery_pct_when_full=" << (hide_battery_pct_when_full ? "1" : "0") << "\n";
+	out << "led_font=" << (led_font ? "1" : "0") << "\n";
 	out << "win11_style=" << (win11_style ? "1" : "0") << "\n";
 	out << "hide_window_titles=" << (hide_window_titles ? "1" : "0") << "\n";
 	out << "window_grouping=" << window_grouping << "\n";
@@ -5349,7 +5351,9 @@ static void update_battery_button(PanelRuntime* pr) {
 		double dh = std::clamp((pr->cfg.size - 10) * 0.62, 13.0, 30.0);
 		double dw = std::max(7.0, static_cast<double>(static_cast<int>(dh * 0.54 + 0.5))), gap = std::max(2.5, dw * 0.28);
 		int digs = (cap >= 100) ? 3 : ((cap >= 10) ? 2 : 1);
-		int need_w = static_cast<int>(4.0 + digs * (dw + gap) + dh * 0.52);
+		int need_w = pr->cfg.led_font
+			? static_cast<int>(4.0 + digs * (dw + gap) + dh * 0.52)
+			: static_cast<int>(10.0 + (digs + 1) * std::max(7.5, dh * 0.46));
 		gtk_widget_set_size_request(bled, need_w, std::max(16, pr->cfg.size - 6));
 		g_object_set_data(G_OBJECT(bled), "bat_cap", GINT_TO_POINTER(cap));
 		gtk_widget_queue_draw(bled);
@@ -6534,7 +6538,16 @@ void show_panel_preferences_dialog(AppState* app) {
 	gtk_grid_attach(GTK_GRID(grid), ah_chk, 0, 6, 2, 1);
 	gtk_grid_attach(GTK_GRID(grid), whl_chk, 0, 7, 2, 1);
 	gtk_grid_attach(GTK_GRID(grid), hid_sm_chk, 0, 8, 2, 1);
+	GtkWidget* led_chk2 = gtk_check_button_new_with_label("Use LED font for Clock & Battery");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(led_chk2), pr->cfg.led_font);
+	g_signal_connect(led_chk2, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer d) {
+		auto* p = static_cast<PanelRuntime*>(d);
+		p->cfg.led_font = gtk_toggle_button_get_active(b);
+		p->cfg.save();
+		rebuild_panel_widgets(p);
+	})), pr);
 	gtk_grid_attach(GTK_GRID(grid), hid_ttl_chk, 0, 9, 2, 1);
+	gtk_grid_attach(GTK_GRID(grid), led_chk2, 0, 10, 2, 1);
 	gtk_box_pack_start(GTK_BOX(cols_hbox), grid, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(cols_hbox), gtk_separator_new(GTK_ORIENTATION_VERTICAL), FALSE, FALSE, 0);
 
@@ -8308,6 +8321,15 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				if (cap >= 0 && !on_ac && cap < 30) fg = {0.94, 0.27, 0.27, 1.0};
 				else if (cap >= 0 && !on_ac && cap < 40) fg = {0.96, 0.62, 0.04, 1.0};
 				else if (cap >= 99 && on_ac) fg = {0.20, 0.82, 0.45, 1.0};
+				if (p && !p->cfg.led_font) {
+					std::string btxt = (cap < 0) ? "--" : (std::to_string(cap) + "%");
+					PangoLayout* pl = gtk_widget_create_pango_layout(w, btxt.c_str());
+					int tw = 0, th = 0; pango_layout_get_pixel_size(pl, &tw, &th);
+					cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, 0.95);
+					cairo_move_to(cr, 2.0, std::max(0.0, (gtk_widget_get_allocated_height(w) - th) * 0.5));
+					pango_cairo_show_layout(cr, pl); g_object_unref(pl);
+					return FALSE;
+				}
 				int psz = p ? p->cfg.size : 34;
 				double dh = std::clamp((psz - 10) * 0.62, 13.0, 30.0);
 				double dw = std::max(7.0, static_cast<double>(static_cast<int>(dh * 0.54 + 0.5))), gap = std::max(2.5, dw * 0.28);
@@ -8392,8 +8414,17 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				g_panel->cfg.save();
 				update_battery_button(g_panel);
 			})), nullptr);
+			GtkWidget* led_chk1 = gtk_check_button_new_with_label("Use LED font for Clock & Battery");
+			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(led_chk1), pr->cfg.led_font);
+			g_signal_connect(led_chk1, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer) {
+				if (!g_panel) return;
+				g_panel->cfg.led_font = gtk_toggle_button_get_active(b);
+				g_panel->cfg.save();
+				rebuild_panel_widgets(g_panel);
+			})), nullptr);
 			gtk_box_pack_start(GTK_BOX(pvb), bp_chk, FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(pvb), bp_full_chk, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(pvb), led_chk1, FALSE, FALSE, 0);
 			GtkWidget* tp_chk = gtk_check_button_new_with_label("Enable Touchpad");
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tp_chk), pr->cfg.touchpad_enabled);
 			g_signal_connect(tp_chk, "toggled", G_CALLBACK((+[](GtkToggleButton* b, gpointer) {
@@ -8790,6 +8821,23 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				GdkRGBA fg{0.9, 0.95, 1.0, 1.0};
 				gtk_style_context_lookup_color(gtk_widget_get_style_context(w), "theme_fg_color", &fg);
 				bool is_v = (p && (p->cfg.position == "left" || p->cfg.position == "right"));
+				if (p && !p->cfg.led_font) {
+					char tbuf[64];
+					std::strftime(tbuf, sizeof(tbuf), is24 ? (show_sec ? "%H:%M:%S" : "%H:%M") : (show_sec ? "%I:%M:%S %p" : "%I:%M %p"), &tb);
+					std::string cstr = tbuf;
+					if (!is24 && cstr.size() > 1 && cstr[0] == '0') cstr.erase(0, 1);
+					if (p->cfg.show_date) cstr += (is_v ? "\n" : "  ") + format_panel_date_str(tb, is24);
+					PangoLayout* pl = gtk_widget_create_pango_layout(w, cstr.c_str());
+					if (is_v) pango_layout_set_alignment(pl, PANGO_ALIGN_CENTER);
+					int tw = 0, th = 0; pango_layout_get_pixel_size(pl, &tw, &th);
+					int cur_w = 0, cur_h = 0; gtk_widget_get_size_request(w, &cur_w, &cur_h);
+					int want_w = is_v ? (p->cfg.size - 4) : (tw + 8);
+					if (std::abs(want_w - cur_w) > 2) gtk_widget_set_size_request(w, want_w, cur_h > 0 ? cur_h : (p->cfg.size - 4));
+					cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, 0.95);
+					cairo_move_to(cr, std::max(2.0, (gtk_widget_get_allocated_width(w) - tw) * 0.5), std::max(1.0, (gtk_widget_get_allocated_height(w) - th) * 0.5));
+					pango_cairo_show_layout(cr, pl); g_object_unref(pl);
+					return FALSE;
+				}
 				int ah = gtk_widget_get_allocated_height(w);
 				double ox = is_v ? std::max(2.0, (gtk_widget_get_allocated_width(w) - 19.0) * 0.5) : 2.0;
 				double oy = is_v ? 3.0 : std::max(2.0, (ah - 18.0) * 0.5);

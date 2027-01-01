@@ -23,6 +23,7 @@ struct DesktopPanelConfig {
 	bool show_date = false;
 	bool show_battery_pct = false;
 	bool hide_battery_pct_when_full = false;
+	bool led_font = true;
 	bool sysmon_cpu = true, sysmon_ram = true, sysmon_disk = true, sysmon_net = true, sysmon_gpu = true, sysmon_graph = false;
 	bool win11_style = false;
 	bool hide_window_titles = false;

@@ -1,4 +1,4 @@
-# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.64)
+# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.65)
 
 ## Overview
 **Thunar++** (`thunarcpp` / `thunar-cpp`) is a lightweight, high-performance **C++17 / GTK3 / GIO** file manager, desktop icon & wallpaper shell, taskbar panel, and multi-WM X11 session (`thunarcpp-xsession`) for Ubuntu/Debian and multi-distro X11 setups. It persists all configuration in plain-text INI/XML files under `~/.config/thunar-cpp/` without touching stock `~/.config/Thunar/` or XFCE configs.
@@ -87,6 +87,8 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 - `main.cpp` / `desktop_panel.cpp`: Guarded `save_session_tabs_now()` during startup restore and single-folder CLI windows so saved multi-tab sessions aren't overwritten, persisted active tab indices (`#active\t<pane0>\t<pane1>`) and `archive://`/`network:///` URIs in `session.ini`, and hardened `prompt_root_auth_password()` / `show_root_auth_and_run()` with `GTK_IS_WINDOW` validation and human-readable action labels.
 
 ## Changelog
+- **v1.0.65**:
+  - **Panel Clock & Battery Font Option**: Added `led_font` (`panel.ini`) and a **"Use LED font for Clock & Battery"** toggle in both **Panel Preferences** and the **Battery/Power** popover (`desktop_panel.hpp`, `desktop_panel.cpp`), allowing live switching between 7-segment LED digits and the active GTK theme font.
 - **v1.0.64**:
   - **Multi-Distro, Multi-WM & `xfce4-terminal` Fixes**: Prevented `TPP_XSESSION` environment leakage to child apps/terminals (`main.cpp`), fixed `dbus-launch` FD hang in `thunarcpp-xsession.in`, added multi-distro Openbox config paths (`wm_switcher_service.hpp`), fixed `xfce4-terminal` double-spawn on non-zero shell exit (`xfce_integration.hpp`, `desktop_panel.cpp`, `uca_and_plugins_ui.hpp`), preserved `Unity:Thunar++:XFCE` in `XDG_CURRENT_DESKTOP` on `libunity` toggle (`desktop_props.hpp`), and hardened `statx` flags (`properties.cpp`).
   - **Start Menu & Calculator Persistence**: Synced `g_primary_app` and `startmenu_service::cfg()` on live toggles and hot-reloads (`main.cpp`, `desktop_props.hpp`).
