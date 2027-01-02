@@ -1300,8 +1300,6 @@ static void show_wifi_connection_editor(GtkWindow*, const std::string& ssid, boo
 	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), grid, TRUE, TRUE, 0);
 	gtk_window_set_type_hint(GTK_WINDOW(dlg), GDK_WINDOW_TYPE_HINT_NORMAL);
 	gtk_window_set_position(GTK_WINDOW(dlg), GTK_WIN_POS_CENTER);
-	gtk_window_set_type_hint(GTK_WINDOW(dlg), GDK_WINDOW_TYPE_HINT_NORMAL);
-	gtk_window_set_position(GTK_WINDOW(dlg), GTK_WIN_POS_CENTER);
 	gtk_widget_show_all(dlg);
 	gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
 	wctx->alive.store(false);
@@ -2172,6 +2170,7 @@ static void refresh_window_buttons(PanelRuntime* pr, bool force = false) {
 static void close_active_panel_popup();
 static void schedule_panel_autohide_check(PanelRuntime* p);
 static void close_active_panel_popup() {
+	window_snap_service::popup_busy_ref() = false;
 	if (g_active_panel_popup && GTK_IS_WIDGET(g_active_panel_popup)) {
 		if (g_panel && g_panel->start_pop == g_active_panel_popup) clear_installed_apps_cache();
 		gtk_widget_hide(g_active_panel_popup);
@@ -2209,8 +2208,9 @@ static void toggle_panel_popup_window(GtkWidget* btn, GtkWidget* popup_win) {
 	if (g_active_panel_popup && g_active_panel_popup != popup_win) {
 		close_active_panel_popup();
 	}
-	if (gtk_widget_get_visible(popup_win)) { gtk_widget_hide(popup_win); g_active_panel_popup = nullptr; return; }
+	if (gtk_widget_get_visible(popup_win)) { gtk_widget_hide(popup_win); g_active_panel_popup = nullptr; window_snap_service::popup_busy_ref() = false; return; }
 	g_active_panel_popup = popup_win;
+	window_snap_service::popup_busy_ref() = true;
 	GtkWidget* top = gtk_widget_get_toplevel(btn);
 	int wx = 0, wy = 0, bx = 0, by = 0;
 	if (GTK_IS_WINDOW(top)) {
@@ -4812,27 +4812,31 @@ static void update_sysmon_label(PanelRuntime* pr) {
 			prev_rd_sec = rd_sec; prev_wr_sec = wr_sec; prev_dsk_us = now_us;
 		}
 	}
+	auto fmt_rate_short = [](double bps) -> std::string {
+		char b[24];
+		if (bps >= 1073741824.0) std::snprintf(b, sizeof(b), "%.1fG/s", bps / 1073741824.0);
+		else if (bps >= 1048576.0) std::snprintf(b, sizeof(b), "%.1fM/s", bps / 1048576.0);
+		else if (bps >= 1024.0) std::snprintf(b, sizeof(b), "%.0fK/s", bps / 1024.0);
+		else std::snprintf(b, sizeof(b), "%.0fB/s", bps);
+		return b;
+	};
 	double tot_kbps = rd_kbps + wr_kbps;
-	char dsk_str[24];
-	if (tot_kbps >= 1024.0) std::snprintf(dsk_str, sizeof(dsk_str), "%.1fM/s", tot_kbps / 1024.0);
-	else std::snprintf(dsk_str, sizeof(dsk_str), "%.0fK/s", tot_kbps);
+	std::string dsk_str = fmt_rate_short(tot_kbps * 1024.0);
 	static uint64_t prev_rx_b = 0, prev_tx_b = 0, prev_net_us = 0;
-	double rx_kbps = 0.0, tx_kbps = 0.0;
+	double rx_bps = 0.0, tx_bps = 0.0;
 	if (pr->cfg.sysmon_net || need_graph) {
 		uint64_t cur_rx = 0, cur_tx = 0;
 		for (const auto& kv : read_iface_net_bytes()) { cur_rx += kv.second.first; cur_tx += kv.second.second; }
 		uint64_t now_us = g_get_monotonic_time();
 		if (prev_net_us > 0 && now_us > prev_net_us && cur_rx >= prev_rx_b && cur_tx >= prev_tx_b) {
 			double dt = (now_us - prev_net_us) / 1000000.0;
-			rx_kbps = ((cur_rx - prev_rx_b) / 1024.0) / dt;
-			tx_kbps = ((cur_tx - prev_tx_b) / 1024.0) / dt;
+			rx_bps = (cur_rx - prev_rx_b) / dt;
+			tx_bps = (cur_tx - prev_tx_b) / dt;
 		}
 		prev_rx_b = cur_rx; prev_tx_b = cur_tx; prev_net_us = now_us;
 	}
-	double net_tot_kbps = rx_kbps + tx_kbps;
-	char net_str[24];
-	if (net_tot_kbps >= 1024.0) std::snprintf(net_str, sizeof(net_str), "%.1fM/s", net_tot_kbps / 1024.0);
-	else std::snprintf(net_str, sizeof(net_str), "%.0fK/s", net_tot_kbps);
+	double net_tot_kbps = (rx_bps + tx_bps) / 1024.0;
+	std::string net_str = fmt_rate_short(rx_bps + tx_bps);
 	bool has_gpu = false;
 	int gpu_pct = (pr->cfg.sysmon_gpu || need_graph) ? query_gpu_usage_percent(&has_gpu) : 0;
 	if (!pr->cfg.sysmon_gpu && !need_graph) (void)query_gpu_usage_percent(&has_gpu);
@@ -4856,13 +4860,19 @@ static void update_sysmon_label(PanelRuntime* pr) {
 	if (pr->cfg.sysmon_ram) { if (!row1.empty()) row1 += "   "; row1 += "RAM: " + std::to_string(ram_pct) + "%"; }
 	if (pr->cfg.sysmon_gpu && has_gpu) { if (!row1.empty()) row1 += "   "; row1 += "GPU: " + std::to_string(gpu_pct) + "%"; }
 	if (!row1.empty()) tip_lines.push_back(std::move(row1));
+	auto fmt_rate_long = [](double bps) -> std::string {
+		char b[32];
+		if (bps >= 1073741824.0) std::snprintf(b, sizeof(b), "%.2f GB/s", bps / 1073741824.0);
+		else if (bps >= 1048576.0) std::snprintf(b, sizeof(b), "%.2f MB/s", bps / 1048576.0);
+		else if (bps >= 1024.0) std::snprintf(b, sizeof(b), "%.1f KB/s", bps / 1024.0);
+		else std::snprintf(b, sizeof(b), "%.0f B/s", bps);
+		return b;
+	};
 	if (pr->cfg.sysmon_disk) {
-		char dbuf[96]; std::snprintf(dbuf, sizeof(dbuf), "Disk Read: %.1f KB/s   Write: %.1f KB/s", rd_kbps, wr_kbps);
-		tip_lines.emplace_back(dbuf);
+		tip_lines.emplace_back("Disk Read: " + fmt_rate_long(rd_kbps * 1024.0) + "   Write: " + fmt_rate_long(wr_kbps * 1024.0));
 	}
 	if (pr->cfg.sysmon_net) {
-		char nbuf[96]; std::snprintf(nbuf, sizeof(nbuf), "Net Download: %.1f KB/s   Upload: %.1f KB/s", rx_kbps, tx_kbps);
-		tip_lines.emplace_back(nbuf);
+		tip_lines.emplace_back("Net Download: " + fmt_rate_long(rx_bps) + "   Upload: " + fmt_rate_long(tx_bps));
 	}
 	tip_lines.push_back("Left-click: Open " + task_manager_service::menu_label() + " • Right-click: Options");
 	std::string tip_str;

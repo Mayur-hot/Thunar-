@@ -92,7 +92,7 @@ sudo cmake --install build
 | **`--safemode`** | Load Desktop Mode with clean default settings (ignores user configs & autostart) |
 | **`--debug`** | Show all GTK/GLib theme parsing warnings and `libunity` IPC debug logs |
 | **`--notify-relogin`** | Show an update notification prompt offering to reload `thunarcpp` immediately |
-| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.69`) and exit |
+| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.70`) and exit |
 | **`-h`**, **`--help`** | Display CLI usage help and exit |
 
 ---
@@ -145,6 +145,11 @@ sudo cmake --install build
 - **Overlay Scrollbar Toggle & Persistent Services**: Toggle GTK3 auto-hide overlay scrollbars and persist all desktop services (including Aero Window Snapping) across logins.
 
 ## What's New
+- **v1.0.70**:
+  - **Live DiskMon Desktop & Slax `/run/initramfs` Detection**: Captures real-time file/folder creations, deletions, and renames on `~/Desktop` and `/run/initramfs` live persistence directories.
+  - **System Monitor Adaptive Byte Units**: Shows `B/s` below `1024` and automatically scales to `KB/s`, `MB/s`, and `GB/s` for both Disk and Network activity.
+  - **Zero-Freeze Mini-Player Stop & Start Menu**: Eliminates X11 `_XReply` hangs when stopping the mini-player and immediately pressing the Start Menu.
+  - **Codebase Cleanup**: Removed dead code, duplicate shutdown/UI calls, and shadowed globals across core modules.
 - **v1.0.69**:
   - **Live DiskMon & NetMon Stability & Adaptive Speed Units**: Fixed a crash when searching or toggling filters in Network Activity Monitor, added adaptive `B/s` -> `KB/s` -> `MB/s` throughput units, and eliminated delayed pipe buffering and non-UTF-8 row drops in Live Disk Activity Monitor.
   - **Smooth Computer View & Mini-Player + Show Desktop Stability**: Moved drive & partition scanning (`computer:///`) off the UI thread, prevented Show Desktop from iconifying `mpv`/`vlc` windows, and fixed mono `.mp3` playback in the Preview Pane when embedded album art is present.

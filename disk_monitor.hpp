@@ -55,7 +55,7 @@ inline void emit_diskmon_line(pid_t pid, const char* op, const std::string& fpat
 	std::fflush(stdout);
 }
 
-inline int run_diskmon_root_helper() {
+inline int run_diskmon_root_helper(const std::string& extra_watch_dir = "") {
 	prctl(PR_SET_PDEATHSIG, SIGTERM);
 	signal(SIGPIPE, SIG_DFL);
 	setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -101,6 +101,23 @@ inline int run_diskmon_root_helper() {
 		}
 	};
 	add_ino_tree("/tmp", 2);
+	{
+		std::error_code dec;
+		std::vector<fs::path> watch_roots;
+		if (!extra_watch_dir.empty()) watch_roots.emplace_back(extra_watch_dir);
+		if (const char* hm = std::getenv("HOME")) watch_roots.push_back(fs::path(hm) / "Desktop");
+		if (fs::is_directory("/home", dec))
+			for (const auto& de : fs::directory_iterator("/home", fs::directory_options::skip_permission_denied, dec))
+				watch_roots.push_back(de.path() / "Desktop");
+		std::unordered_set<std::string> seen_roots;
+		for (const auto& wr : watch_roots) {
+			for (const auto& cand : {wr, fs::weakly_canonical(wr, dec)}) {
+				dec.clear();
+				if (!cand.empty() && fs::is_directory(cand, dec) && seen_roots.insert(cand.string()).second)
+					add_ino_tree(cand.string(), 4);
+			}
+		}
+	}
 	std::unordered_set<std::string> marked;
 	std::vector<int> mount_fds;
 	std::ifstream pm("/proc/mounts");
@@ -109,10 +126,12 @@ inline int run_diskmon_root_helper() {
 		pm.ignore(4096, '\n');
 		std::string mnt = unescape_mnt(raw_mnt);
 		bool is_user_tmp = (mnt == "/tmp" || mnt == "/var/tmp");
-		if (fst == "proc" || fst == "sysfs" || fst == "devtmpfs" || fst == "devpts" || (fst == "tmpfs" && !is_user_tmp) ||
+		bool is_live_mem = (mnt == "/run/initramfs" || mnt.rfind("/run/initramfs/", 0) == 0);
+		if (fst == "proc" || fst == "sysfs" || fst == "devtmpfs" || fst == "devpts" || (fst == "tmpfs" && !is_user_tmp && !is_live_mem) ||
 		    fst == "cgroup" || fst == "cgroup2" || fst == "securityfs" || fst == "pstore" ||
 		    fst == "debugfs" || fst == "tracefs" || fst == "fusectl" ||
-		    mnt.rfind("/proc", 0) == 0 || mnt.rfind("/sys", 0) == 0 || mnt.rfind("/dev", 0) == 0 || mnt.rfind("/run", 0) == 0) continue;
+		    mnt.rfind("/proc", 0) == 0 || mnt.rfind("/sys", 0) == 0 || mnt.rfind("/dev", 0) == 0 ||
+		    (mnt.rfind("/run", 0) == 0 && !is_live_mem)) continue;
 		if (!marked.insert(mnt).second) continue;
 		int mfd = open(mnt.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 		if (mfd >= 0) mount_fds.push_back(mfd);
@@ -128,6 +147,7 @@ inline int run_diskmon_root_helper() {
 	if (dfid_fd >= 0) {
 		std::error_code ec;
 		std::vector<fs::path> desk_cands{"/root/Desktop"};
+		if (!extra_watch_dir.empty()) desk_cands.emplace_back(extra_watch_dir);
 		if (const char* hm = std::getenv("HOME")) desk_cands.push_back(fs::path(hm) / "Desktop");
 		if (fs::is_directory("/home", ec))
 			for (const auto& de : fs::directory_iterator("/home", fs::directory_options::skip_permission_denied, ec))
@@ -243,7 +263,9 @@ inline void show_disk_monitor_dialog(GtkWindow* parent) {
 	if (!prompt_root_auth_password(parent, "Disk Activity Monitor (fanotify)", pass)) return;
 
 	std::string self_exe = get_self_exe_path();
-	const gchar* argv[] = {"sudo", "-u", "root", "-S", "-p", "", self_exe.c_str(), "--diskmon-helper", nullptr};
+	const char* xdg_desk = g_get_user_special_dir(G_USER_DIRECTORY_DESKTOP);
+	std::string user_desk = (xdg_desk && *xdg_desk) ? xdg_desk : (std::string(g_get_home_dir()) + "/Desktop");
+	const gchar* argv[] = {"sudo", "-u", "root", "-S", "-p", "", self_exe.c_str(), "--diskmon-helper", user_desk.c_str(), nullptr};
 	GError* err = nullptr;
 	GSubprocess* sp = g_subprocess_newv(argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE), &err);
 	if (!sp) {

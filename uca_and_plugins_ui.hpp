@@ -348,7 +348,6 @@ public:
 						}
 					}
 				}
-				(void)ds_flag;
 			} else {
 				bool hold = (cmd.find(" -H") != std::string::npos || cmd.find("--hold") != std::string::npos);
 				std::string inner_cmd = "exec ${SHELL:-/bin/sh}";

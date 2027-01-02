@@ -9876,7 +9876,7 @@ int main(int argc, char* argv[]) {
 		return run_builtin_sntp_sync();
 	}
 	if (argc >= 2 && std::strcmp(argv[1], "--diskmon-helper") == 0) {
-		return run_diskmon_root_helper();
+		return run_diskmon_root_helper(argc >= 3 ? argv[2] : "");
 	}
 	std::setlocale(LC_CTYPE, "");
 	std::setlocale(LC_COLLATE, "");
@@ -10764,7 +10764,6 @@ int main(int argc, char* argv[]) {
 		}
 
 	}
-	MpvPreviewPlayer::tray_singleton().stop();
 	destroy_desktop_panel();
 	app.search_engine.cancel();
 	app.transfer_mgr.on_batch_finished = nullptr;
@@ -10786,10 +10785,8 @@ int main(int argc, char* argv[]) {
 	if (app.preview_raw_pixbuf) g_object_unref(app.preview_raw_pixbuf);
 	if (app.desktop_wp_raw) g_object_unref(app.desktop_wp_raw);
 	if (app.desktop_wp_scaled) g_object_unref(app.desktop_wp_scaled);
-	compositor_service::stop();
 	window_snap_service::stop_runtime();
 	unity_service::stop();
-	filemanager1_service::stop();
 	archive_vfs::clear_all_archive_passwords();
 	x11_clear_icon_cache();
 	DebouncedDiskFile::flush_all();

@@ -1989,7 +1989,6 @@ inline void show_desktop_properties_dialog(AppState* app) {
 		if (on) { if (startmenu_service::cfg().notes) startmenu_service::load_notes(); if (startmenu_service::cfg().android_menu) startmenu_service::load_priorities(); if (startmenu_service::cfg().alarm) startmenu_service::load_alarms(); }
 		else startmenu_service::on_config_changed();
 		save_desktop_prefs_only(c->first);
-		save_desktop_prefs_only(c->first);
 		resync_desktop_panel_wm();
 	})), sm_ctx, [](gpointer d, GClosure*){ delete static_cast<std::pair<AppState*, GtkWidget*>*>(d); }, static_cast<GConnectFlags>(0));
 
@@ -2740,9 +2739,3 @@ inline void show_desktop_properties_dialog(AppState* app) {
 	gtk_window_present(GTK_WINDOW(win));
 }
 
-inline void sync_desktop_props_ui(AppState* app) {
-	if (!app || !app->window) return;
-	GtkWidget* pw = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(app->window), "tpp_props_win"));
-	if (!pw || !GTK_IS_WINDOW(pw)) return;
-	if (auto* fn = static_cast<std::function<void()>*>(g_object_get_data(G_OBJECT(pw), "sync_gen_fn"))) (*fn)();
-}

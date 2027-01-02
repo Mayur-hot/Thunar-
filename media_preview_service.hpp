@@ -291,7 +291,16 @@ struct MpvPreviewPlayer {
 
 	void ensure_pip_window(bool show_vid) {
 		if (!show_vid && !minimized_to_tray) {
-			if (pip_win && GTK_IS_WIDGET(pip_win)) { gtk_widget_destroy(pip_win); pip_win = nullptr; pip_video_area = nullptr; }
+			if (pip_win && GTK_IS_WIDGET(pip_win)) {
+				GtkWidget* old_pip = pip_win;
+				pip_win = nullptr;
+				pip_video_area = nullptr;
+				gtk_widget_hide(old_pip);
+				g_idle_add(+[](gpointer w) -> gboolean {
+					if (GTK_IS_WIDGET(w)) gtk_widget_destroy(GTK_WIDGET(w));
+					return G_SOURCE_REMOVE;
+				}, old_pip);
+			}
 			return;
 		}
 		if (!pip_win || !GTK_IS_WIDGET(pip_win)) {
@@ -493,6 +502,11 @@ struct MpvPreviewPlayer {
 
 	void stop() {
 		minimized_to_tray = false;
+		if (pid > 0) {
+			GPid old_pid = pid;
+			pid = 0;
+			kill(old_pid, SIGKILL);
+		}
 		ensure_pip_window(false);
 		if (&tray_singleton() == this && media_preview_service::on_tray_state_ref()) {
 			g_idle_add(+[](gpointer) -> gboolean {
@@ -503,11 +517,6 @@ struct MpvPreviewPlayer {
 		}
 		if (active_player() == this) active_player() = nullptr;
 		if (poll_id) { g_source_remove(poll_id); poll_id = 0; }
-		if (pid > 0) {
-			GPid old_pid = pid;
-			pid = 0;
-			kill(old_pid, SIGKILL);
-		}
 		active_backend.clear();
 		if (!sock_path.empty()) { unlink(sock_path.c_str()); sock_path.clear(); }
 		duration = 0.0;
@@ -976,7 +985,10 @@ struct MpvPreviewPlayer {
 		g_signal_connect_data(stop_b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 			auto* cb = static_cast<std::function<void()>*>(d);
 			if (*cb) (*cb)();
-			MpvPreviewPlayer::tray_singleton().stop();
+			g_idle_add(+[](gpointer) -> gboolean {
+				MpvPreviewPlayer::tray_singleton().stop();
+				return G_SOURCE_REMOVE;
+			}, nullptr);
 		})), close_cb_ptr, [](gpointer d, GClosure*){ delete static_cast<std::function<void()>*>(d); }, static_cast<GConnectFlags>(0));
 		auto* open_cb_ptr = new std::function<void()>(on_close_pop);
 		g_signal_connect_data(open_b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {

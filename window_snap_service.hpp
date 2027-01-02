@@ -146,20 +146,33 @@ inline void apply_snap_to_window(Display* dpy, Window w, SnapZone z, const GdkRe
 	XFlush(dpy);
 }
 
+inline bool& popup_busy_ref() { static bool b = false; return b; }
+
 inline gboolean poll_mouse_drag(gpointer) {
 	if (!enabled_ref()) { timer_id_ref() = 0; return G_SOURCE_REMOVE; }
 	GdkDisplay* gd = gdk_display_get_default();
 	if (!gd || !GDK_IS_X11_DISPLAY(gd)) return G_SOURCE_CONTINUE;
+
+	Window& drag_win = active_drag_win_ref();
+	if (drag_win == None && (popup_busy_ref() || gtk_grab_get_current() != nullptr))
+		return G_SOURCE_CONTINUE;
+	GdkSeat* seat = gdk_display_get_default_seat(gd);
+	GdkDevice* ptr = seat ? gdk_seat_get_pointer(seat) : nullptr;
+	GdkWindow* root_gw = gdk_get_default_root_window();
+	int rx = 0, ry = 0; GdkModifierType gmask = static_cast<GdkModifierType>(0);
+	if (ptr && root_gw) gdk_window_get_device_position(root_gw, ptr, &rx, &ry, &gmask);
+	bool btn1_pre = (gmask & GDK_BUTTON1_MASK) != 0;
+	if (!btn1_pre && drag_win == None) return G_SOURCE_CONTINUE;
 	gdk_x11_display_error_trap_push(gd);
 	Display* dpy = gdk_x11_display_get_xdisplay(gd);
 	Window root = DefaultRootWindow(dpy), rr = None, cr = None;
-	int rx = 0, ry = 0, wx = 0, wy = 0; unsigned int mask = 0;
+	int wx = 0, wy = 0; unsigned int mask = 0;
 	if (!XQueryPointer(dpy, root, &rr, &cr, &rx, &ry, &wx, &wy, &mask)) {
 		gdk_x11_display_error_trap_pop_ignored(gd);
 		return G_SOURCE_CONTINUE;
 	}
 
-	Window& drag_win = active_drag_win_ref();
+
 	static int start_wx = 0, start_wy = 0, start_ww = 0, start_wh = 0;
 	static bool moved = false, fast_mode = false;
 	static SnapZone cur_zone = SnapZone::NONE;

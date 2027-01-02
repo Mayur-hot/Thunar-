@@ -164,9 +164,6 @@ std::string FileTransferManager::fmt_eta(double secs) {
 		return oss.str();
 	}
 
-	GtkWindow* pending_parent_ = nullptr;
-	guint show_delay_timer_ = 0;
-
 void FileTransferManager::set_pending_parent(GtkWindow* parent) {
 		if (pending_parent_ == parent) return;
 		if (pending_parent_) {
