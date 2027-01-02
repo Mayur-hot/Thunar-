@@ -92,7 +92,7 @@ sudo cmake --install build
 | **`--safemode`** | Load Desktop Mode with clean default settings (ignores user configs & autostart) |
 | **`--debug`** | Show all GTK/GLib theme parsing warnings and `libunity` IPC debug logs |
 | **`--notify-relogin`** | Show an update notification prompt offering to reload `thunarcpp` immediately |
-| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.68`) and exit |
+| **`-V`**, **`--version`** | Print the installed `Thunar++` version (`1.0.69`) and exit |
 | **`-h`**, **`--help`** | Display CLI usage help and exit |
 
 ---
@@ -145,6 +145,10 @@ sudo cmake --install build
 - **Overlay Scrollbar Toggle & Persistent Services**: Toggle GTK3 auto-hide overlay scrollbars and persist all desktop services (including Aero Window Snapping) across logins.
 
 ## What's New
+- **v1.0.69**:
+  - **Smooth Computer View & Mini-Player + Show Desktop Stability**: Moved drive & partition scanning (`computer:///`) off the UI thread, prevented Show Desktop from iconifying `mpv`/`vlc` windows, and fixed mono `.mp3` playback in the Preview Pane when embedded album art is present.
+  - **Reliable Start Menu / `Super` Key & Launch Cursor Feedback**: Fixed `Super` / Start button occasionally opening the Calendar after panel rebuilds, and added immediate launch cursor feedback when clicking Start Menu apps, panel shortcuts, Desktop icons, and Computer drives.
+  - **Human-Readable & Symbolized UI Hang Traces**: Logs timestamps in your chosen Date & Time format and automatically resolves backtrace offsets to source file/line numbers with `addr2line`.
 - **v1.0.68**:
   - **Volume-Popup DSP Switch & Active-Theme EQ Icon**: Placed the Equalizer button directly next to Volume using your active GTK icon theme and added a **`DSP`** ON/OFF checkbox inside the Volume popup.
   - **Mini-Player Speed, Pitch, External Playlist Queue & PiP Aspect/Subtitles**: Added session-remembered Speed (`0.50x`–`2.00x`) and Pitch (`-12` to `+12 st`) controls, one-click **Open Queue in `mpv` / `vlc`** from the Volume/Tray mini-player, and PiP **Aspect Ratio** (`Auto` / `16:9` / `4:3` / `21:9`) + **Subtitle (`CC`)** controls.

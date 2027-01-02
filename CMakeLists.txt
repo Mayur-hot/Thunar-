@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(thunarcpp VERSION 1.0.68 LANGUAGES C CXX)
+project(thunarcpp VERSION 1.0.69 LANGUAGES C CXX)
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     set(CMAKE_INSTALL_PREFIX "/usr" CACHE PATH "Install prefix" FORCE)
 endif()
@@ -45,22 +45,22 @@ target_precompile_headers(${TARGET_NAME} PRIVATE
 
 target_compile_options(${TARGET_NAME} PRIVATE
     -Wall -Wextra -pipe -pthread -fno-exceptions -fno-rtti -fno-semantic-interposition -fmerge-all-constants
-    -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables
+    -ffunction-sections -fdata-sections -fno-omit-frame-pointer
     $<$<CONFIG:RelWithDebInfo>:-O1 -g0>
-    $<$<CONFIG:Release>:-O2 -flto=auto>
+    $<$<CONFIG:Release>:-O2 -g1 -flto=auto>
     $<$<CONFIG:MinSizeRel>:-Os -flto=auto>
     $<$<CONFIG:Debug>:-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all>
 )
 target_link_libraries(${TARGET_NAME} PRIVATE PkgConfig::DEPS ZLIB::ZLIB pthread)
 target_link_options(${TARGET_NAME} PRIVATE
-    -pthread -Wl,--gc-sections,--as-needed,-O1
+    -pthread -rdynamic -Wl,--gc-sections,--as-needed,-O1
     $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-flto=auto>
     $<$<CONFIG:Debug>:-fsanitize=address,undefined>
 )
 
 if(CMAKE_STRIP AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-        COMMAND ${CMAKE_STRIP} --strip-unneeded $<TARGET_FILE:${TARGET_NAME}>)
+        COMMAND ${CMAKE_STRIP} --strip-unneeded --keep-section=.debug_line --keep-section=.debug_line_str --keep-section=.debug_info --keep-section=.debug_abbrev --keep-section=.debug_str $<TARGET_FILE:${TARGET_NAME}>)
 endif()
 
 add_library(unity_shim SHARED unity_shim.c)

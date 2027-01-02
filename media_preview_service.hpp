@@ -633,7 +633,9 @@ struct MpvPreviewPlayer {
 			gtk_button_set_image(GTK_BUTTON(ext_btn), make_backend_icon_widget(use_vlc, 16));
 			gtk_widget_set_tooltip_text(ext_btn, use_vlc ? "Open in VLC" : "Open in mpv");
 		}
-		if (pid != 0 && active_backend != want_be) stop();
+		static bool last_was_vid = false;
+		if (pid != 0 && (active_backend != want_be || last_was_vid != is_vid)) stop();
+		last_was_vid = is_vid;
 		if (pid == 0) {
 			active_backend = want_be;
 			GdkWindow* gw = nullptr;
@@ -642,11 +644,13 @@ struct MpvPreviewPlayer {
 				gw = gtk_widget_get_window(video_area);
 			}
 			Window xid = (gw && GDK_IS_X11_WINDOW(gw)) ? GDK_WINDOW_XID(gw) : 0;
+			bool use_vid = (is_vid && xid != 0);
 			sock_path = "/tmp/tpp-m-" + std::to_string(getpid()) + "-" + std::to_string(g_get_monotonic_time()) + ".sock";
 			std::vector<std::string> args;
 			if (active_backend == "vlc") {
 				const char* vbin = media_preview_service::has_bin("cvlc") ? "cvlc" : "vlc";
-				args = {vbin, "--no-video-title-show", "--play-and-pause", "--drawable-xid=" + std::to_string(xid),
+				args = {vbin, "--no-video-title-show", "--play-and-pause",
+				        use_vid ? ("--drawable-xid=" + std::to_string(xid)) : "--no-video",
 				        "--rate=" + std::to_string(speed), "--extraintf=rc", "--rc-unix=" + sock_path, path};
 				if (pitch_st != 0) {
 					args.insert(args.begin() + 1, "--audio-filter=scaletempo_pitch");
@@ -654,10 +658,14 @@ struct MpvPreviewPlayer {
 				}
 				if (paused) args.insert(args.begin() + 1, "--start-paused");
 			} else {
-				args = {"mpv", "--no-config", "--input-default-bindings=no", "--ao=pulse,pipewire,alsa", "--audio-client-name=Thunar++",
-				        "--vo=xv,x11,gpu", "--hwdec=auto-safe", "--idle=yes", "--keep-open=always",
+				args = {"mpv", "--no-config", "--input-default-bindings=no",
+				        "--ao=pipewire,pulse,alsa", "--audio-channels=stereo", "--audio-client-name=Thunar++",
+				        use_vid ? "--vo=xv,x11,gpu" : "--vo=null",
+				        use_vid ? "--hwdec=auto-safe" : "--vid=no",
+				        "--idle=yes", "--keep-open=always",
 				        "--speed=" + std::to_string(speed),
-				        paused ? "--pause=yes" : "--pause=no", "--wid=" + std::to_string(xid),
+				        paused ? "--pause=yes" : "--pause=no",
+				        use_vid ? ("--wid=" + std::to_string(xid)) : "--no-video",
 				        "--input-ipc-server=" + sock_path, "--", path};
 				if (pitch_st != 0) {
 					double pscale = std::pow(2.0, static_cast<double>(pitch_st) / 12.0);

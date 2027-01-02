@@ -1,4 +1,4 @@
-# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.68)
+# Project Context & Architecture: Thunar++ (`thunar-cpp` v1.0.69)
 
 ## Overview
 **Thunar++** (`thunarcpp` / `thunar-cpp`) is a lightweight, high-performance **C++17 / GTK3 / GIO** file manager, desktop icon & wallpaper shell, taskbar panel, and multi-WM X11 session (`thunarcpp-xsession`) for Ubuntu/Debian and multi-distro X11 setups. It persists all configuration in plain-text INI/XML files under `~/.config/thunar-cpp/` without touching stock `~/.config/Thunar/` or XFCE configs.
@@ -87,6 +87,10 @@ All 13 modular services are stored in `~/.config/thunar-cpp/desktop.ini` and dis
 - `main.cpp` / `desktop_panel.cpp`: Guarded `save_session_tabs_now()` during startup restore and single-folder CLI windows so saved multi-tab sessions aren't overwritten, persisted active tab indices (`#active\t<pane0>\t<pane1>`) and `archive://`/`network:///` URIs in `session.ini`, and hardened `prompt_root_auth_password()` / `show_root_auth_and_run()` with `GTK_IS_WINDOW` validation and human-readable action labels.
 
 ## Changelog
+- **v1.0.69**:
+  - **Computer View (`computer:///`) Async Drive Scan & Mini-Player Show Desktop Hardening (`drive_view.cpp`, `x11_utils.hpp`, `media_preview_service.hpp`)**: Offloaded `collect_win7_drives()` + `statvfs()` queries to a background worker thread, prevented `x11_toggle_show_desktop()` from iconifying `mpv`/`vlc` or override-redirect windows, and forced `--vo=null --vid=no` for audio tracks so embedded album art never stalls X11/Xv on hidden video widgets while upmixing mono MP3s cleanly (`--ao=pipewire,pulse,alsa --audio-channels=stereo`).
+  - **Start Menu / `Super` Key Focus & Launch Cursor Feedback (`desktop_panel.cpp`, `desktop_grid.hpp`, `drive_view.cpp`)**: Fixed dangling `start_pop` reuse on `Super` / Start button clicks after panel rebuilds (preventing accidental Calendar popups) and added immediate `"progress"` launch cursor feedback across Start Menu items, panel launchers, Desktop icons, and Computer drives.
+  - **Symbolized UI Hang Detector (`CMakeLists.txt`, `main.cpp`)**: Formatted `hang_trace.log` timestamps using the user's selected Date & Time format, preserved `-g1` line tables + `-rdynamic`, and auto-resolved stack frames to `function() at file:line` via `addr2line`.
 - **v1.0.68**:
   - **Volume-Popup DSP Toggle & Active-Theme EQ Icon (`eq_dsp_service.hpp`, `desktop_panel.cpp`)**: Placed the active-GTK-icon-theme Equalizer button directly beside Volume and added a one-click **`DSP`** ON/OFF toggle inside the Volume popup.
   - **Mini-Player Speed, Pitch, External Queue & PiP Video Controls (`media_preview_service.hpp`)**: Added session-persistent Speed (`0.50x`–`2.00x`) and Pitch (`-12` to `+12 st`) steppers, **Open Queue in `mpv` / `vlc`** button in the docked Tray/Volume mini-player, and live **Video Aspect Ratio** (`Auto` / `16:9` / `4:3` / `21:9`) + **Subtitle Toggle (`CC`)** controls on the Picture-in-Picture window.

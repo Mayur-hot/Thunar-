@@ -198,6 +198,8 @@ void show_root_auth_and_run(const std::string& raw_target, GtkWindow* parent) {
 	show_root_auth_and_run(raw_target, parent, "");
 }
 
+static void pulse_panel_launch_cursor(guint ms = 700);
+
 static void spawn_detached_cmd(const std::string& raw_cmd) {
 	if (raw_cmd.empty()) return;
 	std::string cmd = raw_cmd;
@@ -208,8 +210,9 @@ static void spawn_detached_cmd(const std::string& raw_cmd) {
 	gchar* argv[] = { const_cast<gchar*>("/bin/sh"), const_cast<gchar*>("-c"), const_cast<gchar*>(cmd.c_str()), nullptr };
 	int sflags = G_SPAWN_SEARCH_PATH;
 	if (!unity_service::debug_log_ref()) sflags |= (G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL);
-	g_spawn_async(nullptr, argv, nullptr, static_cast<GSpawnFlags>(sflags),
-	              +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr);
+	if (g_spawn_async(nullptr, argv, nullptr, static_cast<GSpawnFlags>(sflags),
+	                  +[](gpointer) { setsid(); }, nullptr, nullptr, nullptr))
+		pulse_panel_launch_cursor(650);
 }
 
 std::vector<PanelPluginItem> DesktopPanelConfig::default_plugins() {
@@ -712,6 +715,13 @@ struct PanelRuntime {
 
 };
 static PanelRuntime* g_panel = nullptr;
+
+static void pulse_panel_launch_cursor(guint ms) {
+	if (!g_panel) return;
+	if (g_panel->win && GTK_IS_WIDGET(g_panel->win)) pulse_window_launch_cursor(g_panel->win, ms);
+	if (g_panel->app && g_panel->app->window && GTK_IS_WIDGET(g_panel->app->window))
+		pulse_window_launch_cursor(g_panel->app->window, ms);
+}
 
 static GtkWidget* g_shot_toast = nullptr;
 static guint g_shot_toast_tid = 0;
@@ -3532,6 +3542,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 		g_signal_connect_data(pb, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d) {
 			auto* x = static_cast<std::pair<GtkWidget*, std::string>*>(d);
 			std::string target = x->second;
+			pulse_panel_launch_cursor(750);
 			close_active_panel_popup();
 			g_idle_add(+[](gpointer p) -> gboolean {
 				std::unique_ptr<std::string> tp(static_cast<std::string*>(p));
@@ -4180,6 +4191,7 @@ static GtkWidget* build_whisker_popover(GtkWidget*, AppState* app) {
 		const char* cmd = static_cast<const char*>(g_object_get_data(G_OBJECT(r), "exec_cmd"));
 		const char* pspec = static_cast<const char*>(g_object_get_data(G_OBJECT(r), "pin_spec"));
 		if (pspec && *pspec) record_recent_app(pspec);
+		pulse_panel_launch_cursor(750);
 		close_active_panel_popup();
 		if (cmd && *cmd) {
 			std::string cstr(cmd);
@@ -6013,11 +6025,18 @@ static GdkFilterReturn x11_root_super_filter(GdkXEvent* xev, GdkEvent*, gpointer
 			g_idle_add(+[](gpointer) -> gboolean {
 				if (!g_panel || !g_panel->start_btn || !GTK_IS_BUTTON(g_panel->start_btn)) return G_SOURCE_REMOVE;
 				guint64 now_us = g_get_monotonic_time();
-				if (g_panel->start_pop && GTK_IS_WIDGET(g_panel->start_pop) && gtk_widget_get_visible(g_panel->start_pop)) {
+				if (g_panel->start_pop && GTK_IS_WINDOW(g_panel->start_pop) && gtk_widget_get_visible(g_panel->start_pop)) {
 					g_panel->start_last_hidden_us = now_us;
 					close_active_panel_popup();
 				} else if (now_us - g_panel->start_last_hidden_us > 120000ULL) {
-					gtk_button_clicked(GTK_BUTTON(g_panel->start_btn));
+					if (!g_panel->start_pop || !GTK_IS_WINDOW(g_panel->start_pop)) {
+						g_panel->start_pop = build_whisker_popover(g_panel->start_btn, g_panel->app);
+						g_signal_connect(g_panel->start_pop, "destroy", G_CALLBACK(+[](GtkWidget* w, gpointer d) {
+							auto* r = static_cast<PanelRuntime*>(d);
+							if (r && r->start_pop == w) r->start_pop = nullptr;
+						}), g_panel);
+					}
+					toggle_panel_popup_window(g_panel->start_btn, g_panel->start_pop);
 				}
 				return G_SOURCE_REMOVE;
 			}, nullptr);
@@ -7147,9 +7166,10 @@ static GtkWidget* build_start_icon_widget(const DesktopPanelConfig& cfg, int sz)
 static void rebuild_panel_widgets(PanelRuntime* pr) {
 	if (!pr || !pr->win) return;
 	close_active_panel_popup();
-	if (pr->start_pop && GTK_IS_WIDGET(pr->start_pop)) {
-		gtk_widget_hide(pr->start_pop);
+	if (pr->start_pop) {
+		GtkWidget* old_sp = pr->start_pop;
 		pr->start_pop = nullptr;
+		if (GTK_IS_WIDGET(old_sp)) gtk_widget_destroy(old_sp);
 	}
 	GtkWidget* preserved_tray = nullptr;
 	if (pr->tray_box && GTK_IS_WIDGET(pr->tray_box)) {
@@ -7206,9 +7226,12 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				if (now_us - last_st_us < 260000ULL) return;
 				last_st_us = now_us;
 				auto* rt = static_cast<PanelRuntime*>(d);
-				if (!rt->start_pop) {
+				if (!rt->start_pop || !GTK_IS_WINDOW(rt->start_pop)) {
 					rt->start_pop = build_whisker_popover(GTK_WIDGET(b), rt->app);
-					g_object_set_data_full(G_OBJECT(b), "wpop", rt->start_pop, reinterpret_cast<GDestroyNotify>(gtk_widget_destroy));
+					g_signal_connect(rt->start_pop, "destroy", G_CALLBACK(+[](GtkWidget* w, gpointer d) {
+						auto* r = static_cast<PanelRuntime*>(d);
+						if (r && r->start_pop == w) r->start_pop = nullptr;
+					}), rt);
 				}
 				toggle_panel_popup_window(GTK_WIDGET(b), rt->start_pop);
 			})), pr);
@@ -7232,7 +7255,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				GtkWidget* l = gtk_label_new(it.name.c_str()); gtk_widget_set_halign(l, GTK_ALIGN_START);
 				gtk_box_pack_start(GTK_BOX(bh), l, TRUE, TRUE, 0); gtk_container_add(GTK_CONTAINER(b), bh);
 				auto* pd = new std::pair<GtkWidget*,std::string>(ppop, it.path);
-				g_signal_connect_data(b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d){ auto* x=static_cast<std::pair<GtkWidget*,std::string>*>(d); std::string t = x->second; close_active_panel_popup(); open_new_window_for_path(t); })), pd, [](gpointer d, GClosure*){ delete static_cast<std::pair<GtkWidget*,std::string>*>(d); }, static_cast<GConnectFlags>(0));
+				g_signal_connect_data(b, "clicked", G_CALLBACK((+[](GtkButton*, gpointer d){ auto* x=static_cast<std::pair<GtkWidget*,std::string>*>(d); std::string t = x->second; pulse_panel_launch_cursor(750); close_active_panel_popup(); open_new_window_for_path(t); })), pd, [](gpointer d, GClosure*){ delete static_cast<std::pair<GtkWidget*,std::string>*>(d); }, static_cast<GConnectFlags>(0));
 				gtk_box_pack_start(GTK_BOX(pvb), b, FALSE, FALSE, 0);
 			}
 			g_object_set_data_full(G_OBJECT(pb), "ppop", ppop, reinterpret_cast<GDestroyNotify>(gtk_widget_destroy));
@@ -7383,6 +7406,7 @@ static void rebuild_panel_widgets(PanelRuntime* pr) {
 				auto launch_ql = +[](GtkButton* btn) {
 					const char* c = static_cast<const char*>(g_object_get_data(G_OBJECT(btn), "qcmd"));
 					if (!c || !*c) return;
+					pulse_panel_launch_cursor(750);
 					std::string cmd(c);
 					if (cmd.find("thunarcpp") != std::string::npos || cmd.find("thunar-cpp") != std::string::npos) {
 						bool is_dv = (cmd.find("-driveview") != std::string::npos);

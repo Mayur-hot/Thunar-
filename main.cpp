@@ -9856,8 +9856,14 @@ static void dump_hang_backtrace(int) {
 	int fd = open(logp.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
 	if (fd >= 0) {
 		time_t now = time(nullptr);
-		char hdr[128];
-		int hl = std::snprintf(hdr, sizeof(hdr), "\n=== UI HANG (>1.5s) AT %ld ===\n", static_cast<long>(now));
+		struct tm tb{}; localtime_r(&now, &tb);
+		int df = user_date_format_ref(), tf = user_time_format_ref();
+		const char* dfmt = (df == 1) ? "%d/%m/%Y" : (df == 2) ? "%m/%d/%Y" : (df == 3) ? "%d %b %Y" : "%Y-%m-%d";
+		const char* tfmt = (tf == 1) ? "%H:%M" : (tf == 2) ? "%I:%M:%S %p" : (tf == 3) ? "%H:%M:%S" : "%I:%M %p";
+		char full_fmt[48], dt_str[96], hdr[192];
+		std::snprintf(full_fmt, sizeof(full_fmt), "%s %s", dfmt, tfmt);
+		std::strftime(dt_str, sizeof(dt_str), full_fmt, &tb);
+		int hl = std::snprintf(hdr, sizeof(hdr), "\n=== UI HANG (>1.5s) AT %s (%ld) ===\n", dt_str, static_cast<long>(now));
 		if (hl > 0) { ssize_t w = write(fd, hdr, static_cast<size_t>(hl)); (void)w; }
 		backtrace_symbols_fd(frames, n, fd);
 		close(fd);
@@ -10670,7 +10676,35 @@ int main(int argc, char* argv[]) {
 		g_ui_heartbeat.fetch_add(1);
 		if (g_hang_trace_pending.exchange(false)) {
 			auto* a = static_cast<AppState*>(d);
-			std::string msg = "UI Hang Trace saved to: " + std::string(g_get_user_cache_dir()) + "/thunar-cpp/hang_trace.log";
+			std::string logp = std::string(g_get_user_cache_dir()) + "/thunar-cpp/hang_trace.log";
+			std::string exe = get_self_exe_path();
+			if (has_program_in_path("addr2line") && !exe.empty()) {
+				std::thread([logp, exe]() {
+					std::ifstream in(logp);
+					std::vector<std::string> lines;
+					for (std::string ln; std::getline(in, ln); ) lines.push_back(std::move(ln));
+					in.close();
+					size_t start = lines.size();
+					while (start > 0 && lines[start - 1].rfind("=== UI HANG", 0) != 0) --start;
+					std::string addrs, resolved;
+					for (size_t i = start; i < lines.size(); ++i) {
+						size_t p1 = lines[i].find("(+0x"), p2 = (p1 != std::string::npos) ? lines[i].find(')', p1) : std::string::npos;
+						if (p2 != std::string::npos) addrs += " " + lines[i].substr(p1 + 2, p2 - (p1 + 2));
+					}
+					if (!addrs.empty()) {
+						gchar* out = nullptr;
+						std::string cmd = "addr2line -f -C -p -e " + shell_quote_arg(exe) + addrs + " 2>/dev/null";
+						if (g_spawn_command_line_sync(("/bin/sh -c " + shell_quote_arg(cmd)).c_str(), &out, nullptr, nullptr, nullptr) && out) {
+							resolved = out; g_free(out);
+						}
+					}
+					if (!resolved.empty()) {
+						std::ofstream app_f(logp, std::ios::app);
+						app_f << "--- Resolved Source Lines (addr2line) ---\n" << resolved << "\n";
+					}
+				}).detach();
+			}
+			std::string msg = "UI Hang Trace saved to: " + logp;
 			if (a) show_desktop_osd(a, msg);
 			if (a && a->statusbar) {
 				gtk_statusbar_pop(GTK_STATUSBAR(a->statusbar), a->status_ctx);

@@ -176,6 +176,19 @@ inline void x11_toggle_show_desktop() {
 				}
 				XFree(td);
 			}
+			if (!skip && wa.override_redirect) skip = true;
+			if (!skip) {
+				XClassHint ch{};
+				if (XGetClassHint(dpy, wins[i], &ch)) {
+					const char* rname = ch.res_name ? ch.res_name : "";
+					const char* rcls = ch.res_class ? ch.res_class : "";
+					if (g_ascii_strcasecmp(rname, "mpv") == 0 || g_ascii_strcasecmp(rcls, "mpv") == 0 ||
+					    g_ascii_strcasecmp(rname, "vlc") == 0 || g_ascii_strcasecmp(rcls, "vlc") == 0)
+						skip = true;
+					if (ch.res_name) XFree(ch.res_name);
+					if (ch.res_class) XFree(ch.res_class);
+				}
+			}
 			if (!skip) to_min.push_back(wins[i]);
 		}
 		XFree(data);

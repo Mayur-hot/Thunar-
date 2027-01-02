@@ -935,6 +935,8 @@ inline void Win7DesktopGrid::reload() {
 			};
 			if (ev->type == GDK_2BUTTON_PRESS && ev->button == 1) {
 				cancel_desk_slow_ren();
+				if (grid->app && grid->app->window) pulse_window_launch_cursor(grid->app->window, 750);
+				if (grid->fixed) pulse_window_launch_cursor(grid->fixed, 750);
 				if (path.rfind("unmounted://", 0) == 0) {
 					mount_unmounted_desktop_uri(grid->app, path, true);
 				} else {

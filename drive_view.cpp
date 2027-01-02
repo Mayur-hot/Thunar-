@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cmath>
 #include <memory>
+#include <thread>
 #include <filesystem>
 #include "app_state.hpp"
 #include "i18n.hpp"
@@ -340,6 +341,7 @@ GdkPixbuf* render_drive_pie_pixbuf(uintmax_t used_b, uintmax_t free_b, uintmax_t
 
 void defer_navigate_drive(AppState* app, uint64_t tid, const std::string& mpath) {
 	if (!app || tid == 0 || mpath.empty()) return;
+	if (app->window && GTK_IS_WIDGET(app->window)) pulse_window_launch_cursor(app->window, 650);
 	struct NavReq { AppState* app; uint64_t tid; std::string path; };
 	auto* req = new NavReq{app, tid, mpath};
 	g_idle_add(+[](gpointer d) -> gboolean {
@@ -364,6 +366,7 @@ void mount_and_open_drive_tile(AppState* app, uint64_t tab_id, GVolume* vol) {
 	}
 	if (g_object_get_data(G_OBJECT(vol), "tpp_mounting")) return;
 	g_object_set_data(G_OBJECT(vol), "tpp_mounting", GINT_TO_POINTER(1));
+	if (app->window && GTK_IS_WIDGET(app->window)) set_window_busy_cursor(app->window, true);
 	GtkWindow* pwin = (app->window && GTK_IS_WINDOW(app->window)) ? GTK_WINDOW(app->window) : nullptr;
 	GMountOperation* op = gtk_mount_operation_new(pwin);
 	struct MountOpenCtx { AppState* app; GtkWidget* win; uint64_t tid; GVolume* vol; };
@@ -401,6 +404,7 @@ void mount_and_open_drive_tile(AppState* app, uint64_t tab_id, GVolume* vol) {
 			}
 			g_error_free(err);
 		}
+		if (wref && GTK_IS_WIDGET(wref)) set_window_busy_cursor(wref, false);
 		g_object_set_data(G_OBJECT(c->vol), "tpp_mounting", nullptr);
 		g_object_unref(c->vol);
 	}, ctx);
@@ -421,7 +425,49 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 	gtk_widget_set_halign(hdr, GTK_ALIGN_START);
 	gtk_box_pack_start(GTK_BOX(outer), hdr, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(outer), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 2);
-	auto drives = collect_win7_drives(app ? app->volume_monitor : nullptr, app ? app->sort_field : SortField::NAME, app ? app->sort_ascending : true, app && app->config.show_hidden_drives);
+	GtkWidget* loading_lbl = gtk_label_new("Scanning drives & partitions...");
+	gtk_widget_set_halign(loading_lbl, GTK_ALIGN_START);
+	gtk_widget_set_opacity(loading_lbl, 0.75);
+	gtk_box_pack_start(GTK_BOX(outer), loading_lbl, FALSE, FALSE, 4);
+	gtk_container_add(GTK_CONTAINER(scroll), outer);
+	gtk_widget_show_all(scroll);
+
+	struct AsyncDriveScan {
+		AppState* app;
+		GtkWidget* win;
+		GtkWidget* outer;
+		GtkWidget* loading;
+		uint64_t tab_id;
+		GVolumeMonitor* vmon;
+		SortField sf;
+		bool asc;
+		bool show_hid;
+		std::vector<DriveTileEntry> drives;
+	};
+	auto* scan = new AsyncDriveScan{
+		app, app ? app->window : nullptr, outer, loading_lbl, tab ? tab->id : 0,
+		(app && app->volume_monitor) ? G_VOLUME_MONITOR(g_object_ref(app->volume_monitor)) : nullptr,
+		app ? app->sort_field : SortField::NAME, app ? app->sort_ascending : true,
+		app && app->config.show_hidden_drives, {}
+	};
+	if (scan->win) g_object_add_weak_pointer(G_OBJECT(scan->win), reinterpret_cast<gpointer*>(&scan->win));
+	g_object_add_weak_pointer(G_OBJECT(scan->outer), reinterpret_cast<gpointer*>(&scan->outer));
+
+	std::thread([scan]() {
+		scan->drives = collect_win7_drives(scan->vmon, scan->sf, scan->asc, scan->show_hid);
+		g_main_context_invoke(nullptr, +[](gpointer ptr) -> gboolean {
+			std::unique_ptr<AsyncDriveScan> h(static_cast<AsyncDriveScan*>(ptr));
+			if (h->vmon) g_object_unref(h->vmon);
+			GtkWidget* wref = h->win;
+			GtkWidget* oref = h->outer;
+			if (wref) g_object_remove_weak_pointer(G_OBJECT(wref), reinterpret_cast<gpointer*>(&h->win));
+			if (oref) g_object_remove_weak_pointer(G_OBJECT(oref), reinterpret_cast<gpointer*>(&h->outer));
+			if (!wref || !oref || !GTK_IS_WIDGET(oref) || !h->app || h->app->window != wref) return G_SOURCE_REMOVE;
+			if (h->loading && GTK_IS_WIDGET(h->loading)) gtk_widget_destroy(h->loading);
+			AppState* app = h->app;
+			GtkWidget* outer = oref;
+			uint64_t scan_tid = h->tab_id;
+			auto& drives = h->drives;
 	bool any_hidden_shown = false;
 	for (const auto& dr : drives) if (dr.is_hidden) { any_hidden_shown = true; break; }
 	if (app && app->config.show_hidden_drives && any_hidden_shown) {
@@ -561,7 +607,7 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		gtk_box_pack_start(GTK_BOX(hbox), vbox, TRUE, TRUE, 0);
 		gtk_container_add(GTK_CONTAINER(ebox), hbox);
 
-		auto* tctx = new TileClickCtx{app, app ? app->window : nullptr, tab ? tab->id : 0, d.mount_path, d.volume, d.is_linux_root, d.display_name, d.device_path, d.fs_type, d.total_bytes, d.free_bytes, d.vol_id, d.automount, d.is_hidden};
+		auto* tctx = new TileClickCtx{app, app ? app->window : nullptr, scan_tid, d.mount_path, d.volume, d.is_linux_root, d.display_name, d.device_path, d.fs_type, d.total_bytes, d.free_bytes, d.vol_id, d.automount, d.is_hidden};
 		if (tctx->win) g_object_add_weak_pointer(G_OBJECT(tctx->win), reinterpret_cast<gpointer*>(&tctx->win));
 		g_object_set_data_full(G_OBJECT(ebox), "tctx", tctx, [](gpointer p) {
 			auto* c = static_cast<TileClickCtx*>(p);
@@ -751,6 +797,7 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		GtkWidget* eb = gtk_bin_get_child(GTK_BIN(child));
 		auto* c = (eb && GTK_IS_WIDGET(eb)) ? static_cast<TileClickCtx*>(g_object_get_data(G_OBJECT(eb), "tctx")) : nullptr;
 		if (!c || !c->win || !GTK_IS_WINDOW(c->win) || !c->app || c->app->window != c->win) return;
+		pulse_window_launch_cursor(c->win, 650);
 		g_object_set_data(G_OBJECT(fb), "navigating", GINT_TO_POINTER(1));
 		AppState* app_p = c->app; uint64_t tid = c->tab_id; std::string mp = c->mpath;
 		GVolume* vref = c->vol ? G_VOLUME(g_object_ref(c->vol)) : nullptr;
@@ -758,7 +805,9 @@ GtkWidget* build_win7_drive_view(AppState* app, TabContext* tab) {
 		else if (vref) { mount_and_open_drive_tile(app_p, tid, vref); g_object_unref(vref); }
 	}), nullptr);
 	gtk_box_pack_start(GTK_BOX(outer), flow, FALSE, FALSE, 0);
-	gtk_container_add(GTK_CONTAINER(scroll), outer);
-	gtk_widget_show_all(scroll);
+	gtk_widget_show_all(outer);
+			return G_SOURCE_REMOVE;
+		}, scan);
+	}).detach();
 	return scroll;
 }
