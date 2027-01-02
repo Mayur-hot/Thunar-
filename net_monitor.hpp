@@ -314,15 +314,20 @@ inline void show_network_monitor_dialog(GtkWindow* parent) {
 		for (const auto& kv : cur_io) if_names.push_back(kv.first);
 		std::sort(if_names.begin(), if_names.end());
 		std::string if_summary;
+		auto fmt_rate = [](uint64_t delta_b) -> std::string {
+			char b[32];
+			if (delta_b < 1024ULL) std::snprintf(b, sizeof(b), "%llu B/s", static_cast<unsigned long long>(delta_b));
+			else if (delta_b < 1024ULL * 1024ULL) std::snprintf(b, sizeof(b), "%.1f KB/s", delta_b / 1024.0);
+			else std::snprintf(b, sizeof(b), "%.2f MB/s", delta_b / (1024.0 * 1024.0));
+			return b;
+		};
 		for (const auto& ifn : if_names) {
 			auto [rx, tx] = cur_io[ifn];
 			auto pit = c->prev_io.find(ifn);
-			double rx_kb = (pit != c->prev_io.end() && rx >= pit->second.first) ? ((rx - pit->second.first) / 1024.0) : 0.0;
-			double tx_kb = (pit != c->prev_io.end() && tx >= pit->second.second) ? ((tx - pit->second.second) / 1024.0) : 0.0;
-			char ibuf[96];
-			std::snprintf(ibuf, sizeof(ibuf), "%s: ↓%.1f ↑%.1f KB/s", ifn.c_str(), rx_kb, tx_kb);
+			uint64_t rx_b = (pit != c->prev_io.end() && rx >= pit->second.first) ? (rx - pit->second.first) : 0ULL;
+			uint64_t tx_b = (pit != c->prev_io.end() && tx >= pit->second.second) ? (tx - pit->second.second) : 0ULL;
 			if (!if_summary.empty()) if_summary += "  •  ";
-			if_summary += ibuf;
+			if_summary += ifn + ": ↓" + fmt_rate(rx_b) + " ↑" + fmt_rate(tx_b);
 		}
 		c->prev_io = std::move(cur_io);
 		bool show_tcp = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->ctcp));
@@ -363,9 +368,10 @@ inline void show_network_monitor_dialog(GtkWindow* parent) {
 	refresh_fn(t_holder);
 	ctx->tid = g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 1, refresh_fn, t_holder, [](gpointer p) { delete static_cast<std::shared_ptr<NmCtx>*>(p); });
 	g_object_set_data(G_OBJECT(st), "ref_fn", reinterpret_cast<gpointer>(+refresh_fn));
-	auto trig_now = +[](gpointer p) {
+	auto trig_now = +[](GtkWidget*, gpointer p) {
+		if (!p) return;
 		auto& c = *static_cast<std::shared_ptr<NmCtx>*>(p);
-		if (!c->alive || !GTK_IS_LIST_STORE(c->st)) return;
+		if (!c || !c->alive || !GTK_IS_LIST_STORE(c->st)) return;
 		g_object_set_data(G_OBJECT(c->st), "force_ui", GINT_TO_POINTER(1));
 		if (auto fn = reinterpret_cast<gboolean(*)(gpointer)>(g_object_get_data(G_OBJECT(c->st), "ref_fn"))) fn(p);
 	};

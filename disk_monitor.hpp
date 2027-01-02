@@ -26,11 +26,12 @@
 inline void emit_diskmon_line(pid_t pid, const char* op, const std::string& fpath) {
 	if (fpath.empty() || fpath.rfind("/proc/", 0) == 0 || fpath.rfind("/sys/", 0) == 0 ||
 	    fpath.rfind("/dev/", 0) == 0 || fpath.find(" (deleted)") != std::string::npos) return;
-	static std::unordered_map<pid_t, std::string> pid_cache;
+	static std::unordered_map<pid_t, std::pair<time_t, std::string>> pid_cache;
 	char tbuf[32];
+	time_t now = time(nullptr);
 	std::string proc;
-	if (auto pit = pid_cache.find(pid); pit != pid_cache.end()) {
-		proc = pit->second;
+	if (auto pit = pid_cache.find(pid); pit != pid_cache.end() && (now - pit->second.first) < 5) {
+		proc = pit->second.second;
 	} else {
 		char comm_p[64], comm_buf[64];
 		proc = "pid:" + std::to_string(pid);
@@ -46,11 +47,12 @@ inline void emit_diskmon_line(pid_t pid, const char* op, const std::string& fpat
 			}
 		}
 		if (pid_cache.size() > 1024) pid_cache.clear();
-		if (pid > 0) pid_cache[pid] = proc;
+		if (pid > 0) pid_cache[pid] = {now, proc};
 	}
-	time_t now = time(nullptr); struct tm tb{}; localtime_r(&now, &tb);
+	struct tm tb{}; localtime_r(&now, &tb);
 	std::strftime(tbuf, sizeof(tbuf), "%H:%M:%S", &tb);
 	std::printf("%s\t%s\t%s\t%s\n", tbuf, proc.c_str(), op, fpath.c_str());
+	std::fflush(stdout);
 }
 
 inline int run_diskmon_root_helper() {
@@ -495,6 +497,13 @@ inline void show_disk_monitor_dialog(GtkWindow* parent) {
 					bool excl = false;
 					for (const auto& ex : c->excludes) if (fp_s == ex || fp_s.rfind(ex + "/", 0) == 0) { excl = true; break; }
 					std::string q = to_lower(gtk_entry_get_text(GTK_ENTRY(c->flt)));
+					auto safe_utf8 = [](std::string& str) {
+						if (!g_utf8_validate(str.data(), static_cast<gssize>(str.size()), nullptr)) {
+							gchar* clean = g_utf8_make_valid(str.data(), static_cast<gssize>(str.size()));
+							if (clean) { str = clean; g_free(clean); }
+						}
+					};
+					safe_utf8(pr_s); safe_utf8(fp_s);
 					if (show && !excl && (q.empty() || to_lower(fp_s).find(q) != std::string::npos || to_lower(pr_s).find(q) != std::string::npos)) {
 						if (static_cast<int>(c->pending.size()) >= c->max_lines) c->pending.pop_front();
 						c->pending.push_back({std::move(tm_s), std::move(pr_s), std::move(op_s), std::move(fp_s)});

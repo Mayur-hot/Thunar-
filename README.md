@@ -146,6 +146,7 @@ sudo cmake --install build
 
 ## What's New
 - **v1.0.69**:
+  - **Live DiskMon & NetMon Stability & Adaptive Speed Units**: Fixed a crash when searching or toggling filters in Network Activity Monitor, added adaptive `B/s` -> `KB/s` -> `MB/s` throughput units, and eliminated delayed pipe buffering and non-UTF-8 row drops in Live Disk Activity Monitor.
   - **Smooth Computer View & Mini-Player + Show Desktop Stability**: Moved drive & partition scanning (`computer:///`) off the UI thread, prevented Show Desktop from iconifying `mpv`/`vlc` windows, and fixed mono `.mp3` playback in the Preview Pane when embedded album art is present.
   - **Reliable Start Menu / `Super` Key & Launch Cursor Feedback**: Fixed `Super` / Start button occasionally opening the Calendar after panel rebuilds, and added immediate launch cursor feedback when clicking Start Menu apps, panel shortcuts, Desktop icons, and Computer drives.
   - **Human-Readable & Symbolized UI Hang Traces**: Logs timestamps in your chosen Date & Time format and automatically resolves backtrace offsets to source file/line numbers with `addr2line`.
